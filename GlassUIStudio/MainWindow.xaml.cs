@@ -2242,6 +2242,23 @@ public sealed partial class MainWindow : Window
     private static bool IsVirtualKeyDown(VirtualKey key) =>
         (int)InputKeyboardSource.GetKeyStateForCurrentThread(key) != 0;
 
+    // Фокус внутри дерева снимка трассы (само дерево или его строки)?
+    // Чужие деревья (окно слева) сюда не относятся: у них нет потока трассы.
+    private bool IsTraceLogFocused()
+    {
+        var focused = Content is FrameworkElement content
+            ? FocusManager.GetFocusedElement(content.XamlRoot) as DependencyObject
+            : null;
+        for (var current = focused; current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is TreeView tree && TraceThreadForTree(tree) is not null)
+                return true;
+            if (current is TabView)
+                break;
+        }
+        return false;
+    }
+
     private void SetTraceSearchBarVisible(bool visible)
     {
         TraceSearchBar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
@@ -3968,11 +3985,13 @@ public sealed partial class MainWindow : Window
     // когда глобальный клавиатурный хук не сработал.
     private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        // Поиск по трассе — на уровне окна: Ctrl+F работает при любом фокусе,
-        // не только внутри карточки трассы. Общий VirtualKey.Control через
-        // GetKeyStateForCurrentThread состояние не даёт — проверяем левый/правый.
+        // Ctrl+F — только когда фокус в списке трассы (дерево снимка или
+        // его строки): при фокусе в других полях сочетание не перехватываем.
+        // Общий VirtualKey.Control через GetKeyStateForCurrentThread
+        // состояние не даёт — проверяем левый/правый.
         if (e.Key == VirtualKey.F &&
-            (IsVirtualKeyDown(VirtualKey.LeftControl) || IsVirtualKeyDown(VirtualKey.RightControl)))
+            (IsVirtualKeyDown(VirtualKey.LeftControl) || IsVirtualKeyDown(VirtualKey.RightControl)) &&
+            IsTraceLogFocused())
         {
             e.Handled = true;
             SetTraceSearchBarVisible(TraceSearchBar.Visibility != Visibility.Visible);

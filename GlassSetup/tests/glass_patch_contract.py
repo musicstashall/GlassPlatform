@@ -745,6 +745,8 @@ assert "TraceLogTree_SizeChanged" in main_cs and "ViewportWidth" in (root / "Gla
 assert 'HorizontalAlignment="Left" Width="{x:Bind Row.FillWidth' in main_xaml
 assert "ApplyLogDragVisualWidths" in main_cs
 assert "TraceSearchMatchCase_Click" in main_cs and "TraceSearchWrap_Click" in main_cs
+assert 'Width="300"' in main_xaml and "<MenuFlyout Placement=" in main_xaml
+assert "IsTraceLogFocused" in main_cs and "GetFocusedElement" in main_cs
 _xaml_lines = main_xaml.splitlines()
 _log_title_line = next(i for i, l in enumerate(_xaml_lines) if 'x:Name="LogTitleText"' in l)
 assert any("TraceSearchHintText" in l for l in _xaml_lines[_log_title_line:_log_title_line + 8]), "Ctrl+F hint must sit in the snapshot card title row"

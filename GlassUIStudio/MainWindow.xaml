@@ -3,7 +3,8 @@
     x:Class="GlassUIStudio.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:services="using:GlassUIStudio.Services">
+    xmlns:services="using:GlassUIStudio.Services"
+    xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives">
     <Grid x:Name="RootGrid" Background="Transparent" SizeChanged="RootGrid_SizeChanged" PreviewKeyDown="RootGrid_PreviewKeyDown">
         <Grid.Resources>
             <ThemeShadow x:Key="TraceSearchBarShadow" />
@@ -803,11 +804,11 @@
                                     BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1"
                                     Shadow="{StaticResource TraceSearchBarShadow}" Translation="0,0,16">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <TextBox x:Name="TraceSearchBox" Width="220"
+                                    <TextBox x:Name="TraceSearchBox" Width="300"
                                              PreviewKeyDown="TraceSearchBox_PreviewKeyDown"
                                              TextChanged="TraceSearchBox_TextChanged" />
                                     <TextBlock x:Name="TraceSearchCountText" Style="{StaticResource HintStyle}"
-                                               VerticalAlignment="Center" MinWidth="52" TextWrapping="NoWrap" />
+                                               VerticalAlignment="Center" MinWidth="64" TextWrapping="NoWrap" />
                                     <Button x:Name="TraceSearchNextButton" Click="TraceSearchNext_Click"
                                             Width="32" Height="32" Padding="0" Background="Transparent" BorderThickness="0" VerticalAlignment="Center">
                                         <FontIcon Glyph="&#xE70D;" FontSize="14" />
@@ -820,14 +821,16 @@
                                             Width="32" Height="32" Padding="0" Background="Transparent" BorderThickness="0" VerticalAlignment="Center">
                                         <FontIcon Glyph="&#xE713;" FontSize="14" />
                                         <Button.Flyout>
-                                            <Flyout Placement="TopEdgeAlignedRight">
-                                                <StackPanel>
-                                                    <ToggleMenuFlyoutItem x:Name="TraceSearchMatchCaseItem" Text="С учетом регистра"
-                                                                                    Click="TraceSearchMatchCase_Click" />
-                                                    <ToggleMenuFlyoutItem x:Name="TraceSearchWrapItem" Text="Циклический переход" IsChecked="True"
-                                                                                    Click="TraceSearchWrap_Click" />
-                                                </StackPanel>
-                                            </Flyout>
+                                            <MenuFlyout Placement="TopEdgeAlignedRight">
+                                                <MenuFlyout.Resources>
+                                                    <Style TargetType="primitives:MenuFlyoutPresenter">
+                                                        <Setter Property="Padding" Value="0" />
+                                                        <Setter Property="Margin" Value="0" />
+                                                    </Style>
+                                                </MenuFlyout.Resources>
+                                                <ToggleMenuFlyoutItem x:Name="TraceSearchMatchCaseItem" Text="С учетом регистра" Margin="0" Click="TraceSearchMatchCase_Click" />
+                                                <ToggleMenuFlyoutItem x:Name="TraceSearchWrapItem" Text="Циклический переход" IsChecked="True" Margin="0" Click="TraceSearchWrap_Click" />
+                                            </MenuFlyout>
                                         </Button.Flyout>
                                     </Button>
                                     <Button x:Name="TraceSearchCloseButton" Click="TraceSearchClose_Click"

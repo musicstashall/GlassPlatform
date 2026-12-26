@@ -145,8 +145,8 @@ horizontally.
 
 ## Searching the trace list
 
-`Ctrl+F` anywhere in the window opens a find bar floating over the top
-of the trace list (also closable with `Esc`), styled like the Windows 11
+`Ctrl+F` while the trace list has focus opens a find bar floating over
+the top of the trace list (also closable with `Esc`), styled like the Windows 11
 Notepad find bar: acrylic background, drop shadow, next/previous/options/
 close buttons. The options button (sliders icon) opens a menu with
 «С учетом регистра» (match case) and «Циклический переход» (wrap-around,
