@@ -762,9 +762,10 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     // GlassCore.dll из процесса (только при незапущенной платформе).
     public bool UnloadAfterTrace { get; set; } = true;
 
-    // Блокировка физического движения мыши на время hover-сбора
-    // (ProbeService LL-хук): ставит MainWindow, снимает ProbeTraceClient
-    // сразу после конца окна сбора, до снапшота/анализа.
+    // Блокировка физического движения мыши на время активации зонда и
+    // сбора при любом режиме (ProbeService LL-хук): ставит
+    // ProbeTraceClient в начале TraceCore, снимает сразу после конца
+    // окна сбора, до снапшота/анализа.
     public Action<bool>? MouseMoveBlockChanged { get; set; }
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -877,6 +878,13 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
         try
         {
+            // Блокировка движения — на время всей активации зонда (инжект,
+            // фильтр, attach) и сбора при любом режиме стимула: физический
+            // курсор уже уведён в LockAt; движение не должно завести цель в
+            // hover/скролл-состояние посреди трассы. Снимается после окна
+            // сбора; finally снимает и при ранних ошибках.
+            MouseMoveBlockChanged?.Invoke(true);
+            mouseBlocked = true;
             if (apiFilter is { Count: 0 })
                 return new TraceResult(false, "no probe APIs selected; enable at least one API", []);
 
@@ -950,12 +958,6 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             TraceStimulus.ScrollState? scrollSave = null;
             if (stimulus == TraceStimulusMode.Hover)
             {
-                // Движение мыши заблокировано на время сбора: пользователь
-                // не заведёт элемент обратно в анимацию физическим
-                // движением (синтетический стимул идёт PostMessage мимо
-                // LL-хука). Снимается после окна сбора, до анализа.
-                MouseMoveBlockChanged?.Invoke(true);
-                mouseBlocked = true;
                 // Settle перед стимулом: анимация, уже идущая в цели
                 // (fade-out после RestoreHover при LockAt, физический
                 // ховер пользователя), должна завершиться до сброса

@@ -945,6 +945,15 @@ assert "MoveCursorAwayOnLock" in probe_service and "SetMouseMoveBlocked" in prob
 assert "SetCursorPos" in native_cs and "MoveCursorAway" in probe_service
 assert "MouseMoveBlockChanged" in trace_client and "MouseMoveBlockChanged" in main_cs
 assert "lock cursor-away armed=" in probe_service and "trace stimulus initial mode=" in main_cs
+# Cursor handling is mode-independent: LockAt always moves the physical
+# cursor away, and both trace producers block movement from activation
+# through collection (unblocked before analysis).
+assert main_cs.count("_probe.MoveCursorAwayOnLock = true;") == 2
+assert "MoveCursorAway(info.HighlightRect);" in probe_service
+assert trace_client.index("MouseMoveBlockChanged?.Invoke(true)") < trace_client.index("probe stage=inject")
+_session_block = main_cs.index("session.SetTraceTarget(info.Hwnd)")
+assert _session_block < main_cs.index("_probe.SetMouseMoveBlocked(true);", _session_block) < main_cs.index("await session.StartTraceAsync()", _session_block)
+assert "WindowProbe.Repaint(saved.Owner)" in _stimulus_src
 # uxtheme buffered paint caches its DC instead of deleting it: an open
 # UxTheme CompatDC at snapshot end is cache-held, not a broken session.
 assert "IsBufferedCacheDc" in main_cs and "Trace_LogCachedDc" in main_cs

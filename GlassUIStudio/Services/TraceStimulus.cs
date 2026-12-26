@@ -243,6 +243,15 @@ public static class TraceStimulus
             RestoreAxis(saved.Owner, SB_VERT, WM_VSCROLL, saved.VertPos);
         if (saved.HasHorz)
             RestoreAxis(saved.Owner, SB_HORZ, WM_HSCROLL, saved.HorzPos);
+        // Сброс hover-трекинга скроллбара + перерисовка фрейма: после
+        // синтетической прокрутки ползунок сместился из-под неподвижного
+        // курсора, и скроллбар оставался без темы до следующего
+        // физического наведения. Курсор уведён ещё в LockAt, движение
+        // было заблокировано до снимка; виртуальный уход и frame repaint
+        // возвращают обычное тематическое состояние сразу.
+        NativeMethods.PostMessageW(saved.Owner, WM_MOUSEMOVE, IntPtr.Zero, PackPoint(-8, -8));
+        NativeMethods.PostMessageW(saved.Owner, WM_MOUSELEAVE, IntPtr.Zero, IntPtr.Zero);
+        WindowProbe.Repaint(saved.Owner);
     }
 
     private static void RestoreAxis(IntPtr owner, int bar, uint scrollMessage, int pos)

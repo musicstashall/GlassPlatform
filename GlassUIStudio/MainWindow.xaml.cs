@@ -145,7 +145,7 @@ public sealed partial class MainWindow : Window
         _probe.Cancelled += OnProbeCancelled;
         _probe.Faulted += OnProbeFaulted;
         _probe.ArchMismatchChanged += OnProbeArchMismatch;
-        _probe.MoveCursorAwayOnLock = _traceStimulusMode == TraceStimulusMode.Hover;
+        _probe.MoveCursorAwayOnLock = true;
         StudioLog.Info($"trace stimulus initial mode={_traceStimulusMode} cursorAwayOnLock={_probe.MoveCursorAwayOnLock}");
         _traceClient.MouseMoveBlockChanged = blocked => _probe.SetMouseMoveBlocked(blocked);
         Closed += (_, _) =>
@@ -7184,6 +7184,12 @@ public sealed partial class MainWindow : Window
         {
             session.SetTraceTarget(info.Hwnd);
             session.ResetTraceDbg();
+            // Блокировка движения — на время активации зонда (StartTrace) и
+            // сбора при любом режиме: физический курсор уже уведён в LockAt,
+            // движение не должно завести цель в hover/скролл-состояние посреди
+            // трассы. Снимается после окна сбора (finally — при сбоях старта).
+            _probe.SetMouseMoveBlocked(true);
+            mouseBlocked = true;
             StudioLog.Info($"session trace: client ready pid={info.ProcessId}, starting");
             progress?.Report(0.05);
             var (traceStarted, traceError) = await session.StartTraceAsync();
@@ -7198,8 +7204,6 @@ public sealed partial class MainWindow : Window
             TraceStimulus.ScrollState? scrollSave = null;
             if (stimulus == TraceStimulusMode.Hover)
             {
-                _probe.SetMouseMoveBlocked(true);
-                mouseBlocked = true;
                 // Settle как на probe-пути: дать уже идущей hover-
                 // анимации завершиться и сбросить кольцо, чтобы её
                 // закрыватели CompatDC не попали в голову трассы без
@@ -7379,7 +7383,7 @@ public sealed partial class MainWindow : Window
             return;
         _traceStimulusMode = (TraceStimulusMode)TraceStimulusCombo.SelectedIndex;
         if (_probe is not null)
-            _probe.MoveCursorAwayOnLock = _traceStimulusMode == TraceStimulusMode.Hover;
+            _probe.MoveCursorAwayOnLock = true;
         StudioLog.Info($"trace stimulus mode={_traceStimulusMode}");
     }
 

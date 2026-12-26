@@ -21,7 +21,7 @@ public sealed class ProbeService : IDisposable
     private const uint WM_PROBE_LOCK_AT = 0x8000 + 10;
     private const uint WM_PROBE_SET_RECT = 0x8000 + 11; // rect из _pendingRect (этап 3)
     private const uint WM_PROBE_POLL = 0x8000 + 12; // полл по WM_MOUSEMOVE из хука
-    private const uint WM_PROBE_SET_MOUSE_BLOCKED = 0x8000 + 13; // блокировка движения на время hover-трассы
+    private const uint WM_PROBE_SET_MOUSE_BLOCKED = 0x8000 + 13; // блокировка движения на время трассы (любой режим)
 
     private const int HotkeyId = 1;
     private static readonly UIntPtr PollTimerId = new(1);
@@ -131,12 +131,13 @@ public sealed class ProbeService : IDisposable
         NativeMethods.PostMessageW(_hidden, WM_PROBE_SET_RECT, IntPtr.Zero, IntPtr.Zero);
     }
 
-    // При взведённом hover-режиме LockAt физически уводит курсор от цели:
+    // LockAt при любом типе трассировки физически уводит курсор от цели:
     // синтетический restore не снимает HOT, пока курсор стоит над элементом.
     public bool MoveCursorAwayOnLock { get; set; }
 
-    // Блокировка физического движения мыши на время hover-трассы: ставится
-    // перед settle/стимулом, снимается после окна сбора. Выполнение — на
+    // Блокировка физического движения мыши на время активации зонда и
+    // сбора (любой режим): ставится в начале трассы, снимается после окна
+    // сбора. Выполнение — на
     // overlay-потоке (владелец хука), вызов допустим с любого потока.
     public void SetMouseMoveBlocked(bool blocked)
     {
@@ -546,13 +547,12 @@ public sealed class ProbeService : IDisposable
         // подготовка трассы стартовала чисто. Синтетический move-out +
         // WM_MOUSELEAVE не помогает, пока физический курсор стоит над
         // элементом (кнопка перепроверяет позицию и остаётся HOT —
-        // «button still HOT after restore»), поэтому при взведённом
-        // hover-режиме сначала отпускаем capture и физически уводим
+        // «button still HOT after restore»), поэтому при любом типе
+        // трассировки сначала отпускаем capture и физически уводим
         // курсор за пределы элемента, затем шлём синтетический restore.
         NativeMethods.ReleaseCapture();
         StudioLog.Info($"lock cursor-away armed={MoveCursorAwayOnLock}");
-        if (MoveCursorAwayOnLock)
-            MoveCursorAway(info.HighlightRect);
+        MoveCursorAway(info.HighlightRect);
         var hoverHit = NativeMethods.WindowFromPoint(pt);
         TraceStimulus.RestoreHover(hoverHit != IntPtr.Zero ? hoverHit : info.Hwnd);
         // Захват завершён: режим захвата отключается сразу — хуки снимаются,
@@ -1098,7 +1098,7 @@ public sealed class ProbeService : IDisposable
         if (nCode < 0)
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         var msg = (uint)wParam.ToInt64();
-        // Блокировка движения на время hover-трассы: физическое движение
+        // Блокировка движения на время трассы (любой режим): физическое движение
         // не доходит до окон (синтетический стимул идёт PostMessage и
         // хуком не затрагивается), чтобы пользователь не завёл элемент
         // обратно в анимацию посреди сбора. В Aim флаг всегда снят —
