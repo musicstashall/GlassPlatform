@@ -750,6 +750,7 @@ assert "_traceSearchTimer" in main_cs and "TraceSearchTimer_OnTick" in main_cs a
 assert "top + TraceLogRowViewModel.RowHeight <= scroll.VerticalOffset" in main_cs
 assert "GetActiveTraceThread" in main_cs and "ContainerFromIndex" in main_cs
 assert "VisibleRowTop" in main_cs and "IsTraceRowVisible" in main_cs
+assert "\\u2028" in main_cs and "\\u0085" in main_cs
 assert "IsTraceLogFocused" in main_cs and "GetFocusedElement" in main_cs
 _xaml_lines = main_xaml.splitlines()
 _log_title_line = next(i for i, l in enumerate(_xaml_lines) if 'x:Name="LogTitleText"' in l)
