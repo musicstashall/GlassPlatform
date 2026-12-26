@@ -1077,7 +1077,7 @@ assert "if (!raw[i].HasCallDepth)" in main_cs
 assert "ShowBottomVertical = immediateParent && !isLast" in main_cs
 assert "public bool ShowCloserParentGuide => Node.IsCloser && Level > 0;" in trace_client
 assert "ShowBottomVertical = immediateParent && continues" not in main_cs
-assert "row.Number = row.Node.RawIndex + 1" in main_cs
+assert "row.Number = ++number" in main_cs and "logical pre-order" in main_cs
 # Raw capture numbers and stripe parity are independent: collapsing a branch
 # may change the visible ordinal, but must never renumber the API rows.
 assert "row.IsAltRow = row.Number" not in main_cs

@@ -2044,7 +2044,7 @@ public sealed partial class MainWindow : Window
         {
             Node = node,
             Owner = thread,
-            Number = node.RawIndex + 1,
+            Number = 0, // assigned logically by RenumberTraceRows after the build
             TimeText = FormatTraceLogTime(node.Entry.Tick64, options.TimeAnchor),
             TimeAnchor = options.TimeAnchor,
             Module = string.IsNullOrEmpty(node.Entry.Caller) ? "—" : node.Entry.Caller,
@@ -2100,13 +2100,21 @@ public sealed partial class MainWindow : Window
 
     private static void RenumberTraceRows(TraceThreadLogViewModel thread)
     {
-        // Number is the position in the original capture, not a visible-row
-        // ordinal. Collapsing a branch must not renumber unrelated trace rows.
+        // Number is the logical pre-order position (parent before its
+        // descendants), assigned over the full Rows list so collapsing a
+        // branch never renumbers anything. It is deliberately NOT the raw
+        // ring position: native detours record post-order (after the
+        // original returns, for return values and session pairing), so
+        // ring indices would show a parent numbered after all its
+        // children. Rows are built parent-first (BuildTraceLogRow adds
+        // the row, then recurses into children), so a plain sequential
+        // walk is exactly the logical order.
         // Stripe parity is deliberately separate: it follows the rows that
         // are visible now, so hiding a branch cannot leave two equal colors
         // next to each other.
+        var number = 0;
         foreach (var row in thread.Rows)
-            row.Number = row.Node.RawIndex + 1;
+            row.Number = ++number;
         UpdateTraceRowStripes(thread);
     }
 

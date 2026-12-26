@@ -173,7 +173,12 @@ without adding scroll range while rows fit; in reserved-bar mode the
 viewport already excludes the bar. Row fills cover the full content
 width, so the background always reaches the right edge of the list;
 the header follows the content width and viewport resizes without
-clipping.
+clipping. Row numbers are the logical pre-order ordinal — a parent is
+numbered before its descendants — not raw ring positions: native
+detours record post-order (after the original returns, for return
+values and session pairing), so ring indices would number a parent
+after all its children. Numbers are assigned over the full row list,
+so collapsing a branch never renumbers anything.
 Every horizontally scrolling surface — trace tree, window tree, element
 table, API params card — carries 18 px bottom padding inside its scrollable
 content so the horizontal scrollbar never covers the last row.
