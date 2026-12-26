@@ -964,10 +964,10 @@ public sealed partial class MainWindow : Window
     private double _logNumberWidth = 44;
     private double _logTimeWidth = 92;
     private double _logModuleWidth = 132;
-    private const double TraceLogApiMinimumWidth = 260;
-    private const double TraceLogApiCharacterWidth = 8;
+    private const double TraceLogApiCharacterWidth = 7;
     private const int TraceLogApiMaxEstimateChars = 110;
     private const double TraceLogAnomalyCharacterWidth = 7;
+    private static double? _traceApiCharWidth;
     private string? _dragLogColumn;
     private List<Grid>? _dragLogHeaders;
     private TraceThreadLogViewModel? _dragLogThread;
@@ -1271,11 +1271,40 @@ public sealed partial class MainWindow : Window
         // Длинный текст в ширину колонки не вкладываем: ячейка API
         // обрезается справа многоточием (TextTrimming), полный текст —
         // в карточке «Параметры API».
-        var apiWidth = Math.Max(TraceLogApiMinimumWidth,
-            Math.Min(row.ApiText.Length, TraceLogApiMaxEstimateChars) * TraceLogApiCharacterWidth);
+        var apiWidth = Math.Min(row.ApiText.Length, TraceLogApiMaxEstimateChars) * TraceApiCharWidth();
         var anomalyWidth = string.IsNullOrEmpty(row.AnomalyText)
             ? 0 : 4 + row.AnomalyText.Length * TraceLogAnomalyCharacterWidth;
         return fixedWidth + row.IndentWidth + 24 + apiWidth + anomalyWidth + 8;
+    }
+
+    // Реальный шаг моноширинного шрифта строк трассы (Cascadia Mono 12):
+    // замеряется один раз по эталонной строке; вне UI-потока — константа.
+    private static double TraceApiCharWidth()
+    {
+        if (_traceApiCharWidth is { } cached)
+            return cached;
+        try
+        {
+            var block = new TextBlock
+            {
+                FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                FontSize = 12,
+                Text = new string('M', 100)
+            };
+            block.Measure(new Windows.Foundation.Size(
+                double.PositiveInfinity, double.PositiveInfinity));
+            var measured = block.DesiredSize.Width / 100d;
+            if (measured > 0)
+            {
+                _traceApiCharWidth = measured;
+                return measured;
+            }
+        }
+        catch (Exception)
+        {
+            // Замер доступен только на UI-потоке; вне его — оценка-константа.
+        }
+        return TraceLogApiCharacterWidth;
     }
 
     // Минимум ширины содержимого — доступная ширина списка трассы

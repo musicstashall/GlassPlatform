@@ -736,6 +736,7 @@ assert "ConfigureTraceLogHorizontalScroll" in main_cs
 assert "TraceLogMinimumContentWidth" not in main_cs and "ScrollBarVisibility.Auto" in main_cs
 assert "ScrollBarVisibility.Auto" in main_cs
 assert "TraceTreeViewportWidth" in main_cs and "EnqueueTraceThreadWidthRefresh" in main_cs
+assert "TraceApiCharWidth" in main_cs and "TraceLogApiMinimumWidth" not in main_cs
 assert "presenter.Margin" in main_cs and "ItemsPresenter" in main_cs
 assert 'Width="{x:Bind Row.FillWidth, Mode=OneWay}"' in main_xaml
 assert "FitPathToWidth" in main_cs and "public double FillWidth" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
