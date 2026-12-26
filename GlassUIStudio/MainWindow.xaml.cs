@@ -4023,7 +4023,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ParamList_ContextRequested(object sender, Microsoft.UI.Xaml.Input.ContextRequestedRoutedEventArgs e)
+    private void ParamList_ContextRequested(object sender, ContextRequestedEventArgs e)
     {
         if (FindParamTextBlock(e.OriginalSource as DependencyObject) is not { } textBlock)
             return;
@@ -4031,7 +4031,12 @@ public sealed partial class MainWindow : Window
         item.Click += CopyParamMenuItem_Click;
         var flyout = new MenuFlyout();
         flyout.Items.Add(item);
-        flyout.ShowAt(textBlock, e.GetPosition(textBlock));
+        // WASDK 2.1: позиция — TryGetPosition (как в GlassSettings), прямого
+        // GetPosition у ContextRequestedEventArgs в этой проекции нет.
+        if (e.TryGetPosition(textBlock, out var position))
+            flyout.ShowAt(textBlock, position);
+        else
+            flyout.ShowAt(textBlock);
         e.Handled = true;
     }
 
