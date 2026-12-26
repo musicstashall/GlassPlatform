@@ -2477,9 +2477,26 @@ public sealed partial class MainWindow : Window
             .ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
     }
 
+    // Handles from a 32-bit target arrive sign-extended to 64 bits
+    // (for example 0xFFFFFFFF96012F1F); show the low 32 bits instead.
+    private static string FormatTraceHandle(long value)
+    {
+        var bits = unchecked((ulong)value);
+        if (bits >> 32 == 0xFFFFFFFFUL)
+            bits &= 0xFFFFFFFFUL;
+        return $"0x{bits:X}";
+    }
+
     // Имя без префикса модуля («BeginPaint», не «user32!BeginPaint») и
-    // параметры позиционно, как в API Monitor: hwnd — hex, остальные —
+    // параметры позиционно, как в API Monitor: handle — hex, остальные —
     // десятичные числа (цвет — десятичный, как 16777215 для белого).
+    // Первый токен — handle-аргумент, который запись действительно несёт:
+    // HWND для оконных API, HDC для DC-вызовов (RecordForDc в обоих
+    // продюсерах), оба — для ReleaseDC. Для DC-less API (CreateRectRgn,
+    // GetSysColorBrush, ...) поля Hwnd/Hdc — назначенные продюсером
+    // владелец/контекст сессии, а не аргументы вызова, и не выводятся:
+    // раньше там всегда печатался HWND окна, из-за чего внутренние вызовы
+    // сессии выглядели как использующие HWND вместо своего HDC.
     private static string FormatTraceLogApi(TraceRawEntry entry)
     {
         var name = entry.Api;
@@ -2490,7 +2507,7 @@ public sealed partial class MainWindow : Window
         {
             var objectParts = new List<string>();
             if (entry.Hdc != 0)
-                objectParts.Add($"0x{entry.Hdc:X}");
+                objectParts.Add(FormatTraceHandle(entry.Hdc));
             objectParts.Add($"0x{unchecked((uint)entry.Part):X}");
             return $"{name} ({string.Join(", ", objectParts)})";
         }
@@ -2498,8 +2515,58 @@ public sealed partial class MainWindow : Window
             return $"{name} (0x{unchecked((uint)entry.Part):X})";
 
         var parts = new List<string>();
-        if (entry.Hwnd != 0)
-            parts.Add($"0x{entry.Hwnd:X}");
+        switch (name)
+        {
+            case "BeginPaint" or "EndPaint" or "GetDC" or "GetDCEx" or
+                 "AnimateWindow" or "SetClassLongPtrW" or
+                 "DwmSetWindowAttribute" or "SetWindowCompositionAttribute" or
+                 "DwmExtendFrameIntoClientArea" or "DwmEnableBlurBehindWindow":
+                if (entry.Hwnd != 0)
+                    parts.Add(FormatTraceHandle(entry.Hwnd));
+                break;
+            case "ReleaseDC":
+                if (entry.Hwnd != 0)
+                    parts.Add(FormatTraceHandle(entry.Hwnd));
+                if (entry.Hdc != 0)
+                    parts.Add(FormatTraceHandle(entry.Hdc));
+                break;
+            case "CreateCompatibleDC" or "DeleteDC" or
+                 "DrawThemeBackground" or "DrawThemeBackgroundEx" or
+                 "DrawThemeText" or "DrawThemeTextEx" or
+                 "DrawTextW" or "DrawTextA" or "DrawTextExW" or "DrawTextExA" or
+                 "ExtTextOutW" or "ExtTextOutA" or "TextOutW" or "TextOutA" or
+                 "TabbedTextOutW" or "TabbedTextOutA" or
+                 "DrawTextWithGlow" or "PaintBackground" or
+                 "BitBlt" or "PatBlt" or "FillRect" or "Rectangle" or
+                 "StretchBlt" or "SetBkColor" or "SetDCBrushColor" or
+                 "SetDIBits" or "AlphaBlend" or "TransparentBlt" or
+                 "StretchDIBits" or "DrawFrameControl" or "DrawEdge" or
+                 "DrawIconEx" or "GradientFill" or "GdiDrawStream" or
+                 "CreateCompatibleBitmap" or
+                 "GetClipRgn" or "SelectClipRgn" or "ExtSelectClipRgn" or
+                 "IntersectClipRect" or "ExcludeClipRect" or "GetRandomRgn" or
+                 "GetLayout" or "GetBoundsRect" or "SetBoundsRect" or
+                 "SetBkMode" or "SetTextColor" or "GetTextMetricsW" or
+                 "MoveToEx" or "SetTextAlign" or "GetDeviceCaps" or
+                 "BeginBufferedPaint":
+                // CreateCompatibleDC stores the returned memory DC here (the
+                // source-DC argument is not recorded); the theme text/background
+                // APIs store their second argument, the HDC, after the theme
+                // handle, which the ring entry does not carry.
+                if (entry.Hdc != 0)
+                    parts.Add(FormatTraceHandle(entry.Hdc));
+                break;
+            case "CreateRectRgn" or "OffsetRgn" or "CreateSolidBrush" or
+                 "GetSysColor" or "GetSysColorBrush" or "GetStockObject" or
+                 "GetThemeColor" or "GdiFlush" or "GetObjectW" or
+                 "EndBufferedPaint" or "BufferedPaintClear" or
+                 "BufferedPaintSetAlpha" or "SetSystemVisualStyle":
+                break;
+            default:
+                if (entry.Hwnd != 0)
+                    parts.Add(FormatTraceHandle(entry.Hwnd));
+                break;
+        }
         if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
         {
             parts.Add(entry.Left.ToString(CultureInfo.InvariantCulture));
@@ -2575,9 +2642,9 @@ public sealed partial class MainWindow : Window
     {
         var rows = new List<CallParamRow>();
         if (entry.Hwnd != 0)
-            rows.Add(new() { Name = "HWND", Value = $"0x{entry.Hwnd:X}" });
+            rows.Add(new() { Name = "HWND", Value = FormatTraceHandle(entry.Hwnd) });
         if (entry.Hdc != 0)
-            rows.Add(new() { Name = "HDC", Value = $"0x{entry.Hdc:X}" });
+            rows.Add(new() { Name = "HDC", Value = FormatTraceHandle(entry.Hdc) });
         if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
             rows.Add(new() { Name = "Rect",
                              Value = $"({entry.Left}, {entry.Top}, {entry.Right}, {entry.Bottom})" });
@@ -2585,7 +2652,7 @@ public sealed partial class MainWindow : Window
             rows.Add(new() { Name = "Color", Value = $"0x{entry.Color:X}" });
         if (entry.Part != 0 || entry.State != 0)
             rows.Add(new() { Name = "Part / State", Value = $"{entry.Part}, {entry.State}" });
-        rows.Add(new() { Name = "return", Value = $"0x{entry.ReturnValue:X}" });
+        rows.Add(new() { Name = "return", Value = FormatTraceHandle(entry.ReturnValue) });
         for (var i = 0; i < rows.Count; i++)
             rows[i].IsAltRow = i % 2 == 1;
         return rows;

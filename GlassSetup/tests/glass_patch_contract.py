@@ -814,6 +814,15 @@ assert "Environment.TickCount64" in trace_client
 assert "DateTime.UtcNow.Subtract(TimeSpan.FromMilliseconds(tick64))" not in main_cs
 assert "anchor.ToUtc(tick64)" in main_cs
 assert "FormatTraceLogTime(node.Entry.Tick64, options.TimeAnchor)" in main_cs
+# The first list token is the handle argument the entry actually carries:
+# HWND for window-first APIs, HDC for DC calls, both for ReleaseDC, and
+# neither for DC-less APIs whose Hwnd/Hdc fields are producer-assigned
+# owner/session context rather than call arguments.
+assert 'case "BeginPaint" or "EndPaint" or "GetDC" or "GetDCEx"' in main_cs
+assert 'case "ReleaseDC":' in main_cs
+assert "FormatTraceHandle(entry.Hdc)" in main_cs
+assert "FormatTraceHandle(entry.Hwnd)" in main_cs
+assert "0x{entry.Hwnd:X}" not in main_cs and "0x{entry.Hdc:X}" not in main_cs
 assert "BuildCallParamRows(row.Raw)" in main_cs
 assert "BuildCallParamRows(entry)" in main_cs
 _call_params = main_cs[main_cs.index("private static List<CallParamRow> BuildCallParamRows"):]

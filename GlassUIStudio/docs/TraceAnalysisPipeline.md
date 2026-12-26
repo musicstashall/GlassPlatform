@@ -40,6 +40,11 @@ The following invariants are part of the procedure, not optional optimizations:
 - Session row fills are one translucent color per kind: Paint (`BeginPaint`)
   blue, GetDC (`GetDC`/`GetDCEx`) magenta-rose, CompatDC amber. Green is
   deliberately not used for any session kind.
+- The first token of a row's API text is the handle argument the entry
+  actually carries: HWND for window-first APIs, HDC for DC calls, both for
+  `ReleaseDC`, and neither for DC-less APIs whose `Hwnd`/`Hdc` fields are
+  producer-assigned owner/session context. Sign-extended 32-bit handles are
+  shown without the leading `0xFFFFFFFF`.
 - The existing `TreeView` parent/child order and `RawIndex + 1` row numbers are
   presentation invariants for this work; no flat-list conversion, sibling sort,
   post-order presentation redesign, managed raw-order rewrite, or visible-row
