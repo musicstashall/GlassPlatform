@@ -1311,8 +1311,9 @@ public sealed partial class MainWindow : Window
     // (ViewportWidth с вертикальной полосой): пока самая широкая строка
     // не превышает её,
     // ширина равна вьюпорту и горизонтальной прокрутки нет; широкая
-    // строка растягивает содержимое до максимума по строкам. Заливка
-    // строк и заголовок следуют за той же шириной без обрезки по бокам.
+    // строка растягивает содержимое до максимума по строкам. Заливки
+    // строк растягиваются шаблоном на ширину поверхности каждой строки,
+    // заголовок следует за той же шириной без обрезки по бокам.
     private static void UpdateTraceContentWidth(TraceThreadLogViewModel thread)
     {
         var contentWidth = thread.ViewportWidth;
@@ -1322,8 +1323,6 @@ public sealed partial class MainWindow : Window
             row.ContentWidth = rowWidth;
             contentWidth = Math.Max(contentWidth, rowWidth);
         }
-        foreach (var row in thread.Rows)
-            row.FillWidth = contentWidth;
         thread.ContentWidth = contentWidth;
     }
 

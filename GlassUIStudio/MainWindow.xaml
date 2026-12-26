@@ -658,9 +658,11 @@
                                                         <Grid.RenderTransform>
                                                             <TranslateTransform Y="{x:Bind Row.AnimationOffsetY, Mode=OneWay}" />
                                                         </Grid.RenderTransform>
-                                                        <Rectangle HorizontalAlignment="Left" Width="{x:Bind Row.FillWidth, Mode=OneWay}" Visibility="{x:Bind Row.IsAltRow, Mode=OneWay}"
+                                                        <!-- Заливка — на всю ширину поверхности строки, иначе её
+                                                             фиксированная ширина расходится с фактической. -->
+                                                        <Rectangle HorizontalAlignment="Stretch" Visibility="{x:Bind Row.IsAltRow, Mode=OneWay}"
                                                                    Fill="{ThemeResource SubtleFillColorTertiaryBrush}" />
-                                                        <Rectangle HorizontalAlignment="Left" Width="{x:Bind Row.FillWidth, Mode=OneWay}" Fill="{x:Bind Row.RowBackground, Mode=OneWay}" />
+                                                        <Rectangle HorizontalAlignment="Stretch" Fill="{x:Bind Row.RowBackground, Mode=OneWay}" />
                                                         <Grid ColumnSpacing="0" Tag="LogRowGrid">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="{x:Bind Row.NumberWidth, Mode=OneWay}" />
