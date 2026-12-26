@@ -140,7 +140,13 @@ public sealed class CallParamRow : INotifyPropertyChanged
     public string ExpanderGlyph => IsExpanded ? "▾" : "▸";
     public Visibility ExpanderVisibility => HasChildren ? Visibility.Visible : Visibility.Collapsed;
     // Шеврон разворота живёт в колонке параметра; имя сдвигает только глубина.
-    public Thickness NameMargin => new(8 + Level * 16, 0, 8, 0);
+    public Thickness NameMargin => new(8 + Level * 16, 0, 0, 0);
+
+    // Левый отступ текста значения всегда равен ширине слота шеврона
+    // (24 — как кнопка шеврона в дереве трассы): строки с шевроном и без
+    // него начинают значение с одной вертикали, шеврон остаётся на месте.
+    public const double ValueIndent = 24;
+    public Thickness ValueTextMargin => new(ValueIndent, 0, 0, 0);
 
     // Анимация разворота строки карточки — как у дерева трассы:
     // смещение/прозрачность на время анимации, затем сброс в 0/1.

@@ -1147,9 +1147,108 @@ namespace GlassCore::ApiProbe
         HGDIOBJ WINAPI Probe_SelectObject(HDC hdc, HGDIOBJ object)
         {
             DetourGuard _detourGuard;
+            // Снапшот содержимого объекта в момент выбора: объект мог быть
+            // создан до начала трассы или вне paint-сессии и отсутствовать
+            // в карте создания студии. Вид объекта (1 brush, 2 pen,
+            // 3 extpen, 4 font, 5 bitmap, 6 region, 7 memdc, 8 dc,
+            // 9 pal, 10 — прочий с сырым типом в bottom) — в rect-слоты,
+            // стиль — в state, цвет — в color; у шрифта имя гарнитуры
+            // идёт в текстовое поле записи. Читаем через g_orig*:
+            // собственные детуры GetObject* не должны писать лишних строк.
+            RECT snap{ 0, 0, 0, 0 };
+            DWORD snapColor = 0;
+            LONG snapState = 0;
+            wchar_t faceName[64] = {};
+            DWORD faceLength = 0;
+            if (object)
+            {
+                switch (g_origGetObjectType(object))
+                {
+                    case OBJ_BRUSH:
+                    {
+                        LOGBRUSH lb{};
+                        snap.left = 1;
+                        if (g_origGetObjectW(object, sizeof(lb), &lb))
+                        {
+                            snap.top = static_cast<LONG>(lb.lbHatch);
+                            snapColor = static_cast<DWORD>(lb.lbColor);
+                            snapState = static_cast<LONG>(lb.lbStyle);
+                        }
+                        break;
+                    }
+                    case OBJ_PEN:
+                    {
+                        LOGPEN lp{};
+                        snap.left = 2;
+                        if (g_origGetObjectW(object, sizeof(lp), &lp))
+                        {
+                            snap.top = lp.lopnWidth.x;
+                            snap.right = lp.lopnWidth.y;
+                            snapColor = static_cast<DWORD>(lp.lopnColor);
+                            snapState = lp.lopnStyle;
+                        }
+                        break;
+                    }
+                    case OBJ_EXTPEN:
+                    {
+                        // EXTLOGPEN переменной длины (elpStyle[]): буфер
+                        // с запасом; читаем поля заголовка до elpHatch.
+                        BYTE buf[64] = {};
+                        snap.left = 3;
+                        if (g_origGetObjectW(object, sizeof(buf), buf) >= 20)
+                        {
+                            const auto* elp = reinterpret_cast<const EXTLOGPEN*>(buf);
+                            snap.top = static_cast<LONG>(elp->elpWidth);
+                            snap.bottom = static_cast<LONG>(elp->elpHatch);
+                            snapColor = static_cast<DWORD>(elp->elpColor);
+                            snapState = static_cast<LONG>(elp->elpPenStyle);
+                        }
+                        break;
+                    }
+                    case OBJ_FONT:
+                    {
+                        LOGFONTW lf{};
+                        snap.left = 4;
+                        if (g_origGetObjectW(object, sizeof(lf), &lf))
+                        {
+                            snap.top = lf.lfHeight;
+                            snap.right = lf.lfWeight;
+                            snap.bottom = lf.lfCharSet;
+                            faceLength = static_cast<DWORD>(wcslen(lf.lfFaceName));
+                            const DWORD copied = faceLength < _countof(faceName) - 1 ? faceLength : _countof(faceName) - 1;
+                            for (DWORD i = 0; i < copied; ++i)
+                                faceName[i] = lf.lfFaceName[i];
+                        }
+                        break;
+                    }
+                    case OBJ_BITMAP:
+                    {
+                        BITMAP bm{};
+                        snap.left = 5;
+                        if (g_origGetObjectW(object, sizeof(bm), &bm))
+                        {
+                            snap.top = bm.bmWidth;
+                            snap.right = bm.bmHeight;
+                            snap.bottom = bm.bmPlanes;
+                            snapState = bm.bmBitsPixel;
+                        }
+                        break;
+                    }
+                    case OBJ_REGION: snap.left = 6; break;
+                    case OBJ_MEMDC: snap.left = 7; break;
+                    case OBJ_DC: snap.left = 8; break;
+                    case OBJ_PAL: snap.left = 9; break;
+                    default:
+                        snap.left = 10;
+                        snap.bottom = g_origGetObjectType(object);
+                        break;
+                }
+            }
             auto result = g_origSelectObject(hdc, object);
-            RecordForDc(GlassPatchTraceSelectObject, hdc, _ReturnAddress(), nullptr,
-                        0, ObjectTag(object), 0, ReturnValueOf(result), nullptr, 0, 0,
+            RecordForDc(GlassPatchTraceSelectObject, hdc, _ReturnAddress(),
+                        snap.left ? &snap : nullptr,
+                        snapColor, ObjectTag(object), snapState, ReturnValueOf(result),
+                        faceLength ? faceName : nullptr, faceLength, 0,
                         reinterpret_cast<UINT64>(object));
             return result;
         }

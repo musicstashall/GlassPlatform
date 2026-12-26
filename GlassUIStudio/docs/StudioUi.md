@@ -206,7 +206,11 @@ looked up among creation calls recorded earlier in the same thread
 `CreateCompatibleBitmap`, `CreateRectRgn`, `CreateCompatibleDC`,
 `CreatePen`, `CreateFontW`), and
 the expansion shows the object type plus the creation call's own
-parameters. Creation arguments that fit the ring slots are shown in the expansion
+parameters. When the creation call is not in the captured ring (object
+created before the trace or outside a paint session), `SelectObject`
+falls back to a probe-side snapshot of the object contents taken at
+selection time (brush/pen style and color, font height/weight/face
+name, bitmap size). Creation arguments that fit the ring slots are shown in the expansion
 (pen style/width/color, font height/weight/face name, brush color);
 object contents beyond the creation arguments are not recorded — showing
 them needs probe-side object snapshots (reading the object via `GetObject`
@@ -216,7 +220,11 @@ agree before implementing.
 Card rows expand with the same animation as the trace tree
 (counter-translated following rows, 180 ms ease-out fade/slide), and the
 expander chevron sits in the parameter (value) column, not at the
-table's left edge.
+table's left edge. The chevron button matches the trace tree's
+(24 × 28, 18pt glyph); value texts always start after a fixed
+`ValueIndent` slot (24) so rows with and without a chevron align. The
+card's horizontal scrollbar is always visible; the card scrolls
+horizontally with the mouse wheel as well.
 
 ## Searching the trace list
 

@@ -974,7 +974,7 @@
                                                    VerticalAlignment="Center" />
                                     </Grid>
                                 </Border>
-                                <ScrollViewer HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled"
+                                <ScrollViewer HorizontalScrollBarVisibility="Visible" HorizontalScrollMode="Enabled"
                                               VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
                                     <StackPanel MinWidth="480" Padding="0,0,0,18">
                                 <ListView x:Name="CallParamsList" SelectionMode="None" IsItemClickEnabled="False"
@@ -1011,23 +1011,23 @@
                                                         Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                                                     <Grid Grid.Column="2" Margin="8,0">
                                                         <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="Auto" />
                                                             <ColumnDefinition Width="*" />
                                                             <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
-                                                            <Button Width="20" Height="28" Padding="0" Background="Transparent" BorderThickness="0"
-                                                                VerticalAlignment="Center"
-                                                                Visibility="{x:Bind ExpanderVisibility, Mode=OneWay}"
-                                                                Click="CallParamExpand_Click" Tag="{x:Bind}">
-                                                                <TextBlock Text="{x:Bind ExpanderGlyph, Mode=OneWay}" FontSize="10" />
-                                                            </Button>
-                                                            <TextBlock Grid.Column="1" Text="{x:Bind Value}" Style="{StaticResource MonoStyle}"
-                                                                VerticalAlignment="Center" IsTextSelectionEnabled="True" />
-                                                            <Border Grid.Column="2" Width="14" Height="14" Margin="8,0,0,0" CornerRadius="2"
-                                                                BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                                                Background="{x:Bind SwatchBrush, Mode=OneWay}"
-                                                                Visibility="{x:Bind SwatchVisibility, Mode=OneWay}"
-                                                                VerticalAlignment="Center" />
+                                                        <Button Width="24" Height="28" Padding="0" Background="Transparent" BorderThickness="0"
+                                                            HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                            Visibility="{x:Bind ExpanderVisibility, Mode=OneWay}"
+                                                            Click="CallParamExpand_Click" Tag="{x:Bind}">
+                                                            <TextBlock Text="{x:Bind ExpanderGlyph, Mode=OneWay}" FontSize="18" />
+                                                        </Button>
+                                                        <TextBlock Grid.Column="0" Text="{x:Bind Value}" Style="{StaticResource MonoStyle}"
+                                                            Margin="{x:Bind ValueTextMargin, Mode=OneWay}"
+                                                            VerticalAlignment="Center" IsTextSelectionEnabled="True" />
+                                                        <Border Grid.Column="1" Width="14" Height="14" Margin="8,0,0,0" CornerRadius="2"
+                                                            BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                            Background="{x:Bind SwatchBrush, Mode=OneWay}"
+                                                            Visibility="{x:Bind SwatchVisibility, Mode=OneWay}"
+                                                            VerticalAlignment="Center" />
                                                     </Grid>
                                                 </Grid>
                                             </Grid>

@@ -760,6 +760,9 @@ assert "ProbeApisMaskValue" in (root / "GlassUIStudio/Services/StudioSettings.cs
 assert "GlassPatchTraceCreatePen" in (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
 assert "Probe_CreatePen" in (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
 assert "RopName" in main_cs and "BlitScalars" in main_cs and "AnimationOffsetY" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert "SnapshotParamRows" in main_cs and "OBJ_EXTPEN" in (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
+assert "ValueIndent" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert 'HorizontalScrollBarVisibility="Visible"' in (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
 assert "IsTraceLogFocused" in main_cs and "GetFocusedElement" in main_cs
 _xaml_lines = main_xaml.splitlines()
 _log_title_line = next(i for i, l in enumerate(_xaml_lines) if 'x:Name="LogTitleText"' in l)

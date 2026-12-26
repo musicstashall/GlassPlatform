@@ -3531,7 +3531,7 @@ public sealed partial class MainWindow : Window
         // API со скалярными координатами (BitBlt, Rectangle и т.п.).
         if (entry.RectPointer != 0)
             parts.Add(FormatTraceHandle(unchecked((long)entry.RectPointer)));
-        else if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
+        else if (name != "SelectObject" && (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0))
         {
             parts.Add(entry.Left.ToString(CultureInfo.InvariantCulture));
             parts.Add(entry.Top.ToString(CultureInfo.InvariantCulture));
@@ -3683,6 +3683,14 @@ public sealed partial class MainWindow : Window
         _ => null
     };
 
+    private static string? BrushStyleName(int style) => style switch
+    {
+        0 => "BS_SOLID", 1 => "BS_NULL", 2 => "BS_HATCHED", 3 => "BS_PATTERN",
+        4 => "BS_INDEXED", 5 => "BS_DIBPATTERN", 6 => "BS_DIBPATTERNPT",
+        7 => "BS_PATTERN8X8", 8 => "BS_DIBPATTERN8X8",
+        _ => null
+    };
+
     private static string? StockObjectTypeName(int index) => index switch
     {
         0 or 1 or 2 or 3 or 4 or 5 or 18 => "OBJ_BRUSH (2)",
@@ -3814,35 +3822,93 @@ public sealed partial class MainWindow : Window
             // Полный хэндл объекта-аргумента (формат v4) либо усечённый
             // тег ObjectTag в Part у записей без objectHandle.
             if (entry.ObjectHandle != 0)
-                ObjectHandleRow(paramName, FormatTraceHandle(unchecked((long)entry.ObjectHandle)), unchecked((uint)entry.ObjectHandle), expand);
+                ObjectHandleRow(paramName, FormatTraceHandle(unchecked((long)entry.ObjectHandle)), unchecked((uint)entry.ObjectHandle), expand, snapshot: true);
             else if (entry.Part != 0)
-                ObjectHandleRow(paramName, $"0x{unchecked((uint)entry.Part):X}", unchecked((uint)entry.Part), expand);
+                ObjectHandleRow(paramName, $"0x{unchecked((uint)entry.Part):X}", unchecked((uint)entry.Part), expand, snapshot: true);
         }
 
-        void ObjectHandleRow(string paramName, string value, uint mapKey, bool expand = true)
+        void ObjectHandleRow(string paramName, string value, uint mapKey, bool expand = true, bool snapshot = false)
         {
             var row = new CallParamRow
             {
                 Name = paramName,
                 Value = value
             };
+            var creationParams = new List<CallParamRow>();
             // Разворот объекта по карте хэндлов потока: запись создания
             // того же объекта (ключ — младшие 32 бита хэндла).
             if (expand && objectMap is not null &&
                 objectMap.TryGetValue(mapKey, out var created))
-                {
-                    var createdApi = created.Raw.Api;
-                    var bangIndex = createdApi.IndexOf('!');
-                    if (bangIndex >= 0)
-                        createdApi = createdApi[(bangIndex + 1)..];
-                    if (ObjectTypeNameForCreation(createdApi, created.Raw) is { } objectType)
-                        row.Children.Add(new() { Name = "type", Value = objectType });
-                    row.Children.Add(new() { Name = "createdBy", Value = $"{createdApi} (#{created.Number})" });
-                    foreach (var createdParam in BuildCallParamRows(created.Raw))
-                        row.Children.Add(createdParam);
-                }
-                rows.Add(row);
+            {
+                var createdApi = created.Raw.Api;
+                var bangIndex = createdApi.IndexOf('!');
+                if (bangIndex >= 0)
+                    createdApi = createdApi[(bangIndex + 1)..];
+                if (ObjectTypeNameForCreation(createdApi, created.Raw) is { } objectType)
+                    row.Children.Add(new() { Name = "type", Value = objectType });
+                row.Children.Add(new() { Name = "createdBy", Value = $"{createdApi} (#{created.Number})" });
+                foreach (var createdParam in BuildCallParamRows(created.Raw))
+                    creationParams.Add(createdParam);
+                row.Children.AddRange(creationParams);
+            }
+            // Карта создания молчит (объект создан до трассы или вне
+            // paint-сессии): показываем снапшот содержимого из пробы.
+            if (expand && snapshot && creationParams.Count == 0)
+                SnapshotParamRows(row);
+            rows.Add(row);
         }
+        void SnapshotParamRows(CallParamRow row)
+        {
+            // Снапшот пробы SelectObject: Left — вид объекта (1 brush,
+            // 2 pen, 3 extpen, 4 font, 5 bitmap, 6 region, 7 memdc,
+            // 8 dc, 9 pal, 10 — прочий с сырым типом в Bottom),
+            // Top/Right/Bottom — вторичные поля, State — стиль или
+            // бит/пиксель, Color — цвет, Text — гарнитура шрифта.
+            if (entry.Left == 0)
+                return;
+            var typeName = entry.Left switch
+            {
+                1 => "OBJ_BRUSH (2)",
+                2 => "OBJ_PEN (1)",
+                3 => "OBJ_EXTPEN",
+                4 => "OBJ_FONT (6)",
+                5 => "OBJ_BITMAP (7)",
+                6 => "OBJ_REGION (8)",
+                7 => "OBJ_MEMDC (11)",
+                8 => "OBJ_DC",
+                9 => "OBJ_PAL (5)",
+                10 => entry.Bottom != 0 ? $"OBJ ({entry.Bottom})" : "OBJ_UNKNOWN",
+                _ => $"OBJ_KIND {entry.Left}"
+            };
+            row.Children.Add(new() { Name = "type", Value = typeName });
+            switch (entry.Left)
+            {
+                case 1:
+                    row.Children.Add(new() { Name = "style", Value = BrushStyleName(entry.State) is { } brushStyle ? $"{brushStyle} ({entry.State})" : entry.State.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(new() { Name = "color", Value = $"0x{unchecked((uint)entry.Color):X}", ColorRef = unchecked((uint)entry.Color) });
+                    if (entry.Top != 0)
+                        row.Children.Add(new() { Name = "hatch", Value = entry.Top.ToString(CultureInfo.InvariantCulture) });
+                    break;
+                case 2:
+                case 3:
+                    row.Children.Add(new() { Name = "style", Value = PenStyleName(entry.State) is { } penStyle ? $"{penStyle} ({entry.State})" : entry.State.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(new() { Name = "width", Value = entry.Top.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(new() { Name = "color", Value = $"0x{unchecked((uint)entry.Color):X}", ColorRef = unchecked((uint)entry.Color) });
+                    break;
+                case 4:
+                    row.Children.Add(new() { Name = "height", Value = entry.Top.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(new() { Name = "weight", Value = entry.Right.ToString(CultureInfo.InvariantCulture) });
+                    if (!string.IsNullOrEmpty(entry.Text))
+                        row.Children.Add(new() { Name = "faceName", Value = EscapeTraceText(entry.Text) });
+                    break;
+                case 5:
+                    row.Children.Add(new() { Name = "width", Value = entry.Top.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(new() { Name = "height", Value = entry.Right.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(new() { Name = "bitsPerPixel", Value = entry.State.ToString(CultureInfo.InvariantCulture) });
+                    break;
+            }
+        }
+
         // Текст текстового API — полностью (в карточке), обрезанный суффиксом «…».
         void Text()
         {
