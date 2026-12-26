@@ -414,7 +414,7 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <Border x:Name="TraceCard" Grid.Row="0" Style="{StaticResource CardStyle}" PreviewKeyDown="TraceCard_PreviewKeyDown">
+                <Border x:Name="TraceCard" Grid.Row="0" Style="{StaticResource CardStyle}">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -423,7 +423,7 @@
                         </Grid.RowDefinitions>
                         <StackPanel Spacing="8" Margin="0,0,0,8">
                             <TextBlock x:Name="DrawingHooksTitleText" Style="{StaticResource SectionTitleStyle}" />
-                            <TextBlock x:Name="TraceSearchHintText" Style="{StaticResource HintStyle}" />
+                            <TextBlock x:Name="TraceSearchHintText" Style="{StaticResource HintStyle}" Text="Для поиска нажмите Ctrl+F" />
                             <TextBlock x:Name="TraceStatusText" Style="{StaticResource HintStyle}" />
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <TextBlock x:Name="TraceFilterLabel" Style="{StaticResource HintStyle}" VerticalAlignment="Center" />
@@ -668,9 +668,9 @@
                                                         <Grid.RenderTransform>
                                                             <TranslateTransform Y="{x:Bind Row.AnimationOffsetY, Mode=OneWay}" />
                                                         </Grid.RenderTransform>
-                                                        <Rectangle Visibility="{x:Bind Row.IsAltRow, Mode=OneWay}"
+                                                        <Rectangle Width="{x:Bind Row.ContentWidth, Mode=OneWay}" Visibility="{x:Bind Row.IsAltRow, Mode=OneWay}"
                                                                    Fill="{ThemeResource SubtleFillColorTertiaryBrush}" />
-                                                        <Rectangle Fill="{x:Bind Row.RowBackground, Mode=OneWay}" />
+                                                        <Rectangle Width="{x:Bind Row.ContentWidth, Mode=OneWay}" Fill="{x:Bind Row.RowBackground, Mode=OneWay}" />
                                                         <Grid ColumnSpacing="0">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="{x:Bind Row.NumberWidth, Mode=OneWay}" />

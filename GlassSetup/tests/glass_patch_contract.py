@@ -726,7 +726,7 @@ assert main_xaml.count('Padding="0,0,0,18"') >= 3
 assert "wchar_t text[256]" in session_h
 assert "CopyTraceTextW" in _probe_src and "CopyTraceTextW" in _paint_trace_src
 assert "ReadTraceText" in session_cs
-assert "TraceSearchBox" in main_xaml and "TraceCard_PreviewKeyDown" in main_cs
+assert "TraceSearchBox" in main_xaml and "LeftControl" in main_cs and "TraceCard_PreviewKeyDown" not in main_cs
 assert "TraceList_ContextRequested" in main_cs and "Копировать ячейку" in main_cs
 assert "ReturnValue == number" in main_cs
 assert "e.KeyModifiers" not in main_cs and "IsVirtualKeyDown" in main_cs
@@ -735,10 +735,11 @@ assert "SplitTraceLogApiText" in main_cs and "ApiTextBody" in main_xaml
 assert "ConfigureTraceLogHorizontalScroll" in main_cs
 assert "ScrollBarVisibility.Visible" in main_cs
 assert "presenter.Margin" in main_cs and "ItemsPresenter" in main_cs
+assert 'Width="{x:Bind Row.ContentWidth, Mode=OneWay}"' in main_xaml
 assert "TraceApiTextBrush" in (root / "GlassUIStudio/App.xaml").read_text(encoding="utf-8")
 assert "{ThemeResource TraceApiTextBrush}" in main_xaml
 assert "TraceSearchHintText" in main_xaml and "Trace_SearchHotHint" in main_cs
-assert "_logColumnDragQueued" in main_cs and "applyToAllThreads: false" in main_cs
+assert "applyToAllThreads: false" in main_cs and "_logColumnDragQueued" not in main_cs
 assert main_cs.count('ElementTitleText.Text = T("Element_Title")') >= 2
 assert "class CallParamRow : INotifyPropertyChanged" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 # «Параметры API» — сигнатурные имена по выбранному API, а не generic

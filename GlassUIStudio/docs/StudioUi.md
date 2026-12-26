@@ -113,9 +113,8 @@ so the auto-appearing horizontal scrollbar never covers the last row.
 Column separators in the improvised log header are no longer clamped to the
 header viewport width: dragging a separator to (or past) the right edge
 keeps widening the column, and the excess goes into the horizontal scroll
-range of the list (the header follows via the synced header scroll viewer). During a drag,
-width application is coalesced to one pass per frame and limited to the
-active tab; all threads are updated on release.
+range of the list (the header follows via the synced header scroll viewer). During a drag, widths are applied synchronously to the active tab only
+(headers are cached per drag); all threads are updated on release.
 Every horizontally scrolling surface — trace tree, window tree, element
 table, API params card — carries 18 px bottom padding inside its scrollable
 content so the horizontal scrollbar never covers the last row.

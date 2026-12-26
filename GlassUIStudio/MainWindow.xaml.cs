@@ -916,7 +916,6 @@ public sealed partial class MainWindow : Window
     private const double TraceLogAnomalyCharacterWidth = 7;
     private string? _dragLogColumn;
     private List<Grid>? _dragLogHeaders;
-    private bool _logColumnDragQueued;
     private double _dragLogPendingWidth;
     private Grid? _dragLogHeader;
     private double _dragLogStartX;
@@ -1036,19 +1035,10 @@ public sealed partial class MainWindow : Window
         // каждое событие PointerMoved пересчитываются тысячи строк всех
         // вкладок, и перетаскивание заметно тормозит.
         _dragLogPendingWidth = Math.Max(min, _dragLogStartWidth + dx);
-        if (!_logColumnDragQueued)
-        {
-            _logColumnDragQueued = true;
-            var kind = _dragLogColumn;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                _logColumnDragQueued = false;
-                if (_dragLogColumn is null)
-                    return;
-                SetLogColumnWidth(kind, _dragLogPendingWidth, applyToAllThreads: false);
-                ApplyLogHeaderWidths();
-            });
-        }
+        // Синхронно (realtime), но только активная вкладка и кэшированные
+        // заголовки: без пересчёта всех потоков на каждый ход мыши.
+        SetLogColumnWidth(_dragLogColumn, _dragLogPendingWidth, applyToAllThreads: false);
+        ApplyLogHeaderWidths();
         e.Handled = true;
     }
 
@@ -2008,6 +1998,10 @@ public sealed partial class MainWindow : Window
         // прокрутки перекрывала нижнюю строку даже в конце списка.
         if (FindDescendant<ItemsPresenter>(tree) is { } presenter)
             presenter.Margin = new Thickness(0, 0, 0, 20);
+        // Контейнеры могли быть реализованы до включения горизонтальной
+        // прокрутки (Loaded приходит после первого прохода раскладки):
+        // перемеряем дерево в новой конфигурации.
+        tree.InvalidateMeasure();
     }
 
     private void TraceLogTree_Loaded(object sender, RoutedEventArgs e)
@@ -2158,20 +2152,6 @@ public sealed partial class MainWindow : Window
     // читаем из состояния клавиатуры текущего потока.
     private static bool IsVirtualKeyDown(VirtualKey key) =>
         (int)InputKeyboardSource.GetKeyStateForCurrentThread(key) != 0;
-
-    private void TraceCard_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == VirtualKey.F && IsVirtualKeyDown(VirtualKey.Control))
-        {
-            e.Handled = true;
-            SetTraceSearchBarVisible(TraceSearchBar.Visibility != Visibility.Visible);
-        }
-        else if (e.Key == VirtualKey.Escape && TraceSearchBar.Visibility == Visibility.Visible)
-        {
-            e.Handled = true;
-            SetTraceSearchBarVisible(false);
-        }
-    }
 
     private void SetTraceSearchBarVisible(bool visible)
     {
@@ -3872,6 +3852,22 @@ public sealed partial class MainWindow : Window
     // когда глобальный клавиатурный хук не сработал.
     private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // Поиск по трассе — на уровне окна: Ctrl+F работает при любом фокусе,
+        // не только внутри карточки трассы. Общий VirtualKey.Control через
+        // GetKeyStateForCurrentThread состояние не даёт — проверяем левый/правый.
+        if (e.Key == VirtualKey.F &&
+            (IsVirtualKeyDown(VirtualKey.LeftControl) || IsVirtualKeyDown(VirtualKey.RightControl)))
+        {
+            e.Handled = true;
+            SetTraceSearchBarVisible(TraceSearchBar.Visibility != Visibility.Visible);
+            return;
+        }
+        if (e.Key == VirtualKey.Escape && TraceSearchBar.Visibility == Visibility.Visible)
+        {
+            e.Handled = true;
+            SetTraceSearchBarVisible(false);
+            return;
+        }
         if (e.Key == VirtualKey.Escape && _probeState != ProbeService.ProbeState.Idle)
             _probe.CancelProbe();
     }
@@ -4394,7 +4390,10 @@ public sealed partial class MainWindow : Window
     private void LeftGrid_SizeChanged(object sender, SizeChangedEventArgs e) =>
         RefreshPathTextTrim(Math.Max(0, e.NewSize.Width - 44));
 
-    private void RefreshPathTextTrim() => RefreshPathTextTrim(PathText.ActualWidth);
+    // Без явной ширины берём её от левой колонки (не от самого TextBlock,
+    // чья ActualWidth в момент пересчёта может отставать от колонки).
+    private void RefreshPathTextTrim() =>
+        RefreshPathTextTrim(Math.Max(0, (LeftGrid?.ActualWidth ?? 0) - 44));
 
     private void RefreshPathTextTrim(double available)
     {
