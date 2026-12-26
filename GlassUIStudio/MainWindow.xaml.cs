@@ -2155,7 +2155,7 @@ public sealed partial class MainWindow : Window
     // отложенный проход (Low) выполняется после раскладки.
     private void EnqueueTraceThreadWidthRefresh(TreeView tree)
     {
-        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             if (TraceThreadForTree(tree) is { } liveThread)
             {
