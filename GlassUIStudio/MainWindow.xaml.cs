@@ -7241,6 +7241,38 @@ public sealed partial class MainWindow : Window
     {
     }
 
+    private bool _traceStimulusWide = true;
+
+    // Комбобокс пути и кнопка трассы — в одной строке, пока хватает ширины
+    // (минимумы контролов + отступ); уже — в две строки во всю ширину.
+    private void TraceStimulusRow_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var wide = e.NewSize.Width >= TraceStimulusCombo.MinWidth + TraceButton.MinWidth + 8;
+        if (wide == _traceStimulusWide)
+            return;
+        _traceStimulusWide = wide;
+        if (wide)
+        {
+            Grid.SetRow(TraceStimulusCombo, 0);
+            Grid.SetColumn(TraceStimulusCombo, 0);
+            Grid.SetColumnSpan(TraceStimulusCombo, 1);
+            Grid.SetRow(TraceButton, 0);
+            Grid.SetColumn(TraceButton, 1);
+            Grid.SetColumnSpan(TraceButton, 1);
+            TraceButton.Margin = new Thickness(8, 0, 0, 6);
+        }
+        else
+        {
+            Grid.SetRow(TraceStimulusCombo, 0);
+            Grid.SetColumn(TraceStimulusCombo, 0);
+            Grid.SetColumnSpan(TraceStimulusCombo, 2);
+            Grid.SetRow(TraceButton, 1);
+            Grid.SetColumn(TraceButton, 0);
+            Grid.SetColumnSpan(TraceButton, 2);
+            TraceButton.Margin = new Thickness(0, 6, 0, 6);
+        }
+    }
+
     private void TraceStimulus_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (TraceStimulusCombo.SelectedIndex < 0)

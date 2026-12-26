@@ -1021,13 +1021,16 @@ public sealed class ProbeService : IDisposable
         {
             // Подсветка не должна зависеть только от WM_TIMER: каждый
             // новый пункт курсора ставит полл в очередь overlay-потока.
+            // Само движение при этом глотается (как клик ниже): цель на
+            // этапе подготовки не получает ховер-воздействия и остаётся
+            // в дефолтном состоянии — рамка студии следует по поллу хука.
             if ((info.pt.X != _lastHookPollPoint.X || info.pt.Y != _lastHookPollPoint.Y) &&
                 _hidden != IntPtr.Zero)
             {
                 _lastHookPollPoint = info.pt;
                 NativeMethods.PostMessageW(_hidden, WM_PROBE_POLL, new IntPtr(info.pt.X), new IntPtr(info.pt.Y));
             }
-            return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+            return new IntPtr(1);
         }
         if (msg == NativeMethods.WM_LBUTTONDOWN)
         {

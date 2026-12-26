@@ -926,6 +926,8 @@ assert "Snapshot JSON diagnostics were removed" in (root / "GlassUIStudio/docs/S
 assert "TraceStimulusMode" in trace_client and "SendHover" in (root / "GlassUIStudio/Services/TraceStimulus.cs").read_text(encoding="utf-8")
 assert "TraceStimulusCombo" in main_xaml and "TraceStimulusCombo" in main_cs
 assert "Btn_Repaint" not in main_cs and "HighlightButton" not in main_xaml and "Repaint_Click" not in main_cs
+assert "TraceStimulusRow_SizeChanged" in main_cs and "TraceStimulusRow" in main_xaml
+assert "MinWidth=\"120\"" in main_xaml and "MinWidth=\"150\"" in main_xaml
 assert "Task.Run(() => session!.CaptureTraceSnapshot())" in main_cs
 assert "Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot))" in main_cs
 assert "await RefreshTraceLog(raw)" in main_cs

@@ -226,7 +226,11 @@ restoration moves virtually out and posts `WM_MOUSELEAVE`, verifying
 already disabled, so their repaints never enter the trace. The trace
 button is blocked while auto-trace on target lock is enabled (traces
 then run by themselves); the unload toggle is blocked while the
-platform is running, when the probe path is not used.
+platform is running, when the probe path is not used. While aiming
+at an element (before lock), the low-level mouse hook swallows
+`WM_MOUSEMOVE` as well as the locking click: the target receives no
+hover during preparation and stays in its default state, while
+Studio's frame follows the cursor through hook poll messages.
 
 Probe path, foreground (all before `trace result`):
 

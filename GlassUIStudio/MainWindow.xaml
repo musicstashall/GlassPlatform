@@ -919,13 +919,24 @@
                             <StackPanel Spacing="8">
                                 <TextBlock x:Name="ProbeManageTitleText" Style="{StaticResource SectionTitleStyle}" />
                                 <TextBlock x:Name="TraceStimulusLabelText" />
-                                <ComboBox x:Name="TraceStimulusCombo" HorizontalAlignment="Stretch"
-                                          SelectionChanged="TraceStimulus_SelectionChanged">
-                                    <ComboBoxItem Content="Default" />
-                                    <ComboBoxItem Content="Hover" />
-                                    <ComboBoxItem Content="Scroll" />
-                                </ComboBox>
-                                <Button x:Name="TraceButton" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" Margin="0,0,0,6" HorizontalAlignment="Stretch" />
+                                <Grid x:Name="TraceStimulusRow" SizeChanged="TraceStimulusRow_SizeChanged">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <ComboBox x:Name="TraceStimulusCombo" Grid.Row="0" Grid.Column="0" MinWidth="120"
+                                              HorizontalAlignment="Stretch"
+                                              SelectionChanged="TraceStimulus_SelectionChanged">
+                                        <ComboBoxItem Content="Default" />
+                                        <ComboBoxItem Content="Hover" />
+                                        <ComboBoxItem Content="Scroll" />
+                                    </ComboBox>
+                                    <Button x:Name="TraceButton" Grid.Row="0" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" Margin="8,0,0,6" MinWidth="150" />
+                                </Grid>
                                 <ToggleSwitch x:Name="AutoProbeToggle" IsOn="True" Toggled="AutoProbe_Toggled" />
                                 <ToggleSwitch x:Name="UnloadProbeToggle" IsOn="True" Toggled="UnloadProbe_Toggled" />
                             </StackPanel>
