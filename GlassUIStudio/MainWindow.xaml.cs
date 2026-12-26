@@ -915,6 +915,9 @@ public sealed partial class MainWindow : Window
     private const int TraceLogApiMaxEstimateChars = 110;
     private const double TraceLogAnomalyCharacterWidth = 7;
     private string? _dragLogColumn;
+    private List<Grid>? _dragLogHeaders;
+    private bool _logColumnDragQueued;
+    private double _dragLogPendingWidth;
     private Grid? _dragLogHeader;
     private double _dragLogStartX;
     private double _dragLogStartWidth;
@@ -1013,6 +1016,8 @@ public sealed partial class MainWindow : Window
             "time" => _logTimeWidth,
             _ => _logModuleWidth,
         };
+        _dragLogPendingWidth = _dragLogStartWidth;
+        _dragLogHeaders = CollectLogHeaderGrids();
         border.CapturePointer(e.Pointer);
         SetSplitterCursor(border, "right");
         e.Handled = true;
@@ -1026,7 +1031,24 @@ public sealed partial class MainWindow : Window
         var min = _dragLogColumn switch { "number" => 32d, "time" => 60d, _ => 60d };
         // Ширину не ограничиваем вьюпортом заголовка: суммарная ширина
         // уходит в горизонтальную прокрутку списка (заголовок следует за ней).
-        SetLogColumnWidth(_dragLogColumn, Math.Max(min, _dragLogStartWidth + dx));
+        // Во время перетаскивания применяем не чаще раза за кадр и только
+        // к активной вкладке; остальные потоки — при отпускании. Иначе на
+        // каждое событие PointerMoved пересчитываются тысячи строк всех
+        // вкладок, и перетаскивание заметно тормозит.
+        _dragLogPendingWidth = Math.Max(min, _dragLogStartWidth + dx);
+        if (!_logColumnDragQueued)
+        {
+            _logColumnDragQueued = true;
+            var kind = _dragLogColumn;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                _logColumnDragQueued = false;
+                if (_dragLogColumn is null)
+                    return;
+                SetLogColumnWidth(kind, _dragLogPendingWidth, applyToAllThreads: false);
+                ApplyLogHeaderWidths();
+            });
+        }
         e.Handled = true;
     }
 
@@ -1034,8 +1056,13 @@ public sealed partial class MainWindow : Window
     {
         if (_dragLogColumn is null)
             return;
+        var kind = _dragLogColumn;
+        var width = _dragLogPendingWidth;
         _dragLogColumn = null;
         _dragLogHeader = null;
+        _dragLogHeaders = null;
+        // Финальное применение — ко всем потокам и полному заголовку.
+        SetLogColumnWidth(kind, width, applyToAllThreads: true);
         (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
         SetSplitterCursor(sender as UIElement, null);
         e.Handled = true;
@@ -1053,7 +1080,40 @@ public sealed partial class MainWindow : Window
             SetSplitterCursor(sender as UIElement, null);
     }
 
-    private void SetLogColumnWidth(string kind, double width)
+    // Заголовки собираем один раз на перетаскивание: полный обход дерева
+    // вкладок на каждое событие PointerMoved был лишней работой.
+    private List<Grid> CollectLogHeaderGrids()
+    {
+        var grids = new List<Grid>();
+        if (TraceThreadTabView is null)
+            return grids;
+        var stack = new Stack<DependencyObject>();
+        stack.Push(TraceThreadTabView);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is Grid { Tag: "LogHeaderGrid" } header)
+                grids.Add(header);
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return grids;
+    }
+
+    private void ApplyLogHeaderWidths()
+    {
+        if (_dragLogHeaders is null)
+            return;
+        foreach (var header in _dragLogHeaders)
+        {
+            header.ColumnDefinitions[0].Width = new GridLength(_logNumberWidth);
+            header.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
+            header.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
+        }
+    }
+
+    private void SetLogColumnWidth(string kind, double width, bool applyToAllThreads)
     {
         switch (kind)
         {
@@ -1061,14 +1121,30 @@ public sealed partial class MainWindow : Window
             case "time": _logTimeWidth = width; break;
             default: _logModuleWidth = width; break;
         }
-        foreach (var row in TraceThreads.SelectMany(thread => thread.Rows))
+        void ApplyWidths(IEnumerable<TraceLogRowViewModel> rows)
         {
-            row.NumberWidth = new GridLength(_logNumberWidth);
-            row.TimeWidth = new GridLength(_logTimeWidth);
-            row.ModuleWidth = new GridLength(_logModuleWidth);
+            foreach (var row in rows)
+            {
+                row.NumberWidth = new GridLength(_logNumberWidth);
+                row.TimeWidth = new GridLength(_logTimeWidth);
+                row.ModuleWidth = new GridLength(_logModuleWidth);
+            }
         }
-        UpdateTraceContentWidths();
-        RefreshTraceLogHeaders();
+        if (applyToAllThreads)
+        {
+            foreach (var thread in TraceThreads)
+            {
+                ApplyWidths(thread.Rows);
+                UpdateTraceContentWidth(thread);
+            }
+            RefreshTraceLogHeaders();
+        }
+        else if (TraceThreadTabView?.SelectedItem is TabViewItem item &&
+                 item.DataContext is TraceThreadLogViewModel thread)
+        {
+            ApplyWidths(thread.Rows);
+            UpdateTraceContentWidth(thread);
+        }
     }
 
     private static double TraceLogColumnPixels(GridLength length) =>
@@ -1927,6 +2003,11 @@ public sealed partial class MainWindow : Window
             scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Visible;
             scroll.HorizontalScrollMode = ScrollMode.Enabled;
         }
+        // Нижний отступ внутри прокручиваемой области: Padding самого
+        // TreeView в прокручиваемую область не включается, и полоса
+        // прокрутки перекрывала нижнюю строку даже в конце списка.
+        if (FindDescendant<ItemsPresenter>(tree) is { } presenter)
+            presenter.Margin = new Thickness(0, 0, 0, 20);
     }
 
     private void TraceLogTree_Loaded(object sender, RoutedEventArgs e)
@@ -3395,6 +3476,7 @@ public sealed partial class MainWindow : Window
             InspectorToggleButton.Content = T("Btn_InspectorToggle");
             UpdateScopeWords();
             DrawingHooksTitleText.Text = T("Trace_Title");
+            TraceSearchHintText.Text = T("Trace_SearchHotHint");
             TraceButton.Content = T("Btn_Trace");
             TraceFilterLabel.Text = T("Trace_FilterByApi");
             if (TraceSearchBox is not null)
@@ -4305,7 +4387,12 @@ public sealed partial class MainWindow : Window
         RefreshPathTextTrim();
     }
 
-    private void PathText_SizeChanged(object sender, SizeChangedEventArgs e) => RefreshPathTextTrim(e.NewSize.Width);
+    // Ширину строки пути берём от левой колонки целиком (не от самого
+    // TextBlock): перетаскивание сплиттера меняет колонку, и путь сразу
+    // перекомпоновывается под её фактическую ширину минус отступы сетки
+    // (12+12) и рамки строки пути (10+10).
+    private void LeftGrid_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        RefreshPathTextTrim(Math.Max(0, e.NewSize.Width - 44));
 
     private void RefreshPathTextTrim() => RefreshPathTextTrim(PathText.ActualWidth);
 
@@ -4735,6 +4822,7 @@ public sealed partial class MainWindow : Window
     {
         // Карточка — только таблица параметров, включая строки Style/ExStyle;
         // дублирующих записей (мета, прямоугольник, чипы стилей) под ней нет.
+        ElementTitleText.Text = T("Element_Title");
         ElementParamsList.Items.Clear();
         foreach (var row in BuildElementParamRows(info))
             ElementParamsList.Items.Add(row);

@@ -92,6 +92,7 @@
   <data name="Trace_SearchNext" xml:space="preserve"><value>Next match (Enter)</value></data>
   <data name="Trace_SearchPrev" xml:space="preserve"><value>Previous match (Shift+Enter)</value></data>
   <data name="Trace_SearchClose" xml:space="preserve"><value>Close search (Esc)</value></data>
+  <data name="Trace_SearchHotHint" xml:space="preserve"><value>Press Ctrl+F to search</value></data>
   <data name="Trace_CondNone" xml:space="preserve"><value>(none)</value></data>
   <data name="Trace_CondForbid" xml:space="preserve"><value>Forbid flag:</value></data>
   <data name="Trace_CondRequire" xml:space="preserve"><value>Require flag:</value></data>

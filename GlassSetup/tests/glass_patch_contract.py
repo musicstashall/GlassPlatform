@@ -701,7 +701,7 @@ assert "public bool IsAltRow" in _window_probe_src  # полосатость д�
 assert "StripeVisibility" in main_xaml
 assert "UpdateApiTreeStripes" in main_cs  # полосатость дерева API по видимым строкам
 assert "MiddleTruncatePath" in main_cs and "SetPathText" in main_cs
-assert 'SizeChanged="PathText_SizeChanged"' in main_xaml
+assert 'SizeChanged="PathText_SizeChanged"' not in main_xaml and 'SizeChanged="LeftGrid_SizeChanged"' in main_xaml
 assert 'Name = "Style"' in main_cs and 'Name = "ExStyle"' in main_cs  # строки таблицы, не чипы под ней
 for _removed in ("ElementMetaText", "ElementRectText", "ElementStyleLabel",
                  "ElementExStyleLabel", "StyleChips", "ExStyleChips", "FillStyleChips"):
@@ -713,7 +713,7 @@ assert "Копировать" in main_cs
 # Строка пути меряется самим PathText (раньше пробный TextBlock вне дерева
 # давал мусорную ширину и путь урезался до одной буквы); таблица элемента не
 # подрезается горизонтальным скроллбаром (отступ снизу внутри прокрутки).
-assert "RefreshPathTextTrim(e.NewSize.Width)" in main_cs
+assert "LeftGrid_SizeChanged" in main_cs and "LeftGrid_SizeChanged" in main_xaml
 assert "PathText.Measure(" in main_cs
 assert "var probe = new TextBlock" not in main_cs
 assert 'Padding="0,0,0,18"' in main_xaml
@@ -734,6 +734,12 @@ assert "FindAncestor<TreeViewItem>(source)" in main_cs
 assert "SplitTraceLogApiText" in main_cs and "ApiTextBody" in main_xaml
 assert "ConfigureTraceLogHorizontalScroll" in main_cs
 assert "ScrollBarVisibility.Visible" in main_cs
+assert "presenter.Margin" in main_cs and "ItemsPresenter" in main_cs
+assert "TraceApiTextBrush" in (root / "GlassUIStudio/App.xaml").read_text(encoding="utf-8")
+assert "{ThemeResource TraceApiTextBrush}" in main_xaml
+assert "TraceSearchHintText" in main_xaml and "Trace_SearchHotHint" in main_cs
+assert "_logColumnDragQueued" in main_cs and "applyToAllThreads: false" in main_cs
+assert main_cs.count('ElementTitleText.Text = T("Element_Title")') >= 2
 assert "class CallParamRow : INotifyPropertyChanged" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 # «Параметры API» — сигнатурные имена по выбранному API, а не generic
 # Part/State из слотов записи: DrawTextW показывает format, ExtTextOut —

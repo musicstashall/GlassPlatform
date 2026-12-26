@@ -285,7 +285,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- LEFT: API перехватов + Окна -->
-            <Grid x:Name="LeftGrid" Grid.Column="0" BorderThickness="0,0,1,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+            <Grid x:Name="LeftGrid" Grid.Column="0" BorderThickness="0,0,1,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" SizeChanged="LeftGrid_SizeChanged">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*" />
                     <RowDefinition Height="7" />
@@ -349,7 +349,7 @@
                             Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
                         <TextBlock x:Name="PathText" Style="{StaticResource MonoStyle}"
                                    TextWrapping="NoWrap" TextTrimming="None"
-                                   SizeChanged="PathText_SizeChanged" />
+                                   />
                     </Border>
                     <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="4">
                         <Grid>
@@ -423,6 +423,7 @@
                         </Grid.RowDefinitions>
                         <StackPanel Spacing="8" Margin="0,0,0,8">
                             <TextBlock x:Name="DrawingHooksTitleText" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock x:Name="TraceSearchHintText" Style="{StaticResource HintStyle}" />
                             <TextBlock x:Name="TraceStatusText" Style="{StaticResource HintStyle}" />
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <TextBlock x:Name="TraceFilterLabel" Style="{StaticResource HintStyle}" VerticalAlignment="Center" />
@@ -779,7 +780,7 @@
                                                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                                                                Visibility="{x:Bind Row.IsNotCloser}" >
                                                                         <Run Text="{x:Bind Row.ApiPrefix}" />
-                                                                        <Run Text="{x:Bind Row.ApiTextBody}" Foreground="#FF8A2A" />
+                                                                        <Run Text="{x:Bind Row.ApiTextBody}" Foreground="{ThemeResource TraceApiTextBrush}" />
                                                                         <Run Text="{x:Bind Row.ApiSuffix}" />
                                                                     </TextBlock>
                                                                     <TextBlock FontFamily="Cascadia Mono, Consolas" FontSize="12"
@@ -787,7 +788,7 @@
                                                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                                                                Visibility="{x:Bind Row.IsCloser}" >
                                                                         <Run Text="{x:Bind Row.ApiPrefix}" />
-                                                                        <Run Text="{x:Bind Row.ApiTextBody}" Foreground="#FF8A2A" />
+                                                                        <Run Text="{x:Bind Row.ApiTextBody}" Foreground="{ThemeResource TraceApiTextBrush}" />
                                                                         <Run Text="{x:Bind Row.ApiSuffix}" />
                                                                     </TextBlock>
                                                                     <TextBlock Grid.Column="1" Text="{x:Bind Row.AnomalyText, Mode=OneWay}"

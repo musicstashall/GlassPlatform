@@ -42,7 +42,9 @@ panel width changes; switching the UI language no longer resets the current
 path to the placeholder.
 
 Widths are measured with the `PathText` element itself (same font/style as
-rendered) and the available width comes from `SizeChangedEventArgs.NewSize`.
+rendered), and the available width is tracked from the left column's
+`SizeChanged` (column width minus the grid and frame padding), so dragging
+the splitter recomposes the path immediately.
 Measuring with a separate probe `TextBlock` outside the visual tree returned
 garbage widths and collapsed the path to a single letter plus `…`; if a
 measurement ever comes back non-finite, the full path is shown instead of
@@ -111,7 +113,9 @@ so the auto-appearing horizontal scrollbar never covers the last row.
 Column separators in the improvised log header are no longer clamped to the
 header viewport width: dragging a separator to (or past) the right edge
 keeps widening the column, and the excess goes into the horizontal scroll
-range of the list (the header follows via the synced header scroll viewer).
+range of the list (the header follows via the synced header scroll viewer). During a drag,
+width application is coalesced to one pass per frame and limited to the
+active tab; all threads are updated on release.
 Every horizontally scrolling surface — trace tree, window tree, element
 table, API params card — carries 18 px bottom padding inside its scrollable
 content so the horizontal scrollbar never covers the last row.
