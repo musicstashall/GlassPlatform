@@ -756,7 +756,7 @@ assert "ColorIndexName" in main_cs and "StockObjectName" in main_cs and "BuildTr
 assert "SwatchBrush" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert "CallParamExpand_Click" in main_cs and "RefreshCallParamsList" in main_cs
 assert "RectPointer" in main_cs and "ObjectHandle" in main_cs and "rectPointer" in (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
-assert "ProbeApisNames" in (root / "GlassUIStudio/Services/StudioSettings.cs").read_text(encoding="utf-8") and "LoadNames" in main_cs
+assert "ProbeApisMaskValue" in (root / "GlassUIStudio/Services/StudioSettings.cs").read_text(encoding="utf-8") and "savedMask is null" in main_cs
 assert "GlassPatchTraceCreatePen" in (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
 assert "Probe_CreatePen" in (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
 assert "RopName" in main_cs and "BlitScalars" in main_cs and "AnimationOffsetY" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")

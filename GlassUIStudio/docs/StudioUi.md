@@ -72,11 +72,35 @@ filter: a match on an API name shows its module group with the matching
 rows; a match on the module name (`user32.dll`) shows the whole group with
 all children. Clearing the filter restores the previous group
 expand/collapse state, and group checkboxes keep operating on all rows of
-the group, visible or filtered out. The checked set is persisted in the
-registry as a comma-separated list of API names (the superseded
-positional QWord value `ProbeApisMask` is no longer read or written and
-can simply be deleted from the registry), so additions to the API list
-never silently uncheck existing entries.
+the group, visible or filtered out. The checked set is persisted in the registry exclusively as the
+`ProbeApisMask` bitmask (see the architecture contract below).
+
+## Probe API selection mask (architecture contract)
+
+The checked set of the «API перехватов» tree is stored **exclusively**
+as a bitmask — never as a name list:
+
+- Registry: `HKCU\Software\StanislavKa\GlassPlatform\GlassUIStudio`,
+  value `ProbeApisMask` (`REG_QWORD`); bit `i` set ⇔ `ProbeApis[i]` is
+  checked (`StudioProbeApis.Load/Save` in `StudioSettings.cs`, applied
+  in `BuildApiTree` / `SaveApiTreeSelection`).
+- **Absent value = default mask = everything enabled.** This fallback
+  is load-bearing and must stay total: no registry value means every
+  API checked, including ones added by newer builds. Deleting the
+  value resets the selection to all-enabled.
+- `ProbeApis` order is the mask's persistence contract. Append new
+  APIs at the **end** of the list only — inserting or reordering
+  shifts the bits of every following entry in already-saved masks and
+  silently flips their checkboxes. Display order is unaffected: the
+  tree groups by module and sorts by name.
+- One QWord holds 64 bits: entries at indices ≥ 64 are not
+  representable, always load as enabled, and are skipped on save.
+  Mind the tail length before adding APIs.
+- Native mirror: the remote `ProbeApiFilter` sent per trace
+  (`CheckedApiFilterIds`) freezes into `ApiEnabled` at probe start;
+  native `count == 0` likewise means "all enabled". The filter cannot
+  change while the probe is installed (`SetApiFilter` refuses) —
+  stop the probe between captures to re-apply a selection.
 
 ## Selected-element card
 

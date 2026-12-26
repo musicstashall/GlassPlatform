@@ -15,11 +15,9 @@ public static class StudioRegistry
     public const string LayoutLeftTopHeightValue = "LayoutLeftTopHeight";
     public const string AutoProbeValue = "AutoProbe";
     public const string UnloadProbeValue = "UnloadProbeAfterTrace";
-    // Выбранные API зонда списком имён через запятую (устойчиво к росту
-    // и перестановкам ProbeApis). Старое позиционное значение
-    // ProbeApisMask больше не читается и не пишется — его можно удалить
-    // из реестра вручную. Отсутствует — все включены (как по умолчанию).
-    public const string ProbeApisNamesValue = "ProbeApisNames";
+    // Маска выбранных API зонда: один QWord, бит i — ProbeApis[i] включён.
+    // Отсутствует — все включены (как по умолчанию).
+    public const string ProbeApisMaskValue = "ProbeApisMask";
 }
 
 /// <summary>Draggable panel layout (splitters) in HKCU, mirroring the preview mockup's localStorage.</summary>
@@ -279,45 +277,39 @@ public static class StudioProbeUnload
     }
 }
 
-/// <summary>Выбранные API зонда: список имён (устойчив к перестановкам
-/// и росту ProbeApis — позиционная битовая маска при росте списка
-/// молча «уезжала» и выключала чужие API). Старая QWord-маска не
-/// мигрируется: нет списка имён — все включены.</summary>
+/// <summary>Маска выбранных API зонда (бит i — ProbeApis[i] включён).
+/// Одно QWord-значение; отсутствует — все включены.</summary>
 public static class StudioProbeApis
 {
-    public static HashSet<string>? LoadNames()
+    public static ulong? Load()
     {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
-            if (key?.GetValue(StudioRegistry.ProbeApisNamesValue) is string saved)
+            return key?.GetValue(StudioRegistry.ProbeApisMaskValue) switch
             {
-                return new HashSet<string>(
-                    saved.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
-                    StringComparer.OrdinalIgnoreCase);
-            }
-            return null;
+                long v => (ulong)v,
+                ulong v => v,
+                _ => null,
+            };
         }
         catch (Exception ex)
         {
-            StudioLog.Warn("probe apis load failed: " + ex.Message);
+            StudioLog.Warn("probe apis mask load failed: " + ex.Message);
             return null;
         }
     }
 
-    public static void SaveNames(IEnumerable<string> enabledNames)
+    public static void Save(ulong mask)
     {
         try
         {
             using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
-            if (key is null)
-                return;
-            key.SetValue(StudioRegistry.ProbeApisNamesValue,
-                string.Join(",", enabledNames), RegistryValueKind.String);
+            key?.SetValue(StudioRegistry.ProbeApisMaskValue, mask, RegistryValueKind.QWord);
         }
         catch (Exception ex)
         {
-            StudioLog.Warn("probe apis save failed: " + ex.Message);
+            StudioLog.Warn("probe apis mask save failed: " + ex.Message);
         }
     }
 }

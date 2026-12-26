@@ -487,8 +487,6 @@ public sealed partial class MainWindow : Window
         ("gdi32!Rectangle", "paint"),
         ("gdi32!SetBkColor", "paint"),
         ("gdi32!CreateSolidBrush", ""),
-        ("gdi32!CreatePen", ""),
-        ("gdi32!CreateFontW", ""),
         ("gdi32!SetDIBits", "paint"),
         ("gdi32!GdiDrawStream", "paint"),
         ("dwmapi!DwmExtendFrameIntoClientArea", ""),
@@ -519,6 +517,8 @@ public sealed partial class MainWindow : Window
         ("gdi32!SetTextAlign", "paint"),
         ("gdi32!GetDeviceCaps", "paint"),
         ("gdi32!GdiFlush", ""),
+        ("gdi32!CreatePen", ""),
+        ("gdi32!CreateFontW", ""),
     ];
 
     // Тот же жёлтый asset, что используется в GlassSettings file dialog.
@@ -553,9 +553,11 @@ public sealed partial class MainWindow : Window
         _apiTreeGroups.Clear();
         var catalogSession = GlassPatchCatalog.Hooks.ToDictionary(
             h => h.Api, h => h.DefaultSession, StringComparer.OrdinalIgnoreCase);
-        // Выбор API из реестра списком имён (устойчив к росту списка
-        // ProbeApis); нет значения — все включены (как по умолчанию).
-        var savedNames = StudioProbeApis.LoadNames();
+        // Маска выбора из реестра: бит i — ProbeApis[i]. Нет значения —
+        // все включены (как по умолчанию).
+        var savedMask = StudioProbeApis.Load();
+        var probeApiIndex = ProbeApis.Select((p, i) => (p, i))
+            .ToDictionary(x => x.p.Api, x => x.i, StringComparer.OrdinalIgnoreCase);
         var folderIcon = LoadApiFolderIcon();
         foreach (var group in ProbeApis
                      .GroupBy(p => p.Api.Split('!')[0], StringComparer.OrdinalIgnoreCase)
@@ -636,8 +638,11 @@ public sealed partial class MainWindow : Window
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                // Сохранённый выбор из реестра; нет значения — все включены.
-                var enabled = savedNames is null || savedNames.Contains(probeApi.Api);
+                // Сохранённая маска из реестра; нет значения — все включены.
+                // Индексы ≥64 в одну QWord-маску не помещаются и всегда
+                // включены (порядок ProbeApis — контракт маски, см. docs).
+                var enabled = savedMask is null || probeApiIndex[probeApi.Api] >= 64 ||
+                              (savedMask.Value & (1UL << probeApiIndex[probeApi.Api])) != 0;
                 var box = new CheckBox
                 {
                     Height = TraceLogRowViewModel.RowHeight,
@@ -865,14 +870,16 @@ public sealed partial class MainWindow : Window
 
     private void SaveApiTreeSelection()
     {
-        // Выбор API зонда запоминается списком имён.
-        var names = new List<string>();
+        // Выбор API зонда запоминается исключительно маской
+        // ProbeApisMask (бит i — ProbeApis[i]); индексы ≥64 в неё не
+        // помещаются и не сохраняются (при загрузке всегда включены).
+        ulong mask = 0;
         for (var i = 0; i < ProbeApis.Length; i++)
         {
-            if (_apiTreeNodes.FirstOrDefault(n => string.Equals(n.Api, ProbeApis[i].Api, StringComparison.OrdinalIgnoreCase))?.IsChecked == true)
-                names.Add(ProbeApis[i].Api);
+            if (i < 64 && _apiTreeNodes.FirstOrDefault(n => string.Equals(n.Api, ProbeApis[i].Api, StringComparison.OrdinalIgnoreCase))?.IsChecked == true)
+                mask |= 1UL << i;
         }
-        StudioProbeApis.SaveNames(names);
+        StudioProbeApis.Save(mask);
     }
 
     private void ApiTreeToggle_Click(object sender, RoutedEventArgs e)
