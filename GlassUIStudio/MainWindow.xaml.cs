@@ -1802,6 +1802,9 @@ public sealed partial class MainWindow : Window
             });
         }
 
+        var apiText = FormatTraceLogApi(node.Entry);
+        var (apiPrefix, apiTextBody, apiSuffix) = SplitTraceLogApiText(node.Entry, apiText);
+
         var row = new TraceLogRowViewModel
         {
             Node = node,
@@ -1810,7 +1813,10 @@ public sealed partial class MainWindow : Window
             TimeText = FormatTraceLogTime(node.Entry.Tick64, options.TimeAnchor),
             TimeAnchor = options.TimeAnchor,
             Module = string.IsNullOrEmpty(node.Entry.Caller) ? "—" : node.Entry.Caller,
-            ApiText = FormatTraceLogApi(node.Entry),
+            ApiText = apiText,
+            ApiPrefix = apiPrefix,
+            ApiTextBody = apiTextBody,
+            ApiSuffix = apiSuffix,
             Level = ancestors.Count,
             SessionKind = session,
             AnomalyText = node.IsUnmatchedCloser ? options.UnmatchedCloserText
@@ -1911,10 +1917,23 @@ public sealed partial class MainWindow : Window
         return result;
     }
 
+    // Внутренний ScrollViewer дерева не берёт attached-свойства ScrollViewer.*
+    // с контрола TreeView: горизонтальную прокрутку включаем в рантайме,
+    // иначе широкая строка упирается в край без полосы прокрутки.
+    private static void ConfigureTraceLogHorizontalScroll(TreeView tree)
+    {
+        if (FindDescendant<ScrollViewer>(tree) is { } scroll)
+        {
+            scroll.HorizontalScrollBarVisibility = Visibility.Visible;
+            scroll.HorizontalScrollMode = ScrollMode.Enabled;
+        }
+    }
+
     private void TraceLogTree_Loaded(object sender, RoutedEventArgs e)
     {
         if (sender is not TreeView tree || TraceThreadForTree(tree) is not { } thread)
             return;
+        ConfigureTraceLogHorizontalScroll(tree);
         RebuildTraceTree(tree, thread);
         SynchronizeTraceLogSelection(tree);
         RefreshTraceLogHeaders();
@@ -1925,6 +1944,7 @@ public sealed partial class MainWindow : Window
         if (sender is not TreeView tree || !tree.IsLoaded ||
             e.NewValue is not TraceThreadLogViewModel thread)
             return;
+        ConfigureTraceLogHorizontalScroll(tree);
         RebuildTraceTree(tree, thread);
         SynchronizeTraceLogSelection(tree);
     }
@@ -2223,8 +2243,9 @@ public sealed partial class MainWindow : Window
     private void TraceList_ContextRequested(object sender, ContextRequestedEventArgs e)
     {
         if (sender is not TreeView tree ||
-            FindAncestor<TreeViewItem>(e.OriginalSource as DependencyObject) is not { } item ||
-            FindTraceLogRow(e.OriginalSource as DependencyObject) is not { } row)
+            e.OriginalSource is not DependencyObject source ||
+            FindAncestor<TreeViewItem>(source) is not { } item ||
+            FindTraceLogRow(source) is not { } row)
             return;
         if (row.NativeNode is not null)
             tree.SelectedNode = row.NativeNode;
@@ -2784,6 +2805,20 @@ public sealed partial class MainWindow : Window
     // литеральными экранами, чтобы строка не разрывалась при переносе.
     private static string EscapeTraceText(string text) =>
         text.Replace("\\", "\\\\").Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
+
+    // Деление строки вызова на части для подсветки текста: префикс до
+    // кавычки, сам текст в кавычках (оранжевым, как в API Monitor) и хвост.
+    private static (string Prefix, string Body, string Suffix) SplitTraceLogApiText(
+        TraceRawEntry entry, string full)
+    {
+        if (string.IsNullOrEmpty(entry.Text))
+            return (full, "", "");
+        var quoted = $"\"{EscapeTraceText(entry.Text)}\"";
+        var index = full.IndexOf(quoted, StringComparison.Ordinal);
+        return index < 0
+            ? (full, "", "")
+            : (full[..index], quoted, full[(index + quoted.Length)..]);
+    }
 
     private static string FormatTraceLogApi(TraceRawEntry entry)
     {

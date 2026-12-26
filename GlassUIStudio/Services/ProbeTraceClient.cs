@@ -87,12 +87,33 @@ public sealed class TraceLogNode
 }
 
 // Строка таблицы «Параметры API»: имя параметра и его значение.
-public sealed class CallParamRow
+public sealed class CallParamRow : INotifyPropertyChanged
 {
-    public string Name { get; set; } = "";
-    public string Value { get; set; } = "";
+    private string _name = "";
+    private string _value = "";
+    private bool _isAltRow;
+
+    public string Name
+    {
+        get => _name;
+        set { if (_name != value) { _name = value; OnPropertyChanged(); } }
+    }
+    public string Value
+    {
+        get => _value;
+        set { if (_value != value) { _value = value; OnPropertyChanged(); } }
+    }
     // Чередование фона таблицы «Параметры API» по видимому порядку строк.
-    public bool IsAltRow { get; set; }
+    public bool IsAltRow
+    {
+        get => _isAltRow;
+        set { if (_isAltRow != value) { _isAltRow = value; OnPropertyChanged(); } }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
 // Одна строка визуального API-дерева. Children — сырая иерархия, а не
@@ -114,6 +135,11 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     internal TraceLogTimeAnchor TimeAnchor { get; set; } = null!;
     public string Module { get; set; } = "";
     public string ApiText { get; set; } = "";
+    // Части ApiText для Runs в шаблоне строки: текст API — отдельным
+    // (окрашенным) куском между префиксом и хвостом строки вызова.
+    public string ApiPrefix { get; set; } = "";
+    public string ApiTextBody { get; set; } = "";
+    public string ApiSuffix { get; set; } = "";
     private double _contentWidth = 720;
     public double ContentWidth
     {

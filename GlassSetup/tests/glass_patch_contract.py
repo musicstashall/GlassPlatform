@@ -730,6 +730,10 @@ assert "TraceSearchBox" in main_xaml and "TraceCard_PreviewKeyDown" in main_cs
 assert "TraceList_ContextRequested" in main_cs and "Копировать ячейку" in main_cs
 assert "ReturnValue == number" in main_cs
 assert "e.KeyModifiers" not in main_cs and "IsVirtualKeyDown" in main_cs
+assert "FindAncestor<TreeViewItem>(source)" in main_cs
+assert "SplitTraceLogApiText" in main_cs and "ApiTextBody" in main_xaml
+assert "ConfigureTraceLogHorizontalScroll" in main_cs
+assert "class CallParamRow : INotifyPropertyChanged" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 # «Параметры API» — сигнатурные имена по выбранному API, а не generic
 # Part/State из слотов записи: DrawTextW показывает format, ExtTextOut —
 # fuOptions, тема — iPartId/iStateId, BeginPaint — rcPaint.
@@ -953,9 +957,9 @@ assert "Trace_ThreadHeaderFormat" in main_cs
 # RootNodes passes a TreeViewNode to ItemTemplate. TraceLogTreeNode exposes
 # the row as Row so the custom template keeps strongly typed x:Bind bindings.
 _trace_row_xaml = xaml[xaml.index('x:DataType="services:TraceLogTreeNode"'):]
-assert 'Text="{x:Bind Row.ApiText}"' in _trace_row_xaml
+assert 'Text="{x:Bind Row.ApiPrefix}"' in _trace_row_xaml and 'Text="{x:Bind Row.ApiTextBody}"' in _trace_row_xaml
 assert 'Text="{x:Bind Row.AnomalyText, Mode=OneWay}"' in _trace_row_xaml
-assert _trace_row_xaml.index('Text="{x:Bind Row.ApiText}"') < _trace_row_xaml.index(
+assert _trace_row_xaml.index('Text="{x:Bind Row.ApiTextBody}"') < _trace_row_xaml.index(
     'Text="{x:Bind Row.AnomalyText, Mode=OneWay}"')
 # Check the attribute through XML rather than depending on attribute order or
 # on Loaded being the first attribute on <TreeView>. The handler is required.

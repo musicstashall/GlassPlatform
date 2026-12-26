@@ -128,7 +128,8 @@ original call (only while recording), because `DrawTextEx` with
 
 The list line shows the text quoted among the parameters (control
 characters escaped), ellipsized at the right column edge when it does not
-fit — long texts do not stretch the column. The «Параметры API» card always
+fit — long texts do not stretch the column. The quoted text itself is
+rendered in orange, following API Monitor's presentation. The «Параметры API» card always
 shows the full captured text in its `text` row (with a `…` suffix when the
 255-character capture truncated it), and the card itself scrolls
 horizontally.
