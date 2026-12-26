@@ -6,6 +6,7 @@
     xmlns:services="using:GlassUIStudio.Services">
     <Grid x:Name="RootGrid" Background="Transparent" SizeChanged="RootGrid_SizeChanged" PreviewKeyDown="RootGrid_PreviewKeyDown">
         <Grid.Resources>
+            <ThemeShadow x:Key="TraceSearchBarShadow" />
             <Style x:Key="CardStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
@@ -285,7 +286,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- LEFT: API перехватов + Окна -->
-            <Grid x:Name="LeftGrid" Grid.Column="0" BorderThickness="0,0,1,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+            <Grid x:Name="LeftGrid" Grid.Column="0" BorderThickness="0,0,1,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" SizeChanged="LeftGrid_SizeChanged">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*" />
                     <RowDefinition Height="7" />
@@ -295,10 +296,14 @@
                 <Grid Padding="12,10,12,8">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <TextBlock x:Name="ApiTreeTitleText" Style="{StaticResource SectionTitleStyle}" Margin="2,0,0,6" />
-                    <Grid Grid.Row="1">
+                    <TextBox x:Name="ApiTreeFilterBox" Grid.Row="1" Margin="2,0,2,10"
+                             HorizontalAlignment="Stretch"
+                             TextChanged="ApiTreeFilter_TextChanged" />
+                    <Grid Grid.Row="2">
                         <ScrollViewer x:Name="ApiTreeScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel x:Name="ApiTreePanel" Spacing="2" Padding="0,0,4,0" HorizontalAlignment="Stretch" />
                         </ScrollViewer>
@@ -348,16 +353,19 @@
                     <Border Grid.Row="1" Margin="0,10,0,8" Padding="10,6" CornerRadius="6"
                             Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
                         <TextBlock x:Name="PathText" Style="{StaticResource MonoStyle}"
-                                   TextTrimming="CharacterEllipsis" />
+                                   TextWrapping="NoWrap" TextTrimming="None"
+                                   />
                     </Border>
                     <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="4">
                         <Grid>
-                        <TreeView x:Name="WindowTreeView" SelectionMode="Single"
+                        <TreeView x:Name="WindowTreeView" SelectionMode="Single" Padding="0,0,0,18"
                                   ItemContainerStyle="{StaticResource WindowTreeItemStyle}"
                                   ItemInvoked="WindowTreeView_ItemInvoked" Visibility="Collapsed">
                             <TreeView.ItemTemplate>
                                 <DataTemplate>
                                     <Grid MinHeight="28">
+                                    <Rectangle Fill="{ThemeResource SubtleFillColorTertiaryBrush}"
+                                               Visibility="{Binding Content.StripeVisibility}" />
                                     <Grid ColumnSpacing="6" Padding="4,2" MinHeight="0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
@@ -543,7 +551,14 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <TextBlock x:Name="LogTitleText" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,6" />
+                        <Grid HorizontalAlignment="Stretch" Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="LogTitleText" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock x:Name="TraceSearchHintText" Grid.Column="1" Style="{StaticResource HintStyle}" HorizontalAlignment="Right" TextWrapping="NoWrap" Margin="16,0,0,0" VerticalAlignment="Center" Text="Для поиска нажмите Ctrl+F" />
+                        </Grid>
                         <TabView x:Name="TraceThreadTabView" Grid.Row="1" Visibility="Collapsed"
                                  IsAddTabButtonVisible="False"
                                  SelectionChanged="TraceThreadTabView_SelectionChanged"
@@ -613,6 +628,7 @@
                                                 </Border>
                                             </ScrollViewer>
                                             <TreeView Grid.Row="1" Loaded="TraceLogTree_Loaded"
+                                                  SizeChanged="TraceLogTree_SizeChanged"
                                                   ScrollViewer.HorizontalScrollBarVisibility="Auto"
                                                   ScrollViewer.HorizontalScrollMode="Enabled"
                                                   Unloaded="TraceLogTree_Unloaded"
@@ -621,12 +637,13 @@
                                                   Tag="{x:Bind}"
                                                   SelectionMode="Single"
                                                   SelectionChanged="TraceLogTree_SelectionChanged"
+                                                  ContextRequested="TraceList_ContextRequested"
                                                   DoubleTapped="TraceLogTree_DoubleTapped"
                                                   Expanding="TraceLogTree_Expanding"
                                                   Collapsed="TraceLogTree_Collapsed"
                                                   CanDragItems="False" CanReorderItems="False" AllowDrop="False"
                                                   ItemContainerStyle="{StaticResource TraceLogTreeItemStyle}"
-                                                  Padding="0" Background="Transparent"
+                                                  Padding="0,0,0,18" Background="Transparent"
                                                   HorizontalContentAlignment="Stretch">
                                             <TreeView.ItemContainerTransitions>
                                                 <TransitionCollection />
@@ -635,16 +652,19 @@
                                                 <DataTemplate x:DataType="services:TraceLogTreeNode">
                                                     <!-- The TreeView and row surface are transparent. Stripe parity is
                                                          view-only state; expansion must not rebuild these containers. -->
-                                                    <Grid Height="28" Background="Transparent"
+                                                    <Grid Height="28" Background="Transparent" Tag="LogRowSurface"
                                                           MinWidth="{x:Bind Row.ContentWidth, Mode=OneWay}"
                                                           Opacity="{x:Bind Row.AnimationOpacity, Mode=OneWay}">
                                                         <Grid.RenderTransform>
                                                             <TranslateTransform Y="{x:Bind Row.AnimationOffsetY, Mode=OneWay}" />
                                                         </Grid.RenderTransform>
-                                                        <Rectangle Visibility="{x:Bind Row.IsAltRow, Mode=OneWay}"
+                                                        <!-- Фиксированная ширина заливки = вся прокручиваемая ширина
+                                                             (содержимое + правый отступ presenter): фон доходит до
+                                                             правого края списка на любой прокрутке. -->
+                                                        <Rectangle HorizontalAlignment="Left" Width="{x:Bind Row.FillWidth, Mode=OneWay}" Visibility="{x:Bind Row.IsAltRow, Mode=OneWay}"
                                                                    Fill="{ThemeResource SubtleFillColorTertiaryBrush}" />
-                                                        <Rectangle Fill="{x:Bind Row.RowBackground, Mode=OneWay}" />
-                                                        <Grid ColumnSpacing="0">
+                                                        <Rectangle HorizontalAlignment="Left" Width="{x:Bind Row.FillWidth, Mode=OneWay}" Fill="{x:Bind Row.RowBackground, Mode=OneWay}" />
+                                                        <Grid ColumnSpacing="0" Tag="LogRowGrid">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="{x:Bind Row.NumberWidth, Mode=OneWay}" />
                                                                 <ColumnDefinition Width="6" />
@@ -749,13 +769,21 @@
                                                                         <ColumnDefinition Width="Auto" />
                                                                         <ColumnDefinition Width="*" />
                                                                     </Grid.ColumnDefinitions>
-                                                                    <TextBlock Text="{x:Bind Row.ApiText}" FontFamily="Cascadia Mono, Consolas" FontSize="12"
+                                                                    <TextBlock FontFamily="Cascadia Mono, Consolas" FontSize="12"
                                                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                                                               Visibility="{x:Bind Row.IsNotCloser}" />
-                                                                    <TextBlock Text="{x:Bind Row.ApiText}" FontFamily="Cascadia Mono, Consolas" FontSize="12"
+                                                                               Visibility="{x:Bind Row.IsNotCloser}" >
+                                                                        <Run Text="{x:Bind Row.ApiPrefix}" />
+                                                                        <Run Text="{x:Bind Row.ApiTextBody}" Foreground="{ThemeResource TraceApiTextBrush}" />
+                                                                        <Run Text="{x:Bind Row.ApiSuffix}" />
+                                                                    </TextBlock>
+                                                                    <TextBlock FontFamily="Cascadia Mono, Consolas" FontSize="12"
                                                                                FontStyle="Italic" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                                                               Visibility="{x:Bind Row.IsCloser}" />
+                                                                               Visibility="{x:Bind Row.IsCloser}" >
+                                                                        <Run Text="{x:Bind Row.ApiPrefix}" />
+                                                                        <Run Text="{x:Bind Row.ApiTextBody}" Foreground="{ThemeResource TraceApiTextBrush}" />
+                                                                        <Run Text="{x:Bind Row.ApiSuffix}" />
+                                                                    </TextBlock>
                                                                     <TextBlock Grid.Column="1" Text="{x:Bind Row.AnomalyText, Mode=OneWay}"
                                                                                Foreground="#FFD13438" FontSize="11" Margin="4,0,0,0"
                                                                                HorizontalAlignment="Left" VerticalAlignment="Center"
@@ -777,6 +805,40 @@
                                 </DataTemplate>
                             </TabView.TabItemTemplate>
                         </TabView>
+                            <Border x:Name="TraceSearchBar" Visibility="Collapsed" CornerRadius="8" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0" Canvas.ZIndex="1"
+                                    Padding="8" Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1"
+                                    Shadow="{StaticResource TraceSearchBarShadow}" Translation="0,0,16">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <TextBox x:Name="TraceSearchBox" Width="380"
+                                             PreviewKeyDown="TraceSearchBox_PreviewKeyDown"
+                                             TextChanged="TraceSearchBox_TextChanged" />
+                                    <TextBlock x:Name="TraceSearchCountText" Style="{StaticResource HintStyle}"
+                                               VerticalAlignment="Center" MinWidth="64" TextWrapping="NoWrap" />
+                                    <Button x:Name="TraceSearchNextButton" Click="TraceSearchNext_Click"
+                                            Width="32" Height="32" Padding="0" Background="Transparent" BorderThickness="0" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE70D;" FontSize="14" />
+                                    </Button>
+                                    <Button x:Name="TraceSearchPrevButton" Click="TraceSearchPrev_Click"
+                                            Width="32" Height="32" Padding="0" Background="Transparent" BorderThickness="0" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE70E;" FontSize="14" />
+                                    </Button>
+                                    <Button x:Name="TraceSearchOptionsButton"
+                                            Width="32" Height="32" Padding="0" Background="Transparent" BorderThickness="0" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE713;" FontSize="14" />
+                                        <Button.Flyout>
+                                            <MenuFlyout Placement="TopEdgeAlignedRight">
+                                                <ToggleMenuFlyoutItem x:Name="TraceSearchMatchCaseItem" Text="С учетом регистра" Margin="0" Click="TraceSearchMatchCase_Click" />
+                                                <ToggleMenuFlyoutItem x:Name="TraceSearchWrapItem" Text="Циклический переход" IsChecked="True" Margin="0" Click="TraceSearchWrap_Click" />
+                                            </MenuFlyout>
+                                        </Button.Flyout>
+                                    </Button>
+                                    <Button x:Name="TraceSearchCloseButton" Click="TraceSearchClose_Click"
+                                            Width="32" Height="32" Padding="0" Background="Transparent" BorderThickness="0" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE711;" FontSize="14" />
+                                    </Button>
+                                </StackPanel>
+                            </Border>
                         <TextBlock x:Name="TraceEmptyText" Grid.Row="1"
                                    Style="{StaticResource EmptyListTextStyle}" MaxWidth="400"
                                    TextWrapping="Wrap" TextAlignment="Center"
@@ -806,7 +868,7 @@
                                               HorizontalScrollMode="Enabled"
                                               VerticalScrollBarVisibility="Disabled"
                                               VerticalScrollMode="Disabled">
-                                    <StackPanel MinWidth="420">
+                                    <StackPanel MinWidth="420" Padding="0,0,0,18">
                                         <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                                 CornerRadius="4,4,0,0">
                                             <Grid x:Name="ElementParamsHeader" MinHeight="28">
@@ -825,7 +887,9 @@
                                                            VerticalAlignment="Center" />
                                             </Grid>
                                         </Border>
-                                        <ItemsControl x:Name="ElementParamsList" HorizontalContentAlignment="Stretch">
+                                        <ItemsControl x:Name="ElementParamsList" HorizontalContentAlignment="Stretch"
+                                                      ContextRequested="ParamList_ContextRequested"
+                                                      PreviewKeyDown="ParamList_PreviewKeyDown">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="services:CallParamRow">
                                                     <Grid MinHeight="28" MinWidth="420">
@@ -837,14 +901,10 @@
                                                                 <ColumnDefinition Width="1" />
                                                                 <ColumnDefinition Width="*" />
                                                             </Grid.ColumnDefinitions>
-                                                            <TextBlock Text="{x:Bind Name}" Style="{StaticResource HintStyle}"
-                                                                       Grid.Column="0" Margin="8,0" VerticalAlignment="Center"
-                                                                       TextWrapping="NoWrap" />
+                                                            <TextBlock Text="{x:Bind Name}" Style="{StaticResource HintStyle}" Grid.Column="0" Margin="8,0" VerticalAlignment="Center" IsTextSelectionEnabled="True" />
                                                             <Border Grid.Column="1" Width="1"
                                                                     Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-                                                            <TextBlock Text="{x:Bind Value}" Style="{StaticResource MonoStyle}"
-                                                                       Grid.Column="2" Margin="8,0" VerticalAlignment="Center"
-                                                                       TextWrapping="NoWrap" />
+                                                            <TextBlock Text="{x:Bind Value}" Style="{StaticResource MonoStyle}" Grid.Column="2" Margin="8,0" VerticalAlignment="Center" IsTextSelectionEnabled="True" />
                                                         </Grid>
                                                     </Grid>
                                                 </DataTemplate>
@@ -852,43 +912,41 @@
                                         </ItemsControl>
                                     </StackPanel>
                                 </ScrollViewer>
-                                <TextBlock x:Name="ElementMetaText" Style="{StaticResource HintStyle}" />
-                                <TextBlock x:Name="ElementRectText" Style="{StaticResource MonoStyle}" />
-                                <TextBlock x:Name="ElementStyleLabel" Style="{StaticResource HintStyle}" />
-                                <ItemsControl x:Name="StyleChips">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <ItemsWrapGrid Orientation="Horizontal" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                </ItemsControl>
-                                <TextBlock x:Name="ElementExStyleLabel" Style="{StaticResource HintStyle}" />
-                                <ItemsControl x:Name="ExStyleChips">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <ItemsWrapGrid Orientation="Horizontal" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                </ItemsControl>
                             </StackPanel>
                         </Border>
 
                         <Border Style="{StaticResource CardStyle}">
-                            <StackPanel Spacing="8">
-                                <TextBlock x:Name="ProbeManageTitleText" Style="{StaticResource SectionTitleStyle}" />
-                                <ItemsControl>
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <ItemsWrapGrid Orientation="Horizontal" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <Button x:Name="RepaintButton" Click="Repaint_Click" Margin="0,0,8,6" />
-                                    <Button x:Name="HighlightButton" Click="Highlight_Click" Margin="0,0,8,6" />
-                                    <Button x:Name="TraceButton" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" Margin="0,0,8,6" />
-                                </ItemsControl>
-                                <ToggleSwitch x:Name="AutoProbeToggle" IsOn="True" Toggled="AutoProbe_Toggled" />
-                                <ToggleSwitch x:Name="UnloadProbeToggle" IsOn="True" Toggled="UnloadProbe_Toggled" />
-                            </StackPanel>
+                            <Grid>
+                                <StackPanel x:Name="ProbeManageContent" Spacing="8">
+                                    <TextBlock x:Name="ProbeManageTitleText" Style="{StaticResource SectionTitleStyle}" />
+                                    <TextBlock x:Name="TraceStimulusLabelText" />
+                                    <Grid x:Name="TraceStimulusRow" SizeChanged="TraceStimulusRow_SizeChanged">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <ComboBox x:Name="TraceStimulusCombo" Grid.Row="0" Grid.Column="0" MinWidth="120"
+                                                  HorizontalAlignment="Stretch"
+                                                  SelectionChanged="TraceStimulus_SelectionChanged">
+                                            <ComboBoxItem Content="Default" />
+                                            <ComboBoxItem Content="Hover" />
+                                            <ComboBoxItem Content="Scroll" />
+                                            <ComboBoxItem Content="Select" />
+                                        </ComboBox>
+                                        <Button x:Name="TraceButton" Grid.Row="0" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" Margin="8,0,0,6" MinWidth="150" />
+                                    </Grid>
+                                    <ToggleSwitch x:Name="AutoProbeToggle" IsOn="True" Toggled="AutoProbe_Toggled" />
+                                    <ToggleSwitch x:Name="UnloadProbeToggle" IsOn="True" Toggled="UnloadProbe_Toggled" />
+                                </StackPanel>
+                                <StackPanel x:Name="HookBlockedPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" Visibility="Collapsed">
+                                    <TextBlock x:Name="HookBlockedText" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="280" />
+                                    <Button x:Name="AllowHooksButton" HorizontalAlignment="Center" Click="AllowHooks_Click" />
+                                </StackPanel>
+                            </Grid>
                         </Border>
 
                         <Border Style="{StaticResource CardStyle}">
@@ -935,8 +993,23 @@
                                                    VerticalAlignment="Center" />
                                     </Grid>
                                 </Border>
+                                <!-- Горизонтальная прокрутка карточки — как у дерева трассы: полоса Visible
+                                     на внешнем ScrollViewer, ширина прокручиваемой области — реальная
+                                     ширина содержимого (без искусственного MinWidth), поэтому полоса
+                                     есть только когда содержимое шире карточки. -->
+                                <ScrollViewer HorizontalScrollBarVisibility="Visible" HorizontalScrollMode="Enabled"
+                                              VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
+                                    <StackPanel Padding="0,0,0,18">
                                 <ListView x:Name="CallParamsList" SelectionMode="None" IsItemClickEnabled="False"
-                                          BorderThickness="0" Padding="0" Background="Transparent" Visibility="Visible">
+                                          BorderThickness="0" Padding="0" Background="Transparent" Visibility="Visible"
+                                          ContextRequested="ParamList_ContextRequested"
+                                          PreviewKeyDown="ParamList_PreviewKeyDown">
+                                    <!-- Как у дерева трассы: без переходов контейнеров — пересоздание
+                                         контейнеров при перестройке проекции иначе проигрывает
+                                         дефолтную entrance-анимацию поверх анимации разворота. -->
+                                    <ListView.ItemContainerTransitions>
+                                        <TransitionCollection />
+                                    </ListView.ItemContainerTransitions>
                                     <ListView.ItemContainerStyle>
                                         <Style TargetType="ListViewItem">
                                             <Setter Property="Padding" Value="0" />
@@ -948,27 +1021,50 @@
                                     </ListView.ItemContainerStyle>
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="services:CallParamRow">
-                                            <Grid MinHeight="28">
+                                            <Grid MinHeight="28" Opacity="{x:Bind AnimationOpacity, Mode=OneWay}">
+                                                <Grid.RenderTransform>
+                                                    <TranslateTransform Y="{x:Bind AnimationOffsetY, Mode=OneWay}" />
+                                                </Grid.RenderTransform>
                                                 <Rectangle Fill="{ThemeResource SubtleFillColorTertiaryBrush}"
-                                                           Visibility="{x:Bind IsAltRow, Mode=OneWay}" />
+                                                    Visibility="{x:Bind IsAltRow, Mode=OneWay}" />
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="140" />
                                                         <ColumnDefinition Width="1" />
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="{x:Bind Name}" Style="{StaticResource HintStyle}"
-                                                               Grid.Column="0" Margin="8,0" VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="0" Text="{x:Bind Name}" Style="{StaticResource HintStyle}"
+                                                        Margin="{x:Bind NameMargin, Mode=OneWay}" VerticalAlignment="Center"
+                                                        IsTextSelectionEnabled="True" />
                                                     <Border Grid.Column="1" Width="1"
-                                                            Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-                                                    <TextBlock Text="{x:Bind Value}" Style="{StaticResource MonoStyle}"
-                                                               Grid.Column="2" Margin="8,0" TextWrapping="Wrap"
-                                                               VerticalAlignment="Center" />
+                                                        Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                                    <Grid Grid.Column="2" Margin="8,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Button Width="24" Height="28" Padding="0" Background="Transparent" BorderThickness="0"
+                                                            HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                            Visibility="{x:Bind ExpanderVisibility, Mode=OneWay}"
+                                                            Click="CallParamExpand_Click" Tag="{x:Bind}">
+                                                            <TextBlock Text="{x:Bind ExpanderGlyph, Mode=OneWay}" FontSize="18" />
+                                                        </Button>
+                                                        <TextBlock Grid.Column="0" Text="{x:Bind Value}" Style="{StaticResource MonoStyle}"
+                                                            Margin="{x:Bind ValueTextMargin, Mode=OneWay}"
+                                                            VerticalAlignment="Center" IsTextSelectionEnabled="True" />
+                                                        <Border Grid.Column="1" Width="14" Height="14" Margin="8,0,0,0" CornerRadius="2"
+                                                            BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                            Background="{x:Bind SwatchBrush, Mode=OneWay}"
+                                                            Visibility="{x:Bind SwatchVisibility, Mode=OneWay}"
+                                                            VerticalAlignment="Center" />
+                                                    </Grid>
                                                 </Grid>
                                             </Grid>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>
+                                    </StackPanel>
+                                </ScrollViewer>
                             </StackPanel>
                         </Border>
 

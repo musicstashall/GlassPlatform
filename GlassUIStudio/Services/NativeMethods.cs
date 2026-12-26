@@ -246,6 +246,9 @@ public static class NativeMethods
     [DllImport("user32.dll")]
     public static extern bool GetCursorPos(out POINT lpPoint);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetCursorPos(int x, int y);
+
     [DllImport("user32.dll")]
     public static extern IntPtr WindowFromPoint(POINT point);
 
@@ -266,6 +269,24 @@ public static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetParent(IntPtr hwnd);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SCROLLINFO
+    {
+        public uint cbSize;
+        public uint fMask;
+        public int nMin;
+        public int nMax;
+        public uint nPage;
+        public int nPos;
+        public int nTrackPos;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool GetScrollInfo(IntPtr hwnd, int nBar, ref SCROLLINFO lpsi);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetScrollInfo(IntPtr hwnd, int nBar, ref SCROLLINFO lpsi, bool redraw);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern int GetClassNameW(IntPtr hwnd, StringBuilder text, int maxCount);
@@ -555,5 +576,96 @@ public static class NativeMethods
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool Module32NextW(IntPtr hSnapshot, ref MODULEENTRY32W lpme);
+
+    // Классический диалог сохранения Win32 (comdlg32). В unpackaged
+    // WinUI WinRT FileSavePicker может падать с пустым сообщением
+    // COM-исключения; GetSaveFileNameW работает в любом десктопном
+    // процессе. False — отмена (extendedError == 0) или ошибка.
+    public const uint OFN_OVERWRITEPROMPT = 0x0002;
+    public const uint OFN_HIDEREADONLY = 0x0004;
+    public const uint OFN_NOCHANGEDIR = 0x0008;
+    public const uint OFN_PATHMUSTEXIST = 0x0000800;
+
+    // Все строковые поля — IntPtr: структура обязана оставаться blittable,
+    // иначе Marshal.SizeOf<OPENFILENAMEW>() бросает ArgumentException
+    // («cannot be marshaled as an unmanaged structure», LogViewer-10).
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct OPENFILENAMEW
+    {
+        public uint lStructSize;
+        public IntPtr hwndOwner;
+        public IntPtr hInstance;
+        public IntPtr lpstrFilter;
+        public IntPtr lpstrCustomFilter;
+        public uint nMaxCustFilter;
+        public uint nFilterIndex;
+        public IntPtr lpstrFile;
+        public uint nMaxFile;
+        public IntPtr lpstrFileTitle;
+        public uint nMaxFileTitle;
+        public IntPtr lpstrInitialDir;
+        public IntPtr lpstrTitle;
+        public uint Flags;
+        public ushort nFileOffset;
+        public ushort nFileExtension;
+        public IntPtr lpstrDefExt;
+        public IntPtr lCustData;
+        public IntPtr lpfnHook;
+        public IntPtr lpTemplateName;
+        public IntPtr pvReserved;
+        public uint dwReserved;
+        public uint FlagsEx;
+    }
+
+    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool GetSaveFileNameW(ref OPENFILENAMEW ofn);
+
+    [DllImport("comdlg32.dll", SetLastError = true)]
+    public static extern uint CommDlgExtendedError();
+
+    public static bool TryGetSaveFileName(IntPtr owner, string title, string suggestedFileName,
+        string filter, string defaultExtension, out string path, out uint extendedError)
+    {
+        path = "";
+        extendedError = 0;
+        const int maxFileChars = 4096;
+        var fileBytes = new byte[maxFileChars * 2];
+        var suggestedBytes = Encoding.Unicode.GetBytes(suggestedFileName);
+        Array.Copy(suggestedBytes, fileBytes, Math.Min(suggestedBytes.Length, fileBytes.Length - 2));
+        var fileHandle = GCHandle.Alloc(fileBytes, GCHandleType.Pinned);
+        var filterPtr = Marshal.StringToHGlobalUni(filter);
+        var titlePtr = Marshal.StringToHGlobalUni(title);
+        var defExtPtr = Marshal.StringToHGlobalUni(defaultExtension);
+        try
+        {
+            var filePtr = fileHandle.AddrOfPinnedObject();
+            var ofn = new OPENFILENAMEW
+            {
+                lStructSize = (uint)Marshal.SizeOf<OPENFILENAMEW>(),
+                hwndOwner = owner,
+                lpstrFilter = filterPtr,
+                nFilterIndex = 1,
+                lpstrFile = filePtr,
+                nMaxFile = maxFileChars,
+                lpstrTitle = titlePtr,
+                Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY,
+                lpstrDefExt = defExtPtr,
+            };
+            if (!GetSaveFileNameW(ref ofn))
+            {
+                extendedError = CommDlgExtendedError();
+                return false;
+            }
+            path = Marshal.PtrToStringUni(filePtr) ?? "";
+            return true;
+        }
+        finally
+        {
+            fileHandle.Free();
+            Marshal.FreeHGlobal(filterPtr);
+            Marshal.FreeHGlobal(titlePtr);
+            Marshal.FreeHGlobal(defExtPtr);
+        }
+    }
 
 }

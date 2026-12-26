@@ -276,6 +276,10 @@ namespace GlassCore::Engine
 
     void HostExitShutdown() noexcept
     {
+        // Ступень 1 выгрузки зонда — первой, как в Shutdown: платформенный
+        // стоп в master останавливал пробу внутри ComboLBox::Shutdown.
+        (void)GlassCore::ApiProbe::Stop();
+
         if (!g_initialized.exchange(false))
             return;
 
@@ -289,6 +293,15 @@ namespace GlassCore::Engine
 
     void Shutdown()
     {
+        // Ступень 1 единой выгрузки GlassCore — первой ступенью платформенного
+        // стопа, до PaintTrace и подсистем, и даже в образе без движка
+        // (probe-only: GlassCore_Shutdown мог прийти до инициализации):
+        // GlassCompat освобождает образ только при неактивном зонде
+        // (гейт GlassCore_IsApiProbeActive), а зонд обязан остановиться здесь,
+        // как проба останавливалась в master внутри ComboLBox::Shutdown.
+        if (!GlassCore::ApiProbe::Stop())
+            DebugLog(DBG_WARNING, L"[GlassCore][Engine] ApiProbe stop incomplete at shutdown; probe image must stay loaded\n");
+
         if (!g_initialized.exchange(false))
             return;
 

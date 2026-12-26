@@ -1,0 +1,494 @@
+# GlassUIStudio panel UI
+
+Behavioral contract for the left window/API panels and the right inspector
+cards. The trace capture/analysis pipeline itself is documented in
+[TraceAnalysisPipeline.md](TraceAnalysisPipeline.md); this file covers only
+what the operator sees and touches.
+
+## Window panel: eye states are live
+
+Each node of the window tree shows an eye whose **symbol** reflects the
+window's actual visibility in the target process, not the moment of capture:
+
+- window shown — open eye (`\uE890`, View);
+- window hidden, or effectively hidden under a hidden ancestor — closed eye
+  (`\uE7B3`, Hide);
+- destroyed HWND — closed eye, and the red `missing` marker in the
+  visibility dot column.
+
+Visibility is effective, computed like display state: a node is shown only
+when its own `WS_VISIBLE` bit is set **and** every ancestor is shown.
+`WindowProbe.RefreshWindowTreeAvailability` recomputes every node's state
+from `IsWindowVisible` on each tick of the one-second capture-availability
+timer, so windows the target shows or hides by itself change eye and marker
+within a second — the tree structure stays a snapshot (a destroyed branch is
+marked, never rebuilt away), but visibility never goes stale.
+
+The eye button remains the manual toggle: clicking it runs one
+`ShowWindow(SW_HIDE/SW_SHOWNOACTIVATE)` on the real window and then records
+the pick-through state. Pick-hidden elements keep their dimmed eye
+(`EyeOpacity` 0.35) and their subtree stays click-blocked behind a hidden
+parent; actual hidden state without pick-hiding dims less (0.6). The two
+axes are independent: glyph = actual visibility, dimming = Studio pick state.
+
+## Path row above the window tree
+
+The path breadcrumb over the window tree is a single line fitted to the
+panel width. A path that does not fit is shortened **between chevrons**:
+middle segments shrink first and collapse into a single `…` segment
+(`WindowClass › … › Button`), keeping the `›` separators visible; the root
+and leaf segments shrink from their outer ends only when even that does not
+fit, so
+both the root class and the selected leaf class stay readable. The full text
+is retained (`_pathTextFull`) and the cut is recomputed from it whenever the
+panel width changes; switching the UI language no longer resets the current
+path to the placeholder.
+
+Widths are measured with the `PathText` element itself (same font/style as
+rendered), and the available width is tracked from the left column's
+`SizeChanged` (column width minus the grid and frame padding), so dragging
+the splitter recomposes the path immediately.
+Measuring with a separate probe `TextBlock` outside the visual tree returned
+garbage widths and collapsed the path to a single letter plus `…`; if a
+measurement ever comes back non-finite, the full path is shown instead of
+truncating blindly.
+
+## Striped trees
+
+Both trees on the left use the same alternating-row fill as the trace list
+(`SubtleFillColorTertiaryBrush` on odd visible rows):
+
+- **Window tree** — parity is assigned while `RootNodes` are built, counting
+  only rows visible in the current expansion/filter projection. Manual
+  expand/collapse afterwards keeps the assigned stripes (stable model order;
+  re-expanding a branch can therefore show two equal neighbours at the seam).
+- **API tree** — parity follows the *visible* projection and is recomputed on
+  every build and on every group collapse/expand, exactly like the trace rows.
+
+## API tree filter
+
+A filter box under the «API перехватов» heading works like the window tree
+filter: a match on an API name shows its module group with the matching
+rows; a match on the module name (`user32.dll`) shows the whole group with
+all children. Clearing the filter restores the previous group
+expand/collapse state, and group checkboxes keep operating on all rows of
+the group, visible or filtered out. The checked set is persisted in the registry exclusively as the
+`ProbeApisMask` bitmask (see the architecture contract below).
+
+## Probe API selection mask (architecture contract)
+
+The checked set of the «API перехватов» tree is stored **exclusively**
+as a bitmask — never as a name list:
+
+- Registry: `HKCU\Software\StanislavKa\GlassPlatform\GlassUIStudio`,
+  value `ProbeApisMask` (`REG_QWORD`); bit `i` set ⇔ `ProbeApis[i]` is
+  checked (`StudioProbeApis.Load/Save` in `StudioSettings.cs`, applied
+  in `BuildApiTree` / `SaveApiTreeSelection`).
+- **Absent value = default mask = everything enabled.** This fallback
+  is load-bearing and must stay total: no registry value means every
+  API checked, including ones added by newer builds. Deleting the
+  value resets the selection to all-enabled.
+- `ProbeApis` order is the mask's persistence contract. Append new
+  APIs at the **end** of the list only — inserting or reordering
+  shifts the bits of every following entry in already-saved masks and
+  silently flips their checkboxes. Display order is unaffected: the
+  tree groups by module and sorts by name.
+- One QWord holds 64 bits: entries at indices ≥ 64 are not
+  representable, always load as enabled, and are skipped on save.
+  Mind the tail length before adding APIs.
+- Native mirror: the remote `ProbeApiFilter` sent per trace
+  (`CheckedApiFilterIds`) freezes into `ApiEnabled` at probe start;
+  native `count == 0` likewise means "all enabled". The filter cannot
+  change while the probe is installed (`SetApiFilter` refuses) —
+  stop the probe between captures to re-apply a selection.
+
+## Selected-element card
+
+The card under «Выбранный элемент» is the parameter table and nothing else:
+no meta line, no rectangle line and no style chips underneath it.
+
+- `Style` and `ExStyle` are ordinary table rows (hardcoded English names,
+  like every other row caption) whose values are the hex mask plus the
+  decoded flag names: `0x96000000 (WS_CHILD | WS_VISIBLE | …)`.
+- The table scrolls horizontally (`ElementParamsScroll`, minimum content
+  width 420) so long style values and window titles stay on one line instead
+  of wrapping or pushing the card wider.
+
+## Copying parameters
+
+Both parameter tables («Выбранный элемент» and «Параметры API») support text
+copying from cells:
+
+- **Selection**: double-click selects a word; dragging with the mouse button
+  held selects a range. This is the native `TextBlock` text selection
+  (`IsTextSelectionEnabled`), applied to both the name and value columns.
+- **Ctrl+C** copies the current text selection (handled on the list's
+  `PreviewKeyDown`, deterministically, instead of relying on TextBlock's own
+  clipboard behavior).
+- **«Копировать»** in the cell context menu copies the selection, or the
+  full cell text when nothing is selected.
+
+Copying never touches the trace ring or the target process; it only reads the
+already-rendered cell text of the selected element / API call.
+
+## API call card
+
+«Параметры API» rows are built from the selected call's **signature**, not
+from a dump of non-zero ring fields: parameter names and the row count follow
+the API (e.g. `DrawTextW` shows `hdc`, `lprc`, `format` — the `Part` slot
+holds `uFormat` for this API, `fuOptions` for `ExtTextOut`, `rop` for
+`BitBlt`, `nIndex` for `GetSysColor`, and so on). Values come from the same
+entry fields `FormatTraceLogApi` interprets; parameters the ring does not
+record (texts, theme handles, source DCs) get no row. Zero-valued slots are
+skipped, matching the log line — except explicit COLORREF arguments
+(`SetBkColor`, `SetTextColor`, `SetDCBrushColor`, `CreateSolidBrush`),
+which are always shown, black `0x0` included. The final `return` row is
+the return value, not a parameter. Blit APIs (`BitBlt`, `PatBlt`,
+`StretchBlt`, `AlphaBlend`, `TransparentBlt`, `StretchDIBits`) take scalar
+destination coordinates rather than a `RECT`, so the card shows
+`x/y/width/height` scalars (no rect expansion) plus the named `rop`
+(both producers store it in the `Part` slot).
+
+The element table carries bottom padding inside its horizontal scroll area
+so the auto-appearing horizontal scrollbar never covers the last row.
+
+## Trace list columns
+
+Column separators in the improvised log header are no longer clamped to the
+header viewport width: dragging a separator to (or past) the right edge
+keeps widening the column, and the excess goes into the horizontal scroll
+range of the list (the header follows via the synced header scroll viewer). During a drag the already-realized rows and headers move visually in
+real time (collected once per drag); the view-model widths of all threads
+are committed on release. The content minimum width follows the trace
+list's available width: while the widest row fits the viewport there is
+no horizontal scrolling; a wider row stretches the content to the
+maximum row width (the tree's horizontal bar is `Auto`), measured
+with the API text's real monospace advance (capped at 110 chars) so
+the widest row does not overstate its needed width. The
+available width is the tree scroll viewer's viewport measured after
+window load and splitter placement. In overlay-bar mode the vertical
+bar's width is reserved exactly once — inside the widest row's
+required width — so text stops before the bar at maximum scroll
+without adding scroll range while rows fit; in reserved-bar mode the
+viewport already excludes the bar. Row fills cover the full content
+width, so the background always reaches the right edge of the list;
+the header follows the content width and viewport resizes without
+clipping. Row numbers are the logical pre-order ordinal — a parent is
+numbered before its descendants — not raw ring positions: native
+detours record post-order (after the original returns, for return
+values and session pairing), so ring indices would number a parent
+after all its children. Numbers are assigned over the full row list,
+so collapsing a branch never renumbers anything.
+Every horizontally scrolling surface — trace tree, window tree, element
+table, API params card — carries 18 px bottom padding inside its scrollable
+content so the horizontal scrollbar never covers the last row.
+
+## Probe lifecycle off the UI path
+
+After the collection window the probe path disables recording, waits for
+the ring counters to stay quiet briefly (a detour that passed the
+recording check just before the flag cleared may still finish its
+record), snapshots the ring and analyzes it — the UI builds the trace
+from that point on without waiting for the native shutdown. The
+standard lifecycle steps (`GlassCore_ProbeStop` drain and detach
+transaction, then `UnloadProbeDll`) run afterwards on a background task
+(`CleanupProbeAfterSnapshot`) that keeps owning the capture gate until
+it finishes, so a new capture still cannot inject over a half-stopped
+probe. If the post-stop cursor check finds the ring changed after the
+snapshot, the cleanup publishes a corrected analysis (`TraceCorrected`,
+generation-guarded) and the UI rebuilds the same trace from the
+corrected snapshot. Early errors and cancellation keep the synchronous
+cleanup in `TraceCore`'s finally. The collection window is adaptive:
+at least 500 ms, then it ends after 250 ms without new ring records
+once recording has started, with the requested duration as a hard cap
+for late or continuous painting — a single repaint no longer costs the
+full window. Hover mode widens the window (see the stimulus section
+below) so a hover fade animation is captured whole. A GlassCore image that was not present in the target
+before injection is fresh (probe-only DllMain installs nothing), so the
+previous-probe stop round-trip is skipped on that path and the module
+base is only polled for freshly injected images. Stage timings (`probe stage=...` in
+the log) split inject/attach/snapshot/background-cleanup durations.
+
+## Trace log order (expected sequence)
+
+This is the reference order for reading a capture in LogViewer: a
+missing or reordered line localizes the stalled stage. Thread ids
+switch between the UI thread (`trace requested/branch`,
+`trace log projection/result`), the trace worker (`probe stage=...`,
+`probe trace read`) and the target process (`[GlassCore][ApiProbe]...`).
+
+Trace stimulus modes (card combo):
+`Default` repaints the target; `Hover` posts synthetic `WM_MOUSEMOVE`
+into the element; `Select` (for text input fields — on other controls
+the caller takes responsibility) first posts a quick click that
+collapses any existing selection, then a fast synthetic down/drag/up a
+few pixels wide inside the field to place the caret and select about
+one character; `Scroll` saves the scroll position, posts
+`WM_MOUSEWHEEL` (plus `SB_LINEDOWN` to the scroll owner) and restores
+the saved position after the snapshot (`SB_THUMBPOSITION`), then
+posts a virtual move-out/`WM_MOUSELEAVE` and repaints the frame
+(`RDW_FRAME`) so the scrollbar is themed again in its normal
+state instead of staying unthemed until the next physical hover. Hover
+restoration moves virtually out and posts `WM_MOUSELEAVE`, verifying
+`BST_HOT` cleared via `BM_GETSTATE`. Restorations run with recording
+already disabled, so their repaints never enter the trace. The trace
+button is blocked while auto-trace on target lock is enabled (traces
+then run by themselves); the unload toggle is blocked while the
+platform is running, when the probe path is not used. While aiming,
+mouse moves reach the target normally (swallowing `WM_MOUSEMOVE` in
+the hook froze the target cursor); instead, at lock the element under
+the cursor is returned to its default state (move-out + `WM_MOUSELEAVE`,
+`BST_HOT` verified), so trace preparation starts clean. For every trace mode (Default, Hover, Scroll, Select) the lock releases
+capture and moves the physical cursor out of the element: synthetic
+move-out does not clear `BST_HOT` while the physical cursor still
+stands over the element (the control re-hovers on the next real
+move), which left a fade-out running into the next capture — and,
+for Scroll, left the stationary cursor over the moved scrollbar
+thumb, so it stayed unthemed until the next hover. From trace
+activation (detours installed) through the collection window,
+physical mouse movement is blocked in the studio low-level hook
+for every mode (the synthetic stimulus is posted and bypasses the
+hook), so the user cannot re-enter hover/scroll states
+mid-capture; the block lifts right after the collection window
+(recording already disabled), before snapshot analysis and UI
+build. Blocking is scoped to the trace — while aiming moves
+still pass through (swallowing them there froze the target cursor). If
+`HKCU\Control Panel\Desktop\LowLevelHooksTimeout` is 1, Windows cannot
+invoke the low-level hook within 1 ms and drops it: the probe card is
+then replaced by an explanation with an Allow button that sets the
+value to 1000.
+
+Hover animations and the collection window. Themed controls since
+Windows Vista transition between states (normal/hot/pressed/focus)
+with a fade driven by the uxtheme buffered-paint animation API:
+`BeginBufferedAnimation` keeps the from/to compatible DCs alive for the
+whole transition and deletes them in the final frame, so a CompatDC
+session spans the animation (its intermediate frames arrive as
+timer-generated paints). Stopping the recording mid-animation therefore
+leaves openers (`CreateCompatibleDC`) without their `DeleteDC` closers,
+and enabling it mid-animation (for example the exit fade right after
+LockAt's hover restore, or a physical hover just before the trace)
+leaves closers without openers — the two DCs of one buffered animation
+show up as exactly that pair of broken sessions. Hover mode therefore
+settles before the stimulus (wait for ring quiet, then reset the ring)
+and collects animation-aware afterwards: at least `HoverMinimumMs`
+(1200 ms) from the stimulus and ending only after `HoverQuietMs`
+(450 ms) without new records, with the requested duration as the hard
+cap for continuously animating elements. The elements with a hot-state
+fade are the themed classes whose parts define HOT/HOVER states:
+BUTTON (push button, check box, radio, command link — including the
+continuously animating `CMDLS_DEFAULTED_ANIMATING` glyph), COMBOBOX
+(border and drop-down button), EDIT (background/border/text), TOOLBAR
+hot buttons (hot-tracking), TAB (hot tab), HEADER (hot item),
+SCROLLBAR (thumb/track/arrows `SCRBS_HOVER`), DATEPICKER and CLOCK hot
+parts, and any owner-drawn control using `BeginBufferedAnimation`
+itself. LISTBOX/LISTVIEW hot items change state without a fade as far
+as observed, but the hover timing is class-agnostic — it applies to
+every hover trace, so an unknown custom animation is covered too; the
+list only explains why the waits exist. One CompatDC session can
+still look open-ended in both Hover and Default traces: uxtheme
+buffered paint returns its DC to a per-thread cache in
+`EndBufferedPaint` instead of deleting it (the DC is deleted only on
+cache eviction), so the last buffered-paint CompatDC of a paint has
+no `DeleteDC` inside any bounded capture window. Such UxTheme-opened
+CompatDC sessions are marked cache-held (`Trace_LogCachedDc`) rather
+than anomalous — drawing into the DC did end with the paint session;
+only the handle outlives it in the cache. Plain `GetDC` almost
+never appears in captured traces: client painting uses
+`BeginPaint`, while scroll/non-client drawing acquires DCs
+with `GetDCEx` (the `DCX_*` flags); `GetDC(NULL)` is not
+recorded because it has no HWND to attribute. The session
+producer (`PaintTrace`) therefore detours `GetDCEx`
+alongside `GetDC` — without it, every `ReleaseDC` of a
+`GetDCEx` DC (typical for scrollbar/non-client painting
+during Scroll traces) showed up as a closer without an
+opener. Successive buffered-paint `CompatDC` sessions are
+siblings under the window-DC session, never nested into the
+previous (still cached) `CompatDC`: chaining them made tree
+depth grow per animation frame and row-guide construction
+quadratic, hanging the UI after large Scroll traces. Session
+parent/exact-HDC selection is a linear maximum scan (no
+per-entry sorting of active sessions), which matters on full
+rings that start mid-session after overflow.
+
+Probe path, foreground (all before `trace result`):
+
+1. `trace requested pid=...`, then `trace branch=probe pid=...` (UI).
+2. `probe stage=inject ... elapsedMs=` — injection done, module base known.
+3. `probe stage=prevstop ...` — only when GlassCore.dll was already
+   present before injection (reused image); absent on a fresh image.
+4. `probe stage=filter ... elapsedMs=` — API filter written to the target.
+5. Native `InstallAll updateThreadsMs=... attachesMs=... commitMs=...`,
+   then `installed (probe detours + sessions)` (target process).
+6. `probe stage=attach ... elapsedMs=`.
+7. `probe stage=stimulus-hover-settle ...` (Hover only, before the
+   stimulus), then `probe stage=stimulus-hover hit=...`,
+   `probe stage=stimulus-select hit=...` or
+   `probe stage=stimulus-scroll saved=...` — Hover/Select/Scroll modes only;
+   Default mode repaints instead and logs nothing here.
+8. `probe stage=snapshot ... entries=N` after the adaptive window.
+9. `probe trace read pid=... raw=N dbg=[...]`.
+10. `trace log projection: raw=N ...`, then `trace result: events=...`
+    (UI) — the trace is visible at this point.
+
+Background (may appear after `trace result`; the next capture waits
+for the gate these steps hold):
+
+- `probe stage=snapshot-corrected ...` — rare: a late detour write
+  landed after the snapshot; the UI silently rebuilds the same trace
+  from the corrected snapshot.
+- Native `UninstallAll updateThreadsMs=... detachesMs=... commitMs=...`.
+- `probe unloaded pid=... (GlassCore.dll freed)` — only with
+  unload-after-trace enabled and a successful unload.
+- `probe stage=cleanup-done ... cleanupMs=...` — last; the capture
+  gate is released right after this line.
+
+Snapshot JSON diagnostics were removed. `TraceSnapshotDiagnostics`
+used to serialize the captured ring (indented JSON payload
+{CapturedUtc, CaptureTick64, TargetPid, Snapshot}) to
+%LocalAppData%\GlassPlatform\Logs\TraceSnapshots\GlassUIStudio-trace-studio<PID>-target<PID>-<timestamp>-<seq>.json,
+called from `CaptureTraceSnapshot` after the stability check. It first
+ran synchronously on the capture path, then as a fire-and-forget
+background write, and was finally cancelled entirely: the stage lines
+above carry the same diagnostic value without file IO on the trace
+path. If ring-level forensics are needed again, restore that pattern
+— asynchronous write only, never blocking the capture — not the
+original synchronous form. User-invoked export is separate: the trace
+list context menu item "Export to file" opens a save dialog and writes
+the current analyzed trace as JSON through `TraceJsonExporter` (a
+`GlassPlatform.Trace` v1 header, the analyzed `Entries`, and
+`Threads[].Rows` projection rows referencing them by `RawIndex`). It
+never runs automatically on the capture path.
+
+Deviation hints: no `stage=inject` — stuck in injection or module-base
+search; `stage=attach` far above the previous capture — use the native
+`InstallAll` split to find the slow sub-step; `probe unloaded` before
+`trace result` — the lifecycle leaked back onto the UI path
+(regression); no `cleanup-done` — the next trace will wait on the gate
+(remote stop/unload calls have their own timeouts, see ProbeTraceClient).
+
+Session path (platform present) has no `probe stage=` lines:
+`trace branch=session`, `session trace: client ready`,
+`session trace: start returned`, `session trace: before stop`,
+`session trace: stopped, analyzing snapshot`,
+`session trace: after read`, then projection/result as above.
+
+## Text in trace entries
+
+Text-drawing APIs (`DrawText*`, `ExtTextOut*`, `TextOut*`, `TabbedTextOut*`,
+`DrawThemeText*`, `DrawTextWithGlow`) record their text in the ring entry
+(format v4: v3 `text[256]`/`textLength` plus tail `rectPointer`/
+`objectHandle` fields holding the caller's RECT*/brush arguments): the first 255 UTF-16 characters
+plus the original length, so the studio can mark truncation. ANSI variants
+are converted from the target process code page. Capture happens before the
+original call (only while recording), because `DrawTextEx` with
+`DT_MODIFYSTRING` rewrites the buffer.
+
+The list line shows the text quoted among the parameters (control
+characters escaped; line-break characters such as VT/FF/NEL/LS/PS —
+which appear as glyph-index values in `ExtTextOut` text — are replaced
+with spaces so a row never breaks mid-text), ellipsized at the right
+column edge when it does not
+fit — long texts do not stretch the column. The quoted text itself is
+rendered in orange, following API Monitor's presentation. The «Параметры API» card always
+shows the full captured text in its `text` row (with a `…` suffix when the
+255-character capture truncated it), and the card itself scrolls
+horizontally.
+
+The trace list shows call variables — RECT pointers and brush handles
+rather than dereferenced contents (scalar-coordinate APIs keep inline
+numbers); dereferenced values live in the card expansion. COLORREF arguments
+print in hex (`0xE9070F`). Named indices
+follow API Monitor: the list shows the name
+(`COLOR_WINDOWTEXT`, `NULL_PEN`, `OPAQUE`), the card shows the name with
+the numeric index in parentheses (`COLOR_WINDOWTEXT (8)`). Color
+parameters (`crColor`, `color`) carry a small bordered swatch next to the
+hex value — on the right of the value, including black `0x0` for explicit
+COLORREF arguments. Rect parameters expand in the card (collapsed parent
+shows the RECT pointer, or the numeric tuple for scalar coordinates;
+expanded shows `left/top/right/bottom/width/height`). Object parameters expand through
+the thread's handle map: the object's full handle (or the truncated
+tag in older records) is
+looked up among creation calls recorded earlier in the same thread
+(`CreateSolidBrush`, `GetSysColorBrush`, `GetStockObject`,
+`CreateCompatibleBitmap`, `CreateRectRgn`, `CreateCompatibleDC`,
+`CreatePen`, `CreateFontW`), and
+the expansion shows a flat property breakdown of the object
+(brush/pen style and color with swatch, font height/weight/face,
+bitmap size) derived from that creation entry — no provenance chain.
+The `CreateSolidBrush` call's own `crColor` row is a leaf (hex value
+with swatch, no expansion); the brush breakdown lives at the consuming
+calls (`FillRect` `hbr`, `SelectObject` `hObject`). For brushes, pens and fonts `SelectObject` prefers a probe-side
+snapshot of the object contents taken at selection time — it also
+covers objects created before the trace or by unprobed factories: the
+breakdown shows the brush type (`BS_*` style) with hatch pattern and
+color with swatch for solid/hatched brushes, the pattern type and
+bitmap handle without a swatch for pattern brushes (`BS_PATTERN`,
+`BS_DIBPATTERN*`, `BS_PATTERN8X8`), the palette index for indexed
+brushes, pen style/width/hatch and color with swatch, and font
+height/weight/charSet/face name. Other object kinds use the
+creation-entry breakdown. `BeginPaint` expands its `PAINTSTRUCT` (`hdc`,
+`fErase`, `rcPaint` pointer with rect values, `fIncUpdate`). Creation arguments that fit the ring slots are shown in the expansion
+(pen style/width/color, font height/weight/face name, brush color);
+object contents beyond the creation arguments are not recorded — showing
+them needs probe-side object snapshots (reading the object via `GetObject`
+at creation time) streamed as auxiliary records — a format extension to
+agree before implementing.
+
+Card rows expand with the same animation as the trace tree
+(counter-translated following rows, 180 ms ease-out fade/slide), and the
+expander chevron sits in the parameter (value) column, not at the
+table's left edge. Expand/collapse anchors the list scroll on the toggled row itself
+(as in the trace tree): the numeric offset is preserved across the
+projection rebuild, rows above stay put and following rows finish their
+counter-translation exactly at their new layout positions — no
+whole-table shift on expand and no jump when a collapse completes.
+Container transitions are disabled (empty `TransitionCollection`, as in
+the tree) and expand offsets are preset before the projection is
+applied, so rebuilt containers never replay an entrance animation. The chevron button matches the trace tree's
+(24 × 28, 18pt glyph); value texts always start after a fixed
+`ValueIndent` slot (24) so rows with and without a chevron align, plus a
+per-level left indent in the value column (16 per depth) mirroring the
+parameter column's `NameMargin`, so child rows step right in both columns. The
+card's horizontal scrollbar mirrors the trace tree: a `Visible` bar
+on the outer scroll viewer whose scrollable extent is the real content
+width (no artificial `MinWidth`), so the bar appears only when the
+content is wider than the card; the card also scrolls horizontally
+with the mouse wheel.
+
+## Searching the trace list
+
+`Ctrl+F` while the trace list has focus opens a find bar floating over
+the top of the trace list (also closable with `Esc`), styled like the Windows 11
+Notepad find bar: acrylic background, drop shadow, next/previous/options/
+close buttons. The options button (sliders icon) opens a menu with
+«С учетом регистра» (match case) and «Циклический переход» (wrap-around,
+on by default) toggles. Typing is debounced with a 1000 ms
+`DispatcherQueueTimer` (the same pattern as the GlassSettings search):
+when the pause elapses, matches over the active thread's rows (resolved
+by the tab `SelectedIndex`) are computed in the background, the
+`current / total` counter updates, and
+the view jumps to the first match. `Enter` / `Shift+Enter` and the
+arrow buttons walk the matches (stopping at the ends when wrap-around
+is off); ancestors of a match are expanded automatically, and the list
+scrolls only when the match is off-screen — then the row is centered
+when the scroll range allows; a visible match only moves the selection.
+Far matches are first scrolled to by their model offset (visible-row
+index × row height, since virtualization may not have realized their
+containers yet), then centered precisely by the realized container.
+The «Для поиска нажмите Ctrl+F» hint sits at the right end of the
+lower «Снимок трассы» card title row, opposite its heading (the upper
+card is «Конструктор патчей», a different panel).
+The list is not filtered. Matching covers all fields of the row: API name,
+caller module, text, and every parameter value shown in the card. A numeric
+query (decimal or `0x` hex) additionally matches the numeric entry fields —
+HWND, HDC, the call's return value, color, part/state and rect coordinates.
+Because session members carry the session HDC in their `Hdc` field and
+openers (`BeginPaint`, `GetDC`, `GetDCEx`, `CreateCompatibleDC`, …) return
+that HDC, searching an HDC also returns the opener entries themselves.
+
+## Copying from the trace list
+
+Right-clicking a row cell opens a menu: «Копировать ячейку» copies the value
+of the column under the cursor (№ / time / module / API line), «Копировать
+строку» copies all columns tab-separated. The clicked row becomes selected.

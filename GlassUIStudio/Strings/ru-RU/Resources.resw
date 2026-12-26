@@ -50,8 +50,6 @@
   <data name="AutoVerdict_Partial" xml:space="preserve"><value>частично (часть вызовов вне каталога патча)</value></data>
   <data name="AutoVerdict_NotWorked" xml:space="preserve"><value>нет патчуемых вызовов (вероятно GDI+/Direct2D/буфер)</value></data>
   <data name="Status_AutoVerdictFormat" xml:space="preserve"><value>Вердикт авто: {0} — групп вызовов {1}, патчуемых {2}, вне каталога {3}.</value></data>
-  <data name="Btn_Repaint" xml:space="preserve"><value>Перерисовать цель</value></data>
-  <data name="Btn_Highlight" xml:space="preserve"><value>Подсветить в цели</value></data>
   <data name="Btn_Refresh" xml:space="preserve"><value>Обновить</value></data>
   <data name="Btn_RefreshCatalog" xml:space="preserve"><value>Обновить каталог</value></data>
   <data name="Btn_DownloadEnable" xml:space="preserve"><value>Скачать и включить</value></data>
@@ -67,13 +65,16 @@
   <data name="Trace_Title" xml:space="preserve"><value>Конструктор патчей</value></data>
   <data name="Btn_Trace" xml:space="preserve"><value>Собрать трассу API</value></data>
   <data name="Trace_Mode" xml:space="preserve"><value>Режим фона</value></data>
-  <data name="Trace_StatusInitial" xml:space="preserve"><value>Зафиксируй HWND: при включённом «Авто зондирование» трасса собирается автоматически, иначе нажми «Собрать трассу API». Окно перерисуется принудительно, а вызовы API запишутся в кольцо сессии.</value></data>
-  <data name="AutoProbe_Header" xml:space="preserve"><value>Авто зондирование</value></data>
-  <data name="AutoProbe_On" xml:space="preserve"><value>При захвате</value></data>
+  <data name="Trace_StatusInitial" xml:space="preserve"><value>Зафиксируй HWND: при включённой «Авто-трассировке» трасса собирается автоматически, иначе нажми «Собрать трассу API». Окно перерисуется принудительно, а вызовы API запишутся в кольцо сессии.</value></data>
+  <data name="AutoProbe_Header" xml:space="preserve"><value>Авто-трассировка</value></data>
+  <data name="Trace_StimulusPath" xml:space="preserve"><value>Путь трассировки</value></data>
+  <data name="HookBlocked_Text" xml:space="preserve"><value>Низкоуровневый хук мыши запрещён параметром реестра LowLevelHooksTimeout (=1): Windows не успевает вызвать хук за 1 мс, и прицеливание недоступно. Разрешите хук — значение параметра будет установлено в 1000.</value></data>
+  <data name="HookBlocked_Allow" xml:space="preserve"><value>Разрешить</value></data>
+  <data name="AutoProbe_On" xml:space="preserve"><value>При захвате цели</value></data>
   <data name="AutoProbe_Off" xml:space="preserve"><value>Выкл. — вручную</value></data>
   <data name="Probe_ManageTitle" xml:space="preserve"><value>Управление зондом</value></data>
   <data name="UnloadProbe_Header" xml:space="preserve"><value>Выгружать зонд после трассировки</value></data>
-  <data name="UnloadProbe_On" xml:space="preserve"><value>Выгружать (платформа выкл.)</value></data>
+  <data name="UnloadProbe_On" xml:space="preserve"><value>Выгружать</value></data>
   <data name="UnloadProbe_Off" xml:space="preserve"><value>Оставлять загруженным</value></data>
   <data name="Trace_StatusRunning" xml:space="preserve"><value>Трассировка цели…</value></data>
   <data name="Trace_AnalysisRunning" xml:space="preserve"><value>Выполняется анализ...</value></data>
@@ -88,6 +89,14 @@
   <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>Окно не перерисовалось за время ожидания.</value></data>
   <data name="Trace_HeaderSessionsFormat" xml:space="preserve"><value>Paint-сессии: {0}</value></data>
   <data name="Trace_FilterByApi" xml:space="preserve"><value>Фильтр по API</value></data>
+  <data name="Trace_SearchHint" xml:space="preserve"><value>Поиск:</value></data>
+  <data name="Trace_SearchNext" xml:space="preserve"><value>Следующее совпадение (Enter)</value></data>
+  <data name="Trace_SearchPrev" xml:space="preserve"><value>Предыдущее совпадение (Shift+Enter)</value></data>
+  <data name="Trace_SearchClose" xml:space="preserve"><value>Закрыть поиск (Esc)</value></data>
+  <data name="Trace_SearchHotHint" xml:space="preserve"><value>Для поиска нажмите Ctrl+F</value></data>
+  <data name="Trace_SearchMatchCase" xml:space="preserve"><value>С учетом регистра</value></data>
+  <data name="Trace_SearchWrapAround" xml:space="preserve"><value>Циклический переход</value></data>
+  <data name="Trace_SearchOptions" xml:space="preserve"><value>Параметры поиска</value></data>
   <data name="Trace_CondNone" xml:space="preserve"><value>(нет)</value></data>
   <data name="Trace_CondForbid" xml:space="preserve"><value>Запретить флаг:</value></data>
   <data name="Trace_CondRequire" xml:space="preserve"><value>Требовать флаг:</value></data>
@@ -103,6 +112,7 @@
   <data name="Trace_ThreadHeaderFormat" xml:space="preserve"><value>Поток {0}</value></data>
   <data name="Trace_LogUnmatchedCloser" xml:space="preserve"><value>сессия открыта вне снимка</value></data>
   <data name="Trace_LogUnclosedSession" xml:space="preserve"><value>сессия не закрыта в снимке</value></data>
+  <data name="Trace_LogCachedDc" xml:space="preserve"><value>DC в кэше uxtheme</value></data>
   <data name="Trace_ProbeHeader" xml:space="preserve"><value>Группы из трассы</value></data>
   <data name="Trace_FilterAllApis" xml:space="preserve"><value>Все API</value></data>
   <data name="Trace_HooksFromRule" xml:space="preserve"><value>Хуки загружены из сохранённого правила. Собери новую трассу или измени выбор.</value></data>
@@ -133,7 +143,6 @@
   <data name="Status_NeedLocked" xml:space="preserve"><value>Сначала включи Probe и зафиксируй контрол.</value></data>
   <data name="Status_SelectRoleKind" xml:space="preserve"><value>Выбери роль окна и тип контрола.</value></data>
   <data name="Status_InvalidStyleMask" xml:space="preserve"><value>Некорректная маска стиля; используй hex вроде 0x10000000 или оставь поле пустым.</value></data>
-  <data name="Status_RepaintRequestedFormat" xml:space="preserve"><value>Запрошена перерисовка: {0}.</value></data>
   <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>Этот HWND больше не существует; дерево — снимок последнего состояния цели.</value></data>
   <data name="Tree_Title" xml:space="preserve"><value>Окна</value></data>
   <data name="Tree_EmptyHint" xml:space="preserve"><value>Дерево пока пусто. С помощью HUB курсора (Ctrl+Alt+Shift+P), наведите на окно и зафиксируйте элемент — здесь появится иерархия окон.</value></data>
@@ -285,6 +294,8 @@
   </data>
   <data name="ApiTree_Title" xml:space="preserve"><value>API перехватов</value></data>
   <data name="ApiTree_EmptyHint" xml:space="preserve"><value>API перехваты пока пусты.</value></data>
+  <data name="ApiTree_FilterHint" xml:space="preserve"><value>Фильтр дерева: модуль или API</value></data>
+  <data name="ApiTree_FilterEmptyHint" xml:space="preserve"><value>По фильтру ничего не найдено.</value></data>
   <data name="Log_Title" xml:space="preserve"><value>Снимок трассы</value></data>
   <data name="Trace_EmptyInstruction" xml:space="preserve"><value>Выполните захват цели с помощью HUB курсора (Ctrl+Alt+Shift+P), затем инициируйте трассировку автоматически при захвате цели, либо вручную.</value></data>
   <data name="Log_ColNumber" xml:space="preserve"><value>№</value></data>

@@ -252,6 +252,10 @@ namespace GlassCore::PaintTrace
             LONG themePart = 0;
             LONG themeState = 0;
             void* returnAddress = nullptr;
+            const wchar_t* text = nullptr; // текст текстового API (буфер детура)
+            DWORD textLength = 0;          // исходное число символов текста
+            UINT64 rectPointer = 0;        // адрес аргумента RECT* вызывающего
+            UINT64 objectHandle = 0;       // hbr у FillRect
         };
 
         [[nodiscard]] DWORD TextColorOf(HDC hdc) noexcept
@@ -261,6 +265,29 @@ namespace GlassCore::PaintTrace
             const DWORD c = static_cast<DWORD>(GetTextColor(hdc));
             return c == static_cast<DWORD>(CLR_INVALID) ? 0 : c;
         }
+
+        // Текст текстовых API в запись кольца (v3): не более 255 символов
+        // wchar; исходная длина возвращается отдельно (studio помечает
+        // обрезку по textLength > длины буфера). Копируем до вызова
+        // оригинала: DrawTextEx с DT_MODIFYSTRING модифицирует буфер.
+        DWORD CopyTraceTextW(wchar_t* dst, DWORD cap, LPCWSTR src, int count) noexcept
+        {
+            if (!dst || cap == 0)
+                return 0;
+            dst[0] = L'\0';
+            if (!src)
+                return 0;
+            const DWORD wanted = count < 0 ? 0xFFFFFFFFu : static_cast<DWORD>(count);
+            DWORD copied = 0;
+            while (copied + 1 < cap && copied < wanted && src[copied] != L'\0')
+            {
+                dst[copied] = src[copied];
+                ++copied;
+            }
+            dst[copied] = L'\0';
+            return count < 0 ? static_cast<DWORD>(wcslen(src)) : wanted;
+        }
+
 
         [[nodiscard]] DWORD SolidBrushColor(HBRUSH brush) noexcept
         {
@@ -324,6 +351,12 @@ namespace GlassCore::PaintTrace
                 entry.rectRight = d.rect->right;
                 entry.rectBottom = d.rect->bottom;
             }
+            else
+            {
+                // Слот кольца переиспользуется: без обнуления студия видела
+                // прямоугольник прошлого круга записи.
+                entry.rectLeft = entry.rectTop = entry.rectRight = entry.rectBottom = 0;
+            }
             entry.color = d.color;
             entry.themePart = d.themePart;
             entry.themeState = d.themeState;
@@ -334,6 +367,22 @@ namespace GlassCore::PaintTrace
             // hooks — для BeginPaint/EndPaint/GetDC/ReleaseDC.
             entry.hdc = reinterpret_cast<UINT64>(hdc);
             entry.returnValue = 0; // PaintTrace возвращаемое значение не собирает
+            entry.rectPointer = d.rectPointer;
+            entry.objectHandle = d.objectHandle;
+            entry.text[0] = L'\0';
+            entry.textLength = 0;
+            if (d.text && d.textLength > 0)
+            {
+                const DWORD cap = static_cast<DWORD>(_countof(entry.text));
+                DWORD copied = 0;
+                while (copied + 1 < cap && d.text[copied] != L'\0')
+                {
+                    entry.text[copied] = d.text[copied];
+                    ++copied;
+                }
+                entry.text[copied] = L'\0';
+                entry.textLength = d.textLength;
+            }
             if (d.returnAddress)
             {
                 HMODULE mod = nullptr;
@@ -396,6 +445,21 @@ namespace GlassCore::PaintTrace
                     rect_ = *d.rect;
                     details_.rect = &rect_;
                 }
+                if (d.text && d.textLength > 0)
+                {
+                    // Текст копируем в член объекта: deferred-запись живёт
+                    // до выхода детура, а буфер вызывающего — тем более;
+                    // копия страхует от повторного использования буфера.
+                    DWORD copied = 0;
+                    while (copied + 1 < _countof(text_) && d.text[copied] != L'\0')
+                    {
+                        text_[copied] = d.text[copied];
+                        ++copied;
+                    }
+                    text_[copied] = L'\0';
+                    details_.text = text_;
+                    details_.textLength = d.textLength;
+                }
             }
             ~DeferredRecordForDc() noexcept
             {
@@ -409,6 +473,7 @@ namespace GlassCore::PaintTrace
             HDC hdc_;
             TraceDetails details_;
             RECT rect_{};
+            wchar_t text_[256] = {};
         };
 
         // ── Типы и оригиналы ──────────────────────────────────────────────────
@@ -420,6 +485,7 @@ namespace GlassCore::PaintTrace
         using PfnBeginPaint = decltype(&::BeginPaint);
         using PfnEndPaint = decltype(&::EndPaint);
         using PfnGetDC = decltype(&::GetDC);
+        using PfnGetDCEx = decltype(&::GetDCEx);
         using PfnReleaseDC = decltype(&::ReleaseDC);
         using PfnExtTextOutW = decltype(&::ExtTextOutW);
         using PfnDrawTextW = decltype(&::DrawTextW);
@@ -444,6 +510,7 @@ namespace GlassCore::PaintTrace
         PfnBeginPaint g_origBeginPaint = nullptr;
         PfnEndPaint g_origEndPaint = nullptr;
         PfnGetDC g_origGetDC = nullptr;
+        PfnGetDCEx g_origGetDCEx = nullptr;
         PfnReleaseDC g_origReleaseDC = nullptr;
         PfnExtTextOutW g_origExtTextOutW = nullptr;
         PfnDrawTextW g_origDrawTextW = nullptr;
@@ -469,7 +536,7 @@ namespace GlassCore::PaintTrace
         PfnCreateCompatibleDC g_origCreateCompatibleDC = nullptr;
         PfnDeleteDC g_origDeleteDC = nullptr;
 
-        bool g_attachedBits[25] = {};
+        bool g_attachedBits[26] = {};
 
         // Число активных вызовов хуков на всех потоках. DetachAll ждёт нуля
         // перед возвратом, чтобы вызывающий мог выгрузить GlassCore, не
@@ -522,7 +589,10 @@ namespace GlassCore::PaintTrace
                 }
                 PushDc(DcKind::Paint, hdc, hwnd);
                 Record(GlassPatchTraceBeginPaint, hwnd,
-                       { ps ? &ps->rcPaint : nullptr, 0, 0, 0, _ReturnAddress() }, hdc);
+                       { ps ? &ps->rcPaint : nullptr, 0, 0,
+                         ps ? ((ps->fErase ? 1 : 0) | (ps->fIncUpdate ? 2 : 0)) : 0,
+                         _ReturnAddress(), nullptr, 0,
+                         ps ? reinterpret_cast<UINT64>(&ps->rcPaint) : 0, 0 }, hdc);
             }
             return hdc;
         }
@@ -562,6 +632,30 @@ namespace GlassCore::PaintTrace
                 }
                 PushDc(DcKind::GetDC, hdc, hwnd);
                 Record(GlassPatchTraceGetDC, hwnd, { nullptr, 0, 0, 0, _ReturnAddress() }, hdc);
+            }
+            return hdc;
+        }
+
+        HDC WINAPI MyGetDCEx(HWND hwnd, HRGN hrgnClip, DWORD flags)
+        {
+            HookScope hookScope;
+            PendingOwnerScope pendingOwner(hwnd);
+            HDC hdc = g_origGetDCEx(hwnd, hrgnClip, flags);
+            if (hdc && hwnd)
+            {
+                if (RecordingNow())
+                {
+                    // GetDCEx открывает ту же GetDC-сессию, что и GetDC:
+                    // скролл/неклиентская отрисовка получает DC именно так
+                    // (DCX_*), а ReleaseDC без этого opener выглядел
+                    // закрывателем без пары.
+                    g_sessionSeq = static_cast<DWORD>(
+                        InterlockedIncrement(&g_paintSessionSeq));
+                    g_sessionFromGetDc = 1;
+                    DbgInc(kGlassPatchTraceDbgGetDc);
+                }
+                PushDc(DcKind::GetDC, hdc, hwnd);
+                Record(GlassPatchTraceGetDCEx, hwnd, { nullptr, 0, 0, 0, _ReturnAddress() }, hdc);
             }
             return hdc;
         }
@@ -614,14 +708,18 @@ namespace GlassCore::PaintTrace
             HookScope hookScope;
             // themePart-слот для text-out API хранит флаги вызова (opt): студия
             // показывает их развёрнутыми именами — по ним ставят условия патча.
-            DeferredRecordForDc deferredRecord(GlassPatchTraceExtTextOutW, hdc, { lpr, TextColorOf(hdc), static_cast<LONG>(opt), 0, _ReturnAddress() });
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), s, static_cast<int>(c)) : 0;
+            DeferredRecordForDc deferredRecord(GlassPatchTraceExtTextOutW, hdc, { lpr, TextColorOf(hdc), static_cast<LONG>(opt), 0, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength, reinterpret_cast<UINT64>(lpr) });
             return g_origExtTextOutW(hdc, x, y, opt, lpr, s, c, dx);
         }
 
         int WINAPI MyDrawTextW(HDC hdc, LPCWSTR text, int count, LPRECT rect, UINT format)
         {
             HookScope hookScope;
-            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawTextW, hdc, { rect, TextColorOf(hdc), static_cast<LONG>(format), 0, _ReturnAddress() });
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), text, count) : 0;
+            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawTextW, hdc, { rect, TextColorOf(hdc), static_cast<LONG>(format), 0, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength, reinterpret_cast<UINT64>(rect) });
             return g_origDrawTextW(hdc, text, count, rect, format);
         }
 
@@ -629,7 +727,9 @@ namespace GlassCore::PaintTrace
                                  DRAWTEXTPARAMS* params)
         {
             HookScope hookScope;
-            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawTextExW, hdc, { rect, TextColorOf(hdc), static_cast<LONG>(format), 0, _ReturnAddress() });
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), text, count) : 0;
+            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawTextExW, hdc, { rect, TextColorOf(hdc), static_cast<LONG>(format), 0, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength, reinterpret_cast<UINT64>(rect) });
             return g_origDrawTextExW(hdc, text, count, rect, format, params);
         }
 
@@ -637,14 +737,16 @@ namespace GlassCore::PaintTrace
         {
             HookScope hookScope;
             const RECT pt{x, y, x, y};
-            DeferredRecordForDc deferredRecord(GlassPatchTraceTextOutW, hdc, { &pt, TextColorOf(hdc), 0, 0, _ReturnAddress() });
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), text, count) : 0;
+            DeferredRecordForDc deferredRecord(GlassPatchTraceTextOutW, hdc, { &pt, TextColorOf(hdc), 0, 0, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength });
             return g_origTextOutW(hdc, x, y, text, count);
         }
 
         int WINAPI MyFillRect(HDC hdc, const RECT* rect, HBRUSH brush)
         {
             HookScope hookScope;
-            DeferredRecordForDc deferredRecord(GlassPatchTraceFillRect, hdc, { rect, SolidBrushColor(brush), 0, 0, _ReturnAddress() });
+            DeferredRecordForDc deferredRecord(GlassPatchTraceFillRect, hdc, { rect, SolidBrushColor(brush), 0, 0, _ReturnAddress(), nullptr, 0, reinterpret_cast<UINT64>(rect), reinterpret_cast<UINT64>(brush) });
             return g_origFillRect(hdc, rect, brush);
         }
 
@@ -653,7 +755,7 @@ namespace GlassCore::PaintTrace
             HookScope hookScope;
             const RECT pr{x, y, x + w, y + h};
             DeferredRecordForDc deferredRecord(GlassPatchTracePatBlt, hdc,
-                { &pr, SolidBrushColor(static_cast<HBRUSH>(GetCurrentObject(hdc, OBJ_BRUSH))), 0, 0, _ReturnAddress() });
+                { &pr, 0, static_cast<LONG>(rop), 0, _ReturnAddress() });
             return g_origPatBlt(hdc, x, y, w, h, rop);
         }
 
@@ -662,7 +764,9 @@ namespace GlassCore::PaintTrace
                                          LPRECT rect, const DTTOPTS* options)
         {
             HookScope hookScope;
-            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawThemeTextEx, hdc, { rect, 0, partId, stateId, _ReturnAddress() });
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), text, textLen) : 0;
+            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawThemeTextEx, hdc, { rect, 0, partId, stateId, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength, reinterpret_cast<UINT64>(rect) });
             return g_origDrawThemeTextEx(theme, hdc, partId, stateId, text, textLen, textFlags, rect, options);
         }
 
@@ -677,7 +781,7 @@ namespace GlassCore::PaintTrace
         {
             HookScope hookScope;
             const RECT br{x, y, x + w, y + h};
-            DeferredRecordForDc deferredRecord(GlassPatchTraceBitBlt, hdc, { &br, 0, 0, 0, _ReturnAddress() });
+            DeferredRecordForDc deferredRecord(GlassPatchTraceBitBlt, hdc, { &br, 0, static_cast<LONG>(rop), 0, _ReturnAddress() });
             return g_origBitBlt(hdc, x, y, w, h, src, sx, sy, rop);
         }
 
@@ -686,7 +790,7 @@ namespace GlassCore::PaintTrace
         {
             HookScope hookScope;
             const RECT sr{x, y, x + w, y + h};
-            DeferredRecordForDc deferredRecord(GlassPatchTraceStretchBlt, hdc, { &sr, 0, 0, 0, _ReturnAddress() });
+            DeferredRecordForDc deferredRecord(GlassPatchTraceStretchBlt, hdc, { &sr, 0, static_cast<LONG>(rop), 0, _ReturnAddress() });
             return g_origStretchBlt(hdc, x, y, w, h, src, sx, sy, sw, sh, rop);
         }
 
@@ -906,6 +1010,7 @@ namespace GlassCore::PaintTrace
             g_origBeginPaint = reinterpret_cast<PfnBeginPaint>(Proc(user32, "BeginPaint"));
             g_origEndPaint = reinterpret_cast<PfnEndPaint>(Proc(user32, "EndPaint"));
             g_origGetDC = reinterpret_cast<PfnGetDC>(Proc(user32, "GetDC"));
+            g_origGetDCEx = reinterpret_cast<PfnGetDCEx>(Proc(user32, "GetDCEx"));
             g_origReleaseDC = reinterpret_cast<PfnReleaseDC>(Proc(user32, "ReleaseDC"));
             g_origExtTextOutW = reinterpret_cast<PfnExtTextOutW>(Proc(gdi32, "ExtTextOutW"));
             g_origDrawTextW = reinterpret_cast<PfnDrawTextW>(Proc(user32, "DrawTextW"));
@@ -953,6 +1058,7 @@ namespace GlassCore::PaintTrace
             tally(AttachOne(g_origBeginPaint, &MyBeginPaint));
             tally(AttachOne(g_origEndPaint, &MyEndPaint));
             tally(AttachOne(g_origGetDC, &MyGetDC));
+            tally(AttachOne(g_origGetDCEx, &MyGetDCEx));
             tally(AttachOne(g_origReleaseDC, &MyReleaseDC));
             tally(AttachOne(g_origExtTextOutW, &MyExtTextOutW));
             tally(AttachOne(g_origDrawTextW, &MyDrawTextW));
@@ -1002,7 +1108,7 @@ namespace GlassCore::PaintTrace
                 for (bool bit : g_attachedBits)
                     if (bit)
                         ++attachedCount;
-                DebugLog(DBG_IMPORTANT, L"[GlassCore][PaintTrace] attached=%d/25", attachedCount);
+                DebugLog(DBG_IMPORTANT, L"[GlassCore][PaintTrace] attached=%d/26", attachedCount);
             }
             return true;
         }
@@ -1031,28 +1137,29 @@ namespace GlassCore::PaintTrace
             if (g_attachedBits[0]) ok &= DetachOne(g_origBeginPaint, &MyBeginPaint);
             if (g_attachedBits[1]) ok &= DetachOne(g_origEndPaint, &MyEndPaint);
             if (g_attachedBits[2]) ok &= DetachOne(g_origGetDC, &MyGetDC);
-            if (g_attachedBits[3]) ok &= DetachOne(g_origReleaseDC, &MyReleaseDC);
-            if (g_attachedBits[4]) ok &= DetachOne(g_origExtTextOutW, &MyExtTextOutW);
-            if (g_attachedBits[5]) ok &= DetachOne(g_origDrawTextW, &MyDrawTextW);
-            if (g_attachedBits[6]) ok &= DetachOne(g_origDrawTextExW, &MyDrawTextExW);
-            if (g_attachedBits[7]) ok &= DetachOne(g_origTextOutW, &MyTextOutW);
-            if (g_attachedBits[8]) ok &= DetachOne(g_origFillRect, &MyFillRect);
-            if (g_attachedBits[9]) ok &= DetachOne(g_origPatBlt, &MyPatBlt);
-            if (g_attachedBits[10]) ok &= DetachOne(g_origDrawThemeTextEx, &MyDrawThemeTextEx);
-            if (g_attachedBits[11]) ok &= DetachOne(g_origSetBkColor, &MySetBkColor);
-            if (g_attachedBits[12]) ok &= DetachOne(g_origBitBlt, &MyBitBlt);
-            if (g_attachedBits[13]) ok &= DetachOne(g_origStretchBlt, &MyStretchBlt);
-            if (g_attachedBits[14]) ok &= DetachOne(g_origAlphaBlend, &MyAlphaBlend);
-            if (g_attachedBits[15]) ok &= DetachOne(g_origTransparentBlt, &MyTransparentBlt);
-            if (g_attachedBits[16]) ok &= DetachOne(g_origStretchDIBits, &MyStretchDIBits);
-            if (g_attachedBits[17]) ok &= DetachOne(g_origDrawFrameControl, &MyDrawFrameControl);
-            if (g_attachedBits[18]) ok &= DetachOne(g_origDrawEdge, &MyDrawEdge);
-            if (g_attachedBits[19]) ok &= DetachOne(g_origDrawIconEx, &MyDrawIconEx);
-            if (g_attachedBits[20]) ok &= DetachOne(g_origGradientFill, &MyGradientFill);
-            if (g_attachedBits[21]) ok &= DetachOne(g_origDrawThemeBackground, &MyDrawThemeBackground);
-            if (g_attachedBits[22]) ok &= DetachOne(g_origDrawThemeBackgroundEx, &MyDrawThemeBackgroundEx);
-            if (g_attachedBits[23]) ok &= DetachOne(g_origCreateCompatibleDC, &MyCreateCompatibleDC);
-            if (g_attachedBits[24]) ok &= DetachOne(g_origDeleteDC, &MyDeleteDC);
+            if (g_attachedBits[3]) ok &= DetachOne(g_origGetDCEx, &MyGetDCEx);
+            if (g_attachedBits[4]) ok &= DetachOne(g_origReleaseDC, &MyReleaseDC);
+            if (g_attachedBits[5]) ok &= DetachOne(g_origExtTextOutW, &MyExtTextOutW);
+            if (g_attachedBits[6]) ok &= DetachOne(g_origDrawTextW, &MyDrawTextW);
+            if (g_attachedBits[7]) ok &= DetachOne(g_origDrawTextExW, &MyDrawTextExW);
+            if (g_attachedBits[8]) ok &= DetachOne(g_origTextOutW, &MyTextOutW);
+            if (g_attachedBits[9]) ok &= DetachOne(g_origFillRect, &MyFillRect);
+            if (g_attachedBits[10]) ok &= DetachOne(g_origPatBlt, &MyPatBlt);
+            if (g_attachedBits[11]) ok &= DetachOne(g_origDrawThemeTextEx, &MyDrawThemeTextEx);
+            if (g_attachedBits[12]) ok &= DetachOne(g_origSetBkColor, &MySetBkColor);
+            if (g_attachedBits[13]) ok &= DetachOne(g_origBitBlt, &MyBitBlt);
+            if (g_attachedBits[14]) ok &= DetachOne(g_origStretchBlt, &MyStretchBlt);
+            if (g_attachedBits[15]) ok &= DetachOne(g_origAlphaBlend, &MyAlphaBlend);
+            if (g_attachedBits[16]) ok &= DetachOne(g_origTransparentBlt, &MyTransparentBlt);
+            if (g_attachedBits[17]) ok &= DetachOne(g_origStretchDIBits, &MyStretchDIBits);
+            if (g_attachedBits[18]) ok &= DetachOne(g_origDrawFrameControl, &MyDrawFrameControl);
+            if (g_attachedBits[19]) ok &= DetachOne(g_origDrawEdge, &MyDrawEdge);
+            if (g_attachedBits[20]) ok &= DetachOne(g_origDrawIconEx, &MyDrawIconEx);
+            if (g_attachedBits[21]) ok &= DetachOne(g_origGradientFill, &MyGradientFill);
+            if (g_attachedBits[22]) ok &= DetachOne(g_origDrawThemeBackground, &MyDrawThemeBackground);
+            if (g_attachedBits[23]) ok &= DetachOne(g_origDrawThemeBackgroundEx, &MyDrawThemeBackgroundEx);
+            if (g_attachedBits[24]) ok &= DetachOne(g_origCreateCompatibleDC, &MyCreateCompatibleDC);
+            if (g_attachedBits[25]) ok &= DetachOne(g_origDeleteDC, &MyDeleteDC);
 
             if (!ok)
             {

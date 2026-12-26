@@ -32,15 +32,15 @@ public sealed class PatchSessionClient : IDisposable
     private const int OffPatchJson = 312; // 56 + 128 wchar
     private const int JsonBufferBytes = 16384;
     private const int OffTrace = OffPatchJson + JsonBufferBytes;
-    private const int TraceEntrySize = 88; // v2: rect/color/theme/callerModuleBase/hdc/returnValue (GlassPatchSession.h)
+    private const int TraceEntrySize = 624; // v4: v3 + rectPointer/objectHandle в хвосте (GlassPatchSession.h)
     // Mirror kGlassPatchSessionTraceCapacity. The larger ring keeps the observed
-    // capture, including the BeginPaint immediately before the retained window.
-    private const int TraceCapacity = 4096;
+    // 7272-record capture, including its opening BeginPaint.
+    private const int TraceCapacity = 16384;
     private const int TraceDbgCapacityCount = 8; // kGlassPatchTraceDbgCapacity
     private const int TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize; // хвост (этап 1)
     private const int SectionSize = TraceDbgOffset + TraceDbgCapacityCount * 4;
 
-    private const uint Version = 2; // зеркало kGlassPatchSessionVersion
+    private const uint Version = 5; // зеркало kGlassPatchSessionVersion
     private const uint CmdNone = 0;
     private const uint CmdApplyPreview = 1;
     private const uint CmdClearPreview = 2;
@@ -86,7 +86,7 @@ public sealed class PatchSessionClient : IDisposable
         "gdi32!OffsetRgn", "gdi32!GetLayout", "gdi32!GetBoundsRect",
         "gdi32!SetBoundsRect", "gdi32!SetBkMode", "gdi32!SetTextColor",
         "gdi32!GetTextMetricsW", "gdi32!MoveToEx", "gdi32!SetTextAlign",
-        "gdi32!GetDeviceCaps", "gdi32!GdiFlush",
+        "gdi32!GetDeviceCaps", "gdi32!GdiFlush", "gdi32!CreatePen", "gdi32!CreateFontW",
     };
 
     // Имя API («user32!FillRect») -> id записи кольца (индекс в TraceApiNames).
@@ -371,7 +371,6 @@ public sealed class PatchSessionClient : IDisposable
                     StudioLog.Warn($"session trace ring overflow pid={_pid}: total={snapshot.Total} " +
                                    $"capacity={TraceCapacity}; oldest records were overwritten");
                 }
-                TraceSnapshotDiagnostics.TryWrite(_pid, snapshot);
                 return snapshot;
             }
             Thread.Sleep(1);
@@ -422,9 +421,20 @@ public sealed class PatchSessionClient : IDisposable
                 BitConverter.ToInt64(buffer, entryOffset + 8), BitConverter.ToInt64(buffer, entryOffset + 16),
                 BitConverter.ToInt64(buffer, entryOffset + 72), BitConverter.ToInt64(buffer, entryOffset + 80),
                 hasCallDepth ? (int)((reserved1 >> 28) & 0x0F) : 0, hasCallDepth,
-                (uint)BitConverter.ToInt32(buffer, entryOffset + 4)));
+                (uint)BitConverter.ToInt32(buffer, entryOffset + 4),
+                ReadTraceText(buffer, entryOffset), (uint)BitConverter.ToInt32(buffer, entryOffset + 600),
+                BitConverter.ToUInt64(buffer, entryOffset + 608), BitConverter.ToUInt64(buffer, entryOffset + 616)));
         }
         return new TraceSnapshot(result, debug, head, total);
+    }
+
+    // v3: текст текстового API — wchar_t text[256] по смещению 88 записи;
+    // textLength (DWORD по смещению 600) идёт в TraceRawEntry отдельно.
+    private static string ReadTraceText(byte[] buffer, int entryOffset)
+    {
+        var text = Encoding.Unicode.GetString(buffer, entryOffset + 88, 512);
+        var end = text.IndexOf('\0');
+        return end >= 0 ? text[..end] : text;
     }
 
     // Analyze a stable snapshot on a worker thread. Both public views are built

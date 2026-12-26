@@ -37,6 +37,14 @@ The following invariants are part of the procedure, not optional optimizations:
   `WindowNode.SelectedHighlightBrush`. It is an overlay, not a replacement for
   stripe parity or session background colors. Selecting another row, changing
   tabs, unloading a tree, or replacing a capture clears the old highlight.
+- Session row fills are one translucent color per kind: Paint (`BeginPaint`)
+  blue, GetDC (`GetDC`/`GetDCEx`) magenta-rose, CompatDC amber. Green is
+  deliberately not used for any session kind.
+- The first token of a row's API text is the handle argument the entry
+  actually carries: HWND for window-first APIs, HDC for DC calls, both for
+  `ReleaseDC`, and neither for DC-less APIs whose `Hwnd`/`Hdc` fields are
+  producer-assigned owner/session context. Sign-extended 32-bit handles are
+  shown without the leading `0xFFFFFFFF`.
 - The existing `TreeView` parent/child order and `RawIndex + 1` row numbers are
   presentation invariants for this work; no flat-list conversion, sibling sort,
   post-order presentation redesign, managed raw-order rewrite, or visible-row
@@ -91,25 +99,22 @@ copy up to 100 iterations with 1 ms sleeps and returns only when the cursors
 are equal and unchanged before/after the copy. If no stable snapshot is obtained,
 it throws `InvalidOperationException` rather than analyzing a partial entry.
 
-The shared ring holds 4096 entries (the native and managed constants must stay
-in sync). A root-window repaint can emit more than the former 512 entries; the
-larger ring preserves the opening `BeginPaint` of the observed 3085-record
-capture. If `Total` still exceeds the capacity, the snapshot is necessarily
+The shared ring holds 16384 entries (the native and managed constants must stay
+in sync). A root-window repaint can emit more than the former 4096 entries; a
+7272-record capture overwrote its opening `BeginPaint`, leaving an unmatched
+`EndPaint` and no sessions. The larger ring preserves that opener. If `Total`
+still exceeds the capacity, the snapshot is necessarily
 truncated and `PatchSessionClient` logs
 `session trace ring overflow`; an unmatched closer in that case must not be
 interpreted as a native or managed session-pairing failure.
 
-For temporary raw-order and session diagnosis, every stable snapshot is also
-written as JSON to `%LOCALAPPDATA%\GlassPlatform\Logs\TraceSnapshots`. The file
-contains the capture UTC time, capture uptime (`CaptureTick64`), target PID, and
-the complete `TraceSnapshot`: `Entries`, `DebugValues`, `Head`, and `Total`. The
-entry array retains logical
-ring order and every `TraceRawEntry` field before module resolution and Tick64
-sorting. Export is best-effort; an I/O or serialization failure only writes a
-Studio warning and does not fail the trace. Each stable capture, including a
-recapture, gets a separate file. This diagnostic JSON export is separate from
-LogViewer's Windows process-minidump command and is intended to be removed
-after the raw-order investigation.
+There is no automatic snapshot JSON export on the capture path. The
+user-invoked "Export to file" item in the trace list context menu opens
+a save dialog and writes the current analyzed trace as JSON through
+`TraceJsonExporter`: a `GlassPlatform.Trace` v1 header (export time,
+studio/target pid, target hwnd/class), the analyzed `Entries` in
+snapshot order, and the `Threads[].Rows` projection rows referencing
+them by `RawIndex`.
 
 The initial snapshot is taken **before** the stop command, as required. After
 the stop, callers compare `Head`/`Total` with the current cursors and recapture
@@ -155,11 +160,31 @@ sessions on the thread remain active and retain their relative order. For
 current depth-aware records, an exact active HDC match selects the ordinary
 call's session before the native top-session flag is considered. The flag can
 describe a stale CompatDC and is only a tie breaker between sessions with the
-same HDC. If the ring does not retain an opener for the call's HDC, the
-post-order API parent supplies the session context; an API parent is retained
-for an ordinary row only when it represents that same session. A CompatDC
+same HDC. If the ring does not retain an opener for the call's HDC and no
+active session was selected, the post-order API parent supplies the session
+context; an API parent is retained for an ordinary row only when it
+represents that same session. A forward-selected session is replaced by the
+API parent's session only on an exact HDC match with the API parent, so a
+later depth-0 sibling cannot steal a DC-less call from the session selected
+by its native hints. A CompatDC
 opener without an API parent can use the active session with the same native
 owner, while a new outer Paint/GetDC opener cannot inherit a CompatDC branch.
+An opener's tree parent is its forward-selected parent session, not
+automatically its post-order API parent: the reverse depth stack grafts
+every depth>=1 block onto the next shallower record, which placed a complete
+independent `GetDCEx`/`ReleaseDC` block (own returned HDCs, closed before
+the `BeginPaint` record) inside the later `BeginPaint`/`EndPaint` session.
+By factual per-thread sequence, HWND-arg Paint/GetDC openers are sibling
+sessions of the sessions around them — a complete `GetDCEx` block between
+calls of an earlier `GetDCEx` session that merely still holds its DC is a
+sibling root, not a sub-session — while a CompatDC opener stays nested
+under the session whose DC created it. Only a same-kind HWND-arg session
+with the same HDC (a post-order inner/outer pair) keeps the forward
+parent link.
+The API parent is kept for an opener only with positive evidence of true
+post-order nesting: it resolves to the opener's parent session, the forward
+pass recorded it as a child of this opener (outer opener emitted after the
+inner one), or it is an opener with the same HDC and session kind.
 Entries without call depth or native owner context retain the legacy
 stale-opener, HDC and last-matching fallbacks. This is not `SessionId`-based
 grouping and does not rewrite the captured ring in managed code. An outer
@@ -208,8 +233,10 @@ before UI application.
 - Do not treat the native top-session GetDC/CompatDC flag as the primary session
   identity. It can describe a stale deeper session after that DC was closed;
   exact HDC ownership and same-session API ancestry are the projection evidence.
-- The previous `Engine::IsActive()` guard is not proof that the native unload
-  crash is fixed. Native unload/crash validation is a separate required task.
+- The previous `Engine::IsActive()` guard alone was not proof that the native
+  unload crash is fixed; the consolidated two-stage stop/quiescence/log-worker
+  gates above are the fix candidates. Native unload/crash validation on
+  Windows remains a separate required task.
 - Do not retry the rejected partial-pin fallback through repeated
   `ProbeUnload`/`FreeLibraryAndExitThread`: it can remove the pin and leave a
   stale module handle.
@@ -232,15 +259,19 @@ before UI application.
   nested `BeginPaint` with different/same HDC, calls inside the original
   `BeginPaint`, cross-ordered closers, existing Paint/CompatDC sessions, exact
   HDC versus stale native-kind flags, owner-scoped CompatDC openers, unknown
-  HDC before a later post-order opener, API parents, native/managed pairing,
-  unmatched closers, unclosed openers, legacy depth fallback, and a 3085-write
-  ring-overflow fixture. The fixture shows the old 512-slot ring losing the
-  opener while the 4096-slot ring retains and pairs it. This is a portable model
+  HDC before a later post-order opener, session-first opener parenting for
+  independent `GetDCEx` blocks preceding a `BeginPaint` record (including
+  pre-opener paint-DC calls and DC-less compat calls), API parents,
+  native/managed pairing,
+  unmatched closers, unclosed openers, legacy depth fallback, and ring-overflow
+  fixtures (3085 writes against 512/16384 slots and 7272 writes against
+  4096/16384 slots). They show a smaller ring losing the opener while the
+  16384-slot ring retains and pairs it. This is a portable model
   check, not a Windows runtime test.
 - Portable session-pairing and shared-anchor regression model — passed; this is
   a model check, not a Windows runtime test.
 - Tree-sitter C# parsing for `MainWindow.xaml.cs`, `ProbeTraceClient.cs`,
-  `PatchSessionClient.cs`, and `TraceSnapshotDiagnostics.cs` — passed.
+  `PatchSessionClient.cs` — passed.
 - XAML and RESW XML parsing — passed.
 - `git diff --check` — passed.
 - `python3 contributing/check_documentation.py` — passed with 0 findings;
@@ -276,8 +307,9 @@ and the busy overlay throughout the complete operation.
 - `GlassUIStudio/MainWindow.xaml.cs` — capture orchestration, worker projection,
   UI application, progress, and AutoPreview integration.
 - `GlassUIStudio/Services/PatchSessionClient.cs` — snapshot and analysis APIs.
-- `GlassUIStudio/Services/TraceSnapshotDiagnostics.cs` — temporary best-effort
-  raw JSON export for order/session diagnosis.
+- Snapshot JSON diagnostics (`TraceSnapshotDiagnostics`, removed) — the
+  temporary raw JSON export was cancelled entirely; the pattern is
+  documented in `StudioUi.md` ("Trace log order") for possible restoration.
 - `GlassUIStudio/Services/ProbeTraceClient.cs` — snapshot/analysis records,
   the shared trace time anchor, and the probe-only worker pipeline.
 - `GlassCore/src/Hooks/ApiProbe.cpp` and `GlassCore/src/Hooks/PaintTrace.cpp` —

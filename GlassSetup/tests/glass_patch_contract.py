@@ -51,7 +51,6 @@ assert "doc.arch" not in registry and "doc.arch" not in patch_hooks
 assert 'MatchesStudioArch' in probe and 'MatchesStudioArch' in window_probe and 'PatchPaths.Arch' in window_probe
 trace_client = (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 session_client = (root / "GlassUIStudio/Services/PatchSessionClient.cs").read_text(encoding="utf-8")
-trace_diagnostics = (root / "GlassUIStudio/Services/TraceSnapshotDiagnostics.cs").read_text(encoding="utf-8")
 assert 'architecture mismatch' in trace_client
 # Этап 5: старый агент GlassUIStudio.Probe.dll удалён без фолбэка (D7).
 assert not (root / "GlassUIStudio.Probe").exists()
@@ -351,8 +350,8 @@ INVALID = {
 # --- Этап 2: PatchSession / временная классификация / PaintTrace ---
 session_h = (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
 for token in [
-    "kGlassPatchSessionVersion = 2", "kGlassPatchSessionJsonBufferBytes = 16384",
-    "kGlassPatchSessionTraceCapacity = 4096",
+    "kGlassPatchSessionVersion = 5", "kGlassPatchSessionJsonBufferBytes = 16384",
+    "kGlassPatchSessionTraceCapacity = 16384",
     "kGlassPatchSessionHeartbeatTimeoutMs = 3000",
     "Local\\GlassPlatform.PatchSession.",
     "GlassPatchSessionCmdApplyPreview", "GlassPatchSessionCmdClearPreview",
@@ -411,7 +410,7 @@ for token in [
     "OffTargetHwnd = 24", "OffHeartbeat = 32", "OffPatchJsonBytes = 40",
     "OffTraceEnabled = 44", "OffTraceHead = 48", "OffTraceCount = 52",
     "OffErrorText = 56", "OffPatchJson = 312", "JsonBufferBytes = 16384",
-    "TraceEntrySize = 88", "TraceCapacity = 4096", "TraceDbgCapacityCount = 8",
+    "TraceEntrySize = 624", "TraceCapacity = 16384", "TraceDbgCapacityCount = 8",
     "CreateFileMappingW",
     "OffPreviewKind = 20", "StatusPending = 3", "ErrRequiresRestart = 1",
     "SendCommandCore", "ApplyPreviewAsync", "ClearPreviewAsync",
@@ -422,7 +421,7 @@ for token in [
     assert token in session_cs, token
 assert "(A;;GA;;;S-1-15-2-1)" in session_cs  # DACL: пользователь + AppContainer (ALL APPLICATION PACKAGES)
 # v2 entries are 88 bytes on both architectures; the diagnostic tail follows
-# the complete 4096-entry ring. reserved0/hdc/returnValue are read at offsets
+# the complete 16384-entry ring. reserved0/hdc/returnValue are read at offsets
 # 64/72/80; +60 is the upper half of callerModuleBase, not reserved0.
 assert "BitConverter.ToInt32(buffer, entryOffset + 64)" in session_cs
 assert "BitConverter.ToInt32(buffer, entryOffset + 60)" not in session_cs
@@ -673,6 +672,126 @@ assert "BOOL WINAPI GlassCore_ProbeStop" in exports_cpp
 assert "GlassCore::PaintTrace::IsActive()" in exports_cpp
 assert "GlassCore::ApiProbe::IsActive()" in exports_cpp
 assert "bool IsActive() noexcept" in (root / "GlassCore/Include/Hooks/PaintTrace.h").read_text(encoding="utf-8")
+# Две ступени выгрузки GlassCore — одна последовательность для платформенного
+# стопа и probe-only зонда: остановка (детуры сняты, тишина детуров, воркер
+# лога остановлен) только потом освобождение образа. Краш выгрузки зонда
+# без LogViewer: detach без пред-detach ожидания и без устойчивой тишины,
+# Engine::Shutdown без остановки зонда, ProbeUnload без гейта воркера лога.
+_engine_src = (root / "GlassCore/src/Core/Engine.cpp").read_text(encoding="utf-8")
+_shutdown_body = _engine_src[_engine_src.index("void Shutdown()"):_engine_src.index("void Tick()")]
+assert _shutdown_body.index("GlassCore::ApiProbe::Stop()") < _shutdown_body.index("GlassCore::PaintTrace::DetachAll()")
+assert _engine_src.count("GlassCore::ApiProbe::Stop()") >= 3  # Initialize, Shutdown, HostExitShutdown
+assert "WaitForDetourQuiescence(1000, 0)" in _agent_src  # pre-detach drain (master ComboLBox)
+assert "WaitForDetourQuiescence(2000, 20)" in _agent_src  # sustained post-detach quiescence
+assert "InterlockedCompareExchange(&g_installed, 0, 0) != 0 ||" in _agent_src  # IsActive: installed || inDetour
+assert "Shared::Log::GlassLogClient::Instance().Stop()" in exports_cpp  # ProbeUnload stops log worker before free
+assert "GlassCore_IsApiProbeActive" in exports_cpp
+assert "GlassCore_IsApiProbeActive" in (root / "GlassCompat/src/GlassCompat.cpp").read_text(encoding="utf-8")
+
+# Панель «Окно» и карточки студии: глаз по фактической (живой) видимости окна,
+# строка пути с сокращением по середине, полосатые деревья окна/API, карточка
+# — только таблица с Style/ExStyle строками и горизонтальной прокруткой,
+# копирование параметров (выделение, Ctrl+C, меню «Копировать»).
+_window_probe_src = (root / "GlassUIStudio/Services/WindowProbe.cs").read_text(encoding="utf-8")
+assert "\\uE7B3" in _window_probe_src  # закрытый глаз скрытого окна
+assert 'EyeGlyph => _visibilityKind == "visible"' in _window_probe_src
+assert "ancestorShown && NativeMethods.IsWindowVisible(node.Hwnd)" in _window_probe_src  # живая эффективная видимость
+assert "public bool IsAltRow" in _window_probe_src  # полосатость дерева окна
+assert "StripeVisibility" in main_xaml
+assert "UpdateApiTreeStripes" in main_cs  # полосатость дерева API по видимым строкам
+assert "MiddleTruncatePath" in main_cs and "SetPathText" in main_cs
+assert 'SizeChanged="PathText_SizeChanged"' not in main_xaml and 'SizeChanged="LeftGrid_SizeChanged"' in main_xaml
+assert 'Name = "Style"' in main_cs and 'Name = "ExStyle"' in main_cs  # строки таблицы, не чипы под ней
+for _removed in ("ElementMetaText", "ElementRectText", "ElementStyleLabel",
+                 "ElementExStyleLabel", "StyleChips", "ExStyleChips", "FillStyleChips"):
+    assert _removed not in main_xaml and _removed not in main_cs, _removed
+assert 'HorizontalScrollBarVisibility="Auto"' in main_xaml  # таблица элемента прокручивается по горизонтали
+assert main_xaml.count('IsTextSelectionEnabled="True"') == 4  # имя/значение в обеих таблицах
+assert "ParamList_ContextRequested" in main_cs and "ParamList_PreviewKeyDown" in main_cs
+assert "Копировать" in main_cs
+# Строка пути меряется самим PathText (раньше пробный TextBlock вне дерева
+# давал мусорную ширину и путь урезался до одной буквы); таблица элемента не
+# подрезается горизонтальным скроллбаром (отступ снизу внутри прокрутки).
+assert "LeftGrid_SizeChanged" in main_cs and "LeftGrid_SizeChanged" in main_xaml
+assert "PathText.Measure(" in main_cs
+assert "var probe = new TextBlock" not in main_cs
+assert 'Padding="0,0,0,18"' in main_xaml
+# Колонки трассы больше не упираются в ширину заголовка (нет лимитера
+# перетаскивания), у горизонтально прокручиваемых списков — нижний отступ;
+# текст v3 в записи, findbar-поиск (Ctrl+F, навигация, HDC открывателей
+# сессий по возврату) и меню копирования по ячейке на месте.
+assert "_dragLogHeaderWidth - others" not in main_cs
+assert main_xaml.count('Padding="0,0,0,18"') >= 3
+assert "wchar_t text[256]" in session_h
+assert "CopyTraceTextW" in _probe_src and "CopyTraceTextW" in _paint_trace_src
+assert "ReadTraceText" in session_cs
+assert "TraceSearchBox" in main_xaml and "LeftControl" in main_cs and "TraceCard_PreviewKeyDown" not in main_cs
+assert "TraceList_ContextRequested" in main_cs and "Копировать ячейку" in main_cs
+assert "ReturnValue == number" in main_cs
+assert "e.KeyModifiers" not in main_cs and "IsVirtualKeyDown" in main_cs
+assert "FindAncestor<TreeViewItem>(source)" in main_cs
+assert "SplitTraceLogApiText" in main_cs and "ApiTextBody" in main_xaml
+assert "ConfigureTraceLogHorizontalScroll" in main_cs
+assert "TraceLogMinimumContentWidth" not in main_cs and "ScrollBarVisibility.Auto" in main_cs
+assert "ScrollBarVisibility.Auto" in main_cs
+assert "TraceTreeViewportWidth" in main_cs and "EnqueueTraceThreadWidthRefresh" in main_cs
+assert "TraceTreeVerticalBarWidth" in main_cs
+assert "TraceApiCharWidth" in main_cs and "TraceLogApiMinimumWidth" not in main_cs
+assert "presenter.Margin" in main_cs and "ItemsPresenter" in main_cs
+assert 'Width="{x:Bind Row.FillWidth, Mode=OneWay}"' in main_xaml
+assert "FitPathToWidth" in main_cs and "public double FillWidth" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert "RightPaddingWidth" in main_cs and "TraceLogRowContentWidth(row) + thread.RightPaddingWidth" in main_cs and "TraceTreeRightPadding" in main_cs
+assert 'Canvas.ZIndex="1"' in main_xaml
+assert "AcrylicInAppFillColorDefaultBrush" in main_xaml and "TraceSearchBarShadow" in main_xaml
+assert "TraceSearchOptionsButton" in main_xaml and "TraceSearchMatchCaseItem" in main_xaml and "TraceSearchWrapItem" in main_xaml
+assert "_traceSearchMatchCase" in main_cs and "_traceSearchWrap" in main_cs
+assert "TraceLogTree_SizeChanged" in main_cs and "ViewportWidth" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert 'HorizontalAlignment="Left" Width="{x:Bind Row.FillWidth' in main_xaml
+assert "ApplyLogDragVisualWidths" in main_cs
+assert "TraceSearchMatchCase_Click" in main_cs and "TraceSearchWrap_Click" in main_cs
+assert 'Width="380"' in main_xaml and "<MenuFlyout Placement=" in main_xaml
+assert "_traceSearchTimer" in main_cs and "TraceSearchTimer_OnTick" in main_cs and "_traceSearchGeneration" in main_cs
+assert "top + TraceLogRowViewModel.RowHeight <= scroll.VerticalOffset" in main_cs
+assert "GetActiveTraceThread" in main_cs and "ContainerFromIndex" in main_cs
+assert "VisibleRowTop" in main_cs and "IsTraceRowVisible" in main_cs
+assert "\\u2028" in main_cs and "\\u0085" in main_cs
+assert "ApiTreeFilterBox" in main_xaml and "ApplyApiTreeFilter" in main_cs and "ApiTree_FilterHint" in main_cs
+assert "ColorIndexName" in main_cs and "StockObjectName" in main_cs and "BuildTraceObjectMap" in main_cs
+assert "SwatchBrush" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert "CallParamExpand_Click" in main_cs and "RefreshCallParamsList" in main_cs
+assert "RectPointer" in main_cs and "ObjectHandle" in main_cs and "rectPointer" in (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
+assert "ProbeApisMaskValue" in (root / "GlassUIStudio/Services/StudioSettings.cs").read_text(encoding="utf-8") and "savedMask is null" in main_cs
+assert "GlassPatchTraceCreatePen" in (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
+assert "Probe_CreatePen" in (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
+assert "RopName" in main_cs and "BlitScalars" in main_cs and "AnimationOffsetY" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert "SnapshotParamRows" in main_cs and "OBJ_EXTPEN" in (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
+assert "ValueIndent" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert "ValueIndent + Level * 16" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert 'HorizontalScrollBarVisibility="Visible"' in (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
+assert "fIncUpdate" in main_cs and "CaptureCallParamsScrollAnchor" in main_cs
+assert "CallParamContentY" in main_cs
+assert main_xaml.count("ItemContainerTransitions") >= 2
+assert "0xC0C0C0" in main_cs
+assert "ObjectBreakdownRows" in main_cs
+assert "HatchStyleName" in main_cs and "CharSetName" in main_cs and "paletteIndex" in main_cs
+assert "0x{entry.Color:X}" in main_cs
+assert "IsTraceLogFocused" in main_cs and "GetFocusedElement" in main_cs
+_xaml_lines = main_xaml.splitlines()
+_log_title_line = next(i for i, l in enumerate(_xaml_lines) if 'x:Name="LogTitleText"' in l)
+assert any("TraceSearchHintText" in l for l in _xaml_lines[_log_title_line:_log_title_line + 8]), "Ctrl+F hint must sit in the snapshot card title row"
+assert "TraceApiTextBrush" in (root / "GlassUIStudio/App.xaml").read_text(encoding="utf-8")
+assert "{ThemeResource TraceApiTextBrush}" in main_xaml
+assert "TraceSearchHintText" in main_xaml and "Trace_SearchHotHint" in main_cs
+assert "CollectLogDragGrids" in main_cs and "_logColumnDragQueued" not in main_cs
+assert main_cs.count('ElementTitleText.Text = T("Element_Title")') >= 2
+assert "class CallParamRow : INotifyPropertyChanged" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+# «Параметры API» — сигнатурные имена по выбранному API, а не generic
+# Part/State из слотов записи: DrawTextW показывает format, ExtTextOut —
+# fuOptions, тема — iPartId/iStateId, BeginPaint — rcPaint.
+assert '"Part / State"' not in main_cs
+for _sig in ('Dec("format", entry.Part)', 'Dec("fuOptions", entry.Part)',
+             'Dec("iPartId", entry.Part)', 'Rect("rcPaint")', 'RopRow("rop", entry.Part)'):
+    assert _sig in main_cs, _sig
 assert "BOOL WINAPI GlassCore_ProbeSetApiFilter" in exports_cpp
 for export_name in ("GlassCore_ProbeOnlyInit", "GlassCore_ProbeSetApiFilter",
                     "GlassCore_ProbeStop", "GlassCore_ProbeUnload"):
@@ -687,6 +806,12 @@ assert "remoteMayBeInUse" in trace_client
 assert "PlatformLauncher.HasControlWindow(info.ProcessId)" in main_cs
 assert "session trace empty, Probe fallback" not in main_cs
 assert "RunSessionTraceAsync" in main_cs and "Trace_StatusSessionEmpty" in main_cs
+assert "CleanupDetached" in trace_client and "CleanupProbeAfterSnapshot" in trace_client
+assert "TraceCorrected" in trace_client and "_activeProbeGeneration" in main_cs
+assert "WaitForStableRingCounters" in trace_client and "CurrentTraceGeneration" in trace_client
+assert "collectionMinimumMs" in trace_client and "collectionQuietMs" in trace_client
+assert "FindModuleBaseOnce" in trace_client and "ExportRvaCache" in trace_client
+assert "InstallAll updateThreadsMs" in _probe_src and "UninstallAll updateThreadsMs" in _probe_src
 
 # --- Этап 3: окно студии (2 колонки, библиотека в меню) + Probe drag ---
 xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
@@ -749,7 +874,6 @@ assert "RefreshTraceLog(raw)" in main_cs and "BuildTraceList" not in main_cs
 # grouping, and the plain call-tree projection run on worker threads.
 assert "CaptureTraceSnapshot" in session_client and "AnalyzeTraceSnapshot" in session_client
 assert "CaptureTraceSnapshotCore" in session_client and "snapshot.Head == snapshot.Total" in session_client
-assert "TraceSnapshotDiagnostics.TryWrite(_pid, snapshot);" in session_client
 assert "list.RemoveAt(index);" in main_cs
 assert "for (var i = list.Count - 1; i >= index; --i)" not in main_cs
 assert "Match native PopSession" in main_cs
@@ -772,6 +896,8 @@ _end_paint_hook = _paint_trace_src[_paint_trace_src.index("BOOL WINAPI MyEndPain
 assert _end_paint_hook.index("g_origEndPaint") < _end_paint_hook.index("PopDc") < _end_paint_hook.index("Record(GlassPatchTraceEndPaint")
 _release_dc_hook = _paint_trace_src[_paint_trace_src.index("int WINAPI MyReleaseDC"):_paint_trace_src.index("HDC WINAPI MyCreateCompatibleDC")]
 assert _release_dc_hook.index("g_origReleaseDC") < _release_dc_hook.index("PopDc") < _release_dc_hook.index("Record(GlassPatchTraceReleaseDC")
+assert "HDC WINAPI MyGetDCEx" in _paint_trace_src and "Record(GlassPatchTraceGetDCEx" in _paint_trace_src
+assert "AttachOne(g_origGetDCEx, &MyGetDCEx)" in _paint_trace_src and "DetachOne(g_origGetDCEx, &MyGetDCEx)" in _paint_trace_src
 assert "Dictionary<(uint ThreadId, long Hdc, TraceSessionKind Kind), List<TraceSessionBuildContext>>" in main_cs
 assert "candidate.CallDepth == callDepth" in main_cs
 assert "candidate.CallDepth == entry.CallDepth" in main_cs
@@ -790,15 +916,66 @@ assert "TabViewSelectionChangedEventArgs" not in main_cs
 assert "FindTraceLogHeader(border) is not { } header" in main_cs
 assert "FindTraceLogHeader(sender as DependencyObject)" not in main_cs
 assert "public Brush HighlightBrush" in trace_client
+# One translucent session fill per kind: Paint blue, GetDC/GetDCEx
+# magenta-rose, CompatDC amber. The three fills must stay distinct.
+assert "TraceSessionKind.Paint => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 45, 110, 190))" in trace_client
+assert "TraceSessionKind.GetDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 190, 70, 150))" in trace_client
+assert "TraceSessionKind.CompatDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 190, 150, 40))" in trace_client
 assert "Row.HighlightBrush, Mode=OneWay" in xaml
 assert 'BorderThickness="3" CornerRadius="6"' in xaml
 assert 'Background="Transparent" IsHitTestVisible="False"' in xaml
-assert "Environment.SpecialFolder.LocalApplicationData" in trace_diagnostics
-assert '"GlassPlatform", "Logs", "TraceSnapshots"' in trace_diagnostics
-assert "Snapshot = snapshot" in trace_diagnostics and "JsonSerializer.Serialize(payload, JsonOptions)" in trace_diagnostics
-assert "CaptureTick64 = timeAnchor.TickCount64" in trace_diagnostics
-assert "Entries.Select" not in trace_diagnostics and "OrderBy" not in trace_diagnostics
-assert "catch (Exception ex)" in trace_diagnostics and "StudioLog.Warn" in trace_diagnostics
+assert "Snapshot JSON diagnostics were removed" in (root / "GlassUIStudio/docs/StudioUi.md").read_text(encoding="utf-8")
+assert "TraceStimulusMode" in trace_client and "SendHover" in (root / "GlassUIStudio/Services/TraceStimulus.cs").read_text(encoding="utf-8")
+_stimulus_text = (root / "GlassUIStudio/Services/TraceStimulus.cs").read_text(encoding="utf-8")
+assert "Select = 3" in _stimulus_text and "SendSelect" in _stimulus_text and "WM_LBUTTONDOWN" in _stimulus_text and "RestoreSelect" in _stimulus_text
+assert "сбрасывает текущее выделение" in _stimulus_text
+assert 'Content="Select"' in main_xaml
+assert "TraceJsonExporter" in main_cs and "Экспортировать в файл" in main_cs and "TryGetSaveFileName" in main_cs
+assert "GetSaveFileNameW" in native_cs and "CommDlgExtendedError" in native_cs and "OPENFILENAMEW" in native_cs
+assert "StringToHGlobalUni" in native_cs and "StringBuilder? lpstrFile" not in native_cs
+assert "GlassPlatform.Trace" in (root / "GlassUIStudio/Services/TraceJsonExporter.cs").read_text(encoding="utf-8")
+assert "TraceStimulusCombo" in main_xaml and "TraceStimulusCombo" in main_cs
+assert "Btn_Repaint" not in main_cs and "HighlightButton" not in main_xaml and "Repaint_Click" not in main_cs
+assert "TraceStimulusRow_SizeChanged" in main_cs and "TraceStimulusRow" in main_xaml
+assert "MinWidth=\"120\"" in main_xaml and "MinWidth=\"150\"" in main_xaml
+assert "LowLevelHooksTimeout" in main_cs and "HookBlockedPanel" in main_xaml
+assert "StudioTraceStimulus" not in main_cs and "RestoreHover(hoverHit" in probe_service
+# Hover traces must settle before the stimulus and collect past the whole
+# fade animation, or buffered-paint CompatDC sessions end up broken.
+_stimulus_src = (root / "GlassUIStudio/Services/TraceStimulus.cs").read_text(encoding="utf-8")
+assert "HoverSettleQuietMs" in _stimulus_src and "HoverMinimumMs" in _stimulus_src and "HoverQuietMs" in _stimulus_src
+assert "WaitForQuiet" in _stimulus_src and "WaitForQuietAsync" in _stimulus_src
+assert "HoverSettleQuietMs" in trace_client and "HoverMinimumMs" in trace_client and "HoverQuietMs" in trace_client
+assert "WaitForQuietAsync" in main_cs and "HoverMinimumMs" in main_cs
+# Hover lock physically moves the cursor away; collection blocks physical
+# mouse movement and lifts the block before analysis.
+assert "MoveCursorAwayOnLock" in probe_service and "SetMouseMoveBlocked" in probe_service
+assert "SetCursorPos" in native_cs and "MoveCursorAway" in probe_service
+assert "MouseMoveBlockChanged" in trace_client and "MouseMoveBlockChanged" in main_cs
+assert "lock cursor-away armed=" in probe_service and "trace stimulus initial mode=" in main_cs
+# Cursor handling is mode-independent: LockAt always moves the physical
+# cursor away, and both trace producers block movement from activation
+# through collection (unblocked before analysis).
+assert main_cs.count("_probe.MoveCursorAwayOnLock = true;") == 2
+assert "MoveCursorAway(info.HighlightRect);" in probe_service
+assert trace_client.index("MouseMoveBlockChanged?.Invoke(true)") < trace_client.index("probe stage=inject")
+_session_block = main_cs.index("session.SetTraceTarget(info.Hwnd)")
+assert _session_block < main_cs.index("_probe.SetMouseMoveBlocked(true);", _session_block) < main_cs.index("await session.StartTraceAsync()", _session_block)
+assert "WindowProbe.Repaint(saved.Owner)" in _stimulus_src
+# CompatDC sessions must not chain into previous cached CompatDCs
+# (depth grew per buffered-paint frame); guides are O(depth), and the
+# projection/apply stages are timed in the log for hang diagnosis.
+assert "candidate.Kind == TraceSessionKind.CompatDc ? 0 : 1" in main_cs
+assert "suffixOr" in main_cs and "trace log projection built" in main_cs and "trace log applied" in main_cs
+assert "bestExact" in main_cs and "trace log projection start" in main_cs
+assert "DispatcherQueue.GetForCurrentThread() is null" in main_cs
+assert "trace log projection sessions done" in main_cs and "trace log projection parents done" in main_cs and "trace log projection rows done" in main_cs
+assert "trace log projection session anomalies" in main_cs and "unmatchedCloserCandidates" in main_cs
+assert "OrderBy(candidate => candidate.CallDepth <= callDepth" not in main_cs
+# uxtheme buffered paint caches its DC instead of deleting it: an open
+# UxTheme CompatDC at snapshot end is cache-held, not a broken session.
+assert "IsBufferedCacheDc" in main_cs and "Trace_LogCachedDc" in main_cs
+assert "FromUxTheme" in main_cs
 assert "Task.Run(() => session!.CaptureTraceSnapshot())" in main_cs
 assert "Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot))" in main_cs
 assert "await RefreshTraceLog(raw)" in main_cs
@@ -809,12 +986,21 @@ assert "Environment.TickCount64" in trace_client
 assert "DateTime.UtcNow.Subtract(TimeSpan.FromMilliseconds(tick64))" not in main_cs
 assert "anchor.ToUtc(tick64)" in main_cs
 assert "FormatTraceLogTime(node.Entry.Tick64, options.TimeAnchor)" in main_cs
-assert "BuildCallParamRows(row.Raw)" in main_cs
+# The first list token is the handle argument the entry actually carries:
+# HWND for window-first APIs, HDC for DC calls, both for ReleaseDC, and
+# neither for DC-less APIs whose Hwnd/Hdc fields are producer-assigned
+# owner/session context rather than call arguments.
+assert 'case "BeginPaint" or "EndPaint" or "GetDC" or "GetDCEx"' in main_cs
+assert 'case "ReleaseDC":' in main_cs
+assert "FormatTraceHandle(entry.Hdc)" in main_cs
+assert "FormatTraceHandle(entry.Hwnd)" in main_cs
+assert "0x{entry.Hwnd:X}" not in main_cs and "0x{entry.Hdc:X}" not in main_cs
+assert "BuildCallParamRows(row.Raw, map)" in main_cs
 assert "BuildCallParamRows(entry)" in main_cs
 _call_params = main_cs[main_cs.index("private static List<CallParamRow> BuildCallParamRows"):]
 _call_params = _call_params[:_call_params.index("private async Task ShowHookEditDialogAsync")]
 assert "Call_Param_Api" not in _call_params and "Call_Param_Time" not in _call_params
-assert 'Name = "HWND"' in _call_params and 'Name = "return"' in _call_params
+assert 'Handle("hWnd", entry.Hwnd)' in _call_params and 'Name = "return"' in _call_params
 assert "_sessionPreview.ReadTrace()" not in main_cs and "previewSession.ReadTrace()" not in main_cs
 # The busy shroud has a spinner, determinate progress bar, and localized text.
 assert "TraceAnalysisOverlay" in xaml and "TraceAnalysisProgressRing" in xaml
@@ -875,9 +1061,9 @@ assert "Trace_ThreadHeaderFormat" in main_cs
 # RootNodes passes a TreeViewNode to ItemTemplate. TraceLogTreeNode exposes
 # the row as Row so the custom template keeps strongly typed x:Bind bindings.
 _trace_row_xaml = xaml[xaml.index('x:DataType="services:TraceLogTreeNode"'):]
-assert 'Text="{x:Bind Row.ApiText}"' in _trace_row_xaml
+assert 'Text="{x:Bind Row.ApiPrefix}"' in _trace_row_xaml and 'Text="{x:Bind Row.ApiTextBody}"' in _trace_row_xaml
 assert 'Text="{x:Bind Row.AnomalyText, Mode=OneWay}"' in _trace_row_xaml
-assert _trace_row_xaml.index('Text="{x:Bind Row.ApiText}"') < _trace_row_xaml.index(
+assert _trace_row_xaml.index('Text="{x:Bind Row.ApiTextBody}"') < _trace_row_xaml.index(
     'Text="{x:Bind Row.AnomalyText, Mode=OneWay}"')
 # Check the attribute through XML rather than depending on attribute order or
 # on Loaded being the first attribute on <TreeView>. The handler is required.
@@ -944,7 +1130,7 @@ assert "if (!raw[i].HasCallDepth)" in main_cs
 assert "ShowBottomVertical = immediateParent && !isLast" in main_cs
 assert "public bool ShowCloserParentGuide => Node.IsCloser && Level > 0;" in trace_client
 assert "ShowBottomVertical = immediateParent && continues" not in main_cs
-assert "row.Number = row.Node.RawIndex + 1" in main_cs
+assert "row.Number = ++number" in main_cs and "logical pre-order" in main_cs
 # Raw capture numbers and stripe parity are independent: collapsing a branch
 # may change the visible ordinal, but must never renumber the API rows.
 assert "row.IsAltRow = row.Number" not in main_cs

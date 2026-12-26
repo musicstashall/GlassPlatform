@@ -50,8 +50,6 @@
   <data name="AutoVerdict_Partial" xml:space="preserve"><value>partially (some calls are outside the patch catalog)</value></data>
   <data name="AutoVerdict_NotWorked" xml:space="preserve"><value>no patchable calls (likely GDI+/Direct2D/bitmap buffer)</value></data>
   <data name="Status_AutoVerdictFormat" xml:space="preserve"><value>Auto verdict: {0} — trace groups {1}, patchable {2}, outside {3}.</value></data>
-  <data name="Btn_Repaint" xml:space="preserve"><value>Repaint target</value></data>
-  <data name="Btn_Highlight" xml:space="preserve"><value>Highlight in target</value></data>
   <data name="Btn_Refresh" xml:space="preserve"><value>Refresh</value></data>
   <data name="Btn_RefreshCatalog" xml:space="preserve"><value>Refresh catalog</value></data>
   <data name="Btn_DownloadEnable" xml:space="preserve"><value>Download &amp; enable</value></data>
@@ -67,13 +65,16 @@
   <data name="Trace_Title" xml:space="preserve"><value>Patch constructor</value></data>
   <data name="Btn_Trace" xml:space="preserve"><value>Collect API trace</value></data>
   <data name="Trace_Mode" xml:space="preserve"><value>Background mode</value></data>
-  <data name="Trace_StatusInitial" xml:space="preserve"><value>Lock an HWND: with Auto-probing on, the trace is collected automatically; otherwise press “Collect API trace”. The window is repainted and API calls are recorded in the session ring.</value></data>
-  <data name="AutoProbe_Header" xml:space="preserve"><value>Auto-probing</value></data>
-  <data name="AutoProbe_On" xml:space="preserve"><value>On capture</value></data>
+  <data name="Trace_StatusInitial" xml:space="preserve"><value>Lock an HWND: with Auto-trace on, the trace is collected automatically; otherwise press “Collect API trace”. The window is repainted and API calls are recorded in the session ring.</value></data>
+  <data name="AutoProbe_Header" xml:space="preserve"><value>Auto-trace</value></data>
+  <data name="Trace_StimulusPath" xml:space="preserve"><value>Trace path</value></data>
+  <data name="HookBlocked_Text" xml:space="preserve"><value>The low-level mouse hook is prohibited by the LowLevelHooksTimeout registry value (=1): Windows cannot invoke the hook within 1 ms, so aiming is unavailable. Allow the hook to set the value to 1000.</value></data>
+  <data name="HookBlocked_Allow" xml:space="preserve"><value>Allow</value></data>
+  <data name="AutoProbe_On" xml:space="preserve"><value>On target lock</value></data>
   <data name="AutoProbe_Off" xml:space="preserve"><value>Off — manual trace</value></data>
   <data name="Probe_ManageTitle" xml:space="preserve"><value>Probe management</value></data>
   <data name="UnloadProbe_Header" xml:space="preserve"><value>Unload probe after trace</value></data>
-  <data name="UnloadProbe_On" xml:space="preserve"><value>Unload (platform off)</value></data>
+  <data name="UnloadProbe_On" xml:space="preserve"><value>Unload</value></data>
   <data name="UnloadProbe_Off" xml:space="preserve"><value>Keep loaded</value></data>
   <data name="Trace_StatusRunning" xml:space="preserve"><value>Tracing target…</value></data>
   <data name="Trace_AnalysisRunning" xml:space="preserve"><value>Analysis in progress...</value></data>
@@ -88,6 +89,14 @@
   <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>The window produced no paint in the wait window.</value></data>
   <data name="Trace_HeaderSessionsFormat" xml:space="preserve"><value>Paint sessions: {0}</value></data>
   <data name="Trace_FilterByApi" xml:space="preserve"><value>Filter by API</value></data>
+  <data name="Trace_SearchHint" xml:space="preserve"><value>Search:</value></data>
+  <data name="Trace_SearchNext" xml:space="preserve"><value>Next match (Enter)</value></data>
+  <data name="Trace_SearchPrev" xml:space="preserve"><value>Previous match (Shift+Enter)</value></data>
+  <data name="Trace_SearchClose" xml:space="preserve"><value>Close search (Esc)</value></data>
+  <data name="Trace_SearchHotHint" xml:space="preserve"><value>Press Ctrl+F to search</value></data>
+  <data name="Trace_SearchMatchCase" xml:space="preserve"><value>Match case</value></data>
+  <data name="Trace_SearchWrapAround" xml:space="preserve"><value>Wrap around</value></data>
+  <data name="Trace_SearchOptions" xml:space="preserve"><value>Search options</value></data>
   <data name="Trace_CondNone" xml:space="preserve"><value>(none)</value></data>
   <data name="Trace_CondForbid" xml:space="preserve"><value>Forbid flag:</value></data>
   <data name="Trace_CondRequire" xml:space="preserve"><value>Require flag:</value></data>
@@ -103,6 +112,7 @@
   <data name="Trace_ThreadHeaderFormat" xml:space="preserve"><value>Thread {0}</value></data>
   <data name="Trace_LogUnmatchedCloser" xml:space="preserve"><value>unmatched closer</value></data>
   <data name="Trace_LogUnclosedSession" xml:space="preserve"><value>unclosed session</value></data>
+  <data name="Trace_LogCachedDc" xml:space="preserve"><value>DC in uxtheme cache</value></data>
   <data name="Trace_ProbeHeader" xml:space="preserve"><value>Groups from trace</value></data>
   <data name="Trace_FilterAllApis" xml:space="preserve"><value>All APIs</value></data>
   <data name="Trace_HooksFromRule" xml:space="preserve"><value>Hooks loaded from the saved rule. Collect a new trace or edit the selection.</value></data>
@@ -133,7 +143,6 @@
   <data name="Status_NeedLocked" xml:space="preserve"><value>Probe and lock a control first.</value></data>
   <data name="Status_SelectRoleKind" xml:space="preserve"><value>Select a Window role and a Control kind.</value></data>
   <data name="Status_InvalidStyleMask" xml:space="preserve"><value>Style mask is invalid; use hex such as 0x10000000 or leave it empty.</value></data>
-  <data name="Status_RepaintRequestedFormat" xml:space="preserve"><value>Repaint requested for {0}.</value></data>
   <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>This HWND no longer exists; the tree is a snapshot of the last target state.</value></data>
   <data name="Tree_Title" xml:space="preserve"><value>Windows</value></data>
   <data name="Tree_EmptyHint" xml:space="preserve"><value>The tree is empty. Use the HUB cursor (Ctrl+Alt+Shift+P), hover a window and lock an element — the window hierarchy will appear here.</value></data>
@@ -285,6 +294,8 @@
   </data>
   <data name="ApiTree_Title" xml:space="preserve"><value>API hooks</value></data>
   <data name="ApiTree_EmptyHint" xml:space="preserve"><value>No API hooks are available.</value></data>
+  <data name="ApiTree_FilterHint" xml:space="preserve"><value>Tree filter: module or API</value></data>
+  <data name="ApiTree_FilterEmptyHint" xml:space="preserve"><value>No matches for the filter.</value></data>
   <data name="Log_Title" xml:space="preserve"><value>Trace snapshot</value></data>
   <data name="Trace_EmptyInstruction" xml:space="preserve"><value>Capture a target with the HUB cursor (Ctrl+Alt+Shift+P), then start tracing automatically when the target is captured, or manually.</value></data>
   <data name="Log_ColNumber" xml:space="preserve"><value>№</value></data>

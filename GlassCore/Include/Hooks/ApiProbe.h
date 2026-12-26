@@ -28,9 +28,13 @@ namespace GlassCore::ApiProbe
     // недоступна или установка не удалась.
     [[nodiscard]] bool Start() noexcept;
 
-    // Снять все детуры зонда и закрыть представление секции. false means
-    // that hooks or active detour threads still require another stop attempt.
+    // Ступень 1 выгрузки зонда (единая для probe-only и платформенного
+    // стопа): флаги остановки -> ожидание ухода активных детуров ->
+    // detach-транзакция -> устойчивая тишина детуров -> закрытие секции.
+    // false means that hooks or active detour threads still require
+    // another stop attempt; образ выгружать нельзя.
     [[nodiscard]] bool Stop() noexcept;
 
+    // true, пока детур установлен или вызов детура ещё исполняется.
     [[nodiscard]] bool IsActive() noexcept;
 }

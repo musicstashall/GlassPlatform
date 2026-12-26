@@ -52,7 +52,9 @@ public sealed record TraceRawEntry(
     long CallerModuleBase, uint CallerOffset,
     uint SessionId, bool HandledByPlatform, string Caller = "", bool SessionFromGetDc = false, bool SessionFromCompatDc = false,
     long Hwnd = 0, long Tick64 = 0, long Hdc = 0, long ReturnValue = 0,
-    int CallDepth = 0, bool HasCallDepth = false, uint ThreadId = 0);
+    int CallDepth = 0, bool HasCallDepth = false, uint ThreadId = 0,
+    string Text = "", uint TextLength = 0,
+    ulong RectPointer = 0, ulong ObjectHandle = 0);
 
 public enum TraceSessionKind
 {
@@ -78,6 +80,10 @@ public sealed class TraceLogNode
     public TraceLogNode? SessionCloser { get; set; }
     public bool IsAnomalous { get; set; }
     public bool IsUnclosed { get; set; }
+    // CompatDC от uxtheme (buffered paint): DC возвращён в кэш потока в
+    // EndBufferedPaint и физически удалится только при вытеснении —
+    // незакрытая в снимке сессия здесь ожидаема, а не аномалия.
+    public bool IsBufferedCacheDc { get; set; }
     public bool IsUnmatchedCloser { get; set; }
     public bool HasChildren => Children.Count > 0;
     // Связь с визуальной моделью нужна только для построения RootNodes;
@@ -86,12 +92,97 @@ public sealed class TraceLogNode
 }
 
 // Строка таблицы «Параметры API»: имя параметра и его значение.
-public sealed class CallParamRow
+// Строки с Children разворачиваются в карточке (ректы, объекты по карте
+// хэндлов); свёрнутый родитель показывает только своё числовое значение.
+public sealed class CallParamRow : INotifyPropertyChanged
 {
-    public string Name { get; set; } = "";
-    public string Value { get; set; } = "";
+    private string _name = "";
+    private string _value = "";
+    private bool _isAltRow;
+    private bool _isExpanded;
+    private int _level;
+
+    public string Name
+    {
+        get => _name;
+        set { if (_name != value) { _name = value; OnPropertyChanged(); } }
+    }
+    public string Value
+    {
+        get => _value;
+        set { if (_value != value) { _value = value; OnPropertyChanged(); } }
+    }
     // Чередование фона таблицы «Параметры API» по видимому порядку строк.
-    public bool IsAltRow { get; set; }
+    public bool IsAltRow
+    {
+        get => _isAltRow;
+        set { if (_isAltRow != value) { _isAltRow = value; OnPropertyChanged(); } }
+    }
+
+    public List<CallParamRow> Children { get; } = [];
+    public bool HasChildren => Children.Count > 0;
+
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set { if (_isExpanded != value) { _isExpanded = value; OnPropertyChanged(); OnPropertyChanged(nameof(ExpanderGlyph)); } }
+    }
+
+    // Глубина в развёрнутой проекции: смещает шеврон и имя в карточке.
+    public int Level
+    {
+        get => _level;
+        set
+        {
+            if (_level == value) return;
+            _level = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(NameMargin));
+            OnPropertyChanged(nameof(ValueTextMargin));
+        }
+    }
+
+    public string ExpanderGlyph => IsExpanded ? "▾" : "▸";
+    public Visibility ExpanderVisibility => HasChildren ? Visibility.Visible : Visibility.Collapsed;
+    // Шеврон разворота живёт в колонке параметра; имя сдвигает только глубина.
+    public Thickness NameMargin => new(8 + Level * 16, 0, 0, 0);
+
+    // Левый отступ текста значения: базовый слот шеврона (24 — как кнопка
+    // шеврона в дереве трассы, строки с шевроном и без него начинают значение
+    // с одной вертикали) плюс симметричный первой колонке (NameMargin =
+    // 8 + Level*16) дополнительный отступ за глубину: дочерние строки
+    // сдвигают значение вправо на 16 за каждый уровень.
+    public const double ValueIndent = 24;
+    public Thickness ValueTextMargin => new(ValueIndent + Level * 16, 0, 0, 0);
+
+    // Анимация разворота строки карточки — как у дерева трассы:
+    // смещение/прозрачность на время анимации, затем сброс в 0/1.
+    private double _animationOffsetY;
+    public double AnimationOffsetY
+    {
+        get => _animationOffsetY;
+        set { if (_animationOffsetY != value) { _animationOffsetY = value; OnPropertyChanged(); } }
+    }
+    private double _animationOpacity = 1;
+    public double AnimationOpacity
+    {
+        get => _animationOpacity;
+        set { if (_animationOpacity != value) { _animationOpacity = value; OnPropertyChanged(); } }
+    }
+
+    // Цветовой параметр (COLORREF): карточка показывает образец с бордюром.
+    // Кисть создаётся лениво при чтении; фоновый поиск свойство не трогает.
+    public uint? ColorRef { get; set; }
+    public bool HasColorSwatch => ColorRef is not null;
+    public Visibility SwatchVisibility => HasColorSwatch ? Visibility.Visible : Visibility.Collapsed;
+    public Brush? SwatchBrush => ColorRef is { } color
+        ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, (byte)color, (byte)(color >> 8), (byte)(color >> 16)))
+        : null;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
 // Одна строка визуального API-дерева. Children — сырая иерархия, а не
@@ -113,7 +204,21 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     internal TraceLogTimeAnchor TimeAnchor { get; set; } = null!;
     public string Module { get; set; } = "";
     public string ApiText { get; set; } = "";
-    private double _contentWidth = 720;
+    // Части ApiText для Runs в шаблоне строки: текст API — отдельным
+    // (окрашенным) куском между префиксом и хвостом строки вызова.
+    public string ApiPrefix { get; set; } = "";
+    public string ApiTextBody { get; set; } = "";
+    public string ApiSuffix { get; set; } = "";
+    // Ширина заливок строки: ширина всего содержимого потока
+    // (thread.ContentWidth, уже с запасом под вертикальную полосу),
+    // чтобы фон доходил до правого края списка на любой прокрутке.
+    private double _fillWidth;
+    public double FillWidth
+    {
+        get => _fillWidth;
+        set { if (_fillWidth != value) { _fillWidth = value; OnPropertyChanged(); } }
+    }
+    private double _contentWidth;
     public double ContentWidth
     {
         get => _contentWidth;
@@ -129,8 +234,9 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public const double IndentStep = 24;
     public double IndentWidth => IndentLevel * IndentStep;
     public GridLength IndentGridLength => new GridLength(IndentWidth);
-    // Stripe parity describes the visible projection, not the raw capture
-    // number. Number remains RawIndex + 1 and is never used for striping.
+    // Stripe parity describes the visible projection, not the capture
+    // number. Number is the logical pre-order ordinal (parent before
+    // descendants) and is never used for striping.
     private bool _isAltRow;
     public bool IsAltRow
     {
@@ -158,10 +264,14 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
         set { if (_anomalyText != value) { _anomalyText = value; OnPropertyChanged(); } }
     }
     public TraceSessionKind SessionKind { get; set; }
+    // One translucent fill per session kind: Paint (BeginPaint) blue,
+    // GetDC/GetDCEx magenta-rose, CompatDC amber. Green is deliberately not
+    // used, and the magenta-rose hue differs from the violet selected-row
+    // border below so a session fill cannot be mistaken for selection.
     public SolidColorBrush RowBackground => SessionKind switch
     {
         TraceSessionKind.Paint => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 45, 110, 190)),
-        TraceSessionKind.GetDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 45, 110, 190)),
+        TraceSessionKind.GetDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 190, 70, 150)),
         TraceSessionKind.CompatDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 190, 150, 40)),
         _ => new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
     };
@@ -254,11 +364,24 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
     public List<TraceLogNode> Roots { get; } = [];
     public ObservableCollection<TraceLogRowViewModel> RootRows { get; } = [];
     public ObservableCollection<TraceLogRowViewModel> Rows { get; } = [];
-    private double _contentWidth = 720;
+    private double _contentWidth;
     public double ContentWidth
     {
         get => _contentWidth;
         set { if (_contentWidth != value) { _contentWidth = value; OnPropertyChanged(); } }
+    }
+    // Фактическая ширина вьюпорта дерева этого потока (приходит из
+    // SizeChanged дерева): заливки строк не уже её, иначе при широкой
+    // колонке студии фон обрывается справа, а не следует за шириной.
+    public double ViewportWidth { get; set; }
+    // Запас под вертикальную полосу в оверлейном режиме (= её ширина):
+    // включается один раз в требуемую ширину строк, чтобы текст у
+    // правого края прокрутки останавливался перед полосой.
+    private double _rightPaddingWidth;
+    public double RightPaddingWidth
+    {
+        get => _rightPaddingWidth;
+        set { if (_rightPaddingWidth != value) { _rightPaddingWidth = value; OnPropertyChanged(); } }
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -579,13 +702,14 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
 
 // Raw — сырые записи кольца (нижний «Снимок трассы»); null при неудаче.
 public sealed record TraceResult(bool Ok, string Error, IReadOnlyList<TraceEventInfo> Events,
-    IReadOnlyList<TraceRawEntry>? Raw = null);
+    IReadOnlyList<TraceRawEntry>? Raw = null, bool CleanupDetached = false);
 
 // Зонд (этап 5, D7): встроенный ApiProbe в GlassCore. Старый агент
 // GlassUIStudio.Probe.dll удалён без фолбэка. При незапущенной платформе:
 // маркер Local\GlassCore.ProbeOnly.<pid> -> LoadLibrary(GlassCore) ->
 // GlassCore_ProbeOnlyInit -> ApiProbe пишет в кольцо GlassPatchSession ->
-// перерисовка -> GlassCore_ProbeStop. При запущенной платформе путь —
+// перерисовка -> снапшот -> анализ/UI; Stop/Unload после снапшота —
+// фоновая задача под _gate. При запущенной платформе путь —
 // сессионный (MainWindow.RunSessionTraceAsync), здесь не вызываем.
 public sealed class ProbeTraceClient : IAsyncDisposable
 {
@@ -638,14 +762,33 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     // GlassCore.dll из процесса (только при незапущенной платформе).
     public bool UnloadAfterTrace { get; set; } = true;
 
+    // Блокировка физического движения мыши на время активации зонда и
+    // сбора при любом режиме (ProbeService LL-хук): ставит
+    // ProbeTraceClient в начале TraceCore, снимает сразу после конца
+    // окна сбора, до снапшота/анализа.
+    public Action<bool>? MouseMoveBlockChanged { get; set; }
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     // Последний pid, в который мог остаться загруженный GlassCore.dll
     // (если выгрузка после ProbeStop не удалась) — для повторной попытки
     // при DisposeAsync. 0 — зондов нет.
     private uint _lastProbePid;
 
+    // Поколение последнего захвата, реально прошедшего под _gate.
+    // Фоновая остановка зонда после снапшота сверяет курсоры кольца;
+    // исправление публикуется, только пока его поколение актуально.
+    private long _traceGeneration;
+    public long CurrentTraceGeneration => Interlocked.Read(ref _traceGeneration);
+
+    // Поднимается на рабочем потоке, когда пост-стоп проверка нашла в
+    // кольце запись, дописанную после уже отданного в UI снапшота.
+    // Нагрузка — свежий анализ исправленного снапшота; подписчик сам
+    // маршалит вызов на UI-поток.
+    public event Action<long, TraceAnalysisResult>? TraceCorrected;
+
     public async Task<TraceResult> TraceAsync(uint pid, string arch, IntPtr hwnd, int durationMs = 3000,
-        IReadOnlyList<uint>? apiFilter = null, CancellationToken ct = default, IProgress<double>? progress = null)
+        IReadOnlyList<uint>? apiFilter = null, CancellationToken ct = default, IProgress<double>? progress = null,
+        TraceStimulusMode stimulus = TraceStimulusMode.Default)
     {
         if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
             return new TraceResult(false,
@@ -663,9 +806,11 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             return new TraceResult(false,
                 "platform present (control window): use session trace", []);
         await _gate.WaitAsync(ct);
+        TraceResult? result = null;
         try
         {
-            return await Task.Run(() => TraceCore(pid, hwnd, durationMs, apiFilter, ct, progress), ct);
+            result = await Task.Run(() => TraceCore(pid, hwnd, durationMs, apiFilter, ct, progress, stimulus), ct);
+            return result;
         }
         catch (Exception ex)
         {
@@ -675,7 +820,12 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            // При CleanupDetached гейт освобождает фоновая задача жизненного
+            // цикла зонда по завершении Stop/Unload: путь построения трассы
+            // в UI её не ждёт, но следующий захват всё равно стартует только
+            // после полной остановки предыдущего зонда.
+            if (result?.CleanupDetached != true)
+                _gate.Release();
         }
     }
 
@@ -699,8 +849,10 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     }
 
     private TraceResult TraceCore(uint pid, IntPtr hwnd, int durationMs, IReadOnlyList<uint>? apiFilter,
-        CancellationToken ct, IProgress<double>? progress)
+        CancellationToken ct, IProgress<double>? progress, TraceStimulusMode stimulus)
     {
+        var generation = Interlocked.Increment(ref _traceGeneration);
+        var stageTimer = Stopwatch.StartNew();
         progress?.Report(0.05);
         var corePath = FindCoreDll();
         if (corePath is null)
@@ -712,6 +864,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         var moduleLoaded = false;
         var stopCompleted = false;
         var unloadCompleted = false;
+        var mouseBlocked = false;
 
         string? StopProbe()
         {
@@ -725,6 +878,13 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
         try
         {
+            // Блокировка движения — на время всей активации зонда (инжект,
+            // фильтр, attach) и сбора при любом режиме стимула: физический
+            // курсор уже уведён в LockAt; движение не должно завести цель в
+            // hover/скролл-состояние посреди трассы. Снимается после окна
+            // сбора; finally снимает и при ранних ошибках.
+            MouseMoveBlockChanged?.Invoke(true);
+            mouseBlocked = true;
             if (apiFilter is { Count: 0 })
                 return new TraceResult(false, "no probe APIs selected; enable at least one API", []);
 
@@ -741,21 +901,36 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             if (marker == IntPtr.Zero)
                 return new TraceResult(false, $"CreateFileMapping(ProbeOnly,{pid}) failed: {Marshal.GetLastWin32Error()}", []);
 
+            // Свежий образ GlassCore (модуля в цели ещё нет) не может нести
+            // установленный зонд: probe-only DllMain детуры не ставит.
+            // Переиспользуемый образ (остался после прошлого захвата)
+            // останавливаем ниже как раньше; его базу при этом знаем сразу
+            // и не опрашиваем снимки модулей после инжекта.
+            var preExistingBase = FindModuleBaseOnce(pid, "GlassCore.dll");
             var injectError = InjectDll(pid, corePath);
             if (injectError is not null)
                 return new TraceResult(false, injectError, []);
             moduleLoaded = true;
 
-            remoteBase = WaitForModuleBase(pid, "GlassCore.dll", 5000);
+            remoteBase = preExistingBase != IntPtr.Zero
+                ? preExistingBase
+                : WaitForModuleBase(pid, "GlassCore.dll", 5000);
             if (remoteBase == IntPtr.Zero)
                 return new TraceResult(false, "GlassCore.dll did not load in target", []);
+            StudioLog.Info($"probe stage=inject pid={pid} elapsedMs={stageTimer.ElapsedMilliseconds}");
 
             // A previous probe may still be installed on a reused GlassCore
             // image. Stop it before changing the filter; Start is idempotent
-            // and would otherwise keep the old detour set.
-            var previousStopError = StopProbe();
-            if (previousStopError is not null)
-                return new TraceResult(false, $"could not reset previous probe: {previousStopError}", []);
+            // and would otherwise keep the old detour set. A freshly injected
+            // image has nothing installed, so the remote stop round-trip
+            // (export scan + remote thread + drain) is skipped entirely.
+            if (preExistingBase != IntPtr.Zero)
+            {
+                var previousStopError = StopProbe();
+                if (previousStopError is not null)
+                    return new TraceResult(false, $"could not reset previous probe: {previousStopError}", []);
+                StudioLog.Info($"probe stage=prevstop pid={pid} elapsedMs={stageTimer.ElapsedMilliseconds}");
+            }
 
             // The filter is mandatory whenever the caller supplied one. A
             // failure must never fall back to tracing all detours.
@@ -764,12 +939,14 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             {
                 return new TraceResult(false, $"probe api filter failed: {filterErr}", []);
             }
+            StudioLog.Info($"probe stage=filter pid={pid} elapsedMs={stageTimer.ElapsedMilliseconds}");
 
             if (!CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeOnlyInit", out var initOk, out var initErr))
                 return new TraceResult(false, initErr ?? "GlassCore_ProbeOnlyInit call failed", []);
             if (!initOk)
                 return new TraceResult(false, "GlassCore_ProbeOnlyInit returned failure", []);
             _lastProbePid = pid;
+            StudioLog.Info($"probe stage=attach pid={pid} elapsedMs={stageTimer.ElapsedMilliseconds}");
             progress?.Report(0.20);
 
             // Reset only after the old probe is stopped and the new detours
@@ -777,53 +954,147 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             session.ResetTraceRing();
             session.SetTraceEnabled(true);
 
-            WindowProbe.Repaint(hwnd);
-            var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
-            if (root != IntPtr.Zero && root != hwnd)
-                WindowProbe.Repaint(root);
+            IntPtr hoverHit = IntPtr.Zero;
+            TraceStimulus.ScrollState? scrollSave = null;
+            if (stimulus == TraceStimulusMode.Hover)
+            {
+                // Settle перед стимулом: анимация, уже идущая в цели
+                // (fade-out после RestoreHover при LockAt, физический
+                // ховер пользователя), должна завершиться до сброса
+                // кольца, иначе её закрыватели CompatDC попадут в голову
+                // трассы без открывателей.
+                var settleStart = Environment.TickCount64;
+                TraceStimulus.WaitForQuiet(() => session!.TraceCountRaw,
+                    TraceStimulus.HoverSettleQuietMs, TraceStimulus.HoverSettleTimeoutMs, ct: ct);
+                session.SetTraceEnabled(false);
+                session.ResetTraceRing();
+                session.ResetTraceDbg();
+                session.SetTraceEnabled(true);
+                StudioLog.Info($"probe stage=stimulus-hover-settle pid={pid} settleMs={Environment.TickCount64 - settleStart}");
+            }
+            switch (stimulus)
+            {
+                case TraceStimulusMode.Hover:
+                    hoverHit = TraceStimulus.SendHover(hwnd);
+                    Thread.Sleep(150);
+                    TraceStimulus.MoveHoverWithin(hwnd, hoverHit);
+                    StudioLog.Info($"probe stage=stimulus-hover pid={pid} hit=0x{hoverHit.ToInt64():X}");
+                    break;
+                case TraceStimulusMode.Select:
+                    hoverHit = TraceStimulus.SendSelect(hwnd);
+                    StudioLog.Info($"probe stage=stimulus-select pid={pid} hit=0x{hoverHit.ToInt64():X}");
+                    break;
+                case TraceStimulusMode.Scroll:
+                    scrollSave = TraceStimulus.SendScroll(hwnd);
+                    StudioLog.Info($"probe stage=stimulus-scroll pid={pid} saved={(scrollSave is null ? "none" : $"owner=0x{scrollSave.Owner.ToInt64():X} vert={scrollSave.VertPos} horz={scrollSave.HorzPos}")}");
+                    break;
+                default:
+                    WindowProbe.Repaint(hwnd);
+                    var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
+                    if (root != IntPtr.Zero && root != hwnd)
+                        WindowProbe.Repaint(root);
+                    break;
+            }
 
-            // Keep collecting for the whole duration so interaction-dependent
-            // painting is not cut off after the first repaint.
+            // Адаптивное окно сбора: перерисовка обычно завершается за
+            // сотни миллисекунд, и ждать весь duration впустую — секунды
+            // на каждый захват. Собираем минимум collectionMinimumMs;
+            // после этого завершаем, когда записи перестали появляться
+            // (тишина collectionQuietMs) и хоть что-то уже записалось.
+            // durationMs остаётся жёстким потолком для целей, которые
+            // рисуют поздно или непрерывно: анимация не даёт тишины и
+            // дождётся потолка. Repaint асинхронна (без UPDATENOW) —
+            // медленный paint цели просто сдвигает первую запись,
+            // условие тишины считается от неё.
             progress?.Report(0.35);
-            var deadline = Environment.TickCount64 + Math.Max(900, durationMs);
-            while (Environment.TickCount64 < deadline)
+            const int collectionMinimumMs = 500;
+            const int collectionQuietMs = 250;
+            // Hover: окно должно покрыть fade-анимацию элемента целиком
+            // (см. TraceStimulus.Hover*): минимум длиннее анимации,
+            // тишина — длиннее паузы между её кадрами; иначе запись
+            // оборвётся посреди анимации (открыватели CompatDC без
+            // закрывателей). durationMs остаётся жёстким потолком.
+            var effectiveMinimumMs = stimulus == TraceStimulusMode.Hover
+                ? TraceStimulus.HoverMinimumMs : collectionMinimumMs;
+            var effectiveQuietMs = stimulus == TraceStimulusMode.Hover
+                ? TraceStimulus.HoverQuietMs : collectionQuietMs;
+            var hardDeadline = Environment.TickCount64 + Math.Max(effectiveMinimumMs, durationMs);
+            var collectionStart = Environment.TickCount64;
+            var recordedCount = session.TraceCountRaw;
+            var lastRecordChange = collectionStart;
+            while (Environment.TickCount64 < hardDeadline)
             {
                 ct.ThrowIfCancellationRequested();
                 Thread.Sleep(50);
+                var now = Environment.TickCount64;
+                var count = session.TraceCountRaw;
+                if (count != recordedCount)
+                {
+                    recordedCount = count;
+                    lastRecordChange = now;
+                }
+                if (now - collectionStart >= effectiveMinimumMs &&
+                    recordedCount > 0 &&
+                    now - lastRecordChange >= effectiveQuietMs)
+                    break;
             }
 
-            // Take the quick in-memory snapshot before the potentially slow
-            // stop/drain. If a detour was writing during that copy, recapture
-            // after StopProbe; analysis never consumes a partially written ring.
+            // Сначала снапшот и анализ: построение трассы в UI не ждёт
+            // штатных процедур остановки зонда. StopProbe (дренаж +
+            // detach-транзакция) и выгрузка DLL переезжают в фоновую задачу
+            // CleanupProbeAfterSnapshot — она продолжает владеть _gate до
+            // завершения, поэтому следующий захват не стартует поверх
+            // полуостановленного зонда.
+            //
+            // Целостность кольца без синхронного стопа: запись выключена,
+            // новые Record начаться не могут (детуры проверяют
+            // RecordingNow). Детур, успевший пройти проверку до сброса
+            // флага, может ещё дописать свою запись — ждём тишины курсоров,
+            // затем CaptureTraceSnapshot дополнительно перепроверяет
+            // стабильность head/total вокруг копии. Фоновая остановка
+            // после StopProbe сверяет курсоры ещё раз и при расхождении
+            // публикует исправленный анализ (TraceCorrected).
             session.SetTraceEnabled(false);
+            if (mouseBlocked)
+            {
+                MouseMoveBlockChanged?.Invoke(false);
+                mouseBlocked = false;
+            }
+            WaitForStableRingCounters(session);
             var snapshot = session.CaptureTraceSnapshot();
             progress?.Report(0.40);
-            var stopError = StopProbe();
-            stopCompleted = stopError is null;
-            progress?.Report(0.55);
-            if (stopCompleted &&
-                (snapshot.Head != snapshot.Total ||
-                 snapshot.Head != session.TraceHeadRaw || snapshot.Total != session.TraceCountRaw))
-                snapshot = session.CaptureTraceSnapshot();
-            progress?.Report(0.65);
-            if (stopCompleted && UnloadAfterTrace)
-                unloadCompleted = UnloadProbeDll(pid);
-            progress?.Report(0.75);
+            StudioLog.Info($"probe stage=snapshot pid={pid} elapsedMs={stageTimer.ElapsedMilliseconds} " +
+                           $"entries={snapshot.Entries.Count}");
 
-            // TraceCore itself runs on Task.Run. Analyze only after the
-            // snapshot and stop, keeping Toolhelp/module resolution off the UI.
+            // Анализ на этом рабочем потоке (Toolhelp-резолв модулей вне UI);
+            // дальше RefreshTraceLog строит проекцию и дерево.
             var analysis = session.AnalyzeTraceSnapshot(pid, snapshot);
             var events = analysis.Events;
             var raw = analysis.Raw;
-            progress?.Report(0.90);
+            progress?.Report(0.65);
             StudioLog.Info($"probe trace read pid={pid} count={session.TraceCountRaw} " +
                            $"head={session.TraceHeadRaw} raw={raw.Count} " +
                            $"dbg=[{string.Join(",", analysis.DebugValues)}]");
-            if (stopError is not null)
-                return new TraceResult(false, stopError, events, raw);
-            if (UnloadAfterTrace && !unloadCompleted)
-                StudioLog.Warn($"probe trace pid={pid}: GlassCore.dll is still loaded after unload attempts");
-            return new TraceResult(true, "", events, raw);
+
+            // Владение сессией/маркером и освобождением _gate переходит
+            // фоновой задаче: finally ниже на этом пути — no-op.
+            var cleanupSession = session;
+            var cleanupMarker = marker;
+            var cleanupRemoteBase = remoteBase;
+            var cleanupCorePath = corePath;
+            var cleanupUnload = UnloadAfterTrace;
+            var cleanupStimulus = stimulus;
+            var cleanupHoverHit = hoverHit;
+            var cleanupScrollSave = scrollSave;
+            session = null;
+            marker = IntPtr.Zero;
+            moduleLoaded = false;
+            _ = Task.Run(() => CleanupProbeAfterSnapshot(
+                generation, pid, cleanupCorePath, cleanupRemoteBase,
+                cleanupSession, cleanupMarker, snapshot, cleanupUnload,
+                stageTimer.ElapsedMilliseconds, cleanupStimulus,
+                cleanupHoverHit, cleanupScrollSave));
+            return new TraceResult(true, "", events, raw, CleanupDetached: true);
         }
         catch (OperationCanceledException)
         {
@@ -831,6 +1102,8 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
         finally
         {
+            if (mouseBlocked)
+                MouseMoveBlockChanged?.Invoke(false);
             // Early errors and cancellation must not leave detours recording.
             // If stop could not complete, do not unload the image: native
             // ProbeUnload also refuses an unsafe unload, but keeping this
@@ -853,6 +1126,131 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             if (marker != IntPtr.Zero)
                 CloseHandle(marker);
             session?.Dispose();
+        }
+    }
+
+    // Фоновая часть жизненного цикла зонда после снапшота: штатные
+    // GlassCore_ProbeStop (дренаж + detach) и выгрузка модуля выполняются
+    // здесь, а не на пути построения трассы. Задача владеет _gate до
+    // завершения (TraceAsync не освобождает его при CleanupDetached).
+    // После стопа курсоры кольца сверяются со снапшотом: поздний писатель
+    // (детур, успевший пройти RecordingNow до выключения записи) мог
+    // дописать запись уже после копии — тогда публикуем исправленный
+    // анализ через TraceCorrected, пока поколение захвата актуально.
+    private void CleanupProbeAfterSnapshot(
+        long generation, uint pid, string corePath, IntPtr remoteBase,
+        PatchSessionClient session, IntPtr marker, TraceSnapshot snapshot,
+        bool unloadAfterTrace, long detachedAtElapsedMs,
+        TraceStimulusMode stimulus, IntPtr hoverHit, TraceStimulus.ScrollState? scrollSave)
+    {
+        var cleanupTimer = Stopwatch.StartNew();
+        try
+        {
+            // Восстановление состояния цели после синтетического стимула —
+            // до стопа (зонд ещё на месте), запись уже выключена снимком выше,
+            // поэтому восстановительные перерисовки в трассу не попадают.
+            // Сбой восстановления не должен пропускать штатный стоп/выгрузку.
+            try
+            {
+                switch (stimulus)
+                {
+                    case TraceStimulusMode.Hover when hoverHit != IntPtr.Zero:
+                        TraceStimulus.RestoreHover(hoverHit);
+                        break;
+                    case TraceStimulusMode.Select when hoverHit != IntPtr.Zero:
+                        TraceStimulus.RestoreSelect(hoverHit);
+                        break;
+                    case TraceStimulusMode.Scroll when scrollSave is not null:
+                        TraceStimulus.RestoreScroll(scrollSave);
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                StudioLog.Warn($"probe stimulus restore pid={pid} failed: {ex.Message}");
+            }
+
+            string? StopProbeDetached()
+            {
+                if (remoteBase == IntPtr.Zero)
+                    return "GlassCore module base is unavailable";
+                var called = CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out var ok, out var error);
+                if (!called)
+                    return error ?? "GlassCore_ProbeStop call failed";
+                return ok ? null : $"GlassCore_ProbeStop returned failure ({error})";
+            }
+
+            var stopError = StopProbeDetached();
+            var stopped = stopError is null;
+            if (!stopped)
+                StudioLog.Warn($"probe cleanup pid={pid}: {stopError}");
+            else if (snapshot.Head != snapshot.Total ||
+                     snapshot.Head != session.TraceHeadRaw || snapshot.Total != session.TraceCountRaw)
+            {
+                var corrected = session.CaptureTraceSnapshot();
+                var correctedAnalysis = session.AnalyzeTraceSnapshot(pid, corrected);
+                StudioLog.Info($"probe stage=snapshot-corrected pid={pid} entries={corrected.Entries.Count}");
+                if (generation == Interlocked.Read(ref _traceGeneration))
+                    TraceCorrected?.Invoke(generation, correctedAnalysis);
+            }
+
+            if (stopped && unloadAfterTrace && !UnloadProbeDll(pid))
+                StudioLog.Warn($"probe trace pid={pid}: GlassCore.dll is still loaded after unload attempts");
+            StudioLog.Info($"probe stage=cleanup-done pid={pid} cleanupMs={cleanupTimer.ElapsedMilliseconds} " +
+                           $"detachedAtMs={detachedAtElapsedMs}");
+        }
+        catch (Exception ex)
+        {
+            // Фоновая задача жизни зонда не должна ронять студию: трасса
+            // уже построена, задача только снимает зонд из цели.
+            StudioLog.Warn($"probe cleanup pid={pid} failed: {ex}");
+            App.LogCrash("ProbeTraceClient.CleanupProbeAfterSnapshot", ex);
+        }
+        finally
+        {
+            try
+            {
+                session.SetTraceEnabled(false);
+            }
+            catch
+            {
+                // Сессия могла умереть вместе с процессом цели; зонд к
+                // этому моменту уже снят или недоступен.
+            }
+            if (marker != IntPtr.Zero)
+                CloseHandle(marker);
+            session.Dispose();
+            _gate.Release();
+        }
+    }
+
+    // Тишина кольца после выключения записи: курсоры head/total не
+    // меняются непрерывно в течение окна. Детур, успевший пройти
+    // RecordingNow до сброса traceEnabled, заканчивает запись за мкс–мс;
+    // окно нужно, чтобы такой писатель не попал в копирование снапшота.
+    // Таймаут — страховка: CaptureTraceSnapshot всё равно перепроверит
+    // стабильность курсоров вокруг копии.
+    private static void WaitForStableRingCounters(PatchSessionClient session)
+    {
+        const int quietMs = 30;
+        const int timeoutMs = 1000;
+        var deadline = Environment.TickCount64 + timeoutMs;
+        var head = session.TraceHeadRaw;
+        var total = session.TraceCountRaw;
+        var lastChange = Environment.TickCount64;
+        while (Environment.TickCount64 < deadline)
+        {
+            Thread.Sleep(5);
+            var nextHead = session.TraceHeadRaw;
+            var nextTotal = session.TraceCountRaw;
+            if (nextHead != head || nextTotal != total)
+            {
+                head = nextHead;
+                total = nextTotal;
+                lastChange = Environment.TickCount64;
+            }
+            else if (Environment.TickCount64 - lastChange >= quietMs)
+                return;
         }
     }
 
@@ -913,36 +1311,43 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         return false;
     }
 
+    // Один проход Toolhelp-снимка модулей: база модуля или Zero.
+    private static IntPtr FindModuleBaseOnce(uint pid, string moduleName)
+    {
+        var snapshot = NativeMethods.CreateToolhelp32Snapshot(
+            NativeMethods.TH32CS_SNAPMODULE | NativeMethods.TH32CS_SNAPMODULE32, pid);
+        if (snapshot == IntPtr.Zero || snapshot.ToInt64() == -1)
+            return IntPtr.Zero;
+        try
+        {
+            var me = new NativeMethods.MODULEENTRY32W
+            {
+                dwSize = (uint)Marshal.SizeOf<NativeMethods.MODULEENTRY32W>(),
+            };
+            if (!NativeMethods.Module32FirstW(snapshot, ref me))
+                return IntPtr.Zero;
+            do
+            {
+                if (string.Equals(me.szModule, moduleName, StringComparison.OrdinalIgnoreCase))
+                    return me.hModule;
+            } while (NativeMethods.Module32NextW(snapshot, ref me));
+            return IntPtr.Zero;
+        }
+        finally
+        {
+            CloseHandle(snapshot);
+        }
+    }
+
     private static IntPtr WaitForModuleBase(uint pid, string moduleName, int timeoutMs)
     {
         var deadline = Environment.TickCount64 + timeoutMs;
         while (Environment.TickCount64 < deadline)
         {
-            var snapshot = NativeMethods.CreateToolhelp32Snapshot(
-                NativeMethods.TH32CS_SNAPMODULE | NativeMethods.TH32CS_SNAPMODULE32, pid);
-            if (snapshot != IntPtr.Zero)
-            {
-                try
-                {
-                    var me = new NativeMethods.MODULEENTRY32W
-                    {
-                        dwSize = (uint)Marshal.SizeOf<NativeMethods.MODULEENTRY32W>(),
-                    };
-                    if (NativeMethods.Module32FirstW(snapshot, ref me))
-                    {
-                        do
-                        {
-                            if (string.Equals(me.szModule, moduleName, StringComparison.OrdinalIgnoreCase))
-                                return me.hModule;
-                        } while (NativeMethods.Module32NextW(snapshot, ref me));
-                    }
-                }
-                finally
-                {
-                    CloseHandle(snapshot);
-                }
-            }
-            Thread.Sleep(100);
+            var found = FindModuleBaseOnce(pid, moduleName);
+            if (found != IntPtr.Zero)
+                return found;
+            Thread.Sleep(20);
         }
         return IntPtr.Zero;
     }
@@ -1094,8 +1499,38 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
     }
 
-    // RVA экспорта по имени из PE-заголовков файла (без загрузки DLL).
+    // Кэш RVA: PE-файл GlassCore.dll перечитывался с диска на каждый
+    // удалённый вызов (prev-stop, фильтр, init, стоп, выгрузка). Ключ
+    // включает штамп и размер файла: пересобранная DLL кэш инвалидирует.
+    private static readonly Dictionary<string, IntPtr?> ExportRvaCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object ExportRvaCacheLock = new();
+
     private static IntPtr? ExportRvaFromFile(string path, string exportName)
+    {
+        try
+        {
+            var stamp = new FileInfo(path);
+            var cacheKey = $"{path}|{stamp.LastWriteTimeUtc.Ticks}|{stamp.Length}|{exportName}";
+            lock (ExportRvaCacheLock)
+            {
+                if (ExportRvaCache.TryGetValue(cacheKey, out var cached))
+                    return cached;
+            }
+            var resolved = ExportRvaFromFileUncached(path, exportName);
+            lock (ExportRvaCacheLock)
+            {
+                ExportRvaCache[cacheKey] = resolved;
+            }
+            return resolved;
+        }
+        catch
+        {
+            return ExportRvaFromFileUncached(path, exportName);
+        }
+    }
+
+    // RVA экспорта по имени из PE-заголовков файла (без загрузки DLL).
+    private static IntPtr? ExportRvaFromFileUncached(string path, string exportName)
     {
         try
         {
