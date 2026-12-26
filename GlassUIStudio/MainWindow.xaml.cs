@@ -45,6 +45,9 @@ public sealed partial class MainWindow : Window
     // исправление снапшота применяется, только пока поколение совпадает.
     // Сессионная трасса поколение сбрасывает в -1.
     private long _activeProbeGeneration = -1;
+
+    // Выбранный путь трассировки (Default/Hover/Scroll) из карточки зонда.
+    private TraceStimulusMode _traceStimulusMode = TraceStimulusMode.Default;
     private PatchSessionClient? _sessionPreview;
     private bool _previewSucceeded;
     private string _treeFilter = "";
@@ -115,6 +118,9 @@ public sealed partial class MainWindow : Window
         UnloadProbeToggle.IsOn = _unloadProbeAfterTrace;
         _traceClient.UnloadAfterTrace = _unloadProbeAfterTrace;
         _traceClient.TraceCorrected += OnProbeTraceCorrected;
+        _traceStimulusMode = StudioTraceStimulus.Load();
+        TraceStimulusCombo.SelectedIndex = (int)_traceStimulusMode;
+        TraceButton.IsEnabled = !_autoProbe;
         Title = "GlassUI Studio";
         InitializeStudioWindow();
 
@@ -4735,8 +4741,6 @@ public sealed partial class MainWindow : Window
             RefreshPathTextTrim();
             HoverText.Text = T("Hover_None");
 
-            RepaintButton.Content = T("Btn_Repaint");
-            HighlightButton.Content = T("Btn_Highlight");
             ApiTreeTitleText.Text = T("ApiTree_Title");
             ApiTreeFilterBox.PlaceholderText = T("ApiTree_FilterHint");
             LogTitleText.Text = T("Log_Title");
@@ -4763,6 +4767,7 @@ public sealed partial class MainWindow : Window
             AutoProbeToggle.OnContent = T("AutoProbe_On");
             AutoProbeToggle.OffContent = T("AutoProbe_Off");
             ProbeManageTitleText.Text = T("Probe_ManageTitle");
+            TraceStimulusLabelText.Text = T("Trace_StimulusPath");
             UnloadProbeToggle.Header = T("UnloadProbe_Header");
             UnloadProbeToggle.OnContent = T("UnloadProbe_On");
             UnloadProbeToggle.OffContent = T("UnloadProbe_Off");
@@ -4828,8 +4833,6 @@ public sealed partial class MainWindow : Window
             else
             {
                 ApplyRuleButton.IsEnabled = false;
-                RepaintButton.IsEnabled = NativeMethods.IsWindow(_selected.Hwnd);
-                HighlightButton.IsEnabled = NativeMethods.IsWindow(_selected.Hwnd);
             }
         }
         RefreshLocalLibrary();
@@ -6415,6 +6418,9 @@ public sealed partial class MainWindow : Window
             _platformRunningShown = running;
             StudioLog.Info($"platform toggle state arch={arch} running={running}");
         }
+        // Зондовая выгрузка при работающей платформе бессмысленна: образ
+        // GlassCore принадлежит движку, выгружать его нельзя.
+        UnloadProbeToggle.IsEnabled = !running;
         _syncingPlatformToggle = true;
         try
         {
@@ -6578,8 +6584,6 @@ public sealed partial class MainWindow : Window
         ApplyRuleButton.IsEnabled = false;
         SaveEnableButton.IsEnabled = _doc is not null && _doc.Rules.Count > 0;
         SaveTopButton.IsEnabled = SaveEnableButton.IsEnabled;
-        RepaintButton.IsEnabled = false;
-        HighlightButton.IsEnabled = false;
         _whyQuerySerial++;
         _processState = null;
         _whyAction = "";
@@ -6703,8 +6707,6 @@ public sealed partial class MainWindow : Window
             _loadingInspector = false;
         }
         UpdateTracePreview();
-        RepaintButton.IsEnabled = NativeMethods.IsWindow(info.Hwnd);
-        HighlightButton.IsEnabled = NativeMethods.IsWindow(info.Hwnd);
         ApplyRuleButton.IsEnabled = true;
         StudioLog.Info($"inspector: class={info.ClassName} kind={SelectedKind()} role={SelectedRole()} " +
                        $"traceEvents={TraceEvents.Count} " +
@@ -6817,6 +6819,9 @@ public sealed partial class MainWindow : Window
     {
         _autoProbe = AutoProbeToggle.IsOn;
         StudioAutoProbe.Save(_autoProbe);
+        // При включённой авто-трассировке ручная кнопка не нужна: трасса
+        // собирается автоматически при захвате цели.
+        TraceButton.IsEnabled = !_autoProbe && !_traceAnalysisRunning;
         StudioLog.Info($"auto probe {(_autoProbe ? "on" : "off")}");
     }
 
@@ -6910,7 +6915,7 @@ public sealed partial class MainWindow : Window
             StudioLog.Info($"trace branch={(platformPresent ? "session" : "probe")} pid={info.ProcessId}");
             if (platformPresent)
             {
-                var sessionResult = await RunSessionTraceAsync(info, progress);
+                var sessionResult = await RunSessionTraceAsync(info, progress, _traceStimulusMode);
                 if (sessionResult is null || sessionResult.Events.Count == 0)
                 {
                     TraceStatusText.Text = FormatTraceEmptyReason();
@@ -6924,7 +6929,7 @@ public sealed partial class MainWindow : Window
             {
                 _activeProbeGeneration = -1;
                 var result = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 3000,
-                    CheckedApiFilterIds(), progress: progress);
+                    CheckedApiFilterIds(), progress: progress, stimulus: _traceStimulusMode);
                 if (!result.Ok)
                 {
                     TraceStatusText.Text = F("Trace_StatusErrorFormat", result.Error);
@@ -6962,7 +6967,7 @@ public sealed partial class MainWindow : Window
         finally
         {
             HideTraceAnalysisOverlay();
-            TraceButton.IsEnabled = true;
+            TraceButton.IsEnabled = !_autoProbe;
             _traceAnalysisRunning = false;
         }
     }
@@ -7088,7 +7093,8 @@ public sealed partial class MainWindow : Window
 
     // Сессионная трасса через PaintTrace: цель в секцию, старт, перерисовка,
     // пауза на запись кольца, стоп. Возвращает null при отказе сессии.
-    private async Task<TraceAnalysisResult?> RunSessionTraceAsync(WindowElement info, IProgress<double>? progress = null)
+    private async Task<TraceAnalysisResult?> RunSessionTraceAsync(WindowElement info, IProgress<double>? progress = null,
+        TraceStimulusMode stimulus = TraceStimulusMode.Default)
     {
         // Сессионная трасса заменяет пробную на экране: фоновое исправление
         // пробного снапшота больше не должно перестраивать дерево.
@@ -7126,10 +7132,27 @@ public sealed partial class MainWindow : Window
                 return null;
             }
             progress?.Report(0.20);
-            WindowProbe.Repaint(info.Hwnd);
-            var root = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
-            if (root != IntPtr.Zero && root != info.Hwnd)
-                WindowProbe.Repaint(root);
+            IntPtr hoverHit = IntPtr.Zero;
+            TraceStimulus.ScrollState? scrollSave = null;
+            switch (stimulus)
+            {
+                case TraceStimulusMode.Hover:
+                    hoverHit = TraceStimulus.SendHover(info.Hwnd);
+                    await Task.Delay(150);
+                    TraceStimulus.MoveHoverWithin(info.Hwnd, hoverHit);
+                    StudioLog.Info($"session trace stimulus=hover hit=0x{hoverHit.ToInt64():X}");
+                    break;
+                case TraceStimulusMode.Scroll:
+                    scrollSave = TraceStimulus.SendScroll(info.Hwnd);
+                    StudioLog.Info($"session trace stimulus=scroll saved={(scrollSave is null ? "none" : $"owner=0x{scrollSave.Owner.ToInt64():X} vert={scrollSave.VertPos} horz={scrollSave.HorzPos}")}");
+                    break;
+                default:
+                    WindowProbe.Repaint(info.Hwnd);
+                    var root = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
+                    if (root != IntPtr.Zero && root != info.Hwnd)
+                        WindowProbe.Repaint(root);
+                    break;
+            }
             // Фиксированная пауза пропускала медленный paint: ждём первую
             // запись кольца (до 2.5 с), затем короткий хвост на докраску.
             for (var waited = 0; waited < 2500 && session.TraceCountRaw <= 0; waited += 50)
@@ -7144,6 +7167,13 @@ public sealed partial class MainWindow : Window
             // after stop and recapture if it changed during the first copy.
             session.SetTraceEnabled(false);
             var snapshot = await Task.Run(() => session!.CaptureTraceSnapshot());
+            // Восстановление состояния цели после синтетического стимула:
+            // запись уже выключена, восстановительные перерисовки в трассу
+            // не попадают.
+            if (stimulus == TraceStimulusMode.Hover && hoverHit != IntPtr.Zero)
+                await Task.Run(() => TraceStimulus.RestoreHover(hoverHit));
+            else if (stimulus == TraceStimulusMode.Scroll && scrollSave is not null)
+                await Task.Run(() => TraceStimulus.RestoreScroll(scrollSave));
             progress?.Report(0.40);
             var (traceStopped, traceStopError) = await session.StopTraceWithResultAsync();
             progress?.Report(0.55);
@@ -7209,6 +7239,15 @@ public sealed partial class MainWindow : Window
 
     private void InspectorText_Changed(object sender, TextChangedEventArgs e)
     {
+    }
+
+    private void TraceStimulus_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (TraceStimulusCombo.SelectedIndex < 0)
+            return;
+        _traceStimulusMode = (TraceStimulusMode)TraceStimulusCombo.SelectedIndex;
+        StudioTraceStimulus.Save(_traceStimulusMode);
+        StudioLog.Info($"trace stimulus mode={_traceStimulusMode}");
     }
 
     private void TraceMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -7879,21 +7918,6 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"temp discarded id={_doc.Id} file={hasTemp} sessionCleared=true");
         RefreshLocalLibrary();
         UpdateTempButtons();
-    }
-
-    private void Repaint_Click(object sender, RoutedEventArgs e)
-    {
-        if (_selected is null)
-            return;
-        WindowProbe.Repaint(_selected.Hwnd);
-        StatusText.Text = F("Status_RepaintRequestedFormat", _selected.DisplayName);
-        StudioLog.Info($"repaint requested hwnd=0x{_selected.Hwnd.ToInt64():X}");
-    }
-
-    private void Highlight_Click(object sender, RoutedEventArgs e)
-    {
-        if (_selected is not null)
-            _probe.SetHighlight(_selected.Hwnd);
     }
 
     // ── Local library ────────────────────────────────────────────────────────

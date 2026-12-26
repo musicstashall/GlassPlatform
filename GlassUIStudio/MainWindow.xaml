@@ -918,16 +918,14 @@
                         <Border Style="{StaticResource CardStyle}">
                             <StackPanel Spacing="8">
                                 <TextBlock x:Name="ProbeManageTitleText" Style="{StaticResource SectionTitleStyle}" />
-                                <ItemsControl>
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <ItemsWrapGrid Orientation="Horizontal" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <Button x:Name="RepaintButton" Click="Repaint_Click" Margin="0,0,8,6" />
-                                    <Button x:Name="HighlightButton" Click="Highlight_Click" Margin="0,0,8,6" />
-                                    <Button x:Name="TraceButton" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" Margin="0,0,8,6" />
-                                </ItemsControl>
+                                <TextBlock x:Name="TraceStimulusLabelText" />
+                                <ComboBox x:Name="TraceStimulusCombo" HorizontalAlignment="Stretch"
+                                          SelectionChanged="TraceStimulus_SelectionChanged">
+                                    <ComboBoxItem Content="Default" />
+                                    <ComboBoxItem Content="Hover" />
+                                    <ComboBoxItem Content="Scroll" />
+                                </ComboBox>
+                                <Button x:Name="TraceButton" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" Margin="0,0,0,6" HorizontalAlignment="Stretch" />
                                 <ToggleSwitch x:Name="AutoProbeToggle" IsOn="True" Toggled="AutoProbe_Toggled" />
                                 <ToggleSwitch x:Name="UnloadProbeToggle" IsOn="True" Toggled="UnloadProbe_Toggled" />
                             </StackPanel>

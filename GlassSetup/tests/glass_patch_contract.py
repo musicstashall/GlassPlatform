@@ -923,6 +923,9 @@ assert "Row.HighlightBrush, Mode=OneWay" in xaml
 assert 'BorderThickness="3" CornerRadius="6"' in xaml
 assert 'Background="Transparent" IsHitTestVisible="False"' in xaml
 assert "Snapshot JSON diagnostics were removed" in (root / "GlassUIStudio/docs/StudioUi.md").read_text(encoding="utf-8")
+assert "TraceStimulusMode" in trace_client and "SendHover" in (root / "GlassUIStudio/Services/TraceStimulus.cs").read_text(encoding="utf-8")
+assert "TraceStimulusCombo" in main_xaml and "TraceStimulusCombo" in main_cs
+assert "Btn_Repaint" not in main_cs and "HighlightButton" not in main_xaml and "Repaint_Click" not in main_cs
 assert "Task.Run(() => session!.CaptureTraceSnapshot())" in main_cs
 assert "Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot))" in main_cs
 assert "await RefreshTraceLog(raw)" in main_cs

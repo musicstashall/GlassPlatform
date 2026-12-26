@@ -216,6 +216,18 @@ switch between the UI thread (`trace requested/branch`,
 `trace log projection/result`), the trace worker (`probe stage=...`,
 `probe trace read`) and the target process (`[GlassCore][ApiProbe]...`).
 
+Trace stimulus modes (card combo, persisted in the registry):
+`Default` repaints the target; `Hover` posts synthetic `WM_MOUSEMOVE`
+into the element; `Scroll` saves the scroll position, posts
+`WM_MOUSEWHEEL` (plus `SB_LINEDOWN` to the scroll owner) and restores
+the saved position after the snapshot (`SB_THUMBPOSITION`). Hover
+restoration moves virtually out and posts `WM_MOUSELEAVE`, verifying
+`BST_HOT` cleared via `BM_GETSTATE`. Restorations run with recording
+already disabled, so their repaints never enter the trace. The trace
+button is blocked while auto-trace on target lock is enabled (traces
+then run by themselves); the unload toggle is blocked while the
+platform is running, when the probe path is not used.
+
 Probe path, foreground (all before `trace result`):
 
 1. `trace requested pid=...`, then `trace branch=probe pid=...` (UI).
@@ -226,10 +238,13 @@ Probe path, foreground (all before `trace result`):
 5. Native `InstallAll updateThreadsMs=... attachesMs=... commitMs=...`,
    then `installed (probe detours + sessions)` (target process).
 6. `probe stage=attach ... elapsedMs=`.
-7. `probe stage=snapshot ... entries=N` after the adaptive window.
-8. `probe trace read pid=... raw=N dbg=[...]`.
-9. `trace log projection: raw=N ...`, then `trace result: events=...`
-   (UI) — the trace is visible at this point.
+7. `probe stage=stimulus-hover hit=...` or
+   `probe stage=stimulus-scroll saved=...` — Hover/Scroll modes only;
+   Default mode repaints instead and logs nothing here.
+8. `probe stage=snapshot ... entries=N` after the adaptive window.
+9. `probe trace read pid=... raw=N dbg=[...]`.
+10. `trace log projection: raw=N ...`, then `trace result: events=...`
+    (UI) — the trace is visible at this point.
 
 Background (may appear after `trace result`; the next capture waits
 for the gate these steps hold):

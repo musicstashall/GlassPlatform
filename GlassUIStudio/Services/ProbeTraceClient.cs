@@ -777,7 +777,8 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     public event Action<long, TraceAnalysisResult>? TraceCorrected;
 
     public async Task<TraceResult> TraceAsync(uint pid, string arch, IntPtr hwnd, int durationMs = 3000,
-        IReadOnlyList<uint>? apiFilter = null, CancellationToken ct = default, IProgress<double>? progress = null)
+        IReadOnlyList<uint>? apiFilter = null, CancellationToken ct = default, IProgress<double>? progress = null,
+        TraceStimulusMode stimulus = TraceStimulusMode.Default)
     {
         if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
             return new TraceResult(false,
@@ -798,7 +799,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         TraceResult? result = null;
         try
         {
-            result = await Task.Run(() => TraceCore(pid, hwnd, durationMs, apiFilter, ct, progress), ct);
+            result = await Task.Run(() => TraceCore(pid, hwnd, durationMs, apiFilter, ct, progress, stimulus), ct);
             return result;
         }
         catch (Exception ex)
@@ -838,7 +839,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     }
 
     private TraceResult TraceCore(uint pid, IntPtr hwnd, int durationMs, IReadOnlyList<uint>? apiFilter,
-        CancellationToken ct, IProgress<double>? progress)
+        CancellationToken ct, IProgress<double>? progress, TraceStimulusMode stimulus)
     {
         var generation = Interlocked.Increment(ref _traceGeneration);
         var stageTimer = Stopwatch.StartNew();
@@ -935,10 +936,27 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             session.ResetTraceRing();
             session.SetTraceEnabled(true);
 
-            WindowProbe.Repaint(hwnd);
-            var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
-            if (root != IntPtr.Zero && root != hwnd)
-                WindowProbe.Repaint(root);
+            IntPtr hoverHit = IntPtr.Zero;
+            TraceStimulus.ScrollState? scrollSave = null;
+            switch (stimulus)
+            {
+                case TraceStimulusMode.Hover:
+                    hoverHit = TraceStimulus.SendHover(hwnd);
+                    Thread.Sleep(150);
+                    TraceStimulus.MoveHoverWithin(hwnd, hoverHit);
+                    StudioLog.Info($"probe stage=stimulus-hover pid={pid} hit=0x{hoverHit.ToInt64():X}");
+                    break;
+                case TraceStimulusMode.Scroll:
+                    scrollSave = TraceStimulus.SendScroll(hwnd);
+                    StudioLog.Info($"probe stage=stimulus-scroll pid={pid} saved={(scrollSave is null ? "none" : $"owner=0x{scrollSave.Owner.ToInt64():X} vert={scrollSave.VertPos} horz={scrollSave.HorzPos}")}");
+                    break;
+                default:
+                    WindowProbe.Repaint(hwnd);
+                    var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
+                    if (root != IntPtr.Zero && root != hwnd)
+                        WindowProbe.Repaint(root);
+                    break;
+            }
 
             // Адаптивное окно сбора: перерисовка обычно завершается за
             // сотни миллисекунд, и ждать весь duration впустую — секунды
@@ -1013,13 +1031,17 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             var cleanupRemoteBase = remoteBase;
             var cleanupCorePath = corePath;
             var cleanupUnload = UnloadAfterTrace;
+            var cleanupStimulus = stimulus;
+            var cleanupHoverHit = hoverHit;
+            var cleanupScrollSave = scrollSave;
             session = null;
             marker = IntPtr.Zero;
             moduleLoaded = false;
             _ = Task.Run(() => CleanupProbeAfterSnapshot(
                 generation, pid, cleanupCorePath, cleanupRemoteBase,
                 cleanupSession, cleanupMarker, snapshot, cleanupUnload,
-                stageTimer.ElapsedMilliseconds));
+                stageTimer.ElapsedMilliseconds, cleanupStimulus,
+                cleanupHoverHit, cleanupScrollSave));
             return new TraceResult(true, "", events, raw, CleanupDetached: true);
         }
         catch (OperationCanceledException)
@@ -1064,11 +1086,33 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     private void CleanupProbeAfterSnapshot(
         long generation, uint pid, string corePath, IntPtr remoteBase,
         PatchSessionClient session, IntPtr marker, TraceSnapshot snapshot,
-        bool unloadAfterTrace, long detachedAtElapsedMs)
+        bool unloadAfterTrace, long detachedAtElapsedMs,
+        TraceStimulusMode stimulus, IntPtr hoverHit, TraceStimulus.ScrollState? scrollSave)
     {
         var cleanupTimer = Stopwatch.StartNew();
         try
         {
+            // Восстановление состояния цели после синтетического стимула —
+            // до стопа (зонд ещё на месте), запись уже выключена снимком выше,
+            // поэтому восстановительные перерисовки в трассу не попадают.
+            // Сбой восстановления не должен пропускать штатный стоп/выгрузку.
+            try
+            {
+                switch (stimulus)
+                {
+                    case TraceStimulusMode.Hover when hoverHit != IntPtr.Zero:
+                        TraceStimulus.RestoreHover(hoverHit);
+                        break;
+                    case TraceStimulusMode.Scroll when scrollSave is not null:
+                        TraceStimulus.RestoreScroll(scrollSave);
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                StudioLog.Warn($"probe stimulus restore pid={pid} failed: {ex.Message}");
+            }
+
             string? StopProbeDetached()
             {
                 if (remoteBase == IntPtr.Zero)
