@@ -803,7 +803,7 @@
                                     BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1"
                                     Shadow="{StaticResource TraceSearchBarShadow}" Translation="0,0,16">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <TextBox x:Name="TraceSearchBox" Width="300"
+                                    <TextBox x:Name="TraceSearchBox" Width="380"
                                              PreviewKeyDown="TraceSearchBox_PreviewKeyDown"
                                              TextChanged="TraceSearchBox_TextChanged" />
                                     <TextBlock x:Name="TraceSearchCountText" Style="{StaticResource HintStyle}"

@@ -150,10 +150,15 @@ the top of the trace list (also closable with `Esc`), styled like the Windows 11
 Notepad find bar: acrylic background, drop shadow, next/previous/options/
 close buttons. The options button (sliders icon) opens a menu with
 «С учетом регистра» (match case) and «Циклический переход» (wrap-around,
-on by default) toggles; typing searches the current thread's rows and
-jumps to the first match. `Enter` / `Shift+Enter` and the arrow buttons
-walk the matches (counter shows `current / total`, stopping at the ends
-when wrap-around is off); ancestors of a match are expanded automatically.
+on by default) toggles. Typing is debounced with a 1000 ms
+`DispatcherQueueTimer` (the same pattern as the GlassSettings search):
+when the pause elapses, matches over the current thread's rows are
+computed in the background, the `current / total` counter updates, and
+the view jumps to the first match. `Enter` / `Shift+Enter` and the
+arrow buttons walk the matches (stopping at the ends when wrap-around
+is off); ancestors of a match are expanded automatically, and the list
+scrolls only when the match is off-screen — then the row is centered
+when the scroll range allows; a visible match only moves the selection.
 The «Для поиска нажмите Ctrl+F» hint sits at the right end of the
 lower «Снимок трассы» card title row, opposite its heading (the upper
 card is «Конструктор патчей», a different panel).

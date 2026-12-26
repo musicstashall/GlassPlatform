@@ -934,6 +934,8 @@ public sealed partial class MainWindow : Window
     private int _traceSearchIndex = -1;
     private bool _traceSearchMatchCase;
     private bool _traceSearchWrap = true;
+    private DispatcherQueueTimer? _traceSearchTimer;
+    private int _traceSearchGeneration;
     private TreeView? _selectedTraceLogTree;
 
     private static Grid? FindTraceLogHeader(DependencyObject node)
@@ -2286,8 +2288,33 @@ public sealed partial class MainWindow : Window
         GotoTraceSearchMatch(IsVirtualKeyDown(VirtualKey.LeftShift) || IsVirtualKeyDown(VirtualKey.RightShift) ? -1 : 1);
     }
 
-    private void TraceSearchBox_TextChanged(object sender, TextChangedEventArgs e) =>
+    // Таймер как в поиске GlassSettings: ввод не пересчитывает совпадения на
+    // каждое нажатие (полный пересчёт по всем строкам тяжёлый) — поиск
+    // запускается после паузы, счётчик обновляется сразу по готовности.
+    private void TraceSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        EnsureTraceSearchTimer();
+        _traceSearchTimer!.Stop();
+        ClearTraceSearchMatches();
+        if (!string.IsNullOrWhiteSpace(TraceSearchBox.Text))
+            _traceSearchTimer.Start();
+    }
+
+    private void EnsureTraceSearchTimer()
+    {
+        if (_traceSearchTimer is not null)
+            return;
+        _traceSearchTimer = DispatcherQueue.CreateTimer();
+        _traceSearchTimer.Interval = TimeSpan.FromMilliseconds(1000);
+        _traceSearchTimer.IsRepeating = false;
+        _traceSearchTimer.Tick += TraceSearchTimer_OnTick;
+    }
+
+    private void TraceSearchTimer_OnTick(DispatcherQueueTimer sender, object args)
+    {
+        _traceSearchTimer?.Stop();
         RebuildTraceSearchMatches(jumpToFirst: true);
+    }
 
     private void TraceSearchPrev_Click(object sender, RoutedEventArgs e) => GotoTraceSearchMatch(-1);
 
@@ -2308,25 +2335,41 @@ public sealed partial class MainWindow : Window
 
     private void ClearTraceSearchMatches()
     {
+        // Поколение инвалидирует фоновый пересчёт, если он ещё идёт.
+        _traceSearchGeneration++;
         _traceSearchMatches.Clear();
         _traceSearchIndex = -1;
         UpdateTraceSearchCounter();
     }
 
-    private void RebuildTraceSearchMatches(bool jumpToFirst)
+    // Совпадения считаем в фоне по снимку строк (BuildCallParamRows чист —
+    // только форматирование строк), результат применяем на UI-потоке;
+    // поколение отбрасывает устаревшие результаты при быстром вводе.
+    private async void RebuildTraceSearchMatches(bool jumpToFirst)
     {
+        var generation = ++_traceSearchGeneration;
         _traceSearchMatches.Clear();
         _traceSearchIndex = -1;
+        UpdateTraceSearchCounter();
         var query = TraceSearchBox.Text.Trim();
-        if (query.Length > 0 &&
-            TraceThreadTabView?.SelectedItem is TabViewItem item &&
-            item.DataContext is TraceThreadLogViewModel thread)
+        if (query.Length == 0 ||
+            TraceThreadTabView?.SelectedItem is not TabViewItem item ||
+            item.DataContext is not TraceThreadLogViewModel thread)
+            return;
+        var rows = thread.Rows.ToArray();
+        var matchCase = _traceSearchMatchCase;
+        var hasNumber = TryParseTraceSearchNumber(query, out var number);
+        var found = await Task.Run(() =>
         {
-            var hasNumber = TryParseTraceSearchNumber(query, out var number);
-            foreach (var row in thread.Rows)
-                if (TraceRowMatchesSearch(row, query, hasNumber, number))
-                    _traceSearchMatches.Add(row);
-        }
+            var result = new List<TraceLogRowViewModel>();
+            foreach (var row in rows)
+                if (TraceRowMatchesSearch(row, query, hasNumber, number, matchCase))
+                    result.Add(row);
+            return result;
+        });
+        if (generation != _traceSearchGeneration)
+            return;
+        _traceSearchMatches.AddRange(found);
         UpdateTraceSearchCounter();
         if (jumpToFirst && _traceSearchMatches.Count > 0)
             GotoTraceSearchMatch(1);
@@ -2334,6 +2377,14 @@ public sealed partial class MainWindow : Window
 
     private void GotoTraceSearchMatch(int delta)
     {
+        // Дебаунс ещё не отработал (текст введён, совпадений пока нет) —
+        // запускаем поиск сейчас; переход выполнит завершение пересчёта.
+        if (_traceSearchMatches.Count == 0 && !string.IsNullOrWhiteSpace(TraceSearchBox.Text))
+        {
+            _traceSearchTimer?.Stop();
+            RebuildTraceSearchMatches(jumpToFirst: delta > 0);
+            return;
+        }
         if (_traceSearchMatches.Count == 0)
         {
             _traceSearchIndex = -1;
@@ -2381,16 +2432,33 @@ public sealed partial class MainWindow : Window
         foreach (var ancestor in ancestors)
             if (!ancestor.Node.Expanded)
                 SetTraceNodeExpanded(tree, ancestor, true);
-        tree.SelectedNode = native;
+        // WASDK 2.1: у UIElement нет BringIntoView. Видимость строки считаем
+        // до смены выделения: если строка уже во вьюпорте — только перемещаем
+        // выделение, список не трогаем; если вне — после выделения доводим
+        // строку к середине списка (насколько позволяет запас прокрутки).
         DispatcherQueue.TryEnqueue(() =>
         {
             tree.UpdateLayout();
-            // WASDK 2.1: у UIElement нет BringIntoView — доводим строку
-            // прокруткой внутреннего ScrollViewer к её смещению в контенте.
+            double? targetOffset = null;
             if (tree.ContainerFromNode(native) is FrameworkElement container &&
                 FindDescendant<ScrollViewer>(tree) is { } scroll &&
-                TraceLogContentOffset(container, scroll) is { } offset)
-                scroll.ChangeView(null, Math.Max(0, offset - 4), null, true);
+                TraceLogContentOffset(container, scroll) is { } rowTop)
+            {
+                var rowHeight = container.ActualHeight > 0
+                    ? container.ActualHeight : TraceLogRowViewModel.RowHeight;
+                var viewportHeight = scroll.ViewportHeight;
+                var visible = rowTop >= scroll.VerticalOffset &&
+                              rowTop + rowHeight <= scroll.VerticalOffset + viewportHeight;
+                if (viewportHeight > 0 && !visible)
+                {
+                    var maxOffset = Math.Max(0, scroll.ExtentHeight - viewportHeight);
+                    targetOffset = Math.Clamp(rowTop + rowHeight / 2 - viewportHeight / 2, 0, maxOffset);
+                }
+            }
+            tree.SelectedNode = native;
+            if (targetOffset is { } target &&
+                FindDescendant<ScrollViewer>(tree) is { } targetScroll)
+                targetScroll.ChangeView(null, target, null, true);
         });
     }
 
@@ -2405,7 +2473,7 @@ public sealed partial class MainWindow : Window
         return ulong.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out number);
     }
 
-    private bool TraceRowMatchesSearch(TraceLogRowViewModel row, string query, bool hasNumber, ulong number)
+    private static bool TraceRowMatchesSearch(TraceLogRowViewModel row, string query, bool hasNumber, ulong number, bool matchCase)
     {
         var entry = row.Raw;
         if (hasNumber)
@@ -2417,7 +2485,7 @@ public sealed partial class MainWindow : Window
                 EqI(entry.Left) || EqI(entry.Top) || EqI(entry.Right) || EqI(entry.Bottom))
                 return true;
         }
-        var comparison = _traceSearchMatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var comparison = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
         return entry.Api.Contains(query, comparison) ||
                entry.Caller.Contains(query, comparison) ||
                entry.Text.Contains(query, comparison) ||
