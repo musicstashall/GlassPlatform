@@ -2053,9 +2053,14 @@ public sealed partial class MainWindow : Window
         return _selectedTraceLogTree;
     }
 
+    // WASDK 2.1: у KeyRoutedEventArgs нет KeyModifiers — модификаторы
+    // читаем из состояния клавиатуры текущего потока.
+    private static bool IsVirtualKeyDown(VirtualKey key) =>
+        (int)InputKeyboardSource.GetKeyStateForCurrentThread(key) != 0;
+
     private void TraceCard_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.F && (e.KeyModifiers & VirtualKeyModifiers.Control) != 0)
+        if (e.Key == VirtualKey.F && IsVirtualKeyDown(VirtualKey.Control))
         {
             e.Handled = true;
             SetTraceSearchBarVisible(TraceSearchBar.Visibility != Visibility.Visible);
@@ -2089,7 +2094,7 @@ public sealed partial class MainWindow : Window
         if (e.Key != VirtualKey.Enter)
             return;
         e.Handled = true;
-        GotoTraceSearchMatch((e.KeyModifiers & VirtualKeyModifiers.Shift) != 0 ? -1 : 1);
+        GotoTraceSearchMatch(IsVirtualKeyDown(VirtualKey.LeftShift) || IsVirtualKeyDown(VirtualKey.RightShift) ? -1 : 1);
     }
 
     private void TraceSearchBox_TextChanged(object sender, TextChangedEventArgs e) =>
@@ -2170,7 +2175,7 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(() =>
         {
             tree.UpdateLayout();
-            tree.ContainerFromNode(native)?.BringIntoView();
+            (tree.ContainerFromNode(native) as FrameworkElement)?.BringIntoView();
         });
     }
 

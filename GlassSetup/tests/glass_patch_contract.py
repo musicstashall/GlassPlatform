@@ -729,6 +729,7 @@ assert "ReadTraceText" in session_cs
 assert "TraceSearchBox" in main_xaml and "TraceCard_PreviewKeyDown" in main_cs
 assert "TraceList_ContextRequested" in main_cs and "Копировать ячейку" in main_cs
 assert "ReturnValue == number" in main_cs
+assert "e.KeyModifiers" not in main_cs and "IsVirtualKeyDown" in main_cs
 # «Параметры API» — сигнатурные имена по выбранному API, а не generic
 # Part/State из слотов записи: DrawTextW показывает format, ExtTextOut —
 # fuOptions, тема — iPartId/iStateId, BeginPaint — rcPaint.
