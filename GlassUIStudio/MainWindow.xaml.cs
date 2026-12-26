@@ -3351,14 +3351,22 @@ public sealed partial class MainWindow : Window
         }
         if (!string.IsNullOrEmpty(entry.Text))
             parts.Add($"\"{EscapeTraceText(entry.Text)}\"");
-        if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
+        // Список показывает переменные вызова: указатель на RECT вместо
+        // развёрнутых координат (значения — в развороте карточки); у FillRect
+        // вместо цвета кисти — сам хэндл кисти. Координаты остаются для
+        // API со скалярными координатами (BitBlt, Rectangle и т.п.).
+        if (entry.RectPointer != 0)
+            parts.Add(FormatTraceHandle(unchecked((long)entry.RectPointer)));
+        else if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
         {
             parts.Add(entry.Left.ToString(CultureInfo.InvariantCulture));
             parts.Add(entry.Top.ToString(CultureInfo.InvariantCulture));
             parts.Add(entry.Right.ToString(CultureInfo.InvariantCulture));
             parts.Add(entry.Bottom.ToString(CultureInfo.InvariantCulture));
         }
-        if (entry.Color != 0)
+        if (name == "FillRect" && entry.ObjectHandle != 0)
+            parts.Add(FormatTraceHandle(unchecked((long)entry.ObjectHandle)));
+        else if (entry.Color != 0)
             parts.Add(entry.Color.ToString(CultureInfo.InvariantCulture));
         if (entry.Part != 0 || entry.State != 0)
         {
@@ -3543,14 +3551,17 @@ public sealed partial class MainWindow : Window
         }
         void Rect(string paramName)
         {
-            if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
+            if (entry.RectPointer != 0 || entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
             {
-                // Свёрнутый родитель — только числовое значение; разворот
+                // Родитель — хэндл/указатель переменной вызывающего (или
+                // числовой кортеж для скалярных координат); разворот
                 // показывает составляющие и производные ширину/высоту.
                 rows.Add(new()
                 {
                     Name = paramName,
-                    Value = $"({entry.Left}, {entry.Top}, {entry.Right}, {entry.Bottom})",
+                    Value = entry.RectPointer != 0
+                        ? FormatTraceHandle(unchecked((long)entry.RectPointer))
+                        : $"({entry.Left}, {entry.Top}, {entry.Right}, {entry.Bottom})",
                     Children =
                     {
                         new() { Name = "left", Value = entry.Left.ToString(CultureInfo.InvariantCulture) },
@@ -3566,16 +3577,20 @@ public sealed partial class MainWindow : Window
         void ObjectTag(string paramName)
         {
             if (entry.Part != 0)
-            {
-                var row = new CallParamRow
+                ObjectHandleRow(paramName, $"0x{unchecked((uint)entry.Part):X}", unchecked((uint)entry.Part));
+        }
+
+        void ObjectHandleRow(string paramName, string value, uint mapKey)
+        {
+            var row = new CallParamRow
                 {
                     Name = paramName,
-                    Value = $"0x{unchecked((uint)entry.Part):X}"
+                    Value = value
                 };
                 // Разворот объекта по карте хэндлов потока: запись создания
                 // того же объекта (ключ — младшие 32 бита хэндла).
                 if (objectMap is not null &&
-                    objectMap.TryGetValue(unchecked((uint)entry.Part), out var created))
+                    objectMap.TryGetValue(mapKey, out var created))
                 {
                     var createdApi = created.Raw.Api;
                     var bangIndex = createdApi.IndexOf('!');
@@ -3588,7 +3603,6 @@ public sealed partial class MainWindow : Window
                         row.Children.Add(createdParam);
                 }
                 rows.Add(row);
-            }
         }
         // Текст текстового API — полностью (в карточке), обрезанный суффиксом «…».
         void Text()
@@ -3729,7 +3743,10 @@ public sealed partial class MainWindow : Window
             case "FillRect":
                 Handle("hdc", entry.Hdc);
                 Rect("lprc");
-                HexColor("hbr (color)", entry.Color);
+                if (entry.ObjectHandle != 0)
+                    ObjectHandleRow("hbr", FormatTraceHandle(unchecked((long)entry.ObjectHandle)), unchecked((uint)entry.ObjectHandle));
+                else
+                    HexColor("hbr (color)", entry.Color);
                 break;
             case "Rectangle":
                 Handle("hdc", entry.Hdc);

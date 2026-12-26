@@ -32,7 +32,7 @@ public sealed class PatchSessionClient : IDisposable
     private const int OffPatchJson = 312; // 56 + 128 wchar
     private const int JsonBufferBytes = 16384;
     private const int OffTrace = OffPatchJson + JsonBufferBytes;
-    private const int TraceEntrySize = 608; // v3: v2 + text[256]/textLength (GlassPatchSession.h)
+    private const int TraceEntrySize = 624; // v4: v3 + rectPointer/objectHandle в хвосте (GlassPatchSession.h)
     // Mirror kGlassPatchSessionTraceCapacity. The larger ring keeps the observed
     // capture, including the BeginPaint immediately before the retained window.
     private const int TraceCapacity = 4096;
@@ -40,7 +40,7 @@ public sealed class PatchSessionClient : IDisposable
     private const int TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize; // хвост (этап 1)
     private const int SectionSize = TraceDbgOffset + TraceDbgCapacityCount * 4;
 
-    private const uint Version = 3; // зеркало kGlassPatchSessionVersion
+    private const uint Version = 4; // зеркало kGlassPatchSessionVersion
     private const uint CmdNone = 0;
     private const uint CmdApplyPreview = 1;
     private const uint CmdClearPreview = 2;
@@ -423,7 +423,8 @@ public sealed class PatchSessionClient : IDisposable
                 BitConverter.ToInt64(buffer, entryOffset + 72), BitConverter.ToInt64(buffer, entryOffset + 80),
                 hasCallDepth ? (int)((reserved1 >> 28) & 0x0F) : 0, hasCallDepth,
                 (uint)BitConverter.ToInt32(buffer, entryOffset + 4),
-                ReadTraceText(buffer, entryOffset), (uint)BitConverter.ToInt32(buffer, entryOffset + 600)));
+                ReadTraceText(buffer, entryOffset), (uint)BitConverter.ToInt32(buffer, entryOffset + 600),
+                BitConverter.ToUInt64(buffer, entryOffset + 608), BitConverter.ToUInt64(buffer, entryOffset + 616)));
         }
         return new TraceSnapshot(result, debug, head, total);
     }

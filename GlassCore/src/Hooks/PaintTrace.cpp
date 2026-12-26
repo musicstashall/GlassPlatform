@@ -254,6 +254,8 @@ namespace GlassCore::PaintTrace
             void* returnAddress = nullptr;
             const wchar_t* text = nullptr; // текст текстового API (буфер детура)
             DWORD textLength = 0;          // исходное число символов текста
+            UINT64 rectPointer = 0;        // адрес аргумента RECT* вызывающего
+            UINT64 objectHandle = 0;       // hbr у FillRect
         };
 
         [[nodiscard]] DWORD TextColorOf(HDC hdc) noexcept
@@ -365,6 +367,8 @@ namespace GlassCore::PaintTrace
             // hooks — для BeginPaint/EndPaint/GetDC/ReleaseDC.
             entry.hdc = reinterpret_cast<UINT64>(hdc);
             entry.returnValue = 0; // PaintTrace возвращаемое значение не собирает
+            entry.rectPointer = d.rectPointer;
+            entry.objectHandle = d.objectHandle;
             entry.text[0] = L'\0';
             entry.textLength = 0;
             if (d.text && d.textLength > 0)
@@ -677,7 +681,7 @@ namespace GlassCore::PaintTrace
             // показывает их развёрнутыми именами — по ним ставят условия патча.
             wchar_t traceText[256] = {};
             const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), s, static_cast<int>(c)) : 0;
-            DeferredRecordForDc deferredRecord(GlassPatchTraceExtTextOutW, hdc, { lpr, TextColorOf(hdc), static_cast<LONG>(opt), 0, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength });
+            DeferredRecordForDc deferredRecord(GlassPatchTraceExtTextOutW, hdc, { lpr, TextColorOf(hdc), static_cast<LONG>(opt), 0, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength, reinterpret_cast<UINT64>(lpr) });
             return g_origExtTextOutW(hdc, x, y, opt, lpr, s, c, dx);
         }
 
@@ -686,7 +690,7 @@ namespace GlassCore::PaintTrace
             HookScope hookScope;
             wchar_t traceText[256] = {};
             const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), text, count) : 0;
-            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawTextW, hdc, { rect, TextColorOf(hdc), static_cast<LONG>(format), 0, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength });
+            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawTextW, hdc, { rect, TextColorOf(hdc), static_cast<LONG>(format), 0, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength, reinterpret_cast<UINT64>(rect) });
             return g_origDrawTextW(hdc, text, count, rect, format);
         }
 
@@ -696,7 +700,7 @@ namespace GlassCore::PaintTrace
             HookScope hookScope;
             wchar_t traceText[256] = {};
             const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), text, count) : 0;
-            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawTextExW, hdc, { rect, TextColorOf(hdc), static_cast<LONG>(format), 0, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength });
+            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawTextExW, hdc, { rect, TextColorOf(hdc), static_cast<LONG>(format), 0, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength, reinterpret_cast<UINT64>(rect) });
             return g_origDrawTextExW(hdc, text, count, rect, format, params);
         }
 
@@ -713,7 +717,7 @@ namespace GlassCore::PaintTrace
         int WINAPI MyFillRect(HDC hdc, const RECT* rect, HBRUSH brush)
         {
             HookScope hookScope;
-            DeferredRecordForDc deferredRecord(GlassPatchTraceFillRect, hdc, { rect, SolidBrushColor(brush), 0, 0, _ReturnAddress() });
+            DeferredRecordForDc deferredRecord(GlassPatchTraceFillRect, hdc, { rect, SolidBrushColor(brush), 0, 0, _ReturnAddress(), nullptr, 0, reinterpret_cast<UINT64>(rect), reinterpret_cast<UINT64>(brush) });
             return g_origFillRect(hdc, rect, brush);
         }
 
@@ -733,7 +737,7 @@ namespace GlassCore::PaintTrace
             HookScope hookScope;
             wchar_t traceText[256] = {};
             const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), text, textLen) : 0;
-            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawThemeTextEx, hdc, { rect, 0, partId, stateId, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength });
+            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawThemeTextEx, hdc, { rect, 0, partId, stateId, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength, reinterpret_cast<UINT64>(rect) });
             return g_origDrawThemeTextEx(theme, hdc, partId, stateId, text, textLen, textFlags, rect, options);
         }
 

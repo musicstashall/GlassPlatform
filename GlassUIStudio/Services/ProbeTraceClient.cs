@@ -53,7 +53,8 @@ public sealed record TraceRawEntry(
     uint SessionId, bool HandledByPlatform, string Caller = "", bool SessionFromGetDc = false, bool SessionFromCompatDc = false,
     long Hwnd = 0, long Tick64 = 0, long Hdc = 0, long ReturnValue = 0,
     int CallDepth = 0, bool HasCallDepth = false, uint ThreadId = 0,
-    string Text = "", uint TextLength = 0);
+    string Text = "", uint TextLength = 0,
+    ulong RectPointer = 0, ulong ObjectHandle = 0);
 
 public enum TraceSessionKind
 {

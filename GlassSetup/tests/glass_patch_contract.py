@@ -351,7 +351,7 @@ INVALID = {
 # --- Этап 2: PatchSession / временная классификация / PaintTrace ---
 session_h = (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
 for token in [
-    "kGlassPatchSessionVersion = 3", "kGlassPatchSessionJsonBufferBytes = 16384",
+    "kGlassPatchSessionVersion = 4", "kGlassPatchSessionJsonBufferBytes = 16384",
     "kGlassPatchSessionTraceCapacity = 4096",
     "kGlassPatchSessionHeartbeatTimeoutMs = 3000",
     "Local\\GlassPlatform.PatchSession.",
@@ -411,7 +411,7 @@ for token in [
     "OffTargetHwnd = 24", "OffHeartbeat = 32", "OffPatchJsonBytes = 40",
     "OffTraceEnabled = 44", "OffTraceHead = 48", "OffTraceCount = 52",
     "OffErrorText = 56", "OffPatchJson = 312", "JsonBufferBytes = 16384",
-    "TraceEntrySize = 608", "TraceCapacity = 4096", "TraceDbgCapacityCount = 8",
+    "TraceEntrySize = 624", "TraceCapacity = 4096", "TraceDbgCapacityCount = 8",
     "CreateFileMappingW",
     "OffPreviewKind = 20", "StatusPending = 3", "ErrRequiresRestart = 1",
     "SendCommandCore", "ApplyPreviewAsync", "ClearPreviewAsync",
@@ -755,6 +755,7 @@ assert "ApiTreeFilterBox" in main_xaml and "ApplyApiTreeFilter" in main_cs and "
 assert "ColorIndexName" in main_cs and "StockObjectName" in main_cs and "BuildTraceObjectMap" in main_cs
 assert "SwatchBrush" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert "CallParamExpand_Click" in main_cs and "RefreshCallParamsList" in main_cs
+assert "RectPointer" in main_cs and "ObjectHandle" in main_cs and "rectPointer" in (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
 assert "IsTraceLogFocused" in main_cs and "GetFocusedElement" in main_cs
 _xaml_lines = main_xaml.splitlines()
 _log_title_line = next(i for i, l in enumerate(_xaml_lines) if 'x:Name="LogTitleText"' in l)

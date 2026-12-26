@@ -138,7 +138,8 @@ content so the horizontal scrollbar never covers the last row.
 
 Text-drawing APIs (`DrawText*`, `ExtTextOut*`, `TextOut*`, `TabbedTextOut*`,
 `DrawThemeText*`, `DrawTextWithGlow`) record their text in the ring entry
-(format v3: `text[256]` + `textLength`): the first 255 UTF-16 characters
+(format v4: v3 `text[256]`/`textLength` plus tail `rectPointer`/
+`objectHandle` fields holding the caller's RECT*/brush arguments): the first 255 UTF-16 characters
 plus the original length, so the studio can mark truncation. ANSI variants
 are converted from the target process code page. Capture happens before the
 original call (only while recording), because `DrawTextEx` with
@@ -155,7 +156,10 @@ shows the full captured text in its `text` row (with a `…` suffix when the
 255-character capture truncated it), and the card itself scrolls
 horizontally.
 
-Named indices follow API Monitor: the list shows the name
+The trace list shows call variables — RECT pointers and brush handles
+rather than dereferenced contents (scalar-coordinate APIs keep inline
+numbers); dereferenced values live in the card expansion. Named indices
+follow API Monitor: the list shows the name
 (`COLOR_WINDOWTEXT`, `NULL_PEN`, `OPAQUE`), the card shows the name with
 the numeric index in parentheses (`COLOR_WINDOWTEXT (8)`). Color
 parameters (`crColor`, `color`) carry a small bordered swatch next to the

@@ -13,7 +13,7 @@
 // heartbeat студии обязателен не реже 1 раза в секунду при открытой сессии.
 namespace GlassShared
 {
-    inline constexpr DWORD kGlassPatchSessionVersion = 3; // v3: + текст текстовых API (text/textLength)
+    inline constexpr DWORD kGlassPatchSessionVersion = 4; // v4: + rectPointer/objectHandle в хвосте записи (608 -> 624)
     inline constexpr DWORD kGlassPatchSessionJsonBufferBytes = 16384;
     // Root-window repaints can produce several thousand records in the short
     // trace window. Provide headroom for the observed 3085-record capture so
@@ -142,7 +142,7 @@ namespace GlassShared
         GlassPatchTraceGdiFlush,
     };
 
-    // Одна запись трассы (v3, этап 3): 608 байт при любой разрядности.
+    // Одна запись трассы (v4, этап 3): 624 байта при любой разрядности.
     // Вызыватель — базовый адрес модуля; имя резолвит студия по TOOLHELP-снимку
     // процесса-наблюдателя (строкой в кольце не хранится).
     struct GlassPatchSessionTraceEntry
@@ -170,6 +170,8 @@ namespace GlassShared
         wchar_t text[256] = {}; // текст текстовых API (DrawText*, ExtTextOut*, ...):
                                  // первые 255 символов + NUL; L'\0' — не текстовый вызов
         DWORD textLength = 0; // исходное число символов текста (>255 — обрезка буфера)
+        UINT64 rectPointer = 0; // адрес аргумента RECT* вызывающего (0 — скалярные координаты/нет рекta)
+        UINT64 objectHandle = 0; // хэндл объекта-аргумента (hbr у FillRect)
     };
 
     // Индексы диагностических счётчиков записи трассы (хвост секции, этап 1):
