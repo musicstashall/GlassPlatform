@@ -51,6 +51,8 @@ public static class NativeMethods
     public static readonly IntPtr HKEY_CURRENT_USER = new(unchecked((int)0x80000001));
     public const uint REG_DWORD = 4;
     public const uint WM_TIMER = 0x0113;
+    public const uint WM_SETCURSOR = 0x007E;
+    public const uint WM_CAPTURECHANGED = 0x0086;
     public const int MA_NOACTIVATE = 3;
     public const int HTTRANSPARENT = -1;
     public const uint ULW_ALPHA = 0x00000002;
@@ -70,6 +72,7 @@ public static class NativeMethods
     public const uint WM_SYSKEYDOWN = 0x0104;
     public const uint WM_SYSKEYUP = 0x0105;
     public const uint VK_ESCAPE = 0x1B;
+    public const uint LLKHF_UP = 0x80;
     public const uint RDW_INVALIDATE = 0x0001;
     public const uint RDW_UPDATENOW = 0x0100;
     public const uint RDW_ALLCHILDREN = 0x0080;
@@ -248,6 +251,18 @@ public static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetCapture(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern void ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetCapture();
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetParent(IntPtr hwnd);

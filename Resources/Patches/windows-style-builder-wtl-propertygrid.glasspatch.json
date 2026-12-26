@@ -1,28 +1,134 @@
 {
-  "schema": "glasspatch/1",
-  "arch": "x86",
+  "schema": "glasspatch/2",
   "id": "windows-style-builder-wtl-propertygrid",
   "name": "Windows Style Builder — WTL_PropertyGrid (BWM parity)",
   "description": "BWM-equivalent rendering of WTL_PropertyGrid: alphaText hooks with per-API conditions (ETO_IGNORELANGUAGE skip, BLACKNESS clip fill, clip offset +2/+1, glyph-index via window text; DT_CALCRECT skip, DT_OPAQUE highlight fill).",
   "scope": "process",
-  "process": { "exe": "Windows Style Builder.exe", "arch": "x86" },
+  "process": {
+    "exe": "Windows Style Builder.exe"
+  },
   "rules": [
     {
-      "match": { "class": "WTL_PropertyGrid", "match": "exact" },
-      "classify": { "role": "Control", "kind": "Wtl_PropertyGrid" },
-      "hooks": {
-        "background": [
-          { "api": "user32!FillRect", "mode": "opaqueBlack", "caller": { "module": "Windows Style Builder.exe", "match": "direct" } }
+      "match": {
+        "class": "WTL_PropertyGrid"
+      },
+      "classify": {
+        "role": "Other",
+        "kind": "Custom"
+      },
+      "sessions": {
+        "paint": [
+          {
+            "api": "user32!FillRect",
+            "mode": "black",
+            "caller": {
+              "module": "Windows Style Builder.exe",
+              "match": "direct"
+            }
+          },
+          {
+            "api": "gdi32!ExtTextOutW",
+            "caller": {
+              "module": "Windows Style Builder.exe",
+              "match": "direct"
+            },
+            "conditions": {
+              "forbidFlag": 4096,
+              "opaqueFill": "blackness",
+              "clipOffset": [
+                2,
+                1
+              ],
+              "glyphIndexUseWindowText": true
+            }
+          },
+          {
+            "api": "user32!DrawTextW",
+            "caller": {
+              "module": "Windows Style Builder.exe",
+              "match": "direct"
+            },
+            "conditions": {
+              "forbidFlag": 1024,
+              "opaqueFill": "highlight"
+            }
+          },
+          {
+            "api": "user32!DrawTextExW",
+            "caller": {
+              "module": "Windows Style Builder.exe",
+              "match": "direct"
+            },
+            "conditions": {
+              "forbidFlag": 1024,
+              "opaqueFill": "highlight"
+            }
+          },
+          {
+            "api": "uxtheme!DrawThemeTextEx",
+            "caller": {
+              "module": "Windows Style Builder.exe",
+              "match": "direct"
+            }
+          }
         ],
-        "text": [
-          { "api": "gdi32!ExtTextOutW", "mode": "alphaText", "caller": { "module": "Windows Style Builder.exe", "match": "direct" },
-            "conditions": { "forbidFlag": 4096, "opaqueFill": "blackness", "clipOffset": [2, 1], "glyphIndexUseWindowText": true } },
-          { "api": "user32!DrawTextW", "mode": "alphaText", "caller": { "module": "Windows Style Builder.exe", "match": "direct" },
-            "conditions": { "forbidFlag": 1024, "opaqueFill": "highlight" } },
-          { "api": "user32!DrawTextExW", "mode": "alphaText", "caller": { "module": "Windows Style Builder.exe", "match": "direct" },
-            "conditions": { "forbidFlag": 1024, "opaqueFill": "highlight" } },
-          { "api": "uxtheme!DrawThemeTextEx", "mode": "alphaText", "caller": { "module": "Windows Style Builder.exe", "match": "direct" } }
-        ]
+        "postpaint": [],
+        "getdc": [
+          {
+            "api": "user32!FillRect",
+            "mode": "black",
+            "caller": {
+              "module": "Windows Style Builder.exe",
+              "match": "direct"
+            }
+          },
+          {
+            "api": "gdi32!ExtTextOutW",
+            "caller": {
+              "module": "Windows Style Builder.exe",
+              "match": "direct"
+            },
+            "conditions": {
+              "forbidFlag": 4096,
+              "opaqueFill": "blackness",
+              "clipOffset": [
+                2,
+                1
+              ],
+              "glyphIndexUseWindowText": true
+            }
+          },
+          {
+            "api": "user32!DrawTextW",
+            "caller": {
+              "module": "Windows Style Builder.exe",
+              "match": "direct"
+            },
+            "conditions": {
+              "forbidFlag": 1024,
+              "opaqueFill": "highlight"
+            }
+          },
+          {
+            "api": "user32!DrawTextExW",
+            "caller": {
+              "module": "Windows Style Builder.exe",
+              "match": "direct"
+            },
+            "conditions": {
+              "forbidFlag": 1024,
+              "opaqueFill": "highlight"
+            }
+          },
+          {
+            "api": "uxtheme!DrawThemeTextEx",
+            "caller": {
+              "module": "Windows Style Builder.exe",
+              "match": "direct"
+            }
+          }
+        ],
+        "compatdc": []
       },
       "origin": "manual",
       "verified": false

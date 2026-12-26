@@ -12,6 +12,8 @@
 #include "Root/RootExplorerSubclassBridge.h"
 #include "Root/Win32ChromeRestore.h"
 #include "Root/TaskbarHost.h"
+#include "Controls/CustomHost.h"
+#include "Popup/CustomHost.h"
 #include "Root/ExplorerRootSubclass.h"
 #include "Popup/Menu/MenuSubclass.h"
 //#include "Popup/Menu/MenuNTSubclass.h"
@@ -685,6 +687,11 @@ namespace
                         if (allowGlassShow)
                             WndCompat::ComboLBox_Attach(hWnd);
                         break;
+                    case ControlKind::Custom:
+                        // Other/Custom для popup: PopupOnly и Full (D8).
+                        if (allowGlassShow)
+                            WndCompat::CustomPopup_Attach(hWnd);
+                        break;
                     case ControlKind::WinUiPopupBridge:
                         // HWND используется только для ранней lazy-загрузки ExplorerCompat.
                         // Само меню патчится по типу XAML-элемента, без HWND-bridge.
@@ -861,6 +868,12 @@ namespace
                 switch (kind)
                 {
                 // ── Общие для обоих режимов ────────────────────────────────────
+
+                case ControlKind::Custom:
+                    // Other/Custom для контролов: только Full (D8).
+                    if (allowGlassForHwnd && isFull)
+                        WndCompat::Custom_Attach(hWnd);
+                    break;
 
                 case ControlKind::MonthCal:
                 {

@@ -8,6 +8,8 @@
 #include "HostShellWatchdog.h"
 #include "CoreWindowHostInject.h"
 #include "AttachList.h"
+#include <GlassPatch.h>
+#include <GlassPatchIndex.h>
 #include <GlassPlatformTask.h>
 #include <Helpers/DwmGlassOpacity.h>
 #include <OpenGlassDwmPolicy.h>
@@ -864,6 +866,21 @@ void CALLBACK Main(HWND, HINSTANCE hInstance, LPSTR lpszCmdLine, int)
         return;
     }
 
+    // Перестроить индекс патчей в общей памяти (этап 3/6): студия зовёт
+    // после добавления патча и после загрузки с сервера. Короткоживущий
+    // rundll32: индекс — общая память, строить можно из любого процесса.
+    if (cmd.find(L"/rebuild-patches") != std::wstring::npos ||
+        cmd.find(L"-rebuild-patches") != std::wstring::npos)
+    {
+        StopLogClientForShortLivedMain();
+        std::wstring indexError;
+        const bool ok = GlassShared::GlassPatchIndexBuild(
+            GlassShared::GlassPatchEnabledDirectory(), &indexError);
+        DebugLog(DBG_IMPORTANT, L"[GlassCompat][Host] rebuild-patches ok=%d error=%s",
+                 ok ? 1 : 0, indexError.c_str());
+        return;
+    }
+
     const bool isReloadTaskbarSwca =
         cmd.find(L"/reloadRenderTaskbarSwca") != std::wstring::npos ||
         cmd.find(L"-reloadRenderTaskbarSwca") != std::wstring::npos;
@@ -964,6 +981,13 @@ void CALLBACK Main(HWND, HINSTANCE hInstance, LPSTR lpszCmdLine, int)
     // Публикуем PID хоста — WinEventProc в других процессах его прочитает
     // и поймёт, что в хосте инициализация не нужна
     WriteHostPid(GetCurrentProcessId());
+
+    // Центр патчей (этап 3): хост один раз разбирает Patches\Enabled и
+    // строит индекс в общей памяти. Процессы читают только индекс.
+    {
+        std::wstring indexError;
+        GlassShared::GlassPatchIndexBuild(GlassShared::GlassPatchEnabledDirectory(), &indexError);
+    }
 
     // Хост не проходит GlassCompat::Initialize (WinEventProc → HostProcess).
     // CrashGuard здесь, а не в DllMain: BlockList-процессы не получают UEF/VEH.

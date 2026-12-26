@@ -1,12 +1,19 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using GlassUIStudio.Models;
 using GlassUIStudio.Services;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
 
 namespace GlassUIStudio;
 
@@ -15,6 +22,7 @@ public sealed partial class MainWindow : Window
     public ObservableCollection<LocalPatchInfo> LocalPatches { get; } = [];
     public ObservableCollection<PatchCatalogEntry> CatalogItems { get; } = [];
     public ObservableCollection<TraceEventViewModel> TraceEvents { get; } = [];
+    public ObservableCollection<TraceThreadLogViewModel> TraceThreads { get; } = [];
 
     private sealed class KindOption
     {
@@ -36,6 +44,15 @@ public sealed partial class MainWindow : Window
     private bool _previewSucceeded;
     private string _treeFilter = "";
     private bool _inspectorShownNarrow;
+    // Draggable panel layout (persisted in registry, см. StudioLayout).
+    private int _leftWidth = 300;
+    private int _rightWidth = 330;
+    private string? _dragSplitter;
+    private Windows.Foundation.Point _dragStart;
+    private int _dragStartLeft;
+    private int _dragStartRight;
+    private double _dragStartCenterTop;
+    private double _dragStartLeftTop;
     private List<KindOption> _kindOptions = [];
     private List<RoleOption> _roleOptions = [];
 
@@ -44,6 +61,8 @@ public sealed partial class MainWindow : Window
     private WindowNode? _selectedNode;
     private WindowNode? _treeRoot;
     private readonly Dictionary<IntPtr, TreeViewNode> _treeNodes = [];
+    // Курсор «палец» над глазом дерева (состояние для SetProtectedCursor).
+    private bool _eyeHover;
     private bool _loadingInspector;
     private bool _loadingLanguage;
     private bool _loaded;
@@ -59,19 +78,37 @@ public sealed partial class MainWindow : Window
     private string _whyAction = "";
     private string _whyExe = "";
     private DispatcherTimer? _platformTimer;
+    private DispatcherTimer? _captureAvailabilityTimer;
+    private WindowElement? _capturedElement;
+    private int _captureRequestSerial;
+    private bool _captureAvailabilityReady;
     private bool _syncingPlatformToggle;
     private bool _platformBusy;
+    private bool _traceAnalysisRunning;
+    private int _traceAnalysisOverlayDepth;
+    // «Авто зондирование»: при захвате цели авто-трасса (по умолчанию вкл.).
+    private bool _autoProbe = true;
+    // «Выгружать зонд после трассировки» (по умолчанию вкл.): после
+    // ProbeStop снять GlassCore.dll из процесса, если платформа не запущена.
+    private bool _unloadProbeAfterTrace = true;
     private bool _platformRunningShown;
     private static readonly bool StudioElevated = ProcessStateQuery.IsCurrentProcessElevated();
 
     public MainWindow()
     {
         InitializeComponent();
+        RestoreLayout();
+        _autoProbe = StudioAutoProbe.Load();
+        AutoProbeToggle.IsOn = _autoProbe;
+        _unloadProbeAfterTrace = StudioProbeUnload.Load();
+        UnloadProbeToggle.IsOn = _unloadProbeAfterTrace;
+        _traceClient.UnloadAfterTrace = _unloadProbeAfterTrace;
         Title = "GlassUI Studio";
         InitializeStudioWindow();
 
-        TraceModeCombo.ItemsSource = new[] { "opaqueBlack", "alphaBrush" };
+        TraceModeCombo.ItemsSource = new[] { "black", "opaqueBrush" };
         TraceModeCombo.SelectedIndex = 0;
+        BuildApiTree();
 
         _loadingLanguage = true;
         LanguageCombo.ItemsSource = StudioResources.Languages;
@@ -95,10 +132,11 @@ public sealed partial class MainWindow : Window
             // применит его при рескане в следующий запуск цели молча.
             if (_doc is not null && PatchStore.HasTemp(_doc.Id))
                 PatchStore.DiscardTemp(_doc.Id, out _);
+            StopCaptureAvailabilityMonitoring();
             _sessionPreview?.Dispose();
             _sessionPreview = null;
             _probe.Dispose();
-            _ = _traceClient.DisposeAsync();
+            _traceClient.Dispose();
         };
 
         _loaded = true;
@@ -107,6 +145,16 @@ public sealed partial class MainWindow : Window
                        $"resources='{StudioResources.Get("App_Title")}')");
 
         _probe.Start();
+        // Глаз дерева: события шаблона TreeViewItem не доставляются, а
+        // шаблон помечает PointerPressed Handled до всплытия. Обработчики
+        // на самом TreeView с handledEventsToo срабатывают всегда; глаз
+        // определяется геометрией кнопки под курсором.
+        WindowTreeView.AddHandler(UIElement.PointerPressedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTreeViewPointerPressed), true);
+        WindowTreeView.AddHandler(UIElement.PointerMovedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTreeViewPointerMoved), true);
+        WindowTreeView.AddHandler(UIElement.PointerExitedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTreeViewPointerExited), true);
         RefreshLocalLibrary();
         UpdateProbeStateUi();
         UpdateTempButtons();
@@ -331,6 +379,2226 @@ public sealed partial class MainWindow : Window
         KindCombo.SelectedIndex = index >= 0 ? index : 0;
     }
 
+
+    // ── API перехватов (левая колонка, верх) ────────────────────────────────
+    // Каталог 16 API сгруппирован по DLL; чекбокс листа синхронизируется
+    // с выбранными строками TraceList (Selected -> UpdateTracePreview).
+    private sealed class ApiTreeNode : INotifyPropertyChanged
+    {
+        private bool _isChecked;
+        public bool IsGroup { get; set; }
+        public string Header { get; set; } = "";
+        public string? Api { get; set; }
+        public string SessionTag { get; set; } = "";
+        public bool IsChecked
+        {
+            get => _isChecked;
+            set
+            {
+                if (_isChecked == value) return;
+                _isChecked = value;
+                OnPropertyChanged(nameof(IsChecked));
+            }
+        }
+        public CheckBox? Box { get; set; }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+        private void OnPropertyChanged(string name) =>
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
+
+    private sealed class ApiGroupState
+    {
+        public required TextBlock Chevron { get; init; }
+        public CheckBox? Box { get; set; }
+        public List<ApiTreeNode> Children { get; } = [];
+        public List<UIElement> Rows { get; } = [];
+        public bool Expanded { get; set; } = true;
+    }
+
+    // Все узлы дерева API (для фильтра детуров зонда: отмеченные —
+    // единственные устанавливаемые в подопытном процессе).
+    private readonly List<ApiTreeNode> _apiTreeNodes = [];
+    private readonly List<ApiGroupState> _apiTreeGroups = [];
+    private bool _apiTreeSelectionChanging;
+
+    // id отмеченных в дереве API; пустой список — фильтр не задан
+    // (ApiProbe ставит все детуры).
+    private List<uint> CheckedApiFilterIds()
+    {
+        var ids = new List<uint>();
+        foreach (var node in _apiTreeNodes)
+        {
+            if (node.IsChecked && node.Api is not null &&
+                PatchSessionClient.TryApiIdForName(node.Api, out var id))
+                ids.Add(id);
+        }
+        return ids;
+    }
+
+    // Все детуры зонда (DebugDetourHooks + сессии + GradientFill): дерево
+    // выбора для фильтра зонда. Патчевые API (каталог) дополнительно
+    // переключают Selected в конструкторе патчей.
+    // Сессионные API (BeginPaint/EndPaint/GetDC/GetDCEx/ReleaseDC/
+    // CreateCompatibleDC/DeleteDC) в список не попадают: их детуры
+    // ставятся всегда, независимо от выбора (как в PaintDispatcher).
+    private static readonly (string Api, string Session)[] ProbeApis =
+    [
+        ("uxtheme!DrawThemeBackground", "paint"),
+        ("uxtheme!DrawThemeBackgroundEx", "paint"),
+        ("uxtheme!DrawThemeText", "getdc"),
+        ("uxtheme!DrawThemeTextEx", "getdc"),
+        ("uxtheme!GetThemeColor", ""),
+        ("uxtheme!DrawTextWithGlow", "getdc"),
+        ("uxtheme!SetSystemVisualStyle", ""),
+        ("uxtheme!BeginBufferedPaint", ""),
+        ("uxtheme!EndBufferedPaint", ""),
+        ("uxtheme!BufferedPaintClear", ""),
+        ("uxtheme!BufferedPaintSetAlpha", ""),
+        ("user32!DrawTextW", "getdc"),
+        ("user32!DrawTextA", "getdc"),
+        ("user32!DrawTextExW", "getdc"),
+        ("user32!DrawTextExA", "getdc"),
+        ("user32!FillRect", "paint"),
+        ("user32!AnimateWindow", ""),
+        ("user32!SetClassLongPtrW", ""),
+        ("user32!GetSysColorBrush", ""),
+        ("user32!GetStockObject", ""),
+        ("user32!GetSysColor", ""),
+        ("gdi32!SetDCBrushColor", ""),
+        ("user32!SetWindowCompositionAttribute", ""),
+        ("gdi32!ExtTextOutW", "getdc"),
+        ("gdi32!ExtTextOutA", "getdc"),
+        ("gdi32!TextOutW", "getdc"),
+        ("gdi32!TextOutA", "getdc"),
+        ("gdi32!TabbedTextOutW", "getdc"),
+        ("gdi32!TabbedTextOutA", "getdc"),
+        ("gdi32!BitBlt", "paint"),
+        ("gdi32!PatBlt", "paint"),
+        ("gdi32!Rectangle", "paint"),
+        ("gdi32!SetBkColor", "paint"),
+        ("gdi32!CreateSolidBrush", ""),
+        ("gdi32!SetDIBits", "paint"),
+        ("gdi32!GdiDrawStream", "paint"),
+        ("dwmapi!DwmExtendFrameIntoClientArea", ""),
+        ("dwmapi!DwmEnableBlurBehindWindow", ""),
+        ("dwmapi!DwmSetWindowAttribute", ""),
+        ("msimg32!GradientFill", "paint"),
+        ("dui70!PaintBackground", "paint"),
+        ("gdi32!SelectObject", "paint"),
+        ("gdi32!DeleteObject", ""),
+        ("gdi32!CreateCompatibleBitmap", "paint"),
+        ("gdi32!GetObjectW", ""),
+        ("gdi32!GetObjectType", ""),
+        ("gdi32!CreateRectRgn", "paint"),
+        ("gdi32!GetClipRgn", "paint"),
+        ("gdi32!SelectClipRgn", "paint"),
+        ("gdi32!ExtSelectClipRgn", "paint"),
+        ("gdi32!IntersectClipRect", "paint"),
+        ("gdi32!ExcludeClipRect", "paint"),
+        ("gdi32!GetRandomRgn", "paint"),
+        ("gdi32!OffsetRgn", "paint"),
+        ("gdi32!GetLayout", "paint"),
+        ("gdi32!GetBoundsRect", "paint"),
+        ("gdi32!SetBoundsRect", "paint"),
+        ("gdi32!SetBkMode", "paint"),
+        ("gdi32!SetTextColor", "paint"),
+        ("gdi32!GetTextMetricsW", "paint"),
+        ("gdi32!MoveToEx", "paint"),
+        ("gdi32!SetTextAlign", "paint"),
+        ("gdi32!GetDeviceCaps", "paint"),
+        ("gdi32!GdiFlush", ""),
+    ];
+
+    // Тот же жёлтый asset, что используется в GlassSettings file dialog.
+    // Сначала читаем файл из каталога unpackaged app, затем используем
+    // ms-appx fallback для packaged-сценария.
+    private static ImageSource? LoadApiFolderIcon()
+    {
+        try
+        {
+            var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "Assets", "folder.png"));
+            if (File.Exists(path))
+                return new BitmapImage(new Uri($"file:///{path.Replace('\\', '/')}"));
+        }
+        catch
+        {
+            // fallback ниже
+        }
+        try
+        {
+            return new BitmapImage(new Uri("ms-appx:///Assets/folder.png"));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void BuildApiTree()
+    {
+        ApiTreePanel.Children.Clear();
+        _apiTreeNodes.Clear();
+        _apiTreeGroups.Clear();
+        var catalogSession = GlassPatchCatalog.Hooks.ToDictionary(
+            h => h.Api, h => h.DefaultSession, StringComparer.OrdinalIgnoreCase);
+        // Маска выбора из реестра: бит i — ProbeApis[i]. Нет значения —
+        // все включены (как по умолчанию).
+        var savedMask = StudioProbeApis.Load();
+        var probeApiIndex = ProbeApis.Select((p, i) => (p, i))
+            .ToDictionary(x => x.p.Api, x => x.i, StringComparer.OrdinalIgnoreCase);
+        var folderIcon = LoadApiFolderIcon();
+        foreach (var group in ProbeApis
+                     .GroupBy(p => p.Api.Split('!')[0], StringComparer.OrdinalIgnoreCase)
+                     .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            var state = new ApiGroupState
+            {
+                Chevron = new TextBlock { Text = "▾", FontSize = 10, Width = 14, VerticalAlignment = VerticalAlignment.Center }
+            };
+            var groupBox = new CheckBox
+            {
+                IsThreeState = true,
+                Height = TraceLogRowViewModel.RowHeight,
+                MinWidth = 0,
+                MinHeight = 0,
+                Padding = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Tag = state,
+            };
+            state.Box = groupBox;
+            _apiTreeGroups.Add(state);
+            var header = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                Height = TraceLogRowViewModel.RowHeight,
+                MinHeight = TraceLogRowViewModel.RowHeight,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            header.Children.Add(groupBox);
+            header.Children.Add(state.Chevron);
+            header.Children.Add(new Image
+            {
+                Source = folderIcon,
+                // Larger than the 20 px group checkbox; keep child rows
+                // aligned with the group label below.
+                Width = 24,
+                Height = 24,
+                Stretch = Stretch.Uniform,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            header.Children.Add(new TextBlock
+            {
+                Text = group.Key + ".dll",
+                Style = (Style)RootGrid.Resources["ApiGroupHeaderStyle"],
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            header.Tag = state;
+            header.Tapped += ApiGroupHeader_Tapped;
+            ApiTreePanel.Children.Add(CreateApiTreeSurface(header));
+
+            foreach (var probeApi in group.OrderBy(p => p.Api, StringComparer.OrdinalIgnoreCase))
+            {
+                var node = new ApiTreeNode
+                {
+                    IsGroup = false,
+                    Header = probeApi.Api.Split('!')[1],
+                    Api = probeApi.Api,
+                    // Тег сессии: из каталога патчей, если API патчевый,
+                    // иначе из таблицы ProbeApis.
+                    SessionTag = catalogSession.TryGetValue(probeApi.Api, out var sessionTag) ? sessionTag : probeApi.Session,
+                };
+                _apiTreeNodes.Add(node);
+                state.Children.Add(node);
+                var row = new Grid
+                {
+                    ColumnSpacing = 6,
+                    Height = TraceLogRowViewModel.RowHeight,
+                    MinHeight = TraceLogRowViewModel.RowHeight,
+                    // Parent row has a 24 px folder column (8 px wider than
+                    // the previous icon); preserve the label/checkbox alignment.
+                    Margin = new Thickness(44, 0, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                // Сохранённая маска из реестра; нет значения — все включены.
+                var enabled = savedMask is null ||
+                              (savedMask.Value & (1UL << probeApiIndex[probeApi.Api])) != 0;
+                var box = new CheckBox
+                {
+                    Height = TraceLogRowViewModel.RowHeight,
+                    MinWidth = 0,
+                    MinHeight = 0,
+                    Padding = new Thickness(0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Tag = node,
+                    IsChecked = enabled,
+                };
+                box.Checked += ApiTreeToggle_Click;
+                box.Unchecked += ApiTreeToggle_Click;
+                node.Box = box;
+                node.IsChecked = enabled;
+                row.Children.Add(box);
+                var nameText = new TextBlock
+                {
+                    Text = node.Header,
+                    FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.NoWrap,
+                };
+                Grid.SetColumn(nameText, 1);
+                row.Children.Add(nameText);
+                var (bg, fg) = SessionPillColors(node.SessionTag);
+                var tag = new Border
+                {
+                    Padding = new Thickness(6, 2, 6, 2),
+                    CornerRadius = new CornerRadius(8),
+                    Background = new SolidColorBrush(bg),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                Grid.SetColumn(tag, 2);
+                tag.Child = new TextBlock
+                {
+                    Text = node.SessionTag,
+                    FontSize = 10,
+                    Foreground = new SolidColorBrush(fg),
+                };
+                row.Children.Add(tag);
+                var surface = CreateApiTreeSurface(row);
+                state.Rows.Add(surface);
+                ApiTreePanel.Children.Add(surface);
+            }
+
+            // A group checkbox is indeterminate when only part of its subtree
+            // is selected. Attach handlers after restoring the saved mask so
+            // initialization cannot recursively toggle the group.
+            groupBox.IsChecked = GetApiGroupCheckState(state.Children);
+            groupBox.Checked += ApiTreeGroupToggle_Click;
+            groupBox.Unchecked += ApiTreeGroupToggle_Click;
+            groupBox.Indeterminate += ApiTreeGroupToggle_Click;
+        }
+        UpdateApiTreeEmptyState();
+    }
+
+    private Border CreateApiTreeSurface(UIElement content)
+    {
+        var layout = new Grid { Height = TraceLogRowViewModel.RowHeight };
+        layout.Children.Add(content);
+        var highlight = new Border
+        {
+            Margin = new Thickness(1),
+            BorderThickness = new Thickness(3),
+            CornerRadius = new CornerRadius(6),
+            BorderBrush = WindowNode.NoHighlightBrush,
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
+            IsHitTestVisible = false,
+        };
+        layout.Children.Add(highlight);
+        var surface = new Border
+        {
+            Height = TraceLogRowViewModel.RowHeight,
+            MinHeight = TraceLogRowViewModel.RowHeight,
+            CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Child = layout,
+            Tag = highlight,
+        };
+        surface.PointerEntered += ApiTreeRow_PointerEntered;
+        surface.PointerExited += ApiTreeRow_PointerExited;
+        return surface;
+    }
+
+    private void UpdateApiTreeEmptyState()
+    {
+        if (ApiTreeScroll is null || ApiTreeEmptyText is null)
+            return;
+        var hasNodes = _apiTreeNodes.Count > 0;
+        ApiTreeScroll.Visibility = hasNodes ? Visibility.Visible : Visibility.Collapsed;
+        ApiTreeEmptyText.Visibility = hasNodes ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private static (Windows.UI.Color Bg, Windows.UI.Color Fg) SessionPillColors(string session) =>
+        session switch
+        {
+            "paint" => (Windows.UI.Color.FromArgb(36, 46, 125, 50), Windows.UI.Color.FromArgb(255, 27, 94, 32)),
+            "getdc" => (Windows.UI.Color.FromArgb(36, 123, 31, 162), Windows.UI.Color.FromArgb(255, 74, 20, 140)),
+            "compatdc" => (Windows.UI.Color.FromArgb(36, 21, 101, 192), Windows.UI.Color.FromArgb(255, 13, 71, 161)),
+            _ => (Windows.UI.Color.FromArgb(36, 97, 97, 97), Windows.UI.Color.FromArgb(255, 66, 66, 66)),
+        };
+
+    private void ApiGroupHeader_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        // A parent checkbox must not also collapse/expand its group.
+        if (e.OriginalSource is DependencyObject source &&
+            (source is CheckBox || FindAncestor<CheckBox>(source) is not null))
+            return;
+        if (sender is not StackPanel { Tag: ApiGroupState state })
+            return;
+        state.Expanded = !state.Expanded;
+        state.Chevron.Text = state.Expanded ? "▾" : "▸";
+        foreach (var row in state.Rows)
+            row.Visibility = state.Expanded ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static bool? GetApiGroupCheckState(IReadOnlyList<ApiTreeNode> children)
+    {
+        if (children.Count == 0)
+            return false;
+        var allChecked = true;
+        var allUnchecked = true;
+        foreach (var child in children)
+        {
+            allChecked &= child.IsChecked;
+            allUnchecked &= !child.IsChecked;
+        }
+        if (allChecked)
+            return true;
+        if (allUnchecked)
+            return false;
+        return null;
+    }
+
+    private void SetApiNodeChecked(ApiTreeNode node, bool isChecked)
+    {
+        node.IsChecked = isChecked;
+        if (node.Box is { } box && box.IsChecked != isChecked)
+            box.IsChecked = isChecked;
+        foreach (var vm in TraceEvents.Where(v => !v.IsSessionHeader &&
+                     string.Equals(v.Api, node.Api, StringComparison.OrdinalIgnoreCase)))
+        {
+            vm.Selected = isChecked;
+        }
+        // Selected -> NotifyEdited -> UpdateTracePreview
+    }
+
+    private void UpdateApiGroupCheckState(ApiGroupState? state)
+    {
+        if (state is null || state.Box is not { } box)
+            return;
+        box.IsChecked = GetApiGroupCheckState(state.Children);
+    }
+
+    private void SaveApiTreeSelection()
+    {
+        // Выбор API зонда запоминается маской (бит i — ProbeApis[i]).
+        ulong mask = 0;
+        for (var i = 0; i < ProbeApis.Length; i++)
+        {
+            if (_apiTreeNodes.FirstOrDefault(n => string.Equals(n.Api, ProbeApis[i].Api, StringComparison.OrdinalIgnoreCase))?.IsChecked == true)
+                mask |= 1UL << i;
+        }
+        StudioProbeApis.Save(mask);
+    }
+
+    private void ApiTreeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_apiTreeSelectionChanging || sender is not CheckBox box ||
+            box.Tag is not ApiTreeNode node || node.Api is null)
+            return;
+        _apiTreeSelectionChanging = true;
+        try
+        {
+            // CheckBox меняет своё состояние раньше обработчика, а ApiTreeNode —
+            // отдельный источник для CheckedApiFilterIds и сохраняемой маски.
+            SetApiNodeChecked(node, box.IsChecked == true);
+            UpdateApiGroupCheckState(_apiTreeGroups.FirstOrDefault(g => g.Children.Contains(node)));
+        }
+        finally
+        {
+            _apiTreeSelectionChanging = false;
+        }
+        SaveApiTreeSelection();
+    }
+
+    private void ApiTreeGroupToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_apiTreeSelectionChanging || sender is not CheckBox box ||
+            box.Tag is not ApiGroupState state)
+            return;
+        _apiTreeSelectionChanging = true;
+        try
+        {
+            // Checking a parent is an explicit select-all operation for its
+            // complete subtree. Programmatic indeterminate updates are filtered
+            // by _apiTreeSelectionChanging and never reach this handler.
+            var isChecked = box.IsChecked == true;
+            foreach (var child in state.Children)
+                SetApiNodeChecked(child, isChecked);
+            box.IsChecked = isChecked;
+        }
+        finally
+        {
+            _apiTreeSelectionChanging = false;
+        }
+        SaveApiTreeSelection();
+    }
+
+    private static Brush GetTreeRowHoverBackground()
+    {
+        try
+        {
+            if (Application.Current.Resources["TreeViewItemBackgroundPointerOver"] is Brush brush)
+                return brush;
+        }
+        catch (KeyNotFoundException)
+        {
+            // The fallback keeps the manual API rows usable in a minimal
+            // ResourceDictionary as well as in the normal WinUI theme.
+        }
+        return new SolidColorBrush(Windows.UI.Color.FromArgb(32, 0, 120, 215));
+    }
+
+    private void ApiTreeRow_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not Border surface)
+            return;
+        surface.Background = GetTreeRowHoverBackground();
+        if (surface.Tag is Border highlight)
+            highlight.BorderBrush = WindowNode.HoverHighlightBrush;
+    }
+
+    private void ApiTreeRow_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not Border surface)
+            return;
+        surface.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+        if (surface.Tag is Border highlight)
+            highlight.BorderBrush = WindowNode.NoHighlightBrush;
+    }
+
+    // ── Снимок трассы (центр, нижняя карточка) ───────────────────────────────
+    // Каждый ThreadId получает отдельные корни и отдельный набор строк.
+    // Настраиваемые ширины колонок лога (таскаются за разделитель в заголовке).
+    private double _logNumberWidth = 44;
+    private double _logTimeWidth = 92;
+    private double _logModuleWidth = 132;
+    private const double TraceLogMinimumContentWidth = 720;
+    private const double TraceLogApiMinimumWidth = 260;
+    private const double TraceLogApiCharacterWidth = 8;
+    private const double TraceLogAnomalyCharacterWidth = 7;
+    private string? _dragLogColumn;
+    private Grid? _dragLogHeader;
+    private double _dragLogStartX;
+    private double _dragLogStartWidth;
+    private double _dragLogHeaderWidth;
+    private readonly HashSet<TreeView> _traceLogAnimating = [];
+    private readonly HashSet<TreeView> _suppressTraceTreeEvents = [];
+    private readonly Dictionary<TreeView, CancellationTokenSource> _traceLogAnimationCancellation = [];
+    private readonly Dictionary<TreeView, (TraceLogRowViewModel Row, bool Expanded)> _traceLogAnimationTargets = [];
+    private readonly Dictionary<TreeView, long> _traceLogTreeVersions = [];
+    private readonly Dictionary<ScrollViewer, TreeView> _traceLogScrollOwners = [];
+    private TraceLogRowViewModel? _selectedTraceLogRow;
+    private TreeView? _selectedTraceLogTree;
+
+    private static Grid? FindTraceLogHeader(DependencyObject node)
+    {
+        for (var current = node; current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is Grid { Tag: "LogHeaderGrid" } header)
+                return header;
+        }
+        return null;
+    }
+
+    private static ScrollViewer? FindTraceLogHeaderScrollIn(DependencyObject root)
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is ScrollViewer { Tag: "LogHeaderScroll" } header)
+                return header;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return null;
+    }
+
+    private static ScrollViewer? FindTraceLogHeaderScroll(TreeView tree)
+    {
+        // The header and TreeView are siblings. Walk upwards to their common
+        // tab content, then find the tagged header scroll viewer.
+        for (var current = VisualTreeHelper.GetParent(tree); current is not null;
+             current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is TabView)
+                break;
+            if (FindTraceLogHeaderScrollIn(current) is { } header)
+                return header;
+        }
+        return null;
+    }
+
+    private void RefreshTraceLogHeaders()
+    {
+        if (TraceThreadTabView is null)
+            return;
+        var stack = new Stack<DependencyObject>();
+        stack.Push(TraceThreadTabView);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is Grid { Tag: "LogHeaderGrid" } header)
+            {
+                header.ColumnDefinitions[0].Width = new GridLength(_logNumberWidth);
+                header.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
+                header.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
+            }
+            else if (current is TextBlock { Tag: "LogColNumber" } number)
+                number.Text = T("Log_ColNumber");
+            else if (current is TextBlock { Tag: "LogColTime" } time)
+                time.Text = T("Log_ColTime");
+            else if (current is TextBlock { Tag: "LogColModule" } module)
+                module.Text = T("Log_ColModule");
+            else if (current is TextBlock { Tag: "LogColApi" } api)
+                api.Text = T("Log_ColApi");
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+    }
+
+    private void LogColumnHeader_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is not Border { Tag: string kind } border ||
+            FindTraceLogHeader(border) is not { } header)
+            return;
+        _dragLogColumn = kind;
+        _dragLogHeader = header;
+        var headerViewportWidth = FindAncestor<ScrollViewer>(header)?.ViewportWidth ?? 0;
+        _dragLogHeaderWidth = headerViewportWidth > 0 ? headerViewportWidth : header.ActualWidth;
+        _dragLogStartX = e.GetCurrentPoint(header).Position.X;
+        _dragLogStartWidth = kind switch
+        {
+            "number" => _logNumberWidth,
+            "time" => _logTimeWidth,
+            _ => _logModuleWidth,
+        };
+        border.CapturePointer(e.Pointer);
+        SetSplitterCursor(border, "right");
+        e.Handled = true;
+    }
+
+    private void LogColumnHeader_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_dragLogColumn is null || _dragLogHeader is null)
+            return;
+        var dx = e.GetCurrentPoint(_dragLogHeader).Position.X - _dragLogStartX;
+        var min = _dragLogColumn switch { "number" => 32d, "time" => 60d, _ => 60d };
+        var others = _logNumberWidth + _logTimeWidth + _logModuleWidth - _dragLogStartWidth;
+        // Оставляем API минимум 120 px и 18 px на три разделителя по 6 px.
+        var max = Math.Max(min, _dragLogHeaderWidth - others - 18 - 120);
+        SetLogColumnWidth(_dragLogColumn, Math.Clamp(_dragLogStartWidth + dx, min, max));
+        e.Handled = true;
+    }
+
+    private void LogColumnHeader_PointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_dragLogColumn is null)
+            return;
+        _dragLogColumn = null;
+        _dragLogHeader = null;
+        (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
+        SetSplitterCursor(sender as UIElement, null);
+        e.Handled = true;
+    }
+
+    private void LogColumnHeader_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is Border { Tag: string })
+            SetSplitterCursor(sender as UIElement, "right");
+    }
+
+    private void LogColumnHeader_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_dragLogColumn is null)
+            SetSplitterCursor(sender as UIElement, null);
+    }
+
+    private void SetLogColumnWidth(string kind, double width)
+    {
+        switch (kind)
+        {
+            case "number": _logNumberWidth = width; break;
+            case "time": _logTimeWidth = width; break;
+            default: _logModuleWidth = width; break;
+        }
+        foreach (var row in TraceThreads.SelectMany(thread => thread.Rows))
+        {
+            row.NumberWidth = new GridLength(_logNumberWidth);
+            row.TimeWidth = new GridLength(_logTimeWidth);
+            row.ModuleWidth = new GridLength(_logModuleWidth);
+        }
+        UpdateTraceContentWidths();
+        RefreshTraceLogHeaders();
+    }
+
+    private static double TraceLogColumnPixels(GridLength length) =>
+        length.GridUnitType == GridUnitType.Pixel && !double.IsNaN(length.Value) ? length.Value : 0;
+
+    private static double TraceLogRowContentWidth(TraceLogRowViewModel row)
+    {
+        // Three 6 px separators, the expander slot and a small right margin
+        // are part of the same width used by the header and every row.
+        var fixedWidth = TraceLogColumnPixels(row.NumberWidth) +
+                         TraceLogColumnPixels(row.TimeWidth) +
+                         TraceLogColumnPixels(row.ModuleWidth) + 18;
+        var apiWidth = Math.Max(TraceLogApiMinimumWidth,
+            row.ApiText.Length * TraceLogApiCharacterWidth);
+        var anomalyWidth = string.IsNullOrEmpty(row.AnomalyText)
+            ? 0 : 4 + row.AnomalyText.Length * TraceLogAnomalyCharacterWidth;
+        return Math.Max(TraceLogMinimumContentWidth,
+            fixedWidth + row.IndentWidth + 24 + apiWidth + anomalyWidth + 8);
+    }
+
+    private static void UpdateTraceContentWidth(TraceThreadLogViewModel thread)
+    {
+        var contentWidth = TraceLogMinimumContentWidth;
+        foreach (var row in thread.Rows)
+        {
+            var rowWidth = TraceLogRowContentWidth(row);
+            row.ContentWidth = rowWidth;
+            contentWidth = Math.Max(contentWidth, rowWidth);
+        }
+        thread.ContentWidth = contentWidth;
+    }
+
+    private void UpdateTraceContentWidths()
+    {
+        foreach (var thread in TraceThreads)
+            UpdateTraceContentWidth(thread);
+    }
+
+    private static bool IsTraceSessionOpener(string api) =>
+        api is "user32!BeginPaint" or "user32!GetDC" or "user32!GetDCEx" or "gdi32!CreateCompatibleDC";
+
+    private static bool IsTraceSessionCloser(string api) =>
+        api is "user32!EndPaint" or "user32!ReleaseDC" or "gdi32!DeleteDC";
+
+    private sealed class TraceSessionBuildContext
+    {
+        public int Id { get; init; }
+        public int OpenerIndex { get; init; }
+        public int CloserIndex { get; set; } = -1;
+        public long Hdc { get; init; }
+        public long Hwnd { get; init; }
+        public uint ThreadId { get; init; }
+        public TraceSessionKind Kind { get; init; }
+        public int CallDepth { get; init; }
+        public bool HasCallDepth { get; init; }
+        public TraceSessionBuildContext? Parent { get; init; }
+    }
+
+    // All values are captured on the UI thread before a worker builds the
+    // projection. In particular, MRT resources are never accessed off-UI.
+    private sealed record TraceLogBuildOptions(
+        double NumberWidth, double TimeWidth, double ModuleWidth,
+        string ThreadHeaderFormat, string UnmatchedCloserText, string UnclosedSessionText,
+        CultureInfo Culture, TraceLogTimeAnchor TimeAnchor);
+
+    private TraceLogBuildOptions CurrentTraceLogBuildOptions() => new(
+        _logNumberWidth, _logTimeWidth, _logModuleWidth,
+        T("Trace_ThreadHeaderFormat"), T("Trace_LogUnmatchedCloser"), T("Trace_LogUnclosedSession"),
+        CultureInfo.CurrentCulture, _traceLogTimeAnchor ??= TraceLogTimeAnchor.Capture());
+
+    private static TraceSessionKind TraceSessionKindForApi(string api) =>
+        api is "user32!BeginPaint" or "user32!EndPaint" ? TraceSessionKind.Paint :
+        api is "user32!GetDC" or "user32!GetDCEx" or "user32!ReleaseDC" ? TraceSessionKind.GetDc :
+        api is "gdi32!CreateCompatibleDC" or "gdi32!DeleteDC" ? TraceSessionKind.CompatDc :
+        TraceSessionKind.None;
+
+    // Current ApiProbe records have a real owner HWND. Older PaintTrace
+    // records do not, and retain their legacy session fallback below.
+    private static bool HasNativeTraceContext(TraceRawEntry entry) => entry.Hwnd != 0;
+
+    // Сырые записи ApiProbe и текущего PaintTrace содержат глубину вложенного
+    // детура (post-order: дочерний вызов записывается раньше родителя).
+    // Сначала восстанавливаем API-дерево отдельно для каждого потока, затем
+    // применяем сессии по DC; legacy PaintTrace записи без depth используют
+    // прежний session fallback.
+    // Закрыватель сессии получает того же родителя, что и открыватель: их
+    // левый отступ совпадает, а внутренние вызовы остаются на уровень ниже.
+    private List<TraceThreadLogViewModel> BuildTraceLogProjection(
+        IReadOnlyList<TraceRawEntry> raw, TraceLogBuildOptions options)
+    {
+        // Plain model construction only. No TraceThreads, visual-tree, or
+        // TreeView access belongs to this method: callers run it on a worker.
+        var projection = new List<TraceThreadLogViewModel>();
+        var count = raw.Count;
+        if (count == 0)
+            return projection;
+
+        // Запись кольца может содержать несколько потоков. Сессия — это
+        // (поток, HDC, тип сессии), а не только HDC: один и тот же числовой
+        // DC в разных потоках или типах не должен закрывать чужую сессию.
+        var rootsByThread = new Dictionary<uint, List<TraceLogNode>>();
+        foreach (var entry in raw)
+        {
+            if (!rootsByThread.ContainsKey(entry.ThreadId))
+                rootsByThread[entry.ThreadId] = [];
+        }
+
+        var contexts = new int[count];
+        var ownSessions = new int[count];
+        var openers = new bool[count];
+        var closers = new bool[count];
+        var openerForCloser = new int[count];
+        var exactHdc = new bool[count];
+        Array.Fill(contexts, -1);
+        Array.Fill(ownSessions, -1);
+        Array.Fill(openerForCloser, -1);
+
+        var sessions = new List<TraceSessionBuildContext>();
+        // HDC может быть повторно использован ОС. Ключ включает тип
+        // сессии, поэтому DeleteDC не может закрыть BeginPaint с тем же
+        // числовым значением, а EndPaint не теряет свою пару. Значение —
+        // стек: вложенные BeginPaint с одинаковым HDC не должны вытеснять
+        // друг друга, как и в native g_stack.
+        var activeByDc = new Dictionary<(uint ThreadId, long Hdc, TraceSessionKind Kind), List<TraceSessionBuildContext>>();
+        var activeByThread = new Dictionary<uint, List<TraceSessionBuildContext>>();
+
+        List<TraceSessionBuildContext> ActiveList(uint threadId)
+        {
+            if (!activeByThread.TryGetValue(threadId, out var list))
+            {
+                list = [];
+                activeByThread[threadId] = list;
+            }
+            return list;
+        }
+
+        void RemoveSession(TraceSessionBuildContext session)
+        {
+            var sessionKey = (session.ThreadId, session.Hdc, session.Kind);
+            if (activeByDc.TryGetValue(sessionKey, out var keySessions))
+            {
+                keySessions.Remove(session);
+                if (keySessions.Count == 0)
+                    activeByDc.Remove(sessionKey);
+            }
+            if (!activeByThread.TryGetValue(session.ThreadId, out var list))
+                return;
+            var index = list.IndexOf(session);
+            if (index < 0)
+                return;
+            // Match native PopSession: remove only the matching HDC entry.
+            // Later sessions remain active and retain their relative order.
+            list.RemoveAt(index);
+        }
+
+        bool NativeKindMatch(TraceRawEntry entry, TraceSessionBuildContext candidate) =>
+            (entry.SessionFromCompatDc && candidate.Kind == TraceSessionKind.CompatDc) ||
+            (entry.SessionFromGetDc && candidate.Kind == TraceSessionKind.GetDc);
+
+        for (var i = 0; i < count; ++i)
+        {
+            var entry = raw[i];
+            var threadSessions = ActiveList(entry.ThreadId);
+            if (IsTraceSessionOpener(entry.Api) && entry.Hdc != 0)
+            {
+                var sessionKey = (entry.ThreadId, entry.Hdc, TraceSessionKindForApi(entry.Api));
+                var hasCallDepth = raw[i].HasCallDepth;
+                var callDepth = hasCallDepth ? raw[i].CallDepth : 0;
+                if (activeByDc.TryGetValue(sessionKey, out var existingSessions))
+                {
+                    // A different depth is evidence of a nested opener, not
+                    // stale HDC reuse. Legacy records without depth retain the
+                    // previous eviction behavior.
+                    var stale = existingSessions.LastOrDefault(candidate =>
+                        !hasCallDepth || !candidate.HasCallDepth || candidate.CallDepth == callDepth);
+                    if (stale is not null)
+                        RemoveSession(stale);
+                }
+                var hasNativeContext = HasNativeTraceContext(entry);
+                TraceSessionBuildContext? parent = null;
+                if (!hasCallDepth || !hasNativeContext)
+                {
+                    // Legacy records retain the original last-active-session
+                    // fallback. Owner-aware nesting is only for current records.
+                    parent = threadSessions.Count > 0 ? threadSessions[^1] : null;
+                }
+                else
+                {
+                    // Without a post-order API parent, a CompatDC opener belongs
+                    // to the active session with the same native owner. A new
+                    // outer Paint/GetDC opener must not inherit a CompatDC branch.
+                    // Depth and insertion order only break ties between owners'
+                    // active sessions; they do not reorder the captured ring.
+                    var entryKind = TraceSessionKindForApi(entry.Api);
+                    parent = threadSessions
+                        .Where(candidate => candidate.Hwnd == entry.Hwnd &&
+                            (entryKind == TraceSessionKind.CompatDc ||
+                             candidate.Kind != TraceSessionKind.CompatDc))
+                        .OrderBy(candidate => candidate.CallDepth <= callDepth ? 1 : 0)
+                        .ThenBy(candidate => candidate.HasCallDepth ? candidate.CallDepth : -1)
+                        .ThenBy(candidate => candidate.Id)
+                        .LastOrDefault();
+                }
+                var session = new TraceSessionBuildContext
+                {
+                    Id = sessions.Count,
+                    OpenerIndex = i,
+                    Hdc = entry.Hdc,
+                    Hwnd = entry.Hwnd,
+                    ThreadId = entry.ThreadId,
+                    Kind = TraceSessionKindForApi(entry.Api),
+                    CallDepth = callDepth,
+                    HasCallDepth = hasCallDepth,
+                    Parent = parent,
+                };
+                sessions.Add(session);
+                if (!activeByDc.TryGetValue(sessionKey, out var activeSessions))
+                {
+                    activeSessions = [];
+                    activeByDc[sessionKey] = activeSessions;
+                }
+                activeSessions.Add(session);
+                threadSessions.Add(session);
+                openers[i] = true;
+                ownSessions[i] = session.Id;
+                contexts[i] = parent?.Id ?? -1;
+            }
+            else if (IsTraceSessionCloser(entry.Api))
+            {
+                // Все closer помечаются как closer, но связываются только с
+                // активным opener того же (ThreadId, HDC, типа сессии).
+                // Отсутствие пары — аномалия, а не повод использовать opener другого потока.
+                closers[i] = true;
+                var sessionKey = (entry.ThreadId, entry.Hdc, TraceSessionKindForApi(entry.Api));
+                TraceSessionBuildContext? matchedSession = null;
+                if (entry.Hdc != 0 && activeByDc.TryGetValue(sessionKey, out var candidates) &&
+                    candidates.Count > 0)
+                {
+                    // Match native PopSession. The closer's own depth is the
+                    // strongest identity for nested openers sharing an HDC.
+                    // A single depth-aware candidate is also unambiguous when
+                    // the caller closes from another detour depth. Multiple
+                    // candidates without an exact depth stay anomalous rather
+                    // than being paired by insertion order. Legacy records
+                    // without depth retain the old last-matching fallback.
+                    if (entry.HasCallDepth)
+                        matchedSession = candidates.LastOrDefault(candidate =>
+                            candidate.HasCallDepth && candidate.CallDepth == entry.CallDepth);
+                    if (matchedSession is null && candidates.Count == 1 && candidates[0].HasCallDepth)
+                        matchedSession = candidates[0];
+                    if (matchedSession is null &&
+                        (!entry.HasCallDepth || candidates.All(candidate => !candidate.HasCallDepth)))
+                        matchedSession = candidates[^1];
+                }
+                if (matchedSession is not null)
+                {
+                    openerForCloser[i] = matchedSession.OpenerIndex;
+                    matchedSession.CloserIndex = i;
+                    ownSessions[i] = matchedSession.Id;
+                    contexts[i] = matchedSession.Parent?.Id ?? -1;
+                    RemoveSession(matchedSession);
+                }
+            }
+            else
+            {
+                TraceSessionBuildContext? session = null;
+                var hasNativeContext = HasNativeTraceContext(entry);
+                if (!entry.HasCallDepth || !hasNativeContext)
+                {
+                    // Legacy records keep the established last-HDC/outer-session
+                    // fallback. Current records use the actual call HDC first.
+                    if (entry.Hdc != 0)
+                    {
+                        for (var s = threadSessions.Count - 1; s >= 0; --s)
+                        {
+                            var candidate = threadSessions[s];
+                            if (candidate.Hdc != entry.Hdc)
+                                continue;
+                            if (session is null)
+                                session = candidate;
+                            if (entry.HasCallDepth && candidate.HasCallDepth &&
+                                candidate.CallDepth == entry.CallDepth)
+                            {
+                                session = candidate;
+                                break;
+                            }
+                        }
+                    }
+                    else if (threadSessions.Count > 0)
+                        session = threadSessions[^1];
+                    if (session is null && entry.Hdc != 0 && threadSessions.Count > 0)
+                        session = threadSessions[0];
+                }
+                else
+                {
+                    // HDC is stronger than the native top-session flag. That flag
+                    // can describe a stale CompatDC after the DC was closed; use
+                    // it only to break ties between sessions with the same HDC.
+                    var exactSessions = threadSessions
+                        .Where(candidate => entry.Hdc != 0 && candidate.Hdc == entry.Hdc)
+                        .ToList();
+                    if (exactSessions.Count > 0)
+                    {
+                        session = exactSessions
+                            .OrderBy(candidate => candidate.HasCallDepth &&
+                                candidate.CallDepth == entry.CallDepth ? 1 : 0)
+                            .ThenBy(candidate => candidate.Hwnd == entry.Hwnd ? 1 : 0)
+                            .ThenBy(candidate => NativeKindMatch(entry, candidate) ? 1 : 0)
+                            .ThenBy(candidate => candidate.Id)
+                            .Last();
+                        exactHdc[i] = true;
+                    }
+                    else
+                    {
+                        // No retained opener has this HDC. Keep a conservative
+                        // active-session fallback for now; the API-parent pass
+                        // below can replace it when the ring starts mid-session.
+                        var bestScore = int.MinValue;
+                        foreach (var candidate in threadSessions)
+                        {
+                            var score = 0;
+                            if (entry.Hwnd != 0 && candidate.Hwnd != 0)
+                                score += candidate.Hwnd == entry.Hwnd ? 4 : -6;
+                            if (NativeKindMatch(entry, candidate))
+                                score += 6;
+                            if (entry.HasCallDepth && candidate.HasCallDepth &&
+                                candidate.CallDepth == entry.CallDepth)
+                                score += 2;
+                            // Later insertion wins an exact tie, matching the
+                            // legacy last-active-session fallback.
+                            if (score >= bestScore)
+                            {
+                                bestScore = score;
+                                session = candidate;
+                            }
+                        }
+                    }
+                }
+                if (session is not null)
+                {
+                    ownSessions[i] = session.Id;
+                    contexts[i] = session.Id;
+                }
+            }
+        }
+
+        int DepthAt(int index) => Math.Max(0, raw[index].CallDepth);
+
+        // Обратный post-order обход: родитель с глубиной d-1 всегда
+        // встречается позже в исходном кольце. Стеки отдельно по threadId
+        // не дают прикрепить вызов другого потока как дочерний.
+        var apiParents = new int[count];
+        Array.Fill(apiParents, -1);
+        var apiStacks = new Dictionary<uint, List<int>>();
+        for (var i = count - 1; i >= 0; --i)
+        {
+            // ApiProbe and current PaintTrace entries are post-order and carry
+            // depth. Legacy PaintTrace records without depth remain in the
+            // ring, but must not pop the depth-aware post-order stack: doing
+            // so would detach later API parents in a mixed old/new capture.
+            if (!raw[i].HasCallDepth)
+                continue;
+            var threadId = raw[i].ThreadId;
+            if (!apiStacks.TryGetValue(threadId, out var stack))
+            {
+                stack = [];
+                apiStacks[threadId] = stack;
+            }
+            var depth = DepthAt(i);
+            while (stack.Count > 0 && DepthAt(stack[^1]) >= depth)
+                stack.RemoveAt(stack.Count - 1);
+            if (depth > 0 && stack.Count > 0)
+                apiParents[i] = stack[^1];
+            stack.Add(i);
+        }
+
+        int ResolvedSession(int index, HashSet<int>? seen = null)
+        {
+            if (index < 0)
+                return -1;
+            seen ??= new HashSet<int>();
+            if (!seen.Add(index))
+                return -1;
+            var useApiParent = !openers[index] && !closers[index] && !exactHdc[index] &&
+                               raw[index].HasCallDepth && HasNativeTraceContext(raw[index]);
+            if (useApiParent)
+            {
+                var parentSession = ResolvedSession(apiParents[index], seen);
+                if (parentSession >= 0)
+                    return parentSession;
+            }
+            return ownSessions[index];
+        }
+
+        // A call with an unknown HDC can still belong to the session represented
+        // by its API parent. This matters when a post-order ring starts before
+        // the opening BeginPaint; it does not reorder or group by SessionId.
+        for (var i = 0; i < count; ++i)
+        {
+            if (!openers[i] && !closers[i] && !exactHdc[i] && raw[i].HasCallDepth &&
+                HasNativeTraceContext(raw[i]) && apiParents[i] >= 0)
+            {
+                var parentSession = ResolvedSession(apiParents[i]);
+                if (parentSession >= 0)
+                {
+                    ownSessions[i] = parentSession;
+                    contexts[i] = parentSession;
+                }
+            }
+        }
+
+        var parents = new int[count];
+        Array.Fill(parents, -2); // -2 — ещё не назначен
+        bool CreatesCycle(int node, int parent)
+        {
+            if (parent < 0)
+                return false;
+            var seen = new HashSet<int>();
+            var current = parent;
+            while (current >= 0)
+            {
+                if (current == node || !seen.Add(current))
+                    return true;
+                var next = parents[current];
+                current = next == -2 ? -1 : next;
+            }
+            return false;
+        }
+
+        for (var i = 0; i < count; ++i)
+        {
+            var entry = raw[i];
+            var parent = -1;
+            var hasCallDepth = entry.HasCallDepth;
+            var hasNativeContext = HasNativeTraceContext(entry);
+            var candidate = apiParents[i];
+            var context = contexts[i];
+            var matchedCloser = openers[i] && ownSessions[i] >= 0
+                ? sessions[ownSessions[i]].CloserIndex
+                : -1;
+            var validApiParent = candidate >= 0 && candidate != matchedCloser &&
+                                 raw[candidate].ThreadId == entry.ThreadId;
+            if (closers[i] && openerForCloser[i] >= 0)
+            {
+                // Close принадлежит той же сессии, что и open. Делаем его
+                // последним child open: native collapse тогда скрывает и
+                // внутренние вызовы, и закрыватель, без отдельного sibling.
+                parent = openerForCloser[i];
+            }
+            else if (closers[i])
+            {
+                // Unmatched closer остаётся отдельной аномальной корневой
+                // строкой; он не наследует сессию или API-родителя, которые
+                // могли бы создать ложное впечатление о паре.
+                parent = -1;
+            }
+            else if (!hasCallDepth || !hasNativeContext)
+            {
+                // Legacy records retain the original context check and
+                // active-session fallback.
+                if (validApiParent &&
+                    (hasCallDepth || context < 0 || contexts[candidate] == context))
+                    parent = candidate;
+                else if (ownSessions[i] >= 0)
+                {
+                    if (openers[i] && contexts[i] >= 0)
+                        parent = sessions[contexts[i]].OpenerIndex;
+                    else if (!openers[i])
+                        parent = sessions[ownSessions[i]].OpenerIndex;
+                }
+            }
+            else if (openers[i])
+            {
+                // Preserve real post-order nesting for an opener. With no API
+                // parent, use only the owner-selected active session.
+                if (validApiParent)
+                    parent = candidate;
+                else if (ownSessions[i] >= 0 && sessions[ownSessions[i]].Parent is { } openerParent)
+                    parent = openerParent.OpenerIndex;
+            }
+            else if (ownSessions[i] >= 0)
+            {
+                // Ordinary calls stay in the session selected by their HDC. An
+                // API parent is retained only when it represents that same
+                // session; otherwise it would pull a memory-DC call into an
+                // outer Paint branch.
+                var candidateSession = validApiParent ? ResolvedSession(candidate) : -1;
+                if (validApiParent && candidateSession == ownSessions[i])
+                    parent = candidate;
+                else
+                    parent = sessions[ownSessions[i]].OpenerIndex;
+            }
+            else if (validApiParent)
+            {
+                parent = candidate;
+            }
+
+            if (parent == i || CreatesCycle(i, parent))
+            {
+                parent = -1;
+                if (closers[i] && openerForCloser[i] >= 0)
+                    parent = parents[openerForCloser[i]];
+                else if (ownSessions[i] >= 0 &&
+                         !(hasCallDepth && hasNativeContext) && !closers[i])
+                {
+                    if (openers[i] && contexts[i] >= 0)
+                        parent = sessions[contexts[i]].OpenerIndex;
+                    else if (!openers[i])
+                        parent = sessions[ownSessions[i]].OpenerIndex;
+                }
+                if (parent == i || parent == -2 || CreatesCycle(i, parent))
+                    parent = -1;
+            }
+            parents[i] = parent;
+        }
+
+        var nodes = new TraceLogNode[count];
+        for (var i = 0; i < count; ++i)
+        {
+            var sessionKind = TraceSessionKindForApi(raw[i].Api);
+            // Ordinary non-root rows inherit their API parent's session in
+            // BuildTraceLogRow. Assigning an HDC-derived kind here as well
+            // would recolor one API branch with several session backgrounds.
+            // Root rows still need their selected native session context.
+            if (sessionKind == TraceSessionKind.None && parents[i] < 0 && ownSessions[i] >= 0)
+                sessionKind = sessions[ownSessions[i]].Kind;
+            var isUnmatchedCloser = closers[i] && openerForCloser[i] < 0;
+            var isUnclosed = openers[i] && ownSessions[i] >= 0 &&
+                             sessions[ownSessions[i]].CloserIndex < 0;
+            nodes[i] = new TraceLogNode
+            {
+                Entry = raw[i],
+                RawIndex = i,
+                IsCloser = IsTraceSessionCloser(raw[i].Api),
+                SessionKind = sessionKind,
+                IsUnmatchedCloser = isUnmatchedCloser,
+                IsUnclosed = isUnclosed,
+                IsAnomalous = isUnmatchedCloser || isUnclosed,
+            };
+        }
+        foreach (var session in sessions)
+        {
+            if (session.CloserIndex < 0 ||
+                raw[session.OpenerIndex].ThreadId != raw[session.CloserIndex].ThreadId ||
+                raw[session.OpenerIndex].Hdc != raw[session.CloserIndex].Hdc ||
+                TraceSessionKindForApi(raw[session.OpenerIndex].Api) !=
+                TraceSessionKindForApi(raw[session.CloserIndex].Api))
+                continue;
+            nodes[session.OpenerIndex].SessionCloser = nodes[session.CloserIndex];
+            nodes[session.CloserIndex].SessionOpener = nodes[session.OpenerIndex];
+        }
+
+        // Итерация по исходному порядку сохраняет порядок братьев. Родитель
+        // API может иметь больший RawIndex (post-order), но это не меняет
+        // порядок его уже собранных дочерних узлов. Даже защитная проверка
+        // не позволяет прикрепить узел к родителю другого ThreadId.
+        for (var i = 0; i < count; ++i)
+        {
+            var parent = parents[i];
+            if (parent >= 0 && raw[parent].ThreadId == raw[i].ThreadId)
+                nodes[parent].Children.Add(nodes[i]);
+            else
+                rootsByThread[raw[i].ThreadId].Add(nodes[i]);
+        }
+
+        foreach (var pair in rootsByThread.OrderBy(p => p.Key))
+        {
+            var thread = new TraceThreadLogViewModel
+            {
+                ThreadId = pair.Key,
+                Header = string.Format(options.Culture, options.ThreadHeaderFormat, pair.Key),
+            };
+            thread.Roots.AddRange(pair.Value);
+            projection.Add(thread);
+            BuildTraceLogRows(thread, options);
+        }
+        return projection;
+    }
+
+    private async Task RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw)
+    {
+        // Capture the layout values and one wall-clock/uptime anchor on the UI
+        // thread, then build the complete plain projection away from UI.
+        _traceLogTimeAnchor = TraceLogTimeAnchor.Capture();
+        var options = CurrentTraceLogBuildOptions();
+        SetTraceAnalysisProgress(80);
+        var projection = await Task.Run(() => BuildTraceLogProjection(raw, options));
+        SetTraceAnalysisProgress(92);
+        ApplyTraceLogProjection(projection);
+    }
+
+    private void ApplyTraceLogProjection(IReadOnlyList<TraceThreadLogViewModel> projection)
+    {
+        ClearTraceThreads();
+        foreach (var thread in projection)
+            TraceThreads.Add(thread);
+        UpdateTraceUiState();
+        if (TraceThreads.Count > 0)
+            TraceThreadTabView.SelectedIndex = 0;
+
+        // Rows are already built by the worker. Only native containers and
+        // layout remain here; do not call RebuildTraceLogRows and duplicate
+        // the expensive model construction on the UI thread.
+        foreach (var thread in TraceThreads)
+        {
+            foreach (var tree in FindTraceLogTrees(thread))
+                RebuildTraceTree(tree, thread);
+        }
+        UpdateTraceUiState();
+    }
+
+    private static string TraceAnomalyText(TraceLogNode node) =>
+        node.IsUnmatchedCloser ? T("Trace_LogUnmatchedCloser")
+        : node.IsUnclosed ? T("Trace_LogUnclosedSession") : "";
+
+    private void RefreshTraceLogLanguage()
+    {
+        foreach (var thread in TraceThreads)
+        {
+            thread.Header = F("Trace_ThreadHeaderFormat", thread.ThreadId);
+            foreach (var row in thread.Rows)
+                row.AnomalyText = TraceAnomalyText(row.Node);
+            UpdateTraceContentWidth(thread);
+        }
+    }
+
+    private void RebuildTraceLogRows(TraceThreadLogViewModel? onlyThread = null)
+    {
+        foreach (var thread in TraceThreads)
+        {
+            if (onlyThread is not null && !ReferenceEquals(thread, onlyThread))
+                continue;
+
+            // This method runs for a new raw capture, never for an expander
+            // click. TreeView expands/collapses its existing RootNodes instead.
+            BuildTraceLogRows(thread, CurrentTraceLogBuildOptions());
+            foreach (var tree in FindTraceLogTrees(thread))
+                RebuildTraceTree(tree, thread);
+        }
+    }
+
+    private void BuildTraceLogRows(TraceThreadLogViewModel thread, TraceLogBuildOptions options)
+    {
+        thread.Rows.Clear();
+        thread.RootRows.Clear();
+        for (var i = 0; i < thread.Roots.Count; i++)
+        {
+            var row = BuildTraceLogRow(thread, thread.Roots[i],
+                isLast: i == thread.Roots.Count - 1,
+                ancestors: [], inheritedSession: TraceSessionKind.None, options: options);
+            thread.RootRows.Add(row);
+        }
+        RenumberTraceRows(thread);
+        UpdateTraceContentWidth(thread);
+    }
+
+    private TraceLogRowViewModel BuildTraceLogRow(
+        TraceThreadLogViewModel thread, TraceLogNode node, bool isLast,
+        IReadOnlyList<bool> ancestors, TraceSessionKind inheritedSession,
+        TraceLogBuildOptions options)
+    {
+        var session = node.SessionKind == TraceSessionKind.None ? inheritedSession : node.SessionKind;
+        var guides = new List<TraceLogGuideCell>();
+        for (var i = 0; i < ancestors.Count; ++i)
+        {
+            var immediateParent = i == ancestors.Count - 1;
+            // Keep the existing continuation rules for higher ancestor columns.
+            // The immediate-parent column is different: its vertical ends at
+            // this row's elbow when this is the last child. In particular, an
+            // ancestor's later sibling must not add a bottom segment to EndPaint
+            // (or to any other last child).
+            var continues = node.HasChildren || !isLast;
+            for (var j = i; j < ancestors.Count; ++j)
+                continues = continues || ancestors[j];
+            guides.Add(new TraceLogGuideCell
+            {
+                ShowVertical = !immediateParent && continues,
+                ShowTopVertical = immediateParent || !continues,
+                // A last child has only the top half and the elbow. Its own
+                // children use ShowParentStart in the separate expander slot.
+                ShowBottomVertical = immediateParent && !isLast,
+                ShowElbow = immediateParent,
+            });
+        }
+
+        var row = new TraceLogRowViewModel
+        {
+            Node = node,
+            Owner = thread,
+            Number = node.RawIndex + 1,
+            TimeText = FormatTraceLogTime(node.Entry.Tick64, options.TimeAnchor),
+            TimeAnchor = options.TimeAnchor,
+            Module = string.IsNullOrEmpty(node.Entry.Caller) ? "—" : node.Entry.Caller,
+            ApiText = FormatTraceLogApi(node.Entry),
+            Level = ancestors.Count,
+            SessionKind = session,
+            AnomalyText = node.IsUnmatchedCloser ? options.UnmatchedCloserText
+                : node.IsUnclosed ? options.UnclosedSessionText : "",
+            NumberWidth = new GridLength(options.NumberWidth),
+            TimeWidth = new GridLength(options.TimeWidth),
+            ModuleWidth = new GridLength(options.ModuleWidth),
+            // The closer's own parent column is represented by the expander
+            // slot. Keep only the opener's ancestor guides here; the row
+            // template draws the immediate-parent elbow in that slot.
+            Guides = node.IsCloser
+                ? guides.Take(Math.Max(0, ancestors.Count - 1)).ToList()
+                : guides,
+        };
+        node.ViewRow = row;
+        thread.Rows.Add(row);
+
+        var childAncestors = new List<bool>(ancestors) { !isLast };
+        for (var i = 0; i < node.Children.Count; i++)
+        {
+            var child = BuildTraceLogRow(thread, node.Children[i],
+                isLast: i == node.Children.Count - 1,
+                ancestors: childAncestors, inheritedSession: session, options: options);
+            row.Children.Add(child);
+        }
+        return row;
+    }
+
+    private static List<TraceLogRowViewModel> GetVisibleTraceRows(TraceThreadLogViewModel thread)
+    {
+        var result = new List<TraceLogRowViewModel>();
+        void Visit(TraceLogRowViewModel row)
+        {
+            result.Add(row);
+            // Close is the last child of its opener. A collapsed opener
+            // therefore hides the complete API branch and its close together.
+            if (!row.Node.Expanded)
+                return;
+            foreach (var child in row.Children)
+                Visit(child);
+        }
+        foreach (var root in thread.RootRows)
+            Visit(root);
+        return result;
+    }
+
+    private static void RenumberTraceRows(TraceThreadLogViewModel thread)
+    {
+        // Number is the position in the original capture, not a visible-row
+        // ordinal. Collapsing a branch must not renumber unrelated trace rows.
+        // Stripe parity is deliberately separate: it follows the rows that
+        // are visible now, so hiding a branch cannot leave two equal colors
+        // next to each other.
+        foreach (var row in thread.Rows)
+            row.Number = row.Node.RawIndex + 1;
+        UpdateTraceRowStripes(thread);
+    }
+
+    private static void UpdateTraceRowStripes(TraceThreadLogViewModel thread,
+        IReadOnlyList<TraceLogRowViewModel>? visibleRows = null)
+    {
+        // This is called for expansion changes, not for a new capture. Do not
+        // clear Rows/RootNodes or rebuild the TreeView here: native containers
+        // and the current scroll/animation state must remain intact. The
+        // setter on IsAltRow updates only rows whose parity actually changed.
+        // An explicit target list lets the stripe follow an animated toggle
+        // without waiting for native containers to finish changing.
+        var visible = visibleRows ?? GetVisibleTraceRows(thread);
+        for (var i = 0; i < visible.Count; ++i)
+            visible[i].IsAltRow = (i & 1) == 1;
+    }
+
+    private static TraceThreadLogViewModel? TraceThreadForTree(TreeView tree)
+    {
+        if (tree.DataContext is TraceThreadLogViewModel thread)
+            return thread;
+        if (tree.Tag is TraceThreadLogViewModel taggedThread)
+            return taggedThread;
+        return FindAncestor<TabViewItem>(tree)?.DataContext as TraceThreadLogViewModel;
+    }
+
+    private List<TreeView> FindTraceLogTrees(TraceThreadLogViewModel thread)
+    {
+        var result = new List<TreeView>();
+        if (TraceThreadTabView is null)
+            return result;
+        var stack = new Stack<DependencyObject>();
+        stack.Push(TraceThreadTabView);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is TreeView tree && ReferenceEquals(TraceThreadForTree(tree), thread))
+                result.Add(tree);
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return result;
+    }
+
+    private void TraceLogTree_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not TreeView tree || TraceThreadForTree(tree) is not { } thread)
+            return;
+        RebuildTraceTree(tree, thread);
+        SynchronizeTraceLogSelection(tree);
+        RefreshTraceLogHeaders();
+    }
+
+    private void TraceLogTree_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs e)
+    {
+        if (sender is not TreeView tree || !tree.IsLoaded ||
+            e.NewValue is not TraceThreadLogViewModel thread)
+            return;
+        RebuildTraceTree(tree, thread);
+        SynchronizeTraceLogSelection(tree);
+    }
+
+    private void TraceThreadTabView_SelectionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (sender is not TabView tabView)
+            return;
+        // A tab can retain its own SelectedNode while it is not visible. Keep
+        // only the visible tab's row marked, and let Loaded/SelectionChanged
+        // synchronize the row once the new tab's visual tree exists.
+        var tree = tabView.SelectedItem is TabViewItem { IsLoaded: true } item
+            ? FindDescendant<TreeView>(item)
+            : null;
+        if (tree is null)
+            SetSelectedTraceLogRow(null, null);
+        else
+            SynchronizeTraceLogSelection(tree);
+    }
+
+    private void TraceThreadTabView_TabCloseRequested(
+        TabView sender, TabViewTabCloseRequestedEventArgs args)
+    {
+        // TabItemsSource generates TabViewItem containers. Remove the data
+        // item, not the container, so the corresponding analysis is discarded
+        // together with its tab.
+        var thread = args.Item as TraceThreadLogViewModel ??
+                     args.Tab.DataContext as TraceThreadLogViewModel;
+        if (thread is null)
+            return;
+        var index = TraceThreads.IndexOf(thread);
+        if (index < 0)
+            return;
+
+        var selectedIndex = sender.SelectedIndex;
+        var selectedThread = selectedIndex >= 0 && selectedIndex < TraceThreads.Count
+            ? TraceThreads[selectedIndex] : null;
+
+        // Invalidate animations and selection before dropping the owner model.
+        // Other tabs keep their own rows, expansion state and selection.
+        if (ReferenceEquals(_selectedTraceLogRow?.Owner, thread))
+            SetSelectedTraceLogRow(null, null);
+        foreach (var tree in FindTraceLogTrees(thread))
+        {
+            _traceLogTreeVersions[tree] =
+                _traceLogTreeVersions.GetValueOrDefault(tree) + 1;
+            CancelTraceLogAnimation(tree);
+        }
+
+        TraceThreads.RemoveAt(index);
+        if (TraceThreads.Count == 0)
+        {
+            SetSelectedTraceLogRow(null, null);
+            RefreshTraceLogHeaders();
+            UpdateTraceUiState();
+            return;
+        }
+
+        if (selectedThread is null || ReferenceEquals(selectedThread, thread))
+            sender.SelectedIndex = Math.Min(index, TraceThreads.Count - 1);
+        else
+        {
+            var newSelectedIndex = TraceThreads.IndexOf(selectedThread);
+            sender.SelectedIndex = newSelectedIndex >= 0 ? newSelectedIndex : 0;
+        }
+        RefreshTraceLogHeaders();
+        UpdateTraceUiState();
+    }
+
+    private void SynchronizeTraceLogSelection(TreeView tree)
+    {
+        var row = tree.SelectedNode?.Content as TraceLogRowViewModel;
+        var thread = TraceThreadForTree(tree);
+        if (row is not null && (thread is null || !thread.Rows.Contains(row)))
+            row = null; // The native node can outlive a replaced row model.
+        SetSelectedTraceLogRow(tree, row);
+    }
+
+    private void SetSelectedTraceLogRow(TreeView? tree, TraceLogRowViewModel? row)
+    {
+        if (!ReferenceEquals(_selectedTraceLogTree, tree) ||
+            !ReferenceEquals(_selectedTraceLogRow, row))
+        {
+            if (_selectedTraceLogRow is not null)
+                _selectedTraceLogRow.HighlightBrush = WindowNode.NoHighlightBrush;
+            _selectedTraceLogTree = tree;
+            _selectedTraceLogRow = row;
+            if (row is not null)
+                row.HighlightBrush = WindowNode.SelectedHighlightBrush;
+        }
+        UpdateTraceUiState();
+    }
+
+    private bool HasTraceSnapshot() =>
+        TraceThreads.Any(thread => thread.Rows.Count > 0);
+
+    private void UpdateTraceUiState(TraceLogRowViewModel? row = null)
+    {
+        if (TraceEmptyText is null || TraceThreadTabView is null ||
+            CallCard is null || CallParamsList is null)
+            return;
+        row ??= _selectedTraceLogRow;
+        var hasSnapshot = HasTraceSnapshot();
+        TraceEmptyText.Visibility = hasSnapshot ? Visibility.Collapsed : Visibility.Visible;
+        TraceThreadTabView.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
+        CallCard.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
+        CallParamsList.Visibility = Visibility.Visible;
+        if (hasSnapshot && row is not null)
+            CallParamsList.ItemsSource = BuildCallParamRows(row.Raw);
+        else
+            CallParamsList.ItemsSource = Array.Empty<CallParamRow>();
+    }
+
+    private async void TraceLogTree_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (sender is not TreeView tree || e.Key is not (VirtualKey.Left or VirtualKey.Right) ||
+            tree.SelectedNode?.Content is not TraceLogRowViewModel row || !row.ShowExpander)
+            return;
+        var expand = e.Key == VirtualKey.Right;
+        if (expand == row.Node.Expanded)
+            return; // Let Left/Right navigate to a parent/child in the other state.
+        e.Handled = true;
+        try
+        {
+            await ToggleTraceLogNodeAsync(tree, row);
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("MainWindow.TraceLogTree_KeyDown", ex);
+        }
+    }
+
+    private void TraceLogTree_Unloaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not TreeView tree)
+            return;
+        if (ReferenceEquals(_selectedTraceLogTree, tree))
+            SetSelectedTraceLogRow(null, null);
+        _traceLogTreeVersions[tree] = _traceLogTreeVersions.GetValueOrDefault(tree) + 1;
+        CancelTraceLogAnimation(tree);
+        if (!_traceLogAnimating.Contains(tree))
+            _traceLogTreeVersions.Remove(tree);
+        foreach (var pair in _traceLogScrollOwners.Where(pair => ReferenceEquals(pair.Value, tree)).ToList())
+        {
+            pair.Key.ViewChanged -= TraceLogScroll_ViewChanged;
+            _traceLogScrollOwners.Remove(pair.Key);
+        }
+    }
+
+    private void EnsureTraceLogScrollSync(TreeView tree)
+    {
+        var scroll = FindDescendant<ScrollViewer>(tree);
+        if (scroll is null)
+            return;
+        if (_traceLogScrollOwners.TryGetValue(scroll, out var oldTree) &&
+            !ReferenceEquals(oldTree, tree))
+        {
+            scroll.ViewChanged -= TraceLogScroll_ViewChanged;
+            _traceLogScrollOwners.Remove(scroll);
+        }
+        if (!_traceLogScrollOwners.ContainsKey(scroll))
+        {
+            _traceLogScrollOwners.Add(scroll, tree);
+            scroll.ViewChanged += TraceLogScroll_ViewChanged;
+        }
+        SyncTraceLogHeaderScroll(tree, scroll);
+    }
+
+    private void SyncTraceLogHeaderScroll(TreeView tree, ScrollViewer? scroll = null)
+    {
+        scroll ??= FindDescendant<ScrollViewer>(tree);
+        var header = FindTraceLogHeaderScroll(tree);
+        if (scroll is null || header is null)
+            return;
+        header.UpdateLayout();
+        var horizontalOffset = Math.Max(0, scroll.HorizontalOffset);
+        if (Math.Abs(header.HorizontalOffset - horizontalOffset) > 0.5)
+            header.ChangeView(horizontalOffset, null, null, disableAnimation: true);
+    }
+
+    private void TraceLogScroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (sender is ScrollViewer scroll &&
+            _traceLogScrollOwners.TryGetValue(scroll, out var tree))
+            SyncTraceLogHeaderScroll(tree, scroll);
+    }
+
+    private void RebuildTraceTree(TreeView tree, TraceThreadLogViewModel thread)
+    {
+        var scroll = FindDescendant<ScrollViewer>(tree);
+        var oldOffset = scroll?.VerticalOffset ?? 0;
+        var oldHorizontalOffset = scroll?.HorizontalOffset ?? 0;
+        _traceLogTreeVersions[tree] = _traceLogTreeVersions.GetValueOrDefault(tree) + 1;
+        CancelTraceLogAnimation(tree);
+        foreach (var row in thread.Rows)
+        {
+            row.AnimationOffsetY = 0;
+            row.AnimationOpacity = 1;
+        }
+        _suppressTraceTreeEvents.Add(tree);
+        try
+        {
+            tree.RootNodes.Clear();
+            foreach (var row in thread.RootRows)
+                tree.RootNodes.Add(BuildTraceNativeNode(row));
+            tree.UpdateLayout();
+            if (scroll is not null &&
+                (Math.Abs(scroll.VerticalOffset - oldOffset) > 0.5 ||
+                 Math.Abs(scroll.HorizontalOffset - oldHorizontalOffset) > 0.5))
+                scroll.ChangeView(oldHorizontalOffset, oldOffset, null, disableAnimation: true);
+        }
+        finally
+        {
+            _suppressTraceTreeEvents.Remove(tree);
+            if (!_traceLogAnimating.Contains(tree))
+                _traceLogTreeVersions.Remove(tree);
+        }
+        EnsureTraceLogScrollSync(tree);
+    }
+
+    private static TreeViewNode BuildTraceNativeNode(TraceLogRowViewModel row)
+    {
+        var native = new TraceLogTreeNode(row);
+        row.NativeNode = native;
+        foreach (var child in row.Children)
+            native.Children.Add(BuildTraceNativeNode(child));
+        // Leaves are not expandable even though their model defaults to
+        // Expanded=true; this keeps native Left/Right navigation predictable.
+        native.IsExpanded = row.Node.Expanded && row.ShowExpander;
+        return native;
+    }
+
+    private void ClearTraceThreads()
+    {
+        SetSelectedTraceLogRow(null, null);
+        // A capture can replace the models while a frame loop is awaiting
+        // Task.Delay. Invalidate that loop before dropping its owner thread.
+        foreach (var tree in _traceLogAnimationCancellation.Keys.ToList())
+        {
+            _traceLogTreeVersions[tree] = _traceLogTreeVersions.GetValueOrDefault(tree) + 1;
+            CancelTraceLogAnimation(tree);
+        }
+        foreach (var scroll in _traceLogScrollOwners.Keys.ToList())
+            scroll.ViewChanged -= TraceLogScroll_ViewChanged;
+        _traceLogScrollOwners.Clear();
+        TraceThreads.Clear();
+        UpdateTraceUiState();
+    }
+
+    private void CancelTraceLogAnimation(TreeView tree)
+    {
+        // Rebuild/unload can interrupt the frame loop between native and
+        // model updates. Commit the requested state first so the next tree
+        // construction does not resurrect the old expanded/collapsed branch.
+        if (_traceLogAnimationTargets.TryGetValue(tree, out var target))
+        {
+            target.Row.Node.Expanded = target.Expanded;
+            target.Row.NotifyExpansionChanged();
+            if (target.Row.Owner is not null)
+                UpdateTraceRowStripes(target.Row.Owner);
+        }
+        if (_traceLogAnimationCancellation.TryGetValue(tree, out var cancellation))
+            cancellation.Cancel();
+    }
+
+    private async void TraceLogExpander_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.Tag is not TraceLogNode node ||
+            node.ViewRow is not { } row || row.Owner is null)
+            return;
+        var tree = FindAncestor<TreeView>(button);
+        if (tree is null)
+            return;
+        try
+        {
+            await ToggleTraceLogNodeAsync(tree, row);
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("MainWindow.TraceLogExpander_Click", ex);
+        }
+    }
+
+    private async Task ToggleTraceLogNodeAsync(TreeView tree, TraceLogRowViewModel row)
+    {
+        if (row.Owner is null || !_traceLogAnimating.Add(tree))
+            return;
+        using var cancellation = new CancellationTokenSource();
+        _traceLogAnimationCancellation[tree] = cancellation;
+        try
+        {
+            await AnimateTraceLogToggleAsync(tree, row, cancellation.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // Rebuild/unload cancels the frame loop; the animation finally
+            // block still restores row properties and commits a consistent state.
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("MainWindow.ToggleTraceLogNodeAsync", ex);
+        }
+        finally
+        {
+            if (_traceLogAnimationCancellation.TryGetValue(tree, out var current) &&
+                ReferenceEquals(current, cancellation))
+                _traceLogAnimationCancellation.Remove(tree);
+            _traceLogAnimationTargets.Remove(tree);
+            _traceLogAnimating.Remove(tree);
+            _traceLogTreeVersions.Remove(tree);
+        }
+    }
+
+    private async Task AnimateTraceLogToggleAsync(
+        TreeView tree, TraceLogRowViewModel row, CancellationToken cancellationToken)
+    {
+        var expanding = !row.Node.Expanded;
+        _traceLogAnimationTargets[tree] = (row, expanding);
+        var before = GetVisibleTraceRows(row.Owner!);
+        var oldExpanded = row.Node.Expanded;
+        row.Node.Expanded = expanding;
+        var after = GetVisibleTraceRows(row.Owner!);
+        row.Node.Expanded = oldExpanded;
+        // Use the target projection immediately so following rows already have
+        // the correct stripe while their transforms animate into place.
+        UpdateTraceRowStripes(row.Owner!, after);
+
+        var beforeSet = before.ToHashSet();
+        var afterSet = after.ToHashSet();
+        var added = after.Where(item => !beforeSet.Contains(item)).ToList();
+        var removed = before.Where(item => !afterSet.Contains(item)).ToList();
+        var addedSet = added.ToHashSet();
+        var removedSet = removed.ToHashSet();
+        var union = before.Concat(after).Distinct().ToList();
+        var beforeIndex = before.Select((item, index) => (item, index))
+            .ToDictionary(pair => pair.item, pair => pair.index);
+        var afterIndex = after.Select((item, index) => (item, index))
+            .ToDictionary(pair => pair.item, pair => pair.index);
+        var startOffsets = new Dictionary<TraceLogRowViewModel, double>(union.Count);
+        var targetOffsets = new Dictionary<TraceLogRowViewModel, double>(union.Count);
+
+        foreach (var item in union)
+        {
+            var start = 0d;
+            var target = 0d;
+            if (expanding && beforeSet.Contains(item))
+            {
+                // Native expand inserts rows and moves following containers.
+                // Counter-translate them so their visual position stays put.
+                var shift = added.Count(addedRow => afterIndex[addedRow] < afterIndex[item])
+                            * TraceLogRowViewModel.RowHeight;
+                start = -shift;
+            }
+            else if (!expanding && afterSet.Contains(item))
+            {
+                // Native collapse removes rows at the end of the animation.
+                // Move following rows to the same final positions meanwhile.
+                var shift = removed.Count(removedRow => beforeIndex[removedRow] < beforeIndex[item])
+                            * TraceLogRowViewModel.RowHeight;
+                target = -shift;
+            }
+            startOffsets[item] = start;
+            targetOffsets[item] = target;
+            item.AnimationOffsetY = start;
+            item.AnimationOpacity = expanding && addedSet.Contains(item) ? 0 : 1;
+        }
+
+        var nativeApplied = false;
+        var version = _traceLogTreeVersions.GetValueOrDefault(tree);
+        try
+        {
+            if (expanding)
+            {
+                SetTraceNodeExpanded(tree, row, expanded: true);
+                nativeApplied = true;
+                tree.UpdateLayout();
+                await AnimateTraceLogRowsAsync(union, startOffsets, targetOffsets,
+                    addedSet, removedSet, expanding, cancellationToken);
+            }
+            else
+            {
+                await AnimateTraceLogRowsAsync(union, startOffsets, targetOffsets,
+                    addedSet, removedSet, expanding, cancellationToken);
+                SetTraceNodeExpanded(tree, row, expanded: false);
+                nativeApplied = true;
+                tree.UpdateLayout();
+            }
+        }
+        finally
+        {
+            var stale = _traceLogTreeVersions.GetValueOrDefault(tree) != version;
+            if (!stale)
+            {
+                try
+                {
+                    if (!nativeApplied)
+                        SetTraceNodeExpanded(tree, row, expanding);
+                    tree.UpdateLayout();
+                }
+                catch (Exception ex)
+                {
+                    App.LogCrash("MainWindow.AnimateTraceLogToggleAsync.finalize", ex);
+                }
+            }
+            foreach (var item in union)
+            {
+                item.AnimationOffsetY = 0;
+                item.AnimationOpacity = 1;
+            }
+            row.NotifyExpansionChanged();
+        }
+    }
+
+    private static async Task AnimateTraceLogRowsAsync(
+        IReadOnlyList<TraceLogRowViewModel> rows,
+        IReadOnlyDictionary<TraceLogRowViewModel, double> startOffsets,
+        IReadOnlyDictionary<TraceLogRowViewModel, double> targetOffsets,
+        HashSet<TraceLogRowViewModel> added,
+        HashSet<TraceLogRowViewModel> removed,
+        bool expanding,
+        CancellationToken cancellationToken)
+    {
+        if (!TraceLogAnimationsEnabled())
+            return;
+        const int durationMs = 180;
+        const int frameMs = 16;
+        var startTicks = Environment.TickCount64;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var elapsed = Environment.TickCount64 - startTicks;
+            var linear = Math.Min(1d, elapsed / (double)durationMs);
+            var eased = 1 - Math.Pow(1 - linear, 3);
+            foreach (var row in rows)
+            {
+                var start = startOffsets[row];
+                var target = targetOffsets[row];
+                row.AnimationOffsetY = start + (target - start) * eased;
+                if (added.Contains(row))
+                    row.AnimationOpacity = expanding ? eased : 1;
+                else if (removed.Contains(row))
+                    row.AnimationOpacity = expanding ? 1 : 1 - eased;
+            }
+            if (linear >= 1)
+                break;
+            await Task.Delay(frameMs, cancellationToken);
+        }
+    }
+
+    private static bool TraceLogAnimationsEnabled()
+    {
+        try
+        {
+            return new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private void SetTraceNodeExpanded(TreeView tree, TraceLogRowViewModel row, bool expanded)
+    {
+        var native = row.NativeNode;
+        var scroll = FindDescendant<ScrollViewer>(tree);
+        var offsetBefore = scroll?.VerticalOffset ?? 0;
+        var anchorBefore = native is null ? null : tree.ContainerFromNode(native) as FrameworkElement;
+        var anchorYBefore = anchorBefore is null || scroll is null
+            ? null : TraceLogContentOffset(anchorBefore, scroll);
+        _suppressTraceTreeEvents.Add(tree);
+        try
+        {
+            if (native is not null)
+            {
+                // Close is already a child in the native hierarchy. Expand and
+                // collapse the node only; never insert/remove a second visual
+                // sibling behind the native TreeView's back.
+                if (expanded)
+                {
+                    if (!native.IsExpanded)
+                        tree.Expand(native);
+                }
+                else
+                {
+                    if (native.IsExpanded)
+                        tree.Collapse(native);
+                }
+            }
+            row.Node.Expanded = expanded;
+            row.NotifyExpansionChanged();
+            if (row.Owner is not null)
+                UpdateTraceRowStripes(row.Owner);
+            tree.UpdateLayout();
+            var anchorAfter = native is null ? null : tree.ContainerFromNode(native) as FrameworkElement;
+            RestoreTraceLogScroll(scroll, offsetBefore, anchorAfter, anchorYBefore);
+        }
+        finally
+        {
+            _suppressTraceTreeEvents.Remove(tree);
+        }
+    }
+
+    private static double? TraceLogContentOffset(FrameworkElement element, ScrollViewer scroll)
+    {
+        if (scroll.Content is not UIElement content)
+            return null;
+        try
+        {
+            return element.TransformToVisual(content)
+                .TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static void RestoreTraceLogScroll(ScrollViewer? scroll, double offsetBefore,
+        FrameworkElement? anchorAfter, double? anchorYBefore)
+    {
+        if (scroll is null)
+            return;
+        var horizontalBefore = scroll.HorizontalOffset;
+        scroll.UpdateLayout();
+        if (anchorAfter is not null && anchorYBefore is double beforeY &&
+            TraceLogContentOffset(anchorAfter, scroll) is double afterY)
+        {
+            var target = offsetBefore + afterY - beforeY;
+            if (Math.Abs(scroll.VerticalOffset - target) > 0.5 ||
+                Math.Abs(scroll.HorizontalOffset - horizontalBefore) > 0.5)
+                scroll.ChangeView(horizontalBefore, target, null, disableAnimation: true);
+            return;
+        }
+        if (Math.Abs(scroll.VerticalOffset - offsetBefore) > 0.5 ||
+            Math.Abs(scroll.HorizontalOffset - horizontalBefore) > 0.5)
+            scroll.ChangeView(horizontalBefore, offsetBefore, null, disableAnimation: true);
+    }
+
+    private void TraceLogTree_Expanding(TreeView sender, TreeViewExpandingEventArgs args)
+    {
+        if (_suppressTraceTreeEvents.Contains(sender) || _traceLogAnimating.Contains(sender) ||
+            args.Node.Content is not TraceLogRowViewModel row)
+            return;
+        SetTraceNodeExpanded(sender, row, expanded: true);
+    }
+
+    private void TraceLogTree_Collapsed(TreeView sender, TreeViewCollapsedEventArgs args)
+    {
+        if (_suppressTraceTreeEvents.Contains(sender) || _traceLogAnimating.Contains(sender) ||
+            args.Node.Content is not TraceLogRowViewModel row)
+            return;
+        SetTraceNodeExpanded(sender, row, expanded: false);
+    }
+
+    private void TraceLogTree_SelectionChanged(TreeView sender, TreeViewSelectionChangedEventArgs args)
+    {
+        var row = sender.SelectedNode?.Content as TraceLogRowViewModel;
+        SetSelectedTraceLogRow(sender, row);
+        if (row is not null)
+            ShowTraceLogRow(row);
+    }
+
+    private async void TraceLogTree_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (sender is not TreeView tree)
+            return;
+        var row = TraceRowFromTreeSource(tree, e.OriginalSource as DependencyObject) ??
+                  tree.SelectedNode?.Content as TraceLogRowViewModel;
+        if (row is not null)
+        {
+            SetSelectedTraceLogRow(tree, row);
+            await ShowCallDetailsDialogAsync(row);
+        }
+    }
+
+    private static TraceLogRowViewModel? TraceRowFromTreeSource(TreeView tree, DependencyObject? source)
+    {
+        var item = source as TreeViewItem ?? (source is null ? null : FindAncestor<TreeViewItem>(source));
+        if (item is not null && tree.NodeFromContainer(item) is { } node)
+            return node.Content as TraceLogRowViewModel;
+        return null;
+    }
+
+    private void ShowTraceLogRow(TraceLogRowViewModel row)
+    {
+        UpdateTraceUiState(row);
+    }
+
+    // Native Tick64 is uptime. Convert it with the same wall-clock/uptime
+    // anchor used for the whole projection instead of subtracting uptime from
+    // an epoch timestamp.
+    private static string FormatTraceLogTime(long tick64, TraceLogTimeAnchor anchor)
+    {
+        if (tick64 <= 0)
+            return "—";
+        return anchor.ToUtc(tick64)
+            .ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
+    }
+
+    // Имя без префикса модуля («BeginPaint», не «user32!BeginPaint») и
+    // параметры позиционно, как в API Monitor: hwnd — hex, остальные —
+    // десятичные числа (цвет — десятичный, как 16777215 для белого).
+    private static string FormatTraceLogApi(TraceRawEntry entry)
+    {
+        var name = entry.Api;
+        var bang = name.IndexOf('!');
+        if (bang >= 0)
+            name = name[(bang + 1)..];
+        if (name == "SelectObject")
+        {
+            var objectParts = new List<string>();
+            if (entry.Hdc != 0)
+                objectParts.Add($"0x{entry.Hdc:X}");
+            objectParts.Add($"0x{unchecked((uint)entry.Part):X}");
+            return $"{name} ({string.Join(", ", objectParts)})";
+        }
+        if (name is "DeleteObject" or "GetObjectType")
+            return $"{name} (0x{unchecked((uint)entry.Part):X})";
+
+        var parts = new List<string>();
+        if (entry.Hwnd != 0)
+            parts.Add($"0x{entry.Hwnd:X}");
+        if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
+        {
+            parts.Add(entry.Left.ToString(CultureInfo.InvariantCulture));
+            parts.Add(entry.Top.ToString(CultureInfo.InvariantCulture));
+            parts.Add(entry.Right.ToString(CultureInfo.InvariantCulture));
+            parts.Add(entry.Bottom.ToString(CultureInfo.InvariantCulture));
+        }
+        if (entry.Color != 0)
+            parts.Add(entry.Color.ToString(CultureInfo.InvariantCulture));
+        if (entry.Part != 0 || entry.State != 0)
+        {
+            parts.Add(entry.Part.ToString(CultureInfo.InvariantCulture));
+            parts.Add(entry.State.ToString(CultureInfo.InvariantCulture));
+        }
+        return parts.Count == 0 ? name : $"{name} ({string.Join(", ", parts)})";
+    }
+
+    // Двойной клик по вызову — та же таблица параметров, что в карточке
+    // «Параметры API», в диалоге «Выбранный вызов» (патч-конструктор
+    // открывается из верхнего списка трассы, а не из снимка трассы).
+
+    private async Task ShowCallDetailsDialogAsync(TraceLogRowViewModel logRow)
+    {
+        var entry = logRow.Raw;
+        // Та же таблица, что в карточке «Параметры API»: строки
+        // «имя — значение» строим кодом (без DataTemplate и без
+        // Application.Current.Resources: стили живут в Grid.Resources
+        // корня окна, lookup оттуда возвращает null и ронял студию).
+        var panel = new StackPanel { Spacing = 2 };
+        foreach (var param in BuildCallParamRows(entry))
+        {
+            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 2, 0, 2) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var nameText = new TextBlock
+            {
+                Text = param.Name,
+                FontSize = 12,
+                Opacity = 0.7,
+            };
+            nameText.SetValue(Grid.ColumnProperty, 0);
+            nameText.VerticalAlignment = VerticalAlignment.Center;
+            var valueText = new TextBlock
+            {
+                Text = param.Value,
+                FontSize = 12,
+                FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                TextWrapping = TextWrapping.Wrap,
+            };
+            valueText.SetValue(Grid.ColumnProperty, 1);
+            valueText.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(nameText);
+            row.Children.Add(valueText);
+            panel.Children.Add(row);
+        }
+        var dialog = new ContentDialog
+        {
+            Title = T("Call_Title"),
+            Content = panel,
+            PrimaryButtonText = T("Dlg_Close"),
+            XamlRoot = Content.XamlRoot,
+        };
+        await dialog.ShowAsync();
+    }
+
+    // Параметры записи кольца: HWND, HDC, rect, цвет, part/state и return.
+    // API и время уже показаны в строке лога, поэтому в эту таблицу не
+    // добавляем дублирующие служебные строки. Нулевые поля пропускаются
+    // (кроме return); caller, caller offset и сессия не выводятся.
+    // Table captions are deliberately hardcoded English, independent of the
+    // Studio language selected by the user.
+    private static List<CallParamRow> BuildCallParamRows(TraceRawEntry entry)
+    {
+        var rows = new List<CallParamRow>();
+        if (entry.Hwnd != 0)
+            rows.Add(new() { Name = "HWND", Value = $"0x{entry.Hwnd:X}" });
+        if (entry.Hdc != 0)
+            rows.Add(new() { Name = "HDC", Value = $"0x{entry.Hdc:X}" });
+        if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
+            rows.Add(new() { Name = "Rect",
+                             Value = $"({entry.Left}, {entry.Top}, {entry.Right}, {entry.Bottom})" });
+        if (entry.Color != 0)
+            rows.Add(new() { Name = "Color", Value = $"0x{entry.Color:X}" });
+        if (entry.Part != 0 || entry.State != 0)
+            rows.Add(new() { Name = "Part / State", Value = $"{entry.Part}, {entry.State}" });
+        rows.Add(new() { Name = "return", Value = $"0x{entry.ReturnValue:X}" });
+        for (var i = 0; i < rows.Count; i++)
+            rows[i].IsAltRow = i % 2 == 1;
+        return rows;
+    }
+
+    private async Task ShowHookEditDialogAsync(TraceEventViewModel vm)
+    {
+        var spec = GlassPatchCatalog.FindHook(vm.Api);
+        var panel = new StackPanel { Spacing = 10 };
+        panel.Children.Add(new TextBlock { Text = vm.Api, FontFamily = new FontFamily("Cascadia Mono, Consolas") });
+        panel.Children.Add(new TextBlock { Text = vm.Caller, Opacity = 0.8 });
+        ComboBox? modeBox = null;
+        if (spec?.Kind == "fill")
+        {
+            modeBox = new ComboBox
+            {
+                ItemsSource = vm.BackgroundModes,
+                SelectedItem = vm.Mode ?? SelectedText(TraceModeCombo) ?? "black",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            panel.Children.Add(modeBox);
+        }
+        CheckBox? alphaBox = null;
+        if (vm.ShowAlphaToggle)
+        {
+            alphaBox = new CheckBox { Content = "alphaText", IsChecked = vm.AlphaText };
+            panel.Children.Add(alphaBox);
+        }
+        var dialog = new ContentDialog
+        {
+            Title = T("Trace_HookEditTitle"),
+            Content = panel,
+            PrimaryButtonText = T("Dlg_Save"),
+            CloseButtonText = T("Dlg_Cancel"),
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            return;
+        if (modeBox?.SelectedItem is string mode)
+            vm.Mode = mode;
+        if (alphaBox is not null)
+            vm.AlphaText = alphaBox.IsChecked == true;
+    }
+
     private void ApplyLanguage(bool resetStatus)
     {
         _loadingInspector = true;
@@ -351,15 +2619,28 @@ public sealed partial class MainWindow : Window
             LocalCountText.Text = F("Library_LocalCountFormat", LocalPatches.Count);
 
             TreeTitleText.Text = T("Tree_Title");
-            TreeHintText.Text = T("Tree_Hint");
-            CancelProbeButton.Content = T("Btn_CancelProbeEsc");
+            TreeEmptyHintText.Text = T("Tree_EmptyHint");
+            ApiTreeEmptyText.Text = T("ApiTree_EmptyHint");
+            TraceEmptyText.Text = T("Trace_EmptyInstruction");
             PathText.Text = T("Tree_PathPlaceholder");
             HoverText.Text = T("Hover_None");
 
-            InspectorTitleText.Text = T("Inspector_Title");
             RepaintButton.Content = T("Btn_Repaint");
             HighlightButton.Content = T("Btn_Highlight");
-            ClassificationTitleText.Text = T("Inspector_Classification");
+            ApiTreeTitleText.Text = T("ApiTree_Title");
+            LogTitleText.Text = T("Log_Title");
+            TraceAnalysisProgressText.Text = T("Trace_AnalysisRunning");
+            RefreshTraceLogHeaders();
+            RefreshTraceLogLanguage();
+            CallTitleText.Text = T("Call_Card_Title");
+            // Table headers and row captions are hardcoded English in XAML and
+            // BuildCallParamRows/BuildElementParamRows; switching Studio language
+            // must not translate only one side of a table.
+            ElementTitleText.Text = T("Element_Title");
+            ElementStyleLabel.Text = T("Element_Style");
+            ElementExStyleLabel.Text = T("Element_ExStyle");
+            ManageTitleText.Text = T("Manage_Title");
+            PatchTitleText.Text = T("Patch_Title");
             RoleCombo.Header = T("Inspector_WindowRole");
             KindCombo.Header = T("Inspector_ControlKind");
             ParentClassBox.Header = T("Inspector_ParentClassHeader");
@@ -369,6 +2650,13 @@ public sealed partial class MainWindow : Window
             AllProcessesToggle.Header = T("Inspector_ScopeHeader");
             AllProcessesToggle.OnContent = T("Inspector_ScopeAll");
             AllProcessesToggle.OffContent = T("Inspector_ScopeProcess");
+            AutoProbeToggle.Header = T("AutoProbe_Header");
+            AutoProbeToggle.OnContent = T("AutoProbe_On");
+            AutoProbeToggle.OffContent = T("AutoProbe_Off");
+            ProbeManageTitleText.Text = T("Probe_ManageTitle");
+            UnloadProbeToggle.Header = T("UnloadProbe_Header");
+            UnloadProbeToggle.OnContent = T("UnloadProbe_On");
+            UnloadProbeToggle.OffContent = T("UnloadProbe_Off");
             PatchMenuButton.Content = T("Btn_PatchMenu");
             TreeFilterBox.PlaceholderText = T("Tree_FilterHint");
             InspectorToggleButton.Content = T("Btn_InspectorToggle");
@@ -379,9 +2667,6 @@ public sealed partial class MainWindow : Window
             TraceRoleAllRadio.Content = T("Trace_RoleAll");
             TraceRoleTextRadio.Content = T("Trace_RoleText");
             TraceRoleBackgroundRadio.Content = T("Trace_RoleBackground");
-            TraceSessionAllRadio.Content = T("Trace_SessionAll");
-            TraceSessionBeginPaintRadio.Content = T("Trace_SessionBeginPaint");
-            TraceSessionGetDcRadio.Content = T("Trace_SessionGetDc");
             TraceModeCombo.Header = T("Trace_Mode");
             TraceStatusText.Text = T("Trace_StatusInitial");
             ApplyRuleButton.Content = T("Btn_ApplyRule");
@@ -432,6 +2717,9 @@ public sealed partial class MainWindow : Window
         UpdatePatchSummaryText();
         UpdateTempButtons();
         UpdateArchWarning();
+        UpdateApiTreeEmptyState();
+        UpdateWindowTreeEmptyState();
+        UpdateTraceUiState();
         if (resetStatus)
             StatusText.Text = T("Status_Ready");
     }
@@ -442,19 +2730,15 @@ public sealed partial class MainWindow : Window
         switch (_probeState)
         {
             case ProbeService.ProbeState.Idle:
-                ProbeButton.Content = T("Btn_Probe");
                 ProbeStateText.Text = T(_probe.HotkeyRegistered ? "Probe_ReadyHotkey" : "Probe_ReadyHudOnly");
                 break;
             case ProbeService.ProbeState.Aim:
-                ProbeButton.Content = T("Btn_InteractMode");
                 ProbeStateText.Text = T("Probe_StateAim");
                 break;
             case ProbeService.ProbeState.Interact:
-                ProbeButton.Content = T("Btn_AimMode");
                 ProbeStateText.Text = T("Probe_StateInteract");
                 break;
             case ProbeService.ProbeState.Locked:
-                ProbeButton.Content = T("Btn_CancelProbe");
                 ProbeStateText.Text = T("Probe_StateLocked");
                 break;
         }
@@ -462,6 +2746,10 @@ public sealed partial class MainWindow : Window
 
     private void OnProbeStateChanged(ProbeService.ProbeState state)
     {
+        // Hovering a new target replaces the captured snapshot with a live
+        // ancestor chain, so the old process must no longer drive this tree.
+        if (state == ProbeService.ProbeState.Aim || state == ProbeService.ProbeState.Interact)
+            StopCaptureAvailabilityMonitoring();
         _probeState = state;
         StudioLog.Info("probe state -> " + state);
         UpdateProbeStateUi();
@@ -506,6 +2794,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            StopCaptureAvailabilityMonitoring();
             App.LogCrash("MainWindow.OnProbeLocked", ex);
             StudioLog.Error("probe lock handling failed: " + ex);
         }
@@ -513,15 +2802,21 @@ public sealed partial class MainWindow : Window
 
     private async Task OnProbeLockedCore(WindowElement info)
     {
+        StartCaptureAvailabilityMonitoring(info);
+        var captureRequest = _captureRequestSerial;
         HoverText.Text = F("Locked_Format", info.DisplayName, info.ExeName, info.ProcessArch);
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
+        // Лог предыдущей цели не должен переживать захват новой: при
+        // выключенном «Авто зондирование» нижнее окно остаётся пустым,
+        // пока не соберут трассу кнопкой.
+        ClearTraceThreads();
 
         // Keep the current edited document for this process instead of dropping
         // unsaved rules when the user locks another element of the same app.
         if (_doc is null || !DocMatchesInfo(_doc, info) || _doc.Rules.Count == 0)
         {
-            _doc = PatchStore.FindForProcess(info.ExeName, info.ProcessArch)
-                   ?? PatchStore.CreateForProcess(info.ExeName, info.ProcessArch);
+            _doc = PatchStore.FindForProcess(info.ExeName)
+                   ?? PatchStore.CreateForProcess(info.ExeName);
         }
         StudioLog.Info($"lock: class={info.ClassName} exe={info.ExeName} arch={info.ProcessArch} " +
                        $"doc={_doc.Id} rules={_doc.Rules.Count} hasChildren={WindowProbe.HasChildWindows(info.Hwnd)}");
@@ -538,27 +2833,40 @@ public sealed partial class MainWindow : Window
         {
             StudioLog.Warn("background tree build failed: " + ex.Message);
         }
+        if (captureRequest != _captureRequestSerial || !ReferenceEquals(_capturedElement, info))
+            return;
         if (root is not null)
         {
             _treeRoot = root;
             ComputeNodeGlyphs(root);
-            ApplyTree(root, selected);
+            ApplyTree(root, selected, WindowNode.SelectedHighlightBrush);
         }
+        _captureAvailabilityReady = true;
+        RefreshCapturedTargetAvailability();
+        if (_capturedElement is null)
+            return;
         SelectNodeForEditing(info, _treeNodes.TryGetValue(info.Hwnd, out var tn) ? tn.Content as WindowNode : null);
         StatusText.Text = F("Status_LockedFormat", info.DisplayName);
         StudioLog.Info($"tree built: root={(_treeRoot?.ClassName ?? "")} nodes={(_treeRoot is null ? 0 : CountNodes(_treeRoot))}");
         _previewSucceeded = false;
-        _ = RunTraceAsync();
+        if (_autoProbe)
+            _ = RunTraceAsync();
+        else
+            StudioLog.Info("auto probe off: tree only; trace on demand via Collect API trace");
     }
 
     private void OnProbeCancelled()
     {
+        // ProbeService keeps the selected snapshot after Cancel; availability
+        // monitoring must continue while that snapshot is still displayed.
         StatusText.Text = T("Status_ProbeExited");
         StudioLog.Info("probe session ended");
     }
 
     private void OnProbeFaulted(string message)
     {
+        // Keep checking the last captured target: a probe fault can be the
+        // first visible sign that its process or window has disappeared.
         StatusText.Text = F("Status_ProbeErrorFormat", message);
     }
 
@@ -581,7 +2889,6 @@ public sealed partial class MainWindow : Window
         ArchWarningBar.IsOpen = true;
     }
 
-    private void ProbeButton_Click(object sender, RoutedEventArgs e) => _probe.ToggleProbe();
 
     // Этап 3: окно уже 1000px — инспектор сворачивается в выдвижную панель.
     private void RootGrid_SizeChanged(object sender, SizeChangedEventArgs e) =>
@@ -597,41 +2904,282 @@ public sealed partial class MainWindow : Window
     {
         var narrow = width > 0 && width < 1000;
         InspectorToggleButton.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
-        WorkspaceGrid.ColumnDefinitions[1].Width =
-            new GridLength(narrow && !_inspectorShownNarrow ? 0 : 400);
+        // Сворачивается только правая колонка (инспектор, индекс 4); центр
+        // всегда растягивается (Width="*" из XAML) и никогда не фиксируется.
+        var inspector = WorkspaceGrid.ColumnDefinitions[4];
+        var hidden = narrow && !_inspectorShownNarrow;
+        inspector.Width = new GridLength(hidden ? 0 : _rightWidth);
+        inspector.MinWidth = hidden ? 0 : Math.Min(_rightWidth, 300);
+        SplitterRight.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void CancelProbe_Click(object sender, RoutedEventArgs e) => _probe.CancelProbe();
+    private void RestoreLayout()
+    {
+        var (left, right, centerTop, leftTop) = StudioLayout.Load();
+        if (left > 0)
+        {
+            _leftWidth = Math.Clamp(left, 220, 480);
+            WorkspaceGrid.ColumnDefinitions[0].Width = new GridLength(_leftWidth);
+            WorkspaceGrid.ColumnDefinitions[0].MinWidth = 220;
+        }
+        if (right > 0)
+        {
+            _rightWidth = Math.Clamp(right, 240, 520);
+            WorkspaceGrid.ColumnDefinitions[4].Width = new GridLength(_rightWidth);
+            WorkspaceGrid.ColumnDefinitions[4].MinWidth = Math.Min(_rightWidth, 300);
+        }
+        if (centerTop >= 120)
+            CenterGrid.RowDefinitions[0].Height = new GridLength(centerTop);
+        if (leftTop >= 120)
+            LeftGrid.RowDefinitions[0].Height = new GridLength(leftTop);
+    }
+
+    // ── Draggable splitters (как в макете: перетаскивание + сохранение) ──
+    // ── Cursor: ProtectedCursor via UnsafeAccessor (Files app pattern).
+    // InputSystemCursor.Create gives a framework-managed InputCursor;
+    // the hit-test/capture logic is the framework's own. ──
+    private static readonly InputCursor CursorSizeWe =
+        InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
+    private static readonly InputCursor CursorSizeNs =
+        InputSystemCursor.Create(InputSystemCursorShape.SizeNorthSouth);
+    private static readonly InputCursor CursorArrow =
+        InputSystemCursor.Create(InputSystemCursorShape.Arrow);
+    private static readonly InputCursor CursorHand =
+        InputSystemCursor.Create(InputSystemCursorShape.Hand);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ProtectedCursor")]
+    private static extern void SetProtectedCursor(UIElement uiElement, InputCursor cursor);
+
+    private static void SetSplitterCursor(UIElement? element, string? kind)
+    {
+        if (element is null)
+            return;
+        SetProtectedCursor(element, kind switch
+        {
+            "left" or "right" => CursorSizeWe,
+            "center" or "leftTop" => CursorSizeNs,
+            _ => CursorArrow,
+        });
+    }
+
+    private void Splitter_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is not Border { Tag: string kind })
+            return;
+        _dragSplitter = kind;
+        _dragStart = e.GetCurrentPoint(RootGrid).Position;
+        // Базовые размеры — фактические (не кэшированные), иначе первый drag
+        // «прыгает» от угаданного значения к реальному размеру.
+        _dragStartLeft = WorkspaceGrid.ColumnDefinitions[0].ActualWidth > 0
+            ? (int)WorkspaceGrid.ColumnDefinitions[0].ActualWidth : _leftWidth;
+        _dragStartRight = WorkspaceGrid.ColumnDefinitions[4].ActualWidth > 0
+            ? (int)WorkspaceGrid.ColumnDefinitions[4].ActualWidth : _rightWidth;
+        _dragStartCenterTop = CenterGrid.RowDefinitions[0].ActualHeight > 0
+            ? CenterGrid.RowDefinitions[0].ActualHeight : 240;
+        _dragStartLeftTop = LeftGrid.RowDefinitions[0].ActualHeight > 0
+            ? LeftGrid.RowDefinitions[0].ActualHeight : 240;
+        (sender as UIElement)?.CapturePointer(e.Pointer);
+        SetSplitterCursor(sender as UIElement, kind);
+        e.Handled = true;
+    }
+
+    private void Splitter_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_dragSplitter is null)
+            return;
+        var pos = e.GetCurrentPoint(RootGrid).Position;
+        var dx = pos.X - _dragStart.X;
+        var dy = pos.Y - _dragStart.Y;
+        switch (_dragSplitter)
+        {
+            case "left":
+                _leftWidth = (int)Math.Clamp(_dragStartLeft + dx, 220, 480);
+                WorkspaceGrid.ColumnDefinitions[0].Width = new GridLength(_leftWidth);
+                break;
+            case "right":
+                _rightWidth = (int)Math.Clamp(_dragStartRight - dx, 240, 520);
+                WorkspaceGrid.ColumnDefinitions[4].Width = new GridLength(_rightWidth);
+                WorkspaceGrid.ColumnDefinitions[4].MinWidth = Math.Min(_rightWidth, 300);
+                break;
+            case "center":
+                var max = Math.Max(120, CenterGrid.ActualHeight - 140);
+                CenterGrid.RowDefinitions[0].Height =
+                    new GridLength(Math.Clamp(_dragStartCenterTop + dy, 120, max));
+                break;
+            case "leftTop":
+                var leftMax = Math.Max(120, LeftGrid.ActualHeight - 140);
+                LeftGrid.RowDefinitions[0].Height =
+                    new GridLength(Math.Clamp(_dragStartLeftTop + dy, 120, leftMax));
+                break;
+        }
+        e.Handled = true;
+    }
+
+    private void Splitter_PointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_dragSplitter is null)
+            return;
+        _dragSplitter = null;
+        (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
+        SetSplitterCursor(sender as UIElement, null);
+        var centerTop = CenterGrid.RowDefinitions[0].Height.IsAbsolute
+            ? (int)CenterGrid.RowDefinitions[0].Height.Value : 0;
+        var leftTop = LeftGrid.RowDefinitions[0].Height.IsAbsolute
+            ? (int)LeftGrid.RowDefinitions[0].Height.Value : 0;
+        StudioLayout.Save(_leftWidth, _rightWidth, centerTop, leftTop);
+        e.Handled = true;
+    }
+
+    private void Splitter_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is Border { Tag: string kind })
+            SetSplitterCursor(sender as UIElement, kind);
+        if (sender is Border { Child: Border grip })
+            grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5B, 0x6B, 0x7A));
+    }
+
+    private void Splitter_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_dragSplitter is null)
+            SetSplitterCursor(sender as UIElement, null);
+        if (sender is Border { Child: Border grip })
+            grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9A, 0xA8, 0xB8));
+    }
+
+    // Резервный выход из захвата: ESC в UI-потоке (если фокус на окне студии),
+    // когда глобальный клавиатурный хук не сработал.
+    private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape && _probeState != ProbeService.ProbeState.Idle)
+            _probe.CancelProbe();
+    }
+
+    // ── Captured target availability ─────────────────────────────────────────
+    private void StartCaptureAvailabilityMonitoring(WindowElement info)
+    {
+        StopCaptureAvailabilityMonitoring();
+        _capturedElement = info;
+        _captureAvailabilityReady = false;
+        _captureAvailabilityTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _captureAvailabilityTimer.Tick += OnCaptureAvailabilityTick;
+        _captureAvailabilityTimer.Start();
+    }
+
+    private void StopCaptureAvailabilityMonitoring()
+    {
+        // Invalidate an in-flight BuildTree continuation as well as the timer.
+        _captureRequestSerial++;
+        _captureAvailabilityReady = false;
+        if (_captureAvailabilityTimer is not null)
+        {
+            _captureAvailabilityTimer.Stop();
+            _captureAvailabilityTimer.Tick -= OnCaptureAvailabilityTick;
+            _captureAvailabilityTimer = null;
+        }
+        _capturedElement = null;
+    }
+
+    private void OnCaptureAvailabilityTick(object? sender, object? e) =>
+        RefreshCapturedTargetAvailability();
+
+    private void RefreshCapturedTargetAvailability()
+    {
+        if (!_captureAvailabilityReady || _capturedElement is not { } info)
+            return;
+        var availability = WindowProbe.GetCapturedProcessAvailability(info);
+        if (availability == CapturedProcessAvailability.NotFound)
+        {
+            ClearCapturedTarget();
+            return;
+        }
+
+        var root = _treeRoot;
+        if (root is null)
+            return;
+        if (availability == CapturedProcessAvailability.Exited ||
+            !NativeMethods.IsWindow(root.Hwnd))
+        {
+            // An exited target keeps its snapshot visible with every node red.
+            // A missing root makes the whole captured hierarchy unavailable.
+            WindowProbe.MarkWindowTreeUnavailable(root);
+        }
+        else
+        {
+            // Check every captured HWND, not only the root/selected element.
+            WindowProbe.RefreshWindowTreeAvailability(root);
+        }
+    }
+
+    private void ClearCapturedTarget()
+    {
+        StopCaptureAvailabilityMonitoring();
+        _treeRoot = null;
+        _selectedNode = null;
+        _selected = null;
+        _treeNodes.Clear();
+        WindowTreeView.RootNodes.Clear();
+        UpdateWindowTreeEmptyState();
+        PathText.Text = T("Tree_PathPlaceholder");
+        HoverText.Text = T("Hover_None");
+        TargetPillText.Text = T("Top_NoTarget");
+        StatusText.Text = T("Status_ProbeExited");
+        _probe.SetHighlight(IntPtr.Zero);
+        ResetInspector();
+        StudioLog.Info("captured process not found; window tree cleared");
+    }
 
     // ── Window tree ──────────────────────────────────────────────────────────
     // Ховер прицела: только цепочка предков до корня (дёшево, на каждое движение).
     private void ShowAncestorChain(WindowElement info)
     {
+        StopCaptureAvailabilityMonitoring();
         var chainRoot = WindowProbe.BuildAncestorChain(info.Hwnd);
         _treeRoot = chainRoot;
         ComputeNodeGlyphs(chainRoot);
-        ApplyTree(chainRoot, info.Hwnd);
+        ApplyTree(chainRoot, info.Hwnd, WindowNode.HoverHighlightBrush);
     }
 
-    private void ApplyTree(WindowNode root, IntPtr selectedHwnd)
+    private void ApplyTree(WindowNode root, IntPtr selectedHwnd, Brush highlightBrush)
     {
-        _treeNodes.Clear();
-        WindowTreeView.RootNodes.Clear();
-
-        var selectedWindowNode = FindNode(root, selectedHwnd);
-        AddTreeNodes(WindowTreeView.RootNodes, root, selectedWindowNode, 0);
-        if (selectedWindowNode is not null && _treeNodes.TryGetValue(selectedHwnd, out var selectedTreeNode))
+        // Перестроение дерева не должно быть видно: свёртываем TreeView на
+        // момент сборки RootNodes и восстанавливаем в том же UI-батче —
+        // промежуточного кадра с пустым/частичным деревом нет. Центровка
+        // отложена через DispatcherQueue и выполняется после восстановления.
+        WindowTreeView.Visibility = Visibility.Collapsed;
+        try
         {
-            try
+            _treeNodes.Clear();
+            WindowTreeView.RootNodes.Clear();
+
+            var selectedWindowNode = FindNode(root, selectedHwnd);
+            AddTreeNodes(WindowTreeView.RootNodes, root, selectedWindowNode, 0, highlightBrush);
+            if (selectedWindowNode is not null && _treeNodes.TryGetValue(selectedHwnd, out var selectedTreeNode))
             {
-                WindowTreeView.SelectedNode = selectedTreeNode;
-            }
-            catch
-            {
-                // runtime TreeView versions differ; highlighting does not depend on selection
+                try
+                {
+                    WindowTreeView.SelectedNode = selectedTreeNode;
+                }
+                catch
+                {
+                    // runtime TreeView versions differ; highlighting does not depend on selection
+                }
+                // Узел захваченного/выбранного элемента — по вертикальному центру дерева.
+                CenterTreeNodeOnScreen(selectedTreeNode);
             }
         }
-        TreeHintText.Text = F("Tree_SummaryFormat", root.ClassName, CountNodes(root));
+        finally
+        {
+            UpdateWindowTreeEmptyState();
+        }
+    }
+
+    private void UpdateWindowTreeEmptyState()
+    {
+        if (WindowTreeView is null || TreeEmptyHintText is null)
+            return;
+        var hasNodes = WindowTreeView.RootNodes.Count > 0;
+        WindowTreeView.Visibility = hasNodes ? Visibility.Visible : Visibility.Collapsed;
+        TreeEmptyHintText.Visibility = hasNodes ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static int CountNodes(WindowNode node)
@@ -642,19 +3190,210 @@ public sealed partial class MainWindow : Window
         return count;
     }
 
-    private void AddTreeNodes(IList<TreeViewNode> target, WindowNode node, WindowNode? selected, int depth)
+    private static bool SubtreeHasHidden(WindowNode node)
+    {
+        foreach (var child in node.Children)
+        {
+            if (!NativeMethods.IsWindowVisible(child.Hwnd) || SubtreeHasHidden(child))
+                return true;
+        }
+        return false;
+    }
+
+    // Прокрутка дерева так, чтобы узел захваченного/выбранного элемента
+    // был по вертикальному центру видимой области дерева.
+    private void CenterTreeNodeOnScreen(TreeViewNode treeNode)
+    {
+        DispatcherQueue.TryEnqueue(() => CenterTreeNodeAttempt(treeNode, 0));
+    }
+
+    private void CenterTreeNodeAttempt(TreeViewNode treeNode, int attempt)
+    {
+        try
+        {
+            var item = FindTreeItem(WindowTreeView, treeNode);
+            if (item is not null)
+            {
+                var itemScroll = FindAncestor<ScrollViewer>(item);
+                if (itemScroll is null || item.ActualHeight <= 0 || itemScroll.ViewportHeight <= 0)
+                {
+                    if (attempt < 5)
+                        RetryCenter(treeNode, attempt + 1);
+                    return;
+                }
+                // Уже виден целиком — не прокручиваем.
+                var pos = item.TransformToVisual(itemScroll).TransformPoint(new Windows.Foundation.Point(0, 0));
+                if (pos.Y >= 0 && pos.Y + item.ActualHeight <= itemScroll.ViewportHeight)
+                {
+                    StudioLog.Info("tree center: already visible, no scroll");
+                    return;
+                }
+                var target = itemScroll.VerticalOffset + pos.Y -
+                             itemScroll.ViewportHeight / 2.0 + item.ActualHeight / 2.0;
+                var maxOffset = Math.Max(0.0, itemScroll.ExtentHeight - itemScroll.ViewportHeight);
+                // disableAnimation: true — мгновенная прокрутка без
+                // анимации, иначе перестроение заметно дёргается.
+                itemScroll.ChangeView(null, Math.Clamp(target, 0.0, maxOffset), null, true);
+                StudioLog.Info($"tree centered hwnd=0x{(treeNode.Content as WindowNode)?.Hwnd.ToInt64():X} " +
+                               $"offset={itemScroll.VerticalOffset:F0}");
+                return;
+            }
+            // Контейнер не материализован (виртуализация): прокрутка по модели
+            // дерева (видимые строки, равномерная высота), затем доводка.
+            if (attempt < 3)
+            {
+                CenterTreeNodeByModel(treeNode);
+                RetryCenter(treeNode, attempt + 1);
+            }
+            else
+            {
+                StudioLog.Warn($"tree center: item not found after {attempt} attempts");
+            }
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("center tree node failed: " + ex.Message);
+        }
+    }
+
+    private void RetryCenter(TreeViewNode treeNode, int attempt)
+    {
+        System.Threading.Tasks.Task.Delay(80).ContinueWith(
+            _ => DispatcherQueue.TryEnqueue(() => CenterTreeNodeAttempt(treeNode, attempt)),
+            System.Threading.Tasks.TaskContinuationOptions.None);
+    }
+
+    // Смещение по модели: все видимые строки (ветки раскрыты) имеют
+    // одинаковую высоту; считаем позицию цели и ставим offset так,
+    // чтобы она оказалась по вертикальному центру viewport.
+    private void CenterTreeNodeByModel(TreeViewNode target)
+    {
+        var scrollViewer = FindDescendant<ScrollViewer>(WindowTreeView);
+        if (scrollViewer is null || scrollViewer.ViewportHeight <= 0)
+            return;
+        var rowHeight = EstimateRowHeight();
+        double y = 0;
+        double? targetTop = null;
+        void Walk(TreeViewNode node)
+        {
+            if (targetTop is not null)
+                return;
+            if (ReferenceEquals(node, target))
+            {
+                targetTop = y;
+                return;
+            }
+            y += rowHeight;
+            if (node.IsExpanded)
+            {
+                foreach (var child in node.Children)
+                    Walk(child);
+            }
+        }
+        foreach (var root in WindowTreeView.RootNodes)
+            Walk(root);
+        if (targetTop is null)
+            return;
+        if (targetTop.Value >= scrollViewer.VerticalOffset &&
+            targetTop.Value + rowHeight <= scrollViewer.VerticalOffset + scrollViewer.ViewportHeight)
+        {
+            StudioLog.Info("tree center by model: already visible, no scroll");
+            return;
+        }
+        var targetOffset = targetTop.Value + rowHeight / 2.0 - scrollViewer.ViewportHeight / 2.0;
+        var maxOffset = Math.Max(0.0, scrollViewer.ExtentHeight - scrollViewer.ViewportHeight);
+        scrollViewer.ChangeView(null, Math.Clamp(targetOffset, 0.0, maxOffset), null, true);
+        StudioLog.Info($"tree center by model hwnd=0x{(target.Content as WindowNode)?.Hwnd.ToInt64():X} " +
+                       $"top={targetTop.Value:F0} rowH={rowHeight:F0}");
+    }
+
+    private double EstimateRowHeight()
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(WindowTreeView);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is TreeViewItem { ActualHeight: > 0 } item)
+                return item.ActualHeight;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return TraceLogRowViewModel.RowHeight; // Shared 28 px tree row box.
+    }
+
+    private static TreeViewItem? FindTreeItem(DependencyObject root, TreeViewNode treeNode)
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is TreeViewItem { Content: TreeViewNode node } && ReferenceEquals(node, treeNode))
+                return (TreeViewItem)current;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return null;
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root) where T : FrameworkElement
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is T found)
+                return found;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return null;
+    }
+
+    private static T? FindAncestor<T>(DependencyObject node) where T : FrameworkElement
+    {
+        var current = VisualTreeHelper.GetParent(node);
+        while (current is not null)
+        {
+            if (current is T found)
+                return found;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
+    }
+
+    private static void SetTreeHighlight(WindowNode root, WindowNode? highlighted, Brush brush)
+    {
+        root.HighlightBrush = ReferenceEquals(root, highlighted) ? brush : WindowNode.NoHighlightBrush;
+        foreach (var child in root.Children)
+            SetTreeHighlight(child, highlighted, brush);
+    }
+
+    private void AddTreeNodes(IList<TreeViewNode> target, WindowNode node, WindowNode? selected, int depth,
+        Brush highlightBrush)
     {
         if (!NodeVisibleInFilter(node))
             return;
+        var onPath = IsOnPath(node, selected);
+        // Цветная рамка узла, как рамка окна при наведении «крестика».
+        node.HighlightBrush = ReferenceEquals(node, selected) ? highlightBrush : WindowNode.NoHighlightBrush;
         var treeNode = new TreeViewNode
         {
             Content = node,
-            IsExpanded = depth == 0 || IsOnPath(node, selected) || _treeFilter.Length > 0,
+            // Узлы со скрытыми элементами сворачиваются (кроме корня, пути
+            // к захваченному и режима фильтра).
+            IsExpanded = depth == 0 || onPath || _treeFilter.Length > 0 ||
+                !(depth > 0 && !onPath && _treeFilter.Length == 0 && SubtreeHasHidden(node)),
         };
         target.Add(treeNode);
         _treeNodes[node.Hwnd] = treeNode;
         foreach (var child in node.Children)
-            AddTreeNodes(treeNode.Children, child, selected, depth + 1);
+            AddTreeNodes(treeNode.Children, child, selected, depth + 1, highlightBrush);
     }
 
     // Фильтр дерева (этап 3): узел виден, если сам совпал или совпал потомок.
@@ -680,7 +3419,10 @@ public sealed partial class MainWindow : Window
     {
         _treeFilter = TreeFilterBox.Text.Trim();
         if (_treeRoot is not null)
-            ApplyTree(_treeRoot, _selected?.Hwnd ?? IntPtr.Zero);
+            ApplyTree(_treeRoot, _selected?.Hwnd ?? IntPtr.Zero,
+                _selected is not null ? WindowNode.SelectedHighlightBrush : WindowNode.NoHighlightBrush);
+        else
+            UpdateWindowTreeEmptyState();
     }
 
     // ── Значки состояния узлов (этап 3) ──────────────────────────────────────
@@ -726,21 +3468,26 @@ public sealed partial class MainWindow : Window
                 var cls = rule.Match.Class ?? "";
                 if (cls.Length == 0)
                     continue;
-                if (string.Equals(rule.Match.Match, "prefix", StringComparison.OrdinalIgnoreCase))
-                    prefixes.Add(cls);
-                else
-                    exact.Add(cls);
+                exact.Add(cls); // v2: только точное совпадение
             }
         }
         ApplyGlyphs(root, exact, prefixes);
     }
 
-    private void ApplyGlyphs(WindowNode node, HashSet<string> patchExact, List<string> patchPrefixes)
+    private void ApplyGlyphs(WindowNode node, HashSet<string> patchExact, List<string> patchPrefixes,
+        bool blockedByParent = false)
     {
         node.StateKind = GlyphFor(node.ClassName, patchExact, patchPrefixes);
-        node.IsHidden = _probe.IsElementHidden(node.Hwnd);
+        node.EyeBlocked = blockedByParent;
+        // Скрытый родитель: потомок показывает закрытый глаз, клик блокируется.
+        node.IsHidden = blockedByParent || _probe.IsElementHidden(node.Hwnd);
+        // Маркер в соответствие с глазом: заблокированный скрытым родителем
+        // потомок показывает серый маркер, как закрытый глаз.
+        node.VisibilityKind = blockedByParent ? "hidden"
+            : !NativeMethods.IsWindow(node.Hwnd) ? "missing"
+            : NativeMethods.IsWindowVisible(node.Hwnd) ? "visible" : "hidden";
         foreach (var child in node.Children)
-            ApplyGlyphs(child, patchExact, patchPrefixes);
+            ApplyGlyphs(child, patchExact, patchPrefixes, node.IsHidden);
     }
 
     private static string GlyphFor(string className, HashSet<string> patchExact, List<string> patchPrefixes)
@@ -800,15 +3547,169 @@ public sealed partial class MainWindow : Window
         return string.Join(" › ", parts);
     }
 
-    // Глаз узла дерева: скрыть элемент из подбора, чтобы проба достала
-    // то, что под ним (перекрывающий элемент может блокировать фон/текст).
-    private void TreeEye_Click(object sender, RoutedEventArgs e)
+    // Глаз узла дерева. События кнопки в шаблоне TreeViewItem в WinUI 3
+    // не доставляются, а шаблон помечает PointerPressed Handled до
+    // всплытия — обработчики на кнопке/контейнере не срабатывают. Поэтому
+    // обработчики регистрируются на самом TreeView с handledEventsToo, а
+    // глаз определяется геометрией кнопки под курсором.
+    private void OnTreeViewPointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is Button { Tag: WindowNode node })
+        if (sender is not TreeView treeView || FindEyeButtonAtPoint(treeView, e, out var eyeButton) is null)
+            return; // обычный клик по строке — выбор через ItemInvoked
+        StudioLog.Info("tree eye: pressed");
+        var node = ResolveEyeNode(eyeButton);
+        if (node is null)
         {
-            node.IsHidden = !node.IsHidden;
-            _probe.SetElementHidden(node.Hwnd, node.IsHidden);
+            StudioLog.Warn("tree eye: node unresolved");
+            return;
         }
+        if (node.EyeBlocked)
+        {
+            StudioLog.Info($"tree eye blocked (parent hidden) hwnd=0x{node.Hwnd.ToInt64():X}");
+            return;
+        }
+        e.Handled = true; // не превращать клик по глазу в выбор узла
+        ToggleEyeVisibility(node);
+    }
+
+    // Над глазом — курсор «палец» (как над HUD), над строкой — стрелка.
+    private void OnTreeViewPointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is not TreeView treeView)
+            return;
+        var overEye = FindEyeButtonAtPoint(treeView, e, out var eyeButton) is not null &&
+            ResolveEyeNode(eyeButton)?.EyeBlocked != true;
+        if (overEye == _eyeHover)
+            return;
+        _eyeHover = overEye;
+        SetProtectedCursor(treeView, overEye ? CursorHand : CursorArrow);
+    }
+
+    private static WindowNode? ResolveEyeNode(FrameworkElement? eyeButton)
+    {
+        if (eyeButton is null)
+            return null;
+        if (eyeButton.DataContext is TreeViewNode treeNode)
+            return treeNode.Content as WindowNode;
+        return eyeButton.Tag as WindowNode;
+    }
+
+    private void OnTreeViewPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is TreeView treeView && _eyeHover)
+        {
+            _eyeHover = false;
+            SetProtectedCursor(treeView, CursorArrow);
+        }
+    }
+
+    // Кнопка-глаз под курсором: самый глубокий TreeViewItem, содержащий
+    // точку, затем проверка границ кнопки в координатах TreeView.
+    private static FrameworkElement? FindEyeButtonAtPoint(TreeView treeView,
+        Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, out FrameworkElement? eyeButton)
+    {
+        eyeButton = null;
+        var point = e.GetCurrentPoint(treeView).Position;
+        TreeViewItem? best = null;
+        double bestArea = double.MaxValue;
+        var stack = new Stack<DependencyObject>();
+        stack.Push(treeView);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is TreeViewItem item && BoundsContain(item, treeView, point))
+            {
+                var area = item.ActualWidth * item.ActualHeight;
+                if (area < bestArea)
+                {
+                    bestArea = area;
+                    best = item;
+                }
+            }
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        if (best is null)
+            return null;
+        var button = FindEyeButton(best);
+        if (button is not null && BoundsContain(button, treeView, point))
+        {
+            eyeButton = button;
+            return button;
+        }
+        return null;
+    }
+
+    private static bool BoundsContain(FrameworkElement element, TreeView treeView, Windows.Foundation.Point point)
+    {
+        if (element.ActualWidth <= 0 || element.ActualHeight <= 0)
+            return false;
+        try
+        {
+            var origin = element.TransformToVisual(treeView).TransformPoint(new Windows.Foundation.Point(0, 0));
+            return point.X >= origin.X && point.X <= origin.X + element.ActualWidth &&
+                   point.Y >= origin.Y && point.Y <= origin.Y + element.ActualHeight;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static FrameworkElement? FindEyeButton(DependencyObject root)
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is FrameworkElement { Name: "EyeButton" })
+                return (FrameworkElement)current;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return null;
+    }
+
+    private void SetSubtreeEyeBlocked(WindowNode node, bool blocked)
+    {
+        foreach (var child in node.Children)
+        {
+            child.EyeBlocked = blocked;
+            child.IsHidden = blocked || _probe.IsElementHidden(child.Hwnd);
+            // Маркер следует за глазом: заблокированный — серый, разблокированный
+            // — по фактической видимости окна.
+            child.VisibilityKind = blocked ? "hidden"
+                : !NativeMethods.IsWindow(child.Hwnd) ? "missing"
+                : NativeMethods.IsWindowVisible(child.Hwnd) ? "visible" : "hidden";
+            SetSubtreeEyeBlocked(child, blocked);
+        }
+    }
+
+    // Как в CV.au3: ControlHide / ControlShow по _WinAPI_IsWindowVisible —
+    // один ShowWindow, без прямого трогания стиля окна.
+    private void ToggleEyeVisibility(WindowNode node)
+    {
+        if (!NativeMethods.IsWindow(node.Hwnd))
+        {
+            node.VisibilityKind = "missing";
+            StudioLog.Info($"eye: hwnd gone 0x{node.Hwnd.ToInt64():X}");
+            return;
+        }
+        if (NativeMethods.IsWindowVisible(node.Hwnd))
+            NativeMethods.ShowWindow(node.Hwnd, NativeMethods.SW_HIDE);
+        else
+            NativeMethods.ShowWindow(node.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+        var nowVisible = NativeMethods.IsWindowVisible(node.Hwnd);
+        node.IsHidden = !nowVisible;
+        _probe.SetElementHidden(node.Hwnd, !nowVisible);
+        node.VisibilityKind = nowVisible ? "visible" : "hidden";
+        // Скрытие родителя закрывает глаза всего поддерева; показ родителя
+        // возвращает потомкам собственное состояние (probe-сет).
+        SetSubtreeEyeBlocked(node, !nowVisible);
+        StudioLog.Info($"eye toggled hwnd=0x{node.Hwnd.ToInt64():X} nowVisible={nowVisible}");
     }
 
     private void WindowTreeView_ItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
@@ -828,6 +3729,13 @@ public sealed partial class MainWindow : Window
         var info = WindowProbe.Describe(node.Hwnd);
         StudioLog.Info($"tree node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName} style=0x{info.Style:X8}");
         SelectNodeForEditing(info, node, highlight: true);
+        if (_treeRoot is not null)
+        {
+            // Цветная рамка узла и центровка, как после захвата.
+            SetTreeHighlight(_treeRoot, node, WindowNode.SelectedHighlightBrush);
+            if (_treeNodes.TryGetValue(node.Hwnd, out var selectedTreeNode))
+                CenterTreeNodeOnScreen(selectedTreeNode);
+        }
     }
 
     private void SelectNodeForEditing(WindowElement info, WindowNode? node, bool highlight = true)
@@ -872,21 +3780,104 @@ public sealed partial class MainWindow : Window
         if (doc.Scope == "all")
             return true;
         return doc.Process is not null &&
-               string.Equals(doc.Process.Exe, info.ExeName, StringComparison.OrdinalIgnoreCase) &&
-               (string.IsNullOrEmpty(doc.Process.Arch) || doc.Process.Arch == "any" ||
-                string.Equals(doc.Process.Arch, info.ProcessArch, StringComparison.OrdinalIgnoreCase));
+               string.Equals(doc.Process.Exe, info.ExeName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static List<CallParamRow> BuildElementParamRows(WindowElement info)
+    {
+        var rect = info.HighlightRect;
+        var rows = new List<CallParamRow>
+        {
+            new() { Name = "Class name", Value = info.ClassName },
+            new() { Name = "HWND", Value = "0x" + info.Hwnd.ToInt64().ToString("X") },
+            new() { Name = "Size", Value = $"{info.Rect.Width} × {info.Rect.Height}" },
+            new() { Name = "Position", Value = $"{info.Rect.Left}, {info.Rect.Top}" },
+            new() { Name = "Screen coordinates",
+                    Value = $"{rect.Left}, {rect.Top}, {rect.Right}, {rect.Bottom}" },
+            new() { Name = "Window text", Value = string.IsNullOrWhiteSpace(info.Title) ? "—" : info.Title },
+            new() { Name = "Process",
+                    Value = $"{info.ExeName} · {info.ProcessArch} · PID {info.ProcessId}" },
+        };
+        for (var i = 0; i < rows.Count; i++)
+            rows[i].IsAltRow = i % 2 == 1;
+        return rows;
     }
 
     private void UpdateElementCard(WindowElement info)
     {
-        ElementClassText.Text = info.DisplayName;
         ElementMetaText.Text = F("Element_MetaFormat", info.ExeName, info.ProcessArch, info.ProcessId) +
                                (info.IsPopup ? T("Element_PopupSuffix") : "");
         var rect = info.HighlightRect;
         ElementRectText.Text = F("Element_RectFormat", "0x" + info.Hwnd.ToInt64().ToString("X"),
             rect.Left, rect.Top, rect.Width, rect.Height);
+        ElementParamsList.Items.Clear();
+        foreach (var row in BuildElementParamRows(info))
+            ElementParamsList.Items.Add(row);
+        FillStyleChips(StyleChips, info.Style, WsStyleBits);
+        uint exStyle = 0;
+        try { exStyle = unchecked((uint)NativeMethods.GetWindowLong32(info.Hwnd, NativeMethods.GWL_EXSTYLE)); }
+        catch { /* окно закрылось */ }
+        FillStyleChips(ExStyleChips, exStyle, WsExStyleBits);
         RefreshPlatformToggle();
         RefreshWhyNot(info);
+    }
+
+    private static readonly (uint Bit, string Name)[] WsStyleBits =
+    [
+        (0x80000000, "WS_POPUP"), (0x40000000, "WS_CHILD"), (0x10000000, "WS_VISIBLE"),
+        (0x2000000, "WS_CLIPCHILDREN"), (0x4000000, "WS_CLIPSIBLINGS"), (0x8000000, "WS_DISABLED"),
+        (0xC00000, "WS_CAPTION"), (0x800000, "WS_BORDER"), (0x400000, "WS_DLGFRAME"),
+        (0x100000, "WS_HSCROLL"), (0x200000, "WS_VSCROLL"), (0x80000, "WS_SYSMENU"),
+        (0x40000, "WS_THICKFRAME"), (0x20000, "WS_MINIMIZEBOX"), (0x10000, "WS_MAXIMIZEBOX"),
+    ];
+
+    private static readonly (uint Bit, string Name)[] WsExStyleBits =
+    [
+        (0x00000008, "WS_EX_TOPMOST"), (0x00000020, "WS_EX_TRANSPARENT"),
+        (0x00000080, "WS_EX_TOOLWINDOW"), (0x00080000, "WS_EX_LAYERED"),
+        (0x08000000, "WS_EX_NOACTIVATE"), (0x00000100, "WS_EX_CLIENTEDGE"),
+        (0x00000200, "WS_EX_STATICEDGE"), (0x00000800, "WS_EX_WINDOWEDGE"),
+        (0x00004000, "WS_EX_DOCKED"), (0x00008000, "WS_EX_PALETTEWINDOW"),
+        (0x00010000, "WS_EX_APPWINDOW"), (0x00080000, "WS_EX_COMPOSITED"),
+        (0x00200000, "WS_EX_NOREDIRECTIONBITMAP"),
+    ];
+
+    private void FillStyleChips(ItemsControl panel, uint style, (uint Bit, string Name)[] bits)
+    {
+        panel.Items.Clear();
+        foreach (var (bit, name) in bits)
+        {
+            if ((style & bit) == 0)
+                continue;
+            var chip = new Border
+            {
+                Padding = new Thickness(7, 2, 7, 2),
+                Margin = new Thickness(0, 0, 6, 6),
+                CornerRadius = new CornerRadius(10),
+                Background = Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"] as Brush,
+                BorderBrush = Application.Current.Resources["CardStrokeColorDefaultBrush"] as Brush,
+                BorderThickness = new Thickness(1),
+            };
+            chip.Child = new TextBlock { Text = name, FontSize = 11 };
+            panel.Items.Add(chip);
+        }
+        if (panel.Items.Count == 0)
+        {
+            var none = new TextBlock { Text = T("Element_NoChips"), Style = (Style)RootGrid.Resources["HintStyle"] };
+            panel.Items.Add(none);
+        }
+    }
+
+    private void ClearElementCard()
+    {
+        ElementParamsList.Items.Clear();
+        ElementParamsList.Items.Add(new CallParamRow
+        {
+            Name = "Class name",
+            Value = "No element selected",
+        });
+        StyleChips.Items.Clear();
+        ExStyleChips.Items.Clear();
     }
 
     // ── «Почему не действует» ────────────────────────────────────────────────
@@ -1071,6 +4062,15 @@ public sealed partial class MainWindow : Window
             {
                 StatusText.Text = F("Platform_StartingFormat", arch);
                 StudioLog.Info($"platform toggle ON arch={arch} pid={info?.ProcessId}");
+                // Зонд внутри GlassCore останавливаем до старта движка:
+                // два набора Detours в одной цепочке портят вызовы. DLL
+                // при этом не выгружаем — образ нужен движку.
+                if (info is not null && !await _traceClient.StopProbeAsync(info.ProcessId))
+                {
+                    StatusText.Text = T("Platform_ProbeStopFailed");
+                    StudioLog.Warn($"platform start blocked pid={info.ProcessId}: probe is still active");
+                    return;
+                }
                 var started = await Task.Run(() => PlatformLauncher.TryStartPlatform(arch, out _));
                 if (!started)
                 {
@@ -1179,7 +4179,7 @@ public sealed partial class MainWindow : Window
 
     private void ResetInspector()
     {
-        ElementClassText.Text = T("Inspector_NoElement");
+        ClearElementCard();
         ElementMetaText.Text = T("Inspector_SelectHint");
         ElementRectText.Text = "";
         ApplyRuleButton.IsEnabled = false;
@@ -1219,10 +4219,7 @@ public sealed partial class MainWindow : Window
         }
         else if (_doc is not null && _doc.Process is not null && !string.IsNullOrEmpty(_doc.Process.Exe))
         {
-            var arch = string.IsNullOrEmpty(_doc.Process.Arch) || _doc.Process.Arch == "any"
-                ? PatchPaths.Arch
-                : _doc.Process.Arch;
-            ScopeHintText.Text = F("Scope_ProcessWordsFormat", _doc.Process.Exe, arch);
+            ScopeHintText.Text = F("Scope_ProcessWordsFormat", _doc.Process.Exe, PatchPaths.Arch);
         }
         else
         {
@@ -1324,9 +4321,10 @@ public sealed partial class MainWindow : Window
     private void SetTraceFromRule(GlassPatchRule rule)
     {
         TraceEvents.Clear();
-        foreach (var hook in rule.Hooks.Background.Concat(rule.Hooks.Text))
+        foreach (var hook in rule.Sessions.AllHooks())
         {
-            var mode = hook.IsBackground ? (hook.Mode ?? "opaqueBlack") : null;
+            var isFill = GlassPatchCatalog.IsFill(hook.Api);
+            var mode = isFill ? (hook.Mode ?? "black") : null;
             var vm = new TraceEventViewModel
             {
                 Api = hook.Api,
@@ -1334,7 +4332,7 @@ public sealed partial class MainWindow : Window
                 Count = 0,
                 Sample = "saved rule",
                 Mode = mode,
-                AlphaText = hook.Mode == "alphaText",
+                AlphaText = !isFill,
                 Supported = GlassPatchCatalog.FindHook(hook.Api) is not null,
                 Selected = true,
             };
@@ -1345,11 +4343,11 @@ public sealed partial class MainWindow : Window
         TraceStatusText.Text = TraceEvents.Count == 0 ? T("Trace_StatusInitial") : T("Trace_HooksFromRule");
     }
 
-    private List<GlassPatchHook> BuildHooksFromTrace(out string error)
+    private GlassPatchSessions BuildHooksFromTrace(out string error)
     {
         error = "";
-        var hooks = new List<GlassPatchHook>();
-        var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
+        var sessions = new GlassPatchSessions();
+        var mode = SelectedText(TraceModeCombo) ?? "black";
         foreach (var ev in TraceEvents)
         {
             if (ev.IsSessionHeader)
@@ -1363,28 +4361,31 @@ public sealed partial class MainWindow : Window
             if (spec is null)
             {
                 error = "API is not in the hook catalog: " + ev.Api;
-                return [];
+                return new GlassPatchSessions();
             }
             if (!GlassPatchCodec.IsValidModule(ev.Caller))
             {
                 error = "Caller module is invalid: " + ev.Caller;
-                return [];
+                return new GlassPatchSessions();
             }
-            var isBackground = spec.Role == "background";
-            var hookMode = isBackground ? (ev.Mode ?? mode) : (ev.AlphaText ? "alphaText" : null);
-            var conditions = !isBackground && ev.AlphaText ? ev.BuildConditions() : null;
-            // Группы по сессиям могут повторять API+caller — правило одно.
-            var existing = hooks.FirstOrDefault(h => h.Api == spec.Api && h.Caller.Module == ev.Caller);
+            var isFill = spec.Kind == "fill";
+            var hookMode = isFill ? (ev.Mode ?? mode) : null;
+            var conditions = !isFill ? ev.BuildConditions() : null;
+            var target = spec.DefaultSession switch
+            {
+                "paint" => sessions.Paint,
+                "postpaint" => sessions.PostPaint,
+                "compatdc" => sessions.CompatDC,
+                _ => sessions.GetDC,
+            };
+            var existing = target.FirstOrDefault(h => h.Api == spec.Api && h.Caller.Module == ev.Caller);
             if (existing is not null)
             {
-                if (!isBackground && ev.AlphaText && existing.Mode != "alphaText")
-                {
-                    existing.Mode = "alphaText";
+                if (!isFill && conditions is not null && existing.Conditions is null)
                     existing.Conditions = conditions;
-                }
                 continue;
             }
-            hooks.Add(new GlassPatchHook
+            target.Add(new GlassPatchHook
             {
                 Api = spec.Api,
                 Mode = hookMode,
@@ -1392,14 +4393,14 @@ public sealed partial class MainWindow : Window
                 Caller = new GlassPatchCaller { Module = ev.Caller, Match = "direct" },
             });
         }
-        return hooks;
+        return sessions;
     }
 
     private void UpdateTracePreview()
     {
         if (_loadingInspector)
             return;
-        var hooks = BuildHooksFromTrace(out var error);
+        var sessions = BuildHooksFromTrace(out var error);
         if (!string.IsNullOrEmpty(error))
         {
             HooksPreviewText.Text = F("Inspector_HooksErrorFormat", error);
@@ -1412,49 +4413,101 @@ public sealed partial class MainWindow : Window
             return;
         }
         HooksPreviewText.Text = T("Inspector_HooksPrefixManual") + "\n" + string.Join("\n",
-            hooks.Select(h => h.Mode is null
+            sessions.AllHooks().Select(h => h.Mode is null
                 ? $"{h.Api} ← {h.Caller.Module}"
                 : $"{h.Api} [{h.Mode}] ← {h.Caller.Module}"));
     }
 
     private void Trace_Click(object sender, RoutedEventArgs e) => _ = RunTraceAsync();
 
+    private void AutoProbe_Toggled(object sender, RoutedEventArgs e)
+    {
+        _autoProbe = AutoProbeToggle.IsOn;
+        StudioAutoProbe.Save(_autoProbe);
+        StudioLog.Info($"auto probe {(_autoProbe ? "on" : "off")}");
+    }
+
+    private void UnloadProbe_Toggled(object sender, RoutedEventArgs e)
+    {
+        _unloadProbeAfterTrace = UnloadProbeToggle.IsOn;
+        _traceClient.UnloadAfterTrace = _unloadProbeAfterTrace;
+        StudioProbeUnload.Save(_unloadProbeAfterTrace);
+        StudioLog.Info($"unload probe after trace {(_unloadProbeAfterTrace ? "on" : "off")}");
+    }
+
+    private bool ShowTraceAnalysisOverlay()
+    {
+        if (_traceAnalysisOverlayDepth++ > 0)
+            return false;
+        TraceAnalysisProgressText.Text = T("Trace_AnalysisRunning");
+        TraceAnalysisProgressBar.Value = 0;
+        TraceAnalysisProgressRing.IsActive = true;
+        TraceAnalysisOverlay.Visibility = Visibility.Visible;
+        return true;
+    }
+
+    private void SetTraceAnalysisProgress(double value) =>
+        TraceAnalysisProgressBar.Value = Math.Clamp(value, 0, 100);
+
+    private void HideTraceAnalysisOverlay()
+    {
+        if (_traceAnalysisOverlayDepth == 0 || --_traceAnalysisOverlayDepth > 0)
+            return;
+        TraceAnalysisProgressRing.IsActive = false;
+        TraceAnalysisOverlay.Visibility = Visibility.Collapsed;
+    }
+
     // Этап 3: отпускание прицела = захват + трасса (ProbeService Locked).
     private async Task RunTraceAsync()
     {
+        if (_traceAnalysisRunning)
+            return;
         if (_selected is null || !NativeMethods.IsWindow(_selected.Hwnd))
         {
             TraceStatusText.Text = T("Status_NeedLocked");
             return;
         }
         var info = _selected;
+        _traceAnalysisRunning = true;
         TraceButton.IsEnabled = false;
         TraceStatusText.Text = T("Trace_StatusRunning");
+        if (ShowTraceAnalysisOverlay())
+            SetTraceAnalysisProgress(5);
         StudioLog.Info($"trace requested pid={info.ProcessId} hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName}");
         try
         {
-            IReadOnlyList<TraceEventInfo>? events;
+            // Let the shroud and spinner render before native injection/stop.
+            await Task.Yield();
+            var progress = new Progress<double>(value =>
+                SetTraceAnalysisProgress(10 + Math.Clamp(value, 0, 1) * 60));
+            IReadOnlyList<TraceRawEntry> raw;
+            IReadOnlyList<TraceEventInfo> events;
             // Платформа в процессе: трасса идёт только через PaintTrace (сессия).
             // Probe поверх неё не ставим: у Probe и GlassCore отдельные копии
-            // Detours, и снятие не в обратном порядке восстанавливает чужие байты.
-            // Гейт шире control-окна: GlassCore загружена — Probe инжектить нельзя
+            // Detours, и снятие не в обратном порядке восстанавливает чужие байты
             // (две копии Detours в цепочке портят вызовы, дамп 86976).
-            var platformPresent = PlatformLauncher.HasControlWindow(info.ProcessId) ||
-                                  PlatformLauncher.HasGlassCoreLoaded(info.ProcessId);
+            // Признак платформы — только control-окно: GlassCore.dll после
+            // probe-инжекта остаётся загруженной в процессе, но Engine не
+            // запущен, и повторный зонд на неё безопасен (ApiProbe::Start
+            // идемпотентен).
+            var platformPresent = PlatformLauncher.HasControlWindow(info.ProcessId);
             StudioLog.Info($"trace branch={(platformPresent ? "session" : "probe")} pid={info.ProcessId}");
             if (platformPresent)
             {
-                events = await RunSessionTraceAsync(info);
-                if (events is null || events.Count == 0)
+                var sessionResult = await RunSessionTraceAsync(info, progress);
+                if (sessionResult is null || sessionResult.Events.Count == 0)
                 {
                     TraceStatusText.Text = FormatTraceEmptyReason();
                     StudioLog.Warn("session trace empty; keeping previous trace list, Probe not injected (platform present)");
                     return;
                 }
+                events = sessionResult.Events;
+                raw = sessionResult.Raw;
             }
             else
             {
-                var result = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 900);
+                var result = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 3000,
+                    CheckedApiFilterIds(), progress: progress);
                 if (!result.Ok)
                 {
                     TraceStatusText.Text = F("Trace_StatusErrorFormat", result.Error);
@@ -1462,25 +4515,22 @@ public sealed partial class MainWindow : Window
                     return;
                 }
                 events = result.Events;
-                _lastTraceRaw = Array.Empty<TraceRawEntry>();
+                raw = result.Raw ?? Array.Empty<TraceRawEntry>();
             }
-            var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
-            _allTraceEvents = BuildTraceList(events, mode);
-            RefreshTraceApiFilter();
-            _traceRoleFilter = null;
-            _traceSessionFilter = null;
-            if (TraceRoleAllRadio is not null)
-                TraceRoleAllRadio.IsChecked = true;
-            if (TraceSessionAllRadio is not null)
-                TraceSessionAllRadio.IsChecked = true;
-            RebuildTraceView();
-            var rowCount = TraceEvents.Count(v => !v.IsSessionHeader);
-            TraceStatusText.Text = F("Trace_StatusFoundFormat", rowCount);
-            StudioLog.Info($"trace result: events={rowCount} " +
-                           string.Join("; ", TraceEvents.Where(x => !x.IsSessionHeader)
-                               .Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
-            UpdateTracePreview();
-            ScrollToTraceCard();
+
+            // RefreshTraceLog builds the plain projection on a worker and only
+            // then applies it to XAML on this UI continuation.
+            SetTraceAnalysisProgress(78);
+            await RefreshTraceLog(raw);
+            SetTraceAnalysisProgress(96);
+            // Конструктор патчей не заполняется автоматически: собранная
+            // трасса кладётся только в нижний «Снимок трассы». Хуки в
+            // конструктор попадают из сохранённого правила (SetTraceFromRule).
+            StudioLog.Info($"trace log projection: raw={raw.Count} rows={TraceThreads.Sum(thread => GetVisibleTraceRows(thread).Count)} threads={TraceThreads.Count}");
+            TraceStatusText.Text = F("Trace_StatusFoundFormat", events.Count);
+            StudioLog.Info($"trace result: events={events.Count} " +
+                           string.Join("; ", events.Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
+            SetTraceAnalysisProgress(100);
         }
         catch (Exception ex)
         {
@@ -1490,175 +4540,23 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
+            HideTraceAnalysisOverlay();
             TraceButton.IsEnabled = true;
+            _traceAnalysisRunning = false;
         }
     }
 
     private List<TraceEventViewModel> _allTraceEvents = [];
     private string? _traceApiFilter;
     private int[]? _lastTraceDbg;
-    private IReadOnlyList<TraceRawEntry> _lastTraceRaw = Array.Empty<TraceRawEntry>();
+    private TraceLogTimeAnchor? _traceLogTimeAnchor;
 
     private string? _traceRoleFilter; // "text" | "background" | null
-    private string? _traceSessionFilter; // "begin" | "getdc" | null
 
     // Список трассы — зеркало стадий платформы: заголовок paint-сессии
     // (Dispatcher: BeginPaint/GetDC), под ним группы API этой сессии
     // (включённые хуки), каждая строка — обработчик с ролью (текст/фон),
     // вызывающим модулем и образцом первого вызова (rect/цвет/part/state).
-    private List<TraceEventViewModel> BuildTraceList(IReadOnlyList<TraceEventInfo> events, string mode)
-    {
-        var list = new List<TraceEventViewModel>();
-        if (_lastTraceRaw.Count > 0)
-        {
-            foreach (var session in _lastTraceRaw
-                         .GroupBy(r => (r.SessionId, r.SessionFromGetDc))
-                         .OrderBy(g => g.Key.SessionId).ThenBy(g => g.Key.SessionFromGetDc))
-            {
-                list.Add(new TraceEventViewModel
-                {
-                    IsSessionHeader = true,
-                    Supported = false,
-                    CanSelect = false,
-                    HasSessionSource = true,
-                    SessionFromGetDc = session.Key.SessionFromGetDc,
-                    HeaderText = F("Trace_SessionHeaderFormat", session.Key.SessionId,
-                        T(session.Key.SessionFromGetDc ? "Trace_SessionGetDc" : "Trace_SessionBeginPaint"),
-                        session.Count()),
-                });
-                foreach (var apiGroup in session.GroupBy(r => r.Api))
-                {
-                    var first = apiGroup.First();
-                    var spec = GlassPatchCatalog.FindHook(first.Api);
-                    list.Add(new TraceEventViewModel
-                    {
-                        Api = first.Api,
-                        Caller = first.Caller,
-                        Count = apiGroup.Count(),
-                        Sample = FormatRawSample(first),
-                        ColorValue = first.Color,
-                        FlagsValue = IsTextOutApi(first.Api) ? unchecked((uint)first.Part) : 0,
-                        Mode = spec?.Role == "background" ? mode : null,
-                        Supported = spec is not null,
-                        HandledByPlatform = apiGroup.Any(r => r.HandledByPlatform),
-                        IsService = IsServiceApi(first.Api),
-                        CanSelect = !string.IsNullOrEmpty(first.Caller),
-                        RectLeft = first.Left,
-                        RectTop = first.Top,
-                        RectRight = first.Right,
-                        RectBottom = first.Bottom,
-                    });
-                }
-            }
-            foreach (var row in list)
-                row.Edited = UpdateTracePreview;
-            return list;
-        }
-        // Probe-трасса и фолбэк: сессий нет — одна группа.
-        list.Add(new TraceEventViewModel
-        {
-            IsSessionHeader = true,
-            Supported = false,
-            CanSelect = false,
-            HeaderText = T("Trace_ProbeHeader"),
-        });
-        foreach (var ev in events)
-        {
-            var spec = GlassPatchCatalog.FindHook(ev.Api);
-            list.Add(new TraceEventViewModel
-            {
-                Api = ev.Api,
-                Caller = ev.Caller,
-                Count = ev.Count,
-                Sample = ev.Sample,
-                ColorValue = ParseSampleColor(ev.Sample),
-                FlagsValue = ParseSampleFlags(ev.Sample),
-                Mode = spec?.Role == "background" ? mode : null,
-                Supported = spec is not null,
-                HandledByPlatform = ev.HandledByPlatform,
-                IsService = IsServiceApi(ev.Api),
-                CanSelect = !string.IsNullOrEmpty(ev.Caller) && ev.Caller != "?",
-            });
-        }
-        foreach (var row in list)
-            row.Edited = UpdateTracePreview;
-        return list;
-    }
-
-    private static bool IsTextOutApi(string api) =>
-        string.Equals(api, "gdi32!ExtTextOutW", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(api, "user32!DrawTextW", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(api, "user32!DrawTextExW", StringComparison.OrdinalIgnoreCase);
-
-    // Probe-образец: "opt=0x%X" (ExtTextOutW) / "fmt=0x%X" (DrawText*) —
-    // флаги первого вызова для строки и редактора условий.
-    private static uint ParseSampleFlags(string sample)
-    {
-        foreach (var tag in new[] { "opt=0x", "fmt=0x" })
-        {
-            var i = sample.IndexOf(tag, StringComparison.OrdinalIgnoreCase);
-            if (i < 0)
-                continue;
-            var value = 0u;
-            var any = false;
-            foreach (var ch in sample.AsSpan(i + tag.Length))
-            {
-                var d = Uri.IsHexDigit(ch) ? Convert.ToInt32(ch.ToString(), 16) : -1;
-                if (d < 0)
-                    break;
-                value = (value << 4) | (uint)d;
-                any = true;
-            }
-            if (any)
-                return value;
-        }
-        return 0;
-    }
-
-    // Образец из сырой записи — паритет с FormatSample клиента сессии.
-    private static string FormatRawSample(TraceRawEntry r)
-    {
-        var text = "";
-        if (r.Right != r.Left || r.Bottom != r.Top)
-            text = $"rect=[{r.Left},{r.Top},{r.Right},{r.Bottom}]";
-        if (r.Color != 0)
-            text += (text.Length > 0 ? " " : "") + $"color=0x{r.Color:X6}";
-        if (!IsTextOutApi(r.Api) && (r.Part != 0 || r.State != 0))
-            text += (text.Length > 0 ? " " : "") + $"part={r.Part} state={r.State}";
-        return text;
-    }
-
-    // Probe-образец вида "color=0x%08X ..." — цвет для свотча строки.
-    private static uint ParseSampleColor(string sample)
-    {
-        var i = sample.IndexOf("color=0x", StringComparison.OrdinalIgnoreCase);
-        if (i < 0)
-            return 0;
-        var hex = sample.AsSpan(i + 8);
-        var value = 0u;
-        var any = false;
-        foreach (var ch in hex)
-        {
-            var d = Uri.IsHexDigit(ch) ? Convert.ToInt32(ch.ToString(), 16) : -1;
-            if (d < 0)
-                break;
-            value = (value << 4) | (uint)d;
-            any = true;
-        }
-        return any ? value & 0xFFFFFFu : 0;
-    }
-
-    private void RefreshTraceApiFilter()
-    {
-        var apis = _allTraceEvents.Where(v => !v.IsSessionHeader).Select(v => v.Api).Distinct().ToList();
-        TraceApiFilterCombo.Items.Clear();
-        TraceApiFilterCombo.Items.Add(T("Trace_FilterAllApis"));
-        foreach (var api in apis)
-            TraceApiFilterCombo.Items.Add(api);
-        TraceApiFilterCombo.SelectedIndex = 0;
-        _traceApiFilter = null;
-    }
-
     // Видимая проекция _allTraceEvents по фильтрам API и роли; заголовок
     // сессии показывается только если под ним есть видимые строки.
     private void RebuildTraceView()
@@ -1668,20 +4566,16 @@ public sealed partial class MainWindow : Window
         TraceEvents.Clear();
         TraceEventViewModel? pendingHeader = null;
         var headerShown = false;
-        var groupVisible = true;
         foreach (var vm in _allTraceEvents)
         {
             if (vm.IsSessionHeader)
             {
                 pendingHeader = vm;
                 headerShown = false;
-                groupVisible = _traceSessionFilter is null || !vm.HasSessionSource ||
-                               vm.SessionFromGetDc == (_traceSessionFilter == "getdc");
                 continue;
             }
             var role = vm.IsBackground ? "background" : "text";
-            var visible = groupVisible &&
-                          (_traceApiFilter is null || vm.Api == _traceApiFilter) &&
+            var visible = (_traceApiFilter is null || vm.Api == _traceApiFilter) &&
                           (_traceRoleFilter is null || role == _traceRoleFilter);
             if (!visible)
                 continue;
@@ -1705,16 +4599,6 @@ public sealed partial class MainWindow : Window
     }
 
     // Фильтр по роли: только текст / только фон / все (зеркало ролей хуков).
-    // Фильтр сессий по источнику: BeginPaint/EndPaint или GetDC/ReleaseDC.
-    private void TraceSessionFilter_Checked(object sender, RoutedEventArgs e)
-    {
-        if (_allTraceEvents.Count == 0)
-            return;
-        _traceSessionFilter = TraceSessionBeginPaintRadio.IsChecked == true ? "begin"
-            : TraceSessionGetDcRadio.IsChecked == true ? "getdc" : null;
-        RebuildTraceView();
-    }
-
     private void TraceRoleFilter_Checked(object sender, RoutedEventArgs e)
     {
         if (_allTraceEvents.Count == 0)
@@ -1724,6 +4608,16 @@ public sealed partial class MainWindow : Window
         RebuildTraceView();
     }
 
+
+    // Шестерёнка строки: диалог редактирования перехвата (D10) в стиле
+    // GlassSettings (ContentDialog). Режим фона / alphaText — здесь;
+    // условия по флагам и заливке остаются в строке (inline-редактор).
+    private async void TraceHookEdit_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: TraceEventViewModel vm } || vm.IsSessionHeader)
+            return;
+        await ShowHookEditDialogAsync(vm);
+    }
 
     // Клик по строке: подсветка rect первого вызова группы (этап 3).
     private void TraceRect_Click(object sender, RoutedEventArgs e)
@@ -1747,7 +4641,7 @@ public sealed partial class MainWindow : Window
     private string FormatTraceEmptyReason()
     {
         var dbg = _lastTraceDbg ?? _sessionPreview?.TraceDbgValues;
-        if (dbg is null || dbg.Length < 9)
+        if (dbg is null || dbg.Length < 8)
             return T("Trace_StatusSessionEmpty");
         var reasons = new (int Index, string Key)[]
         {
@@ -1773,7 +4667,7 @@ public sealed partial class MainWindow : Window
 
     // Сессионная трасса через PaintTrace: цель в секцию, старт, перерисовка,
     // пауза на запись кольца, стоп. Возвращает null при отказе сессии.
-    private async Task<IReadOnlyList<TraceEventInfo>?> RunSessionTraceAsync(WindowElement info)
+    private async Task<TraceAnalysisResult?> RunSessionTraceAsync(WindowElement info, IProgress<double>? progress = null)
     {
         PatchSessionClient? session = null;
         var ownSession = false;
@@ -1799,6 +4693,7 @@ public sealed partial class MainWindow : Window
             session.SetTraceTarget(info.Hwnd);
             session.ResetTraceDbg();
             StudioLog.Info($"session trace: client ready pid={info.ProcessId}, starting");
+            progress?.Report(0.05);
             var (traceStarted, traceError) = await session.StartTraceAsync();
             StudioLog.Info($"session trace: start returned ok={traceStarted} error=\"{traceError}\"");
             if (!traceStarted)
@@ -1806,6 +4701,7 @@ public sealed partial class MainWindow : Window
                 StudioLog.Warn("session trace start failed: " + traceError);
                 return null;
             }
+            progress?.Report(0.20);
             WindowProbe.Repaint(info.Hwnd);
             var root = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
             if (root != IntPtr.Zero && root != info.Hwnd)
@@ -1815,13 +4711,32 @@ public sealed partial class MainWindow : Window
             for (var waited = 0; waited < 2500 && session.TraceCountRaw <= 0; waited += 50)
                 await Task.Delay(50);
             await Task.Delay(300);
-            StudioLog.Info("session trace: stopping");
-            await session.StopTraceAsync();
-            StudioLog.Info("session trace: stopped, reading ring");
-            var events = session.ReadTrace();
-            _lastTraceDbg = session.TraceDbgValues;
-            _lastTraceRaw = session.ReadTraceRaw();
-            return events;
+            progress?.Report(0.35);
+            StudioLog.Info($"session trace: before stop count={session.TraceCountRaw} " +
+                           $"head={session.TraceHeadRaw} enabled={session.TraceEnabledRaw}");
+
+            // Capture first, then issue the platform stop command. A detour
+            // may still be finishing a record, so verify the ring metadata
+            // after stop and recapture if it changed during the first copy.
+            session.SetTraceEnabled(false);
+            var snapshot = await Task.Run(() => session!.CaptureTraceSnapshot());
+            progress?.Report(0.40);
+            var (traceStopped, traceStopError) = await session.StopTraceWithResultAsync();
+            progress?.Report(0.55);
+            if (!traceStopped)
+                StudioLog.Warn($"session trace: stop failed: {traceStopError}; reading the retained ring for diagnostics");
+            if (snapshot.Head != snapshot.Total ||
+                snapshot.Head != session.TraceHeadRaw || snapshot.Total != session.TraceCountRaw)
+                snapshot = await Task.Run(() => session!.CaptureTraceSnapshot());
+            progress?.Report(0.65);
+            StudioLog.Info("session trace: stopped, analyzing snapshot");
+            var analysis = await Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot));
+            _lastTraceDbg = analysis.DebugValues;
+            progress?.Report(0.90);
+            StudioLog.Info($"session trace: after read count={session.TraceCountRaw} " +
+                           $"head={session.TraceHeadRaw} raw={analysis.Raw.Count} " +
+                           $"dbg=[{string.Join(",", _lastTraceDbg)}]");
+            return analysis;
         }
         finally
         {
@@ -1835,9 +4750,7 @@ public sealed partial class MainWindow : Window
     // styleMask. Нормализация класса остаётся платформенной (её в студии нет).
     private static bool RuleMatches(GlassPatchRule rule, WindowElement info, string parentClass, uint style)
     {
-        var classOk = string.Equals(rule.Match.Match, "prefix", StringComparison.OrdinalIgnoreCase)
-            ? info.ClassName.StartsWith(rule.Match.Class, StringComparison.OrdinalIgnoreCase)
-            : string.Equals(rule.Match.Class, info.ClassName, StringComparison.OrdinalIgnoreCase);
+        var classOk = string.Equals(rule.Match.Class, info.ClassName, StringComparison.OrdinalIgnoreCase);
         if (!classOk)
             return false;
         if (!string.IsNullOrEmpty(rule.Match.ParentClass) &&
@@ -1956,9 +4869,7 @@ public sealed partial class MainWindow : Window
             _doc.Scope = "process";
             if (_doc.Process is null ||
                 !string.Equals(_doc.Process.Exe, info.ExeName, StringComparison.OrdinalIgnoreCase))
-                _doc.Process = new GlassPatchProcess { Exe = info.ExeName, Arch = info.ProcessArch };
-            else if (string.IsNullOrEmpty(_doc.Process.Arch) || _doc.Process.Arch == "any")
-                _doc.Process.Arch = info.ProcessArch;
+                _doc.Process = new GlassPatchProcess { Exe = info.ExeName };
         }
         var parentClass = ParentClassBox.Text.Trim();
         var normalizedMask = string.IsNullOrWhiteSpace(styleText) ? "" : "0x" + styleMask.ToString("X8");
@@ -1967,8 +4878,7 @@ public sealed partial class MainWindow : Window
             string.Equals(r.Match.ParentClass ?? "", parentClass, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(r.Match.StyleMask ?? "", normalizedMask, StringComparison.OrdinalIgnoreCase));
         var previousRule = existing >= 0 ? _doc.Rules[existing] : null;
-        if (previousRule is not null &&
-            (previousRule.Hooks.Background.Count > 0 || previousRule.Hooks.Text.Count > 0))
+        if (previousRule is not null && previousRule.Sessions.Count > 0)
         {
             var confirm = new ContentDialog
             {
@@ -1989,13 +4899,12 @@ public sealed partial class MainWindow : Window
             Match = new GlassPatchMatch
             {
                 Class = info.ClassName,
-                Match = previousRule?.Match.Match ?? "exact",
                 ParentClass = parentClass.Length == 0 ? null : parentClass,
                 StyleMask = normalizedMask.Length == 0 ? null : normalizedMask,
                 Popup = previousRule?.Match.Popup,
             },
             Classify = new GlassPatchClassification { Role = role, Kind = kind },
-            Hooks = new GlassPatchHooks(),
+            Sessions = new GlassPatchSessions(),
             Origin = "auto",
             Verified = false,
         };
@@ -2083,90 +4992,122 @@ public sealed partial class MainWindow : Window
         // Трасса вердикта: PaintTrace из PatchSession; Probe — только без платформы.
         if (NativeMethods.IsWindow(info.Hwnd))
         {
-            IReadOnlyList<TraceEventInfo>? events = null;
-            if (sessionApplied && _sessionPreview is not null)
+            if (ShowTraceAnalysisOverlay())
+                SetTraceAnalysisProgress(5);
+            try
             {
-                var (traceStarted, traceError) = await _sessionPreview.StartTraceAsync();
-                if (traceStarted)
+                IProgress<double> autoProgress = new Progress<double>(value =>
+                    SetTraceAnalysisProgress(10 + Math.Clamp(value, 0, 1) * 80));
+                IReadOnlyList<TraceEventInfo>? events = null;
+                if (sessionApplied && _sessionPreview is not null)
                 {
-                    WindowProbe.Repaint(info.Hwnd);
-                    var traceRoot = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
-                    if (traceRoot != IntPtr.Zero && traceRoot != info.Hwnd)
-                        WindowProbe.Repaint(traceRoot);
-                    await Task.Delay(700);
-                    await _sessionPreview.StopTraceAsync();
-                    events = _sessionPreview.ReadTrace();
-                }
-                else
-                {
-                    StudioLog.Warn("session trace failed: " + traceError);
-                }
-            }
-            if ((events is null || events.Count == 0) &&
-                !sessionApplied && !PlatformLauncher.HasControlWindow(info.ProcessId))
-            {
-                // Probe-трасса разрешена только без платформы в процессе:
-                // поверх PaintTrace её ставить нельзя (две копии Detours).
-                var trace = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 700);
-                if (trace.Ok)
-                    events = trace.Events;
-                else
-                    StudioLog.Warn("auto preview trace failed: " + trace.Error);
-            }
-            else if (events is null || events.Count == 0)
-            {
-                StudioLog.Warn("session trace empty; Probe fallback skipped (platform present), keeping previous trace list");
-                TraceStatusText.Text = T("Trace_StatusSessionEmpty");
-            }
-            if (events is not null && events.Count > 0)
-            {
-                var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
-                TraceEvents.Clear();
-                foreach (var ev in events)
-                {
-                    var spec = GlassPatchCatalog.FindHook(ev.Api);
-                    TraceEvents.Add(new TraceEventViewModel
+                    var previewSession = _sessionPreview;
+                    autoProgress.Report(0.05);
+                    var (traceStarted, traceError) = await previewSession.StartTraceAsync();
+                    if (traceStarted)
                     {
-                        Api = ev.Api,
-                        Caller = ev.Caller,
-                        Count = ev.Count,
-                        Sample = ev.Sample,
-                        Mode = spec?.Role == "background" ? mode : null,
-                        Supported = spec is not null,
-                        HandledByPlatform = ev.HandledByPlatform,
-                        IsService = IsServiceApi(ev.Api),
-                        CanSelect = !string.IsNullOrEmpty(ev.Caller) && ev.Caller != "?",
-                        Selected = false,
-                    });
+                        WindowProbe.Repaint(info.Hwnd);
+                        var traceRoot = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
+                        if (traceRoot != IntPtr.Zero && traceRoot != info.Hwnd)
+                            WindowProbe.Repaint(traceRoot);
+                        await Task.Delay(700);
+                        autoProgress.Report(0.35);
+                        previewSession.SetTraceEnabled(false);
+                        var snapshot = await Task.Run(() => previewSession.CaptureTraceSnapshot());
+                        autoProgress.Report(0.40);
+                        var (traceStopped, traceStopError) = await previewSession.StopTraceWithResultAsync();
+                        autoProgress.Report(0.55);
+                        if (!traceStopped)
+                            StudioLog.Warn($"auto preview: session stop failed: {traceStopError}");
+                        if (snapshot.Head != snapshot.Total ||
+                            snapshot.Head != previewSession.TraceHeadRaw || snapshot.Total != previewSession.TraceCountRaw)
+                            snapshot = await Task.Run(() => previewSession.CaptureTraceSnapshot());
+                        autoProgress.Report(0.65);
+                        var analysis = await Task.Run(() => previewSession.AnalyzeTraceSnapshot(info.ProcessId, snapshot));
+                        autoProgress.Report(0.90);
+                        events = analysis.Events;
+                    }
+                    else
+                    {
+                        StudioLog.Warn("session trace failed: " + traceError);
+                    }
                 }
-                // Вердикт — по НЕслужебным группам: BeginPaint/GetDC и т.п.
-                // ничего не рисуют и не должны делать «Сработал» недостижимым.
-                // Handled — штатный путь платформы обработал окно (маркер);
-                // одни блиты готового bitmap без обработки — GDI+/Direct2D/буфер.
-                var drawing = TraceEvents.Where(e => !e.IsService).ToList();
-                var supported = drawing.Count(e => e.Supported);
-                var outside = drawing.Count - supported;
-                var handledAny = drawing.Any(e => e.HandledByPlatform);
-                var bufferedOnly = drawing.Count > 0 && !handledAny &&
-                                   drawing.All(e => IsBlitApi(e.Api));
-                var verdictKey = drawing.Count == 0
-                    ? "AutoVerdict_NotWorked"
-                    : bufferedOnly ? "AutoVerdict_Buffered"
-                    : outside == 0 ? "AutoVerdict_Worked"
-                    : handledAny || supported > 0 ? "AutoVerdict_Partial"
-                    : "AutoVerdict_NotWorked";
-                var verdict = T(verdictKey);
-                TraceStatusText.Text = F("Trace_StatusFoundFormat", TraceEvents.Count);
-                ScrollToTraceCard();
-                StatusText.Text = F("Status_AutoVerdictFormat", verdict, drawing.Count, supported, outside);
-                PatchSummaryText.Text = StatusText.Text;
-                StudioLog.Info($"auto preview trace: groups={drawing.Count} patchable={supported} " +
-                               $"outside={outside} handled={handledAny} verdict={verdictKey}");
+                if ((events is null || events.Count == 0) &&
+                    !sessionApplied && !PlatformLauncher.HasControlWindow(info.ProcessId))
+                {
+                    // Probe-трасса разрешена только без платформы в процессе:
+                    // поверх PaintTrace её ставить нельзя (две копии Detours).
+                    var trace = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 700,
+                        CheckedApiFilterIds(), progress: autoProgress);
+                    if (trace.Ok)
+                        events = trace.Events;
+                    else
+                        StudioLog.Warn("auto preview trace failed: " + trace.Error);
+                }
+                else if (events is null || events.Count == 0)
+                {
+                    StudioLog.Warn("session trace empty; Probe fallback skipped (platform present), keeping previous trace list");
+                    TraceStatusText.Text = T("Trace_StatusSessionEmpty");
+                }
+                if (events is not null && events.Count > 0)
+                {
+                    var mode = SelectedText(TraceModeCombo) ?? "black";
+                    TraceEvents.Clear();
+                    foreach (var ev in events)
+                    {
+                        var spec = GlassPatchCatalog.FindHook(ev.Api);
+                        TraceEvents.Add(new TraceEventViewModel
+                        {
+                            Api = ev.Api,
+                            Caller = ev.Caller,
+                            Count = ev.Count,
+                            Sample = ev.Sample,
+                            Mode = spec?.Kind == "fill" ? mode : null,
+                            Supported = spec is not null,
+                            HandledByPlatform = ev.HandledByPlatform,
+                            IsService = IsServiceApi(ev.Api),
+                            CanSelect = !string.IsNullOrEmpty(ev.Caller) && ev.Caller != "?",
+                            Selected = false,
+                        });
+                    }
+                    // Вердикт — по НЕслужебным группам: BeginPaint/GetDC и т.п.
+                    // ничего не рисуют и не должны делать «Сработал» недостижимым.
+                    // Handled — штатный путь платформы обработал окно (маркер);
+                    // одни блиты готового bitmap без обработки — GDI+/Direct2D/буфер.
+                    var drawing = TraceEvents.Where(e => !e.IsService).ToList();
+                    var supported = drawing.Count(e => e.Supported);
+                    var outside = drawing.Count - supported;
+                    var handledAny = drawing.Any(e => e.HandledByPlatform);
+                    var bufferedOnly = drawing.Count > 0 && !handledAny &&
+                                       drawing.All(e => IsBlitApi(e.Api));
+                    var verdictKey = drawing.Count == 0
+                        ? "AutoVerdict_NotWorked"
+                        : bufferedOnly ? "AutoVerdict_Buffered"
+                        : outside == 0 ? "AutoVerdict_Worked"
+                        : handledAny || supported > 0 ? "AutoVerdict_Partial"
+                        : "AutoVerdict_NotWorked";
+                    var verdict = T(verdictKey);
+                    TraceStatusText.Text = F("Trace_StatusFoundFormat", TraceEvents.Count);
+                    ScrollToTraceCard();
+                    StatusText.Text = F("Status_AutoVerdictFormat", verdict, drawing.Count, supported, outside);
+                    PatchSummaryText.Text = StatusText.Text;
+                    StudioLog.Info($"auto preview trace: groups={drawing.Count} patchable={supported} " +
+                                   $"outside={outside} handled={handledAny} verdict={verdictKey}");
+                }
+                else
+                {
+                    // Трассы нет (цель недоступна) — прежний список не затираем.
+                    StudioLog.Warn("auto preview trace unavailable; keeping previous trace list");
+                }
             }
-            else
+            catch (Exception ex)
             {
-                // Трассы нет (цель недоступна) — прежний список не затираем.
-                StudioLog.Warn("auto preview trace unavailable; keeping previous trace list");
+                StudioLog.Warn("auto preview trace failed: " + ex);
+                TraceStatusText.Text = F("Trace_StatusErrorFormat", ex.Message);
+            }
+            finally
+            {
+                HideTraceAnalysisOverlay();
             }
         }
         // Успех предпросмотра — только подтверждённое платформой подключение;
@@ -2252,7 +5193,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var hooks = BuildHooksFromTrace(out var error);
+        var sessions = BuildHooksFromTrace(out var error);
         if (!string.IsNullOrEmpty(error))
         {
             StatusText.Text = error;
@@ -2270,11 +5211,7 @@ public sealed partial class MainWindow : Window
             if (_doc.Process is null ||
                 !string.Equals(_doc.Process.Exe, info.ExeName, StringComparison.OrdinalIgnoreCase))
             {
-                _doc.Process = new GlassPatchProcess { Exe = info.ExeName, Arch = info.ProcessArch };
-            }
-            else if (string.IsNullOrEmpty(_doc.Process.Arch) || _doc.Process.Arch == "any")
-            {
-                _doc.Process.Arch = info.ProcessArch;
+                _doc.Process = new GlassPatchProcess { Exe = info.ExeName };
             }
         }
 
@@ -2292,17 +5229,12 @@ public sealed partial class MainWindow : Window
             {
                 Class = info.ClassName,
                 // Preserve non-UI selector fields of an edited rule.
-                Match = previousRule?.Match.Match ?? "exact",
                 ParentClass = parentClass.Length == 0 ? null : parentClass,
                 StyleMask = string.IsNullOrWhiteSpace(styleText) ? null : "0x" + styleMask.ToString("X8"),
                 Popup = previousRule?.Match.Popup,
             },
             Classify = new GlassPatchClassification { Role = role, Kind = kind },
-            Hooks = new GlassPatchHooks
-            {
-                Background = hooks.Where(h => h.IsBackground).ToList(),
-                Text = hooks.Where(h => !h.IsBackground).ToList(),
-            },
+            Sessions = sessions,
             Origin = "manual",
             Verified = false,
         };
@@ -2326,9 +5258,9 @@ public sealed partial class MainWindow : Window
         SaveTopButton.IsEnabled = true;
         UpdateTempButtons();
         UpdatePatchSummaryText();
-        StatusText.Text = F("Status_RuleAppliedFormat", info.ClassName, role, kind, hooks.Count);
+        StatusText.Text = F("Status_RuleAppliedFormat", info.ClassName, role, kind, sessions.Count);
         StudioLog.Info($"rule applied: class={info.ClassName} role={role} kind={kind} " +
-                       $"scope={_doc.Scope} origin={rule.Origin} hooks={hooks.Count} " +
+                       $"scope={_doc.Scope} origin={rule.Origin} hooks={sessions.Count} " +
                        $"parent=\"{rule.Match.ParentClass ?? ""}\" mask=\"{rule.Match.StyleMask ?? ""}\"");
     }
 
@@ -2347,6 +5279,9 @@ public sealed partial class MainWindow : Window
         }
         PatchSummaryText.Text = F("Inspector_SavedSummaryFormat", _doc.Id, enabledPath);
         StatusText.Text = F("Status_SaveEnabledFormat", localPath);
+        // Хост перестраивает индекс патчей (этап 3/6): новые процессы
+        // подхватят патч при старте.
+        PlatformLauncher.RebuildPatchIndex(PatchPaths.Arch, out _);
         StudioLog.Info($"saved id={_doc.Id} rules={_doc.Rules.Count} local={localPath} enabled={enabledPath}");
         RefreshLocalLibrary();
         UpdateTempButtons();
@@ -2662,6 +5597,7 @@ public sealed partial class MainWindow : Window
             if (ok)
             {
                 StudioLog.Info("catalog patch enabled id=" + entry.Id);
+                PlatformLauncher.RebuildPatchIndex(PatchPaths.Arch, out _);
                 RefreshLocalLibrary();
             }
             else

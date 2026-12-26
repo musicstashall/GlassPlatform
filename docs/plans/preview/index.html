@@ -1,0 +1,830 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GlassUIStudio — превью макета (этап 0)</title>
+<style>
+  :root{
+    --bg:#eef1f5; --panel:#ffffff; --panel2:#f6f8fa; --line:#d7dde4;
+    --text:#1c2530; --muted:#68768a; --accent:#0b6bcb; --accent2:#0a86d6;
+    --ok:#128a4c; --warn:#b7791f; --bad:#c02e2e; --mono:"Cascadia Mono",Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:13px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--text);background:var(--bg);height:100vh;overflow:hidden;display:flex;flex-direction:column}
+  header{height:52px;display:flex;align-items:center;gap:14px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+  .logo{width:32px;height:32px;border-radius:8px;background:linear-gradient(135deg,#0b6bcb,#35a3e8);display:grid;place-items:center;color:#fff;font-weight:700}
+  header h1{font-size:15px;margin:0}
+  header .sub{color:var(--muted);font-size:12px}
+  .pill{margin-left:6px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel2);font-family:var(--mono);font-size:12px}
+  header .sp{flex:1}
+  button{font:inherit;padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);cursor:pointer}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button:disabled{opacity:.5;cursor:default}
+  select,input[type=text]{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;width:100%}
+
+  /* ===== three columns with draggable splitters ===== */
+  #layout{display:flex;flex:1;min-height:0}
+  .col{min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--panel)}
+  #leftCol{width:300px;border-right:1px solid var(--line)}
+  #centerCol{flex:1;min-width:380px;background:var(--panel2)}
+  #rightCol{width:330px;border-left:1px solid var(--line)}
+  .splitter{flex:0 0 7px;background:var(--line);cursor:col-resize;position:relative;z-index:5}
+  .splitter::after{content:"";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:3px;height:44px;border-radius:3px;background:#9aa8b8}
+  .splitter:hover{background:#b9c6d4}
+  .splitter.h{flex:0 0 7px;width:auto;height:7px;cursor:row-resize}
+  .splitter.h::after{width:44px;height:3px;top:50%;left:50%}
+  .pane{overflow:auto;padding:10px}
+  .paneHead{display:flex;align-items:center;gap:8px;margin:2px 2px 8px}
+  .paneHead h2{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:0}
+  .paneHead .sp{flex:1}
+
+  /* ===== API tree ===== */
+  .apiGroup>summary{cursor:pointer;font-weight:600;padding:5px 4px;border-radius:6px}
+  .apiGroup>summary:hover{background:var(--panel2)}
+  .apiRow{display:flex;align-items:center;gap:7px;padding:4px 4px 4px 18px;border-radius:6px}
+  .apiRow:hover{background:var(--panel2)}
+  .apiRow.selected{outline:2px solid var(--accent);outline-offset:-2px}
+  .apiRow .name{font-family:var(--mono);font-size:12px}
+  .apiRow .tag{margin-left:auto;font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:1px 6px}
+  .apiRow .tag.bgs{background:#e8f1fd;color:#0b4f9e}
+  .apiRow .tag.txt{background:#eef7ee;color:var(--ok)}
+
+  /* ===== window tree ===== */
+  .wRow{display:flex;align-items:center;gap:6px;padding:4px 4px;border-radius:6px;cursor:pointer}
+  .wRow:hover{background:var(--panel2)}
+  .wRow.sel{outline:2px solid var(--accent);outline-offset:-2px}
+  .wRow .badge{width:20px;height:20px;border-radius:5px;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:0 0 20px}
+  .b-root{background:#0b6bcb}.b-cont{background:#6b5ce7}.b-ctrl{background:#128a4c}.b-pop{background:#b7791f}.b-other{background:#667085}
+  .wRow .lbl{font-family:var(--mono);font-size:12px}
+  .wRow .sub{color:var(--muted);font-size:11px;margin-left:auto;font-family:var(--mono)}
+  .wRow .eye{border:0;background:none;padding:2px 4px;font-size:14px}
+  .wRow .eye.locked{opacity:.35;cursor:not-allowed}
+  .wRow .eye.off{opacity:.35}
+  .wRow.hiddenNode{opacity:.55}
+  .wChildren{margin-left:18px;border-left:1px dashed var(--line);padding-left:8px}
+  .wChildren.off{display:none}
+  .treeEmpty{color:var(--muted);padding:8px}
+
+  /* ===== app header (as in current GlassUIStudio MainWindow.xaml) ===== */
+  .appHeader{display:flex;align-items:center;gap:16px;padding:12px 16px;background:var(--panel);border-bottom:1px solid var(--line);position:relative;z-index:30}
+  .appHeader .brand{display:flex;align-items:center;gap:12px}
+  .appHeader .logo{width:34px;height:34px;border-radius:8px;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:17px}
+  .appHeader .ttl{font-size:15px;font-weight:600;line-height:1.2}
+  .appHeader .sub{font-size:12px;color:var(--muted);line-height:1.3}
+  .appHeader .pill{padding:4px 10px;border:1px solid var(--line);border-radius:12px;background:var(--panel2);font-size:12px;font-family:var(--mono);max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .appHeader .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+  .appHeader .hint{font-size:12px;color:var(--muted);margin-right:4px}
+  .appHeader select{width:112px}
+  .toggleBtn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+  .flyout{position:absolute;top:52px;right:16px;width:384px;height:560px;max-height:calc(100vh - 80px);background:var(--panel);border:1px solid var(--line);border-right-width:0;border-radius:12px 0 0 12px;box-shadow:-8px 8px 32px rgba(0,0,0,.18);padding:12px 10px;z-index:40;display:none}
+  .flyout.open{display:block}
+  .flyout h3{margin:2px 4px 6px;font-size:14px}
+  .flyout .libList{overflow:auto}
+  .libRow{padding:6px 8px;border-radius:8px}
+  .libRow:hover{background:var(--panel2)}
+  .libRow .n{font-weight:600}
+  .libRow .s{font-size:11px;color:var(--muted);font-family:var(--mono)}
+
+  /* ===== center: Pivot tabs + structure + log ===== */
+  .pivot{display:flex;align-items:flex-end;gap:2px;padding:10px 12px 0;border-bottom:1px solid var(--line)}
+  .pivot button{border:0;background:transparent;color:var(--muted);padding:8px 14px 9px;border-radius:8px 8px 0 0;box-shadow:inset 0 -2px 0 transparent;text-align:left}
+  .pivot button:hover{background:var(--panel2);color:var(--text)}
+  .pivot button.on{color:var(--accent);font-weight:600;box-shadow:inset 0 -2px 0 var(--accent)}
+  .pivot button .pl{display:block;font-size:13px;line-height:1.3}
+  .pivot button .ps{display:block;font-size:11px;color:var(--muted);font-weight:400}
+  .pivot button.on .ps{color:var(--accent)}
+  .addHookBtn{margin:0 12px 10px}
+  .edGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .edGrid .full{grid-column:1/-1}
+  .edGrid input[type=number]{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:8px;font:inherit}
+  .flagBox{display:flex;flex-wrap:wrap;gap:4px 12px;margin:4px 0 8px}
+  .flagBox label{display:flex;gap:5px;align-items:center;font-family:var(--mono);font-size:12px}
+  .hookRow{cursor:pointer}
+  .hookRow:hover{background:var(--panel2)}
+  .hookRow.editing{outline:2px solid var(--accent);outline-offset:-2px}
+  .hookRow .del{margin-left:auto;border:0;background:none;color:var(--bad);font-size:15px;cursor:pointer}
+  .logRow{cursor:pointer}
+  .logRow.sel{outline:2px solid var(--accent);outline-offset:-2px;background:#e8f1fd}
+  /* ===== dialogs — как ContentDialog в GlassSettings ===== */
+  dialog{border:1px solid var(--line);border-radius:12px;padding:0;max-width:640px;width:92vw;box-shadow:0 16px 48px rgba(0,0,0,.3);background:var(--panel)}
+  dialog::backdrop{background:rgba(20,28,38,.45)}
+  dialog .dlgHead{display:flex;align-items:flex-start;gap:8px;padding:20px 24px 0}
+  dialog .dlgHead .dlgTitle{font-size:20px;font-weight:600;line-height:1.25;margin:0;flex:1}
+  dialog .dlgClose{min-width:32px;min-height:32px;border:0;background:transparent;border-radius:8px;font-size:12px;cursor:pointer;color:var(--text)}
+  dialog .dlgClose:hover{background:var(--panel2)}
+  dialog .dlgBody{padding:16px 24px;max-height:70vh;overflow:auto}
+  dialog .dlgFoot{display:flex;justify-content:flex-end;gap:8px;padding:16px 24px 20px}
+  dialog .dlgFoot .primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  dialog .dlgFoot .closeBtn{background:transparent;border-color:transparent}
+  dialog .dlgFoot .closeBtn:hover{background:var(--panel2)}
+  .swatch{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid var(--line);vertical-align:-2px;margin-right:6px}
+  #centerTop{background:#fff;border-bottom:1px solid var(--line);overflow:auto;padding:10px 12px;min-height:120px}
+  #centerBottom{background:#fff;overflow:auto;padding:10px 12px}
+  .sessGroup{border:1px solid var(--line);border-radius:10px;margin-bottom:10px;overflow:hidden}
+  .sessGroup>h3{margin:0;padding:8px 12px;background:var(--panel2);border-bottom:1px solid var(--line);font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);display:flex;gap:8px}
+  .sessGroup>h3 .cnt{margin-left:auto}
+  .hookRow{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #edf1f5}
+  .hookRow:last-child{border-bottom:0}
+  .hookRow .api{font-family:var(--mono);font-size:12px}
+  .hookRow .mode{font-family:var(--mono);font-size:12px;padding:3px 8px;border-radius:999px;background:#e8f1fd;color:#0b4f9e}
+  .hookRow .caller{color:var(--muted);font-size:12px}
+  .hookRow .cond{font-family:var(--mono);font-size:11px;color:var(--muted)}
+  .emptyNote{color:var(--muted);padding:8px 12px}
+  .logRow{display:grid;grid-template-columns:86px 190px 1fr auto;gap:10px;padding:6px 8px;border-bottom:1px solid #edf1f5;font-family:var(--mono);font-size:12px;align-items:center}
+  .logRow:hover{background:var(--panel2)}
+  .logRow .sess{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--line);text-align:center}
+  .logRow .sess.paint{background:#e8f1fd}.logRow .sess.getdc{background:#f3ecff}.logRow .sess.compatdc{background:#fff3e0}
+  .logRow .args{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .logHead{display:grid;grid-template-columns:86px 190px 1fr auto;gap:10px;padding:4px 8px;font-weight:600;font-size:12px;color:var(--muted)}
+  .stat{font-size:12px;color:var(--muted);padding:0 12px 8px}
+
+  /* ===== right cards ===== */
+  .card{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px;background:var(--panel)}
+  .card h2{margin:0 0 8px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+  .kv{display:grid;grid-template-columns:118px 1fr;gap:5px 10px;font-size:12px}
+  .kv dt{color:var(--muted)}
+  .kv dd{margin:0;font-family:var(--mono);word-break:break-all}
+  .styles{margin-top:8px}
+  .styles .chip{display:inline-block;margin:2px 2px 2px 0;padding:2px 7px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);font-family:var(--mono);font-size:11px}
+  .field{margin-bottom:8px}
+  .field label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+  .btnRow{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .note{font-size:12px;color:var(--muted)}
+  .toast{position:fixed;right:14px;bottom:14px;background:#1c2530;color:#fff;padding:10px 14px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);opacity:0;transition:opacity .2s;pointer-events:none;z-index:20}
+  .toast.show{opacity:1}
+  footer.hint{padding:8px 12px;border-top:1px solid var(--line);color:var(--muted);font-size:12px;background:var(--panel)}
+</style>
+</head>
+<body>
+<header class="appHeader">
+  <div class="brand">
+    <div class="logo">◐</div>
+    <div>
+      <div class="ttl">GlassUI Studio</div>
+      <div class="sub">Probe: ready · HUD or Ctrl+Alt+Shift+P</div>
+    </div>
+    <span class="pill" id="targetPill">ExampleApp.exe · x64 · Full</span>
+  </div>
+  <div class="right">
+    <span class="hint">Ctrl+Alt+Shift+P — Aim/Interact · Esc — cancel</span>
+    <select id="langSel" aria-label="Language"><option>English</option><option>Русский</option></select>
+    <button class="toggleBtn" id="btnPlatform" aria-pressed="true" title="Платформа запущена">●</button>
+    <button class="primary" id="btnProbe">Probe</button>
+    <button id="btnSaveTop">Save</button>
+  </div>
+</header>
+
+<div id="layout">
+  <!-- ============ LEFT ============ -->
+  <section class="col" id="leftCol">
+    <div class="pane" style="flex:1 1 52%">
+      <div class="paneHead"><h2>API перехватов</h2></div>
+      <div id="apiTree"></div>
+    </div>
+    <div class="pane" style="flex:1 1 48%;border-top:1px solid var(--line)">
+      <div class="paneHead"><h2>Окна</h2><span class="sp"></span><input type="text" id="treeFilter" placeholder="Фильтр по классу" style="width:130px;padding:4px 8px"></div>
+      <div id="windowTree"></div>
+    </div>
+  </section>
+
+  <div class="splitter" id="splitL" title="Перетащите"></div>
+
+  <!-- ============ CENTER ============ -->
+  <section class="col" id="centerCol">
+    <div class="pivot" id="sessionTabs" role="tablist" aria-label="Сессии рисования">
+      <button data-tab="all" class="on" aria-selected="true">Все</button>
+      <button data-tab="paint" aria-selected="false">BeginPaint</button>
+      <button data-tab="getdc" aria-selected="false">GetDC</button>
+      <button data-tab="compatdc" aria-selected="false">CompatibleDC</button>
+    </div>
+    <div id="centerTop"></div>
+    <div class="splitter h" id="splitC" title="Перетащите"></div>
+    <div id="centerBottom"></div>
+    <footer class="hint">Вкладка переключает набор хуков в редакторе сверху и фильтрует лог снизу. Клик по строке лога — подробности справа, двойной клик — все параметры. Разделители перетаскиваются; раскладка запоминается в localStorage (в WinUI — в реестре).</footer>
+  </section>
+
+  <div class="splitter" id="splitR" title="Перетащите"></div>
+
+  <!-- ============ RIGHT ============ -->
+  <section class="col" id="rightCol">
+    <div class="pane" style="flex:1">
+      <div class="card" id="cardElement">
+        <h2>Выбранный элемент</h2>
+        <dl class="kv" id="elKv"></dl>
+        <div class="styles"><div class="note" style="margin-bottom:4px">Стиль (WS_*)</div><div id="styleChips"></div></div>
+        <div class="styles"><div class="note" style="margin-bottom:4px">Расширенный стиль (WS_EX_*)</div><div id="exStyleChips"></div></div>
+      </div>
+
+      <div class="card">
+        <h2>Управление элементом</h2>
+        <div class="btnRow">
+          <button id="btnRepaint">↻ Перерисовать</button>
+          <button id="btnTrace" class="primary">◎ Трассировка</button>
+        </div>
+        <div class="field" style="margin-top:10px"><label>Роль окна</label>
+          <select id="selRole"><option>Control</option><option>Root</option><option>Popup</option><option>Special</option><option>Other</option></select>
+        </div>
+        <div class="field"><label>Вид (ControlKind)</label>
+          <select id="selKind"><option>Button</option><option>Static</option><option>Edit</option><option>ListView</option><option>TreeView</option><option>TabControl</option><option>Unknown</option><option>Custom</option></select>
+        </div>
+      </div>
+
+      <div class="card" id="cardCall">
+        <h2>Выбранный вызов</h2>
+        <p class="note" id="callEmpty">Кликните строку в логе вызовов, чтобы увидеть все параметры, рект и состояние DC.</p>
+        <dl class="kv" id="callKv" style="display:none"></dl>
+        <div class="btnRow" id="callBtns" style="display:none">
+          <button id="btnCallDialog">Все параметры…</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Патч</h2>
+        <dl class="kv">
+          <dt>Идентификатор</dt><dd id="patchId">local.exampleapp.xyzcustombutton</dd>
+          <dt>Процесс</dt><dd>ExampleApp.exe</dd>
+          <dt>Разрядность</dt><dd>— (в схеме v2 её нет)</dd>
+          <dt>Правил</dt><dd id="patchRuleCount">1</dd>
+        </dl>
+        <div class="btnRow">
+          <button id="btnApplyTemp">Применить временно (%TEMP%)</button>
+          <button id="btnSavePatch" class="primary">Сохранить</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<dialog id="callDialog" aria-labelledby="dlgTitle">
+  <div class="dlgHead"><h3 id="dlgTitle" class="dlgTitle">Вызов</h3>
+    <button id="dlgClose" class="dlgClose" title="Закрыть">✕</button></div>
+  <div class="dlgBody"><dl class="kv" id="dlgKv" style="grid-template-columns:200px 1fr"></dl></div>
+  <div class="dlgFoot"><button id="dlgClose2" class="closeBtn">Закрыть</button></div>
+</dialog>
+
+<dialog id="hookDialog" aria-labelledby="hookDlgTitle">
+  <div class="dlgHead"><h3 id="hookDlgTitle" class="dlgTitle">Новый перехват</h3>
+    <button id="hookDlgClose" class="dlgClose" title="Закрыть">✕</button></div>
+  <div class="dlgBody"><form id="hookDlgForm" novalidate></form></div>
+  <div class="dlgFoot">
+    <button id="hookDlgCancel" class="closeBtn">Отмена</button>
+    <button id="hookDlgSubmit" class="primary">Добавить</button>
+  </div>
+</dialog>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+
+/* ---------- sample data ---------- */
+const DT_FLAGS = ["DT_CENTER","DT_RIGHT","DT_VCENTER","DT_BOTTOM","DT_WORDBREAK","DT_SINGLELINE","DT_EXPANDTABS","DT_TABSTOP","DT_NOCLIP","DT_EXTERNALLEADING","DT_CALCRECT","DT_NOPREFIX","DT_INTERNAL","DT_EDITCONTROL","DT_PATH_ELLIPSIS","DT_END_ELLIPSIS","DT_MODIFYSTRING","DT_RTLREADING","DT_WORD_ELLIPSIS","DT_HIDEPREFIX","DT_PREFIXONLY"];
+const ETO_FLAGS = ["ETO_OPAQUE","ETO_CLIPPED","ETO_GLYPH_INDEX","ETO_RTLREADING","ETO_NUMERICSLATIN","ETO_IGNORELANGUAGE","ETO_PDY"];
+const DTT_FLAGS = ["DTT_TEXTCOLOR","DTT_BORDERCOLOR","DTT_SHADOWCOLOR","DTT_BORDERSIZE","DTT_SHADOWSIZE","DTT_OPACITY","DTT_GLOWSIZE"];
+const API = [
+  {lib:"user32", name:"FillRect",          sess:"paint", kind:"bgs", note:"фон", conds:"none"},
+  {lib:"user32", name:"DrawTextW",         sess:"paint", kind:"txt", note:"текст", conds:"dt"},
+  {lib:"user32", name:"DrawTextExW",       sess:"paint", kind:"txt", note:"текст", conds:"dt"},
+  {lib:"gdi32",  name:"ExtTextOutW",       sess:"paint", kind:"txt", note:"текст", conds:"eto"},
+  {lib:"gdi32",  name:"TextOutW",          sess:"paint", kind:"txt", note:"текст", conds:"none"},
+  {lib:"gdi32",  name:"PatBlt",            sess:"paint", kind:"bgs", note:"фон", conds:"rop"},
+  {lib:"gdi32",  name:"BitBlt",            sess:"compatdc", kind:"bgs", note:"пиксели", conds:"none"},
+  {lib:"gdi32",  name:"StretchBlt",        sess:"compatdc", kind:"bgs", note:"пиксели", conds:"none"},
+  {lib:"uxtheme",name:"DrawThemeBackground",sess:"paint", kind:"bgs", note:"фон темы", conds:"theme"},
+  {lib:"uxtheme",name:"DrawThemeTextEx",   sess:"paint", kind:"txt", note:"текст темы", conds:"theme-flags"},
+  {lib:"msimg32",name:"GradientFill",      sess:"compatdc", kind:"bgs", note:"градиент", conds:"none"},
+  {lib:"user32", name:"GetDC",             sess:"getdc", kind:"", note:"сессия"},
+  {lib:"user32", name:"ReleaseDC",         sess:"getdc", kind:"", note:"сессия"},
+  {lib:"gdi32",  name:"CreateCompatibleDC",sess:"compatdc", kind:"", note:"сессия"},
+  {lib:"gdi32",  name:"DeleteDC",          sess:"compatdc", kind:"", note:"сессия"},
+];
+const apiByKey = k => API.find(a => a.lib + "!" + a.name === k);
+function emptyConds(){ return { require: [], forbid: [], themePart: "", themeState: "", opaqueFill: "none", clipDx: 0, clipDy: 0, glyphIndex: false, rop: "any" }; }
+function condSummary(h){
+  const c = h.conds || {}; const parts = [];
+  if (c.require?.length) parts.push("require: " + c.require.join("|"));
+  if (c.forbid?.length) parts.push("forbid: " + c.forbid.join("|"));
+  if (c.themePart !== "" && c.themePart !== undefined) parts.push("part=" + c.themePart);
+  if (c.themeState !== "" && c.themeState !== undefined) parts.push("state=" + c.themeState);
+  if (c.opaqueFill && c.opaqueFill !== "none") parts.push("opaqueFill=" + c.opaqueFill);
+  if ((c.clipDx || c.clipDy)) parts.push("clipOffset=(" + (c.clipDx||0) + "," + (c.clipDy||0) + ")");
+  if (c.glyphIndex) parts.push("glyphIndex→windowText");
+  if (c.rop && c.rop !== "any") parts.push("rop=" + c.rop);
+  return parts.length ? parts.join(", ") : "—";
+}
+const selectedApi = new Set();
+const checkedApi = new Set(["user32!FillRect","user32!DrawTextW"]);
+
+const WINDOWS = {
+  id: 0x10001, cls: "XyzMainWindow", title: "Example App", kind: "root", badge: "R", badgeCls: "b-root",
+  hwnd: "0x10001", gid: 0, instance: "0x7FF610000000", style: 0x16CF0000, exStyle: 0x00140000,
+  rect: [120, 90, 960, 640], text: "Example App",
+  children: [
+    { id: 0x10002, cls: "XyzToolBar", title: "", kind: "cont", badge: "C", badgeCls: "b-cont",
+      hwnd: "0x10002", gid: 1001, instance: "0x7FF610000000", style: 0x54000000, exStyle: 0x00000000,
+      rect: [120, 90, 960, 118], text: "",
+      children: [
+        { id: 0x10003, cls: "XyzToolButton", title: "Open", kind: "ctrl", badge: "▣", badgeCls: "b-ctrl",
+          hwnd: "0x10003", gid: 1002, instance: "0x7FF610000000", style: 0x50000000, exStyle: 0x00000000,
+          rect: [128, 94, 168, 114], text: "Open", children: [] },
+      ] },
+    { id: 0x10004, cls: "XyzCustomButton", title: "Apply", kind: "ctrl", badge: "▣", badgeCls: "b-ctrl",
+      hwnd: "0x10004", gid: 1004, instance: "0x7FF610000000", style: 0x50000001, exStyle: 0x00000000,
+      rect: [760, 690, 830, 720], text: "Apply", children: [] },
+    { id: 0x10005, cls: "XyzList", title: "", kind: "ctrl", badge: "▦", badgeCls: "b-ctrl",
+      hwnd: "0x10005", gid: 1005, instance: "0x7FF610000000", style: 0x50010000, exStyle: 0x00000000,
+      rect: [120, 118, 960, 680], text: "", children: [] },
+    { id: 0x10006, cls: "XyzPopup", title: "", kind: "pop", badge: "▲", badgeCls: "b-pop",
+      hwnd: "0x10006", gid: 0, instance: "0x7FF610000000", style: 0x90000000, exStyle: 0x80000000,
+      rect: [400, 300, 620, 430], text: "", children: [] },
+    { id: 0x10007, cls: "XyzCustomThing", title: "", kind: "other", badge: "?", badgeCls: "b-other",
+      hwnd: "0x10007", gid: 1007, instance: "0x7FF610000000", style: 0x50000000, exStyle: 0x00000000,
+      rect: [200, 200, 320, 260], text: "", children: [] },
+  ],
+};
+let selectedNode = WINDOWS.children[1]; // XyzCustomButton
+
+const STYLE_NAMES = [
+  [0x40000000,"WS_VISIBLE"],[0x20000000,"WS_CLIPSIBLINGS"],[0x10000000,"WS_CLIPCHILDREN"],
+  [0x08000000,"WS_MAXIMIZE"],[0x02000000,"WS_MINIMIZE"],[0x01000000,"WS_DISABLED"],
+  [0x00800000,"WS_VSCROLL"],[0x00400000,"WS_HSCROLL"],[0x00200000,"WS_SYSMENU"],
+  [0x00100000,"WS_THICKFRAME"],[0x00080000,"WS_MINIMIZEBOX"],[0x00040000,"WS_MAXIMIZEBOX"],
+  [0x00020000,"WS_CAPTION"],[0x00010000,"WS_BORDER"],[0x00000001,"WS_POPUP"],
+  [0x00000000,"WS_CHILD"],[0x00000008,"WS_TABSTOP"],[0x00000010,"WS_GROUP"],
+];
+const EX_STYLE_NAMES = [
+  [0x80000000,"WS_EX_TOPMOST"],[0x40000000,"WS_EX_ACCEPTFILES"],[0x20000000,"WS_EX_TRANSPARENT"],
+  [0x10000000,"WS_EX_TOOLWINDOW"],[0x08000000,"WS_EX_WINDOWEDGE"],[0x00400000,"WS_EX_CLIENTEDGE"],
+  [0x00100000,"WS_EX_STATICEDGE"],[0x00040000,"WS_EX_CONTEXTHELP"],[0x00020000,"WS_EX_CONTROLPARENT"],
+  [0x00010000,"WS_EX_NOPARENTNOTIFY"],[0x00000800,"WS_EX_DLGMODALFRAME"],[0x00000400,"WS_EX_NOACTIVATE"],
+  [0x00000100,"WS_EX_WINDOWEDGE"],[0x00000001,"WS_EX_TOPMOST"],
+];
+function decodeStyles(value, table){
+  const out = [];
+  for (const [bit, name] of table) if (bit && (value & bit) === bit) out.push(name);
+  return out.length ? out : ["(нет стандартных битов)"];
+}
+
+/* patch structure: session -> hooks. conds — условия обработчика, зависят от API (см. каталог). */
+const patch = {
+  paint: [
+    { api: "user32!FillRect", mode: "black", caller: "ExampleApp.exe", conds: emptyConds() },
+    { api: "uxtheme!DrawThemeBackground", mode: "opaqueBrush", caller: "ExampleApp.exe", conds: { ...emptyConds(), themePart: 1, themeState: 1 } },
+  ],
+  getdc: [
+    { api: "user32!DrawTextW", mode: "opaqueText", caller: "ExampleApp.exe", conds: { ...emptyConds(), forbid: ["DT_CALCRECT"] } },
+  ],
+  compatdc: [],
+};
+const SESSIONS = [
+  ["paint","BeginPaint / EndPaint"],
+  ["getdc","GetDC / ReleaseDC"],
+  ["compatdc","CreateCompatibleDC / DeleteDC"],
+];
+let activeTab = "all";
+
+/* ---------- log: каждая запись — полный набор аргументов, рект и состояние DC ---------- */
+const DC_BASE = { bkColor: "0x000000 (BLACK)", textColor: "0xFFFFFF (WHITE)", bkMode: "OPAQUE", brush: "BLACK_BRUSH (BS_SOLID)", font: "Tahoma 9pt" };
+const LOG = [
+  { sess:"paint", api:"BeginPaint", time:"12:03:01.120", args:"hwnd=0x10004 hdc=0x0007F000",
+    detail: [["HWND", "0x10004 (XyzCustomButton)"], ["HDC", "0x0007F000"], ["Вызывающий модуль", "ExampleApp.exe"], ["rcPaint", "(760,690,830,720)"], ["fErase", "1"], ["Возврат", "HDC 0x0007F000"]],
+    dc: { ...DC_BASE } },
+  { sess:"paint", api:"user32!FillRect", time:"12:03:01.121", args:"hdc=0x0007F000 rect=(760,690,830,720) brush=BLACK_BRUSH",
+    detail: [["HDC", "0x0007F000"], ["Вызывающий модуль", "ExampleApp.exe"], ["Рект", "(760, 690) — (830, 720), 70×30"], ["Кисть", "BLACK_BRUSH"], ["Возврат", "1"]],
+    dc: { ...DC_BASE } },
+  { sess:"paint", api:"user32!DrawTextW", time:"12:03:01.122", args:"text=\"Apply\" fmt=DT_CENTER|DT_VCENTER",
+    detail: [["HDC", "0x0007F000"], ["Вызывающий модуль", "ExampleApp.exe"], ["Текст", "\"Apply\" (5 символов)"], ["Рект", "(760, 690) — (830, 720)"], ["Флаги (fmt)", "DT_CENTER (0x0001) | DT_VCENTER (0x0004) = 0x0005"], ["Возврат", "выс. текста = 17"]],
+    dc: { ...DC_BASE, textColor: "0xFFFFFF (WHITE)", bkColor: "0x000000 (BLACK)" } },
+  { sess:"paint", api:"uxtheme!DrawThemeBackground", time:"12:03:01.122", args:"part=1 state=1 rect=(760,690,830,720)",
+    detail: [["HTHEME", "0x0007C000"], ["HDC", "0x0007F000"], ["Вызывающий модуль", "ExampleApp.exe"], ["Часть темы (part)", "1"], ["Состояние (state)", "1"], ["Рект", "(760, 690) — (830, 720)"], ["Обрезка (clip)", "(760, 690) — (830, 720)"], ["Возврат", "S_OK"]],
+    dc: { ...DC_BASE } },
+  { sess:"paint", api:"EndPaint", time:"12:03:01.130", args:"hwnd=0x10004",
+    detail: [["HWND", "0x10004"], ["PAINTSTRUCT", "сбрасывается"]],
+    dc: { ...DC_BASE } },
+  { sess:"getdc", api:"GetDC", time:"12:03:01.240", args:"hwnd=0x10004 hdc=0x0007F100",
+    detail: [["HWND", "0x10004"], ["Возврат HDC", "0x0007F100"]],
+    dc: { ...DC_BASE } },
+  { sess:"getdc", api:"gdi32!ExtTextOutW", time:"12:03:01.241", args:"opt=ETO_CLIPPED clip=(762,692,828,718)",
+    detail: [["HDC", "0x0007F100"], ["Вызывающий модуль", "ExampleApp.exe"], ["X, Y", "762, 692"], ["Флаги (opt)", "ETO_CLIPPED (0x0002)"], ["Обрезка (lpRect)", "(762, 692) — (828, 718)"], ["Текст", "\"Apply\""], ["Возврат", "TRUE"]],
+    dc: { ...DC_BASE, bkColor: "0x000000 (BLACK)", textColor: "0xFFFFFF (WHITE)" } },
+  { sess:"getdc", api:"ReleaseDC", time:"12:03:01.245", args:"hwnd=0x10004",
+    detail: [["HWND", "0x10004"], ["HDC", "0x0007F100"]],
+    dc: { ...DC_BASE } },
+  { sess:"compatdc", api:"CreateCompatibleDC", time:"12:03:01.260", args:"hdcSrc=0x0007F100",
+    detail: [["HDC источника", "0x0007F100"], ["Возврат HDC", "0x0007F200 (memory DC)"]],
+    dc: { ...DC_BASE } },
+  { sess:"compatdc", api:"gdi32!BitBlt", time:"12:03:01.261", args:"rop=SRCCOPY",
+    detail: [["HDC назначения", "0x0007F200"], ["HDC источника", "0x0007F100"], ["X, Y", "0, 0"], ["Ширина × высота", "70 × 30"], ["ROP", "SRCCOPY (0x00CC0020)"], ["Возврат", "TRUE"]],
+    dc: { ...DC_BASE } },
+  { sess:"compatdc", api:"DeleteDC", time:"12:03:01.265", args:"hdc=0x0007F200",
+    detail: [["HDC", "0x0007F200"]],
+    dc: { ...DC_BASE } },
+];
+let selectedCall = null; // индекс в LOG
+
+/* ---------- API tree ---------- */
+function renderApiTree(){
+  const byLib = {};
+  for (const a of API) (byLib[a.lib] ||= []).push(a);
+  const host = $("#apiTree"); host.innerHTML = "";
+  for (const lib of Object.keys(byLib).sort()){
+    const det = document.createElement("details"); det.className = "apiGroup"; det.open = true;
+    const sum = document.createElement("summary"); sum.textContent = lib + ".dll"; det.append(sum);
+    for (const a of byLib[lib]){
+      const key = a.lib + "!" + a.name;
+      const row = document.createElement("div"); row.className = "apiRow" + (selectedApi.has(key) ? " selected" : "");
+      row.innerHTML = `<label style="display:flex;gap:7px;align-items:center">
+          <input type="checkbox" ${checkedApi.has(key) ? "checked" : ""}>
+          <span class="name">${a.name}</span></label>
+        <span class="tag ${a.kind}">${a.sess}</span>`;
+      row.querySelector("input").addEventListener("change", e => {
+        e.target.checked ? checkedApi.add(key) : checkedApi.delete(key);
+      });
+      row.addEventListener("click", e => {
+        if (e.target.tagName !== "INPUT"){
+          selectedApi.clear(); selectedApi.add(key); renderApiTree();
+          toast("Выбрано: " + key + " (сессия по умолчанию: " + a.sess + ")");
+        }
+      });
+      det.append(row);
+    }
+    host.append(det);
+  }
+}
+
+/* ---------- window tree with eye cascade ---------- */
+const eyeState = new Map(); // id -> {visible, locked}
+function nodePath(n){ return n; }
+function renderWindowTree(){
+  const host = $("#windowTree"); host.innerHTML = "";
+  const filter = $("#treeFilter").value.trim().toLowerCase();
+  const renderNode = (n, depth) => {
+    const st = eyeState.get(n.id) || { visible: true, locked: false };
+    const row = document.createElement("div");
+    row.className = "wRow" + (selectedNode === n ? " sel" : "") + (!st.visible ? " hiddenNode" : "");
+    row.style.paddingLeft = (4 + depth * 10) + "px";
+    row.innerHTML = `<span class="badge ${n.badgeCls}">${n.badge}</span>
+      <span class="lbl">${n.cls}</span>
+      ${n.title ? `<span class="sub">${n.title}</span>` : `<span class="sub">${n.hwnd}</span>`}
+      <button class="eye ${st.locked ? "locked" : ""} ${!st.visible ? "off" : ""}" title="Видимость элемента">👁</button>`;
+    row.addEventListener("click", e => {
+      if (e.target.closest(".eye")) return;
+      selectedNode = n; renderWindowTree(); renderElementCard();
+    });
+    const eye = row.querySelector(".eye");
+    eye.addEventListener("click", () => {
+      if (st.locked) return;
+      const next = !st.visible;
+      // snapshot children before hiding parent
+      const saved = [];
+      const walk = c => { eyeState.set(c.id, { visible: eyeState.get(c.id)?.visible ?? true, locked: false }); saved.push(c); (c.children||[]).forEach(walk); };
+      if (next === false) (n.children||[]).forEach(walk);
+      eyeState.set(n.id, { visible: next, locked: false });
+      if (next === false){
+        (n.children||[]).forEach(c => eyeState.set(c.id, { visible: false, locked: true }));
+      } else {
+        // restore: children keep their own previous state (visible again unless they were hidden themselves)
+        (n.children||[]).forEach(c => { const s = eyeState.get(c.id); if (s) eyeState.set(c.id, { visible: true, locked: false }); });
+      }
+      renderWindowTree();
+      toast(next ? "Элемент виден: " + n.cls : "Элемент скрыт, дочерние заблокированы: " + n.cls);
+    });
+    host.append(row);
+    if (n.children?.length){
+      const wrap = document.createElement("div"); wrap.className = "wChildren" + (!st.visible ? " off" : "");
+      const prev = $("#windowTree");
+      // render children into their own wrapper via recursion on a temp host swap
+      const childrenHost = document.createElement("div");
+      const oldHost = host;
+      // simpler: temporarily redirect host rendering
+      const savedHost = host; host; // no-op
+      const renderChildren = (parentEl, kids, d) => {
+        for (const c of kids){
+          if (filter && !c.cls.toLowerCase().includes(filter) && !(c.children||[]).some(x => x.cls.toLowerCase().includes(filter))) continue;
+          const stc = eyeState.get(c.id) || { visible: true, locked: false };
+          const r = document.createElement("div");
+          r.className = "wRow" + (selectedNode === c ? " sel" : "") + (!stc.visible ? " hiddenNode" : "");
+          r.innerHTML = `<span class="badge ${c.badgeCls}">${c.badge}</span>
+            <span class="lbl">${c.cls}</span>
+            ${c.title ? `<span class="sub">${c.title}</span>` : `<span class="sub">${c.hwnd}</span>`}
+            <button class="eye ${stc.locked ? "locked" : ""} ${!stc.visible ? "off" : ""}" title="Видимость элемента">👁</button>`;
+          r.addEventListener("click", e => {
+            if (e.target.closest(".eye")) return;
+            selectedNode = c; renderWindowTree(); renderElementCard();
+          });
+          r.querySelector(".eye").addEventListener("click", () => {
+            if (stc.locked) return;
+            eyeState.set(c.id, { visible: !stc.visible, locked: false });
+            renderWindowTree();
+          });
+          parentEl.append(r);
+          if (c.children?.length){
+            const sub = document.createElement("div"); sub.className = "wChildren" + (!stc.visible ? " off" : "");
+            parentEl.append(sub); renderChildren(sub, c.children, d+1);
+          }
+        }
+      };
+      renderChildren(wrap, n.children, depth+1);
+      host.append(wrap);
+    }
+  };
+  renderNode(WINDOWS, 0);
+}
+$("#treeFilter").addEventListener("input", renderWindowTree);
+
+/* ---------- element card ---------- */
+function renderElementCard(){
+  const n = selectedNode;
+  const root = WINDOWS.rect;
+  const rel = n.rect ? [n.rect[0]-root[0], n.rect[1]-root[1], n.rect[2]-root[0], n.rect[3]-root[1]] : [];
+  $("#elKv").innerHTML = [
+    ["Имя класса", n.cls],
+    ["INSTANCE (GWL_ID)", n.gid],
+    ["Дескриптор модуля", n.instance],
+    ["HWND", n.hwnd],
+    ["Размер", `${n.rect[2]-n.rect[0]} × ${n.rect[3]-n.rect[1]}`],
+    ["Позиция (относительно root)", rel.join(", ")],
+    ["Экранные координаты", n.rect.join(", ")],
+    ["Текст окна", n.text || "—"],
+    ["Процесс", "ExampleApp.exe · x64"],
+  ].map(([k,v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+  $("#styleChips").innerHTML = decodeStyles(n.style, STYLE_NAMES).map(s => `<span class="chip">${s}</span>`).join("");
+  $("#exStyleChips").innerHTML = decodeStyles(n.exStyle, EX_STYLE_NAMES).map(s => `<span class="chip">${s}</span>`).join("");
+}
+
+/* ---------- center top: editor of hooks for the active session ---------- */
+function modesFor(a){
+  if (!a) return [];
+  if (a.kind === "bgs") return ["black", "opaqueBrush"];
+  if (a.kind === "txt") return ["opaqueText"];
+  return ["passthrough"];
+}
+function flagGroup(label, flags, picked){
+  return `<div class="field"><label>${label}</label><div class="flagBox">` +
+    flags.map(f => `<label><input type="checkbox" data-flag="${f}" ${picked.includes(f) ? "checked" : ""}> ${f}</label>`).join("") + `</div></div>`;
+}
+function buildConditionsEditor(api, conds){
+  if (!api?.conds || api.conds === "none") return `<p class="note">Условия для этого API не применяются — обработчик управляется только режимом.</p>`;
+  if (api.conds === "rop") return `<div class="field"><label>ROP (только заливки)</label>
+    <select id="edRop"><option value="any">Любой</option><option value="PATCOPY" ${conds.rop==="PATCOPY"?"selected":""}>PATCOPY</option><option value="WHITENESS" ${conds.rop==="WHITENESS"?"selected":""}>WHITENESS</option></select>
+    <p class="note">BLACKNESS подменяет только PATCOPY/WHITENESS, иначе ломается смысл операции.</p></div>`;
+  let html = "";
+  if (api.conds === "theme" || api.conds === "theme-flags"){
+    html += `<div class="edGrid">
+      <div class="field"><label>Часть темы (themePart, пусто — любая)</label><input type="number" id="edThemePart" value="${conds.themePart ?? ""}" min="0" max="65535"></div>
+      <div class="field"><label>Состояние темы (themeState, пусто — любое)</label><input type="number" id="edThemeState" value="${conds.themeState ?? ""}" min="0" max="65535"></div></div>`;
+  }
+  if (api.conds === "dt") html += flagGroup("Обязательные флаги (requireFlag)", DT_FLAGS, conds.require) + flagGroup("Запрещённые флаги (forbidFlag)", DT_FLAGS, conds.forbid);
+  if (api.conds === "theme-flags") html += flagGroup("Обязательные флаги (requireFlag)", DTT_FLAGS, conds.require) + flagGroup("Запрещённые флаги (forbidFlag)", DTT_FLAGS, conds.forbid);
+  if (api.conds === "eto"){
+    html += flagGroup("Обязательные флаги (requireFlag)", ETO_FLAGS, conds.require) + flagGroup("Запрещённые флаги (forbidFlag)", ETO_FLAGS, conds.forbid) +
+      `<div class="edGrid">
+        <div class="field"><label>Сдвиг обрезки X (clipDx, −64…64)</label><input type="number" id="edClipDx" value="${conds.clipDx ?? 0}" min="-64" max="64"></div>
+        <div class="field"><label>Сдвиг обрезки Y (clipDy, −64…64)</label><input type="number" id="edClipDy" value="${conds.clipDy ?? 0}" min="-64" max="64"></div>
+        <div class="field"><label>Заливка перед текстом (opaqueFill)</label>
+          <select id="edOpaqueFill"><option value="none" ${conds.opaqueFill==="none"?"selected":""}>нет</option><option value="blackness" ${conds.opaqueFill==="blackness"?"selected":""}>blackness (чёрная)</option><option value="highlight" ${conds.opaqueFill==="highlight"?"selected":""}>highlight (яркая)</option></select></div>
+        <div class="field"><label>При ETO_GLYPH_INDEX брать текст окна</label>
+          <label style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" id="edGlyph" ${conds.glyphIndex ? "checked" : ""} style="width:auto"> glyphIndexUseWindowText</label></div>
+      </div>`;
+  }
+  if (api.conds === "dt") html += `<div class="field"><label>Заливка перед текстом (opaqueFill)</label>
+    <select id="edOpaqueFill"><option value="none" ${conds.opaqueFill==="none"?"selected":""}>нет</option><option value="blackness" ${conds.opaqueFill==="blackness"?"selected":""}>blackness (чёрная)</option><option value="highlight" ${conds.opaqueFill==="highlight"?"selected":""}>highlight (яркая)</option></select></div>`;
+  return html;
+}
+function readConditionsEditor(api){
+  const c = emptyConds();
+  const picked = (name) => [...document.querySelectorAll(`#edCondBox input[data-flag]:checked`)].map(i => i.dataset.flag);
+  const allChecked = document.querySelectorAll("#edCondBox input[data-flag]:checked");
+  // require/forbid distinguished by section wrapper: use parent fieldset labels via data-scope
+  const scope = s => [...document.querySelectorAll(`#edCondBox input[data-flag][data-scope="${s}"]:checked`)].map(i => i.dataset.flag);
+  c.require = scope("require"); c.forbid = scope("forbid");
+  if (document.querySelector("#edThemePart")) c.themePart = document.querySelector("#edThemePart").value === "" ? "" : +document.querySelector("#edThemePart").value;
+  if (document.querySelector("#edThemeState")) c.themeState = document.querySelector("#edThemeState").value === "" ? "" : +document.querySelector("#edThemeState").value;
+  if (document.querySelector("#edOpaqueFill")) c.opaqueFill = document.querySelector("#edOpaqueFill").value;
+  if (document.querySelector("#edClipDx")) c.clipDx = +document.querySelector("#edClipDx").value || 0;
+  if (document.querySelector("#edClipDy")) c.clipDy = +document.querySelector("#edClipDy").value || 0;
+  if (document.querySelector("#edGlyph")) c.glyphIndex = document.querySelector("#edGlyph").checked;
+  if (document.querySelector("#edRop")) c.rop = document.querySelector("#edRop").value;
+  return c;
+}
+function renderHookList(host, sessKey, editable){
+  const g = document.createElement("div"); g.className = "sessGroup";
+  const title = SESSIONS.find(s => s[0] === sessKey)[1];
+  g.innerHTML = `<h3>${title}<span class="cnt">${patch[sessKey].length} хуков</span></h3>`;
+  if (!patch[sessKey].length) g.innerHTML += `<div class="emptyNote">В этой сессии пока нет хуков. Добавьте через редактор ниже.</div>`;
+  patch[sessKey].forEach((h, i) => {
+    const r = document.createElement("div");
+    r.className = "hookRow";
+    r.innerHTML = `<span class="api">${h.api}</span><span class="mode">${h.mode}</span>
+      <span class="caller">← ${h.caller}</span><span class="cond">${condSummary(h)}</span>` +
+      (editable ? `<button class="del" title="Удалить">✕</button>` : "");
+    r.addEventListener("click", e => {
+      if (e.target.closest(".del")) return;
+      if (!editable){ setTab(sessKey); openHookDialog(i); return; }
+      openHookDialog(i);
+    });
+    if (editable) r.querySelector(".del").addEventListener("click", () => {
+      patch[sessKey].splice(i, 1);
+      renderCenterTop(); toast(`Хук удалён: ${h.api}`);
+    });
+    g.append(r);
+  });
+  host.append(g);
+}
+function renderCenterTop(){
+  const host = $("#centerTop"); host.innerHTML = "";
+  if (activeTab === "all"){
+    for (const [key] of SESSIONS) renderHookList(host, key, false);
+    return;
+  }
+  const [key, title] = SESSIONS.find(s => s[0] === activeTab);
+  renderHookList(host, key, true);
+  const add = document.createElement("button");
+  add.className = "addHookBtn primary"; add.textContent = "＋ Добавить перехват";
+  add.addEventListener("click", () => openHookDialog(null));
+  host.append(add);
+}
+
+/* ---------- hook editor dialog (ContentDialog-style, as in GlassSettings) ---------- */
+let hookDlgEditIndex = null; // null = новый хук; иначе индекс в patch[activeTab]
+function openHookDialog(editIndex){
+  const sessKey = activeTab === "all" ? "paint" : activeTab;
+  if (activeTab === "all") setTab("paint");
+  hookDlgEditIndex = editIndex;
+  const editing = editIndex !== null ? patch[sessKey][editIndex] : null;
+  $("#hookDlgTitle").textContent = editing ? "Редактирование перехвата" : "Новый перехват";
+  $("#hookDlgSubmit").textContent = editing ? "Сохранить изменения" : "Добавить";
+  const form = $("#hookDlgForm");
+  form.innerHTML = `
+    <div class="edGrid">
+      <div class="field"><label>Перехват (API)</label><select id="edApi" name="api"></select></div>
+      <div class="field"><label>Режим обработчика</label><select id="edMode" name="mode"></select></div>
+      <div class="field"><label>Вызывающий модуль (только имя файла)</label><input type="text" id="edCaller" name="caller" value="${editing?.caller || "ExampleApp.exe"}" placeholder="ExampleApp.exe"></div>
+      <div class="field"><label>Совпадение вызывателя</label>
+        <select id="edMatch" name="match"><option value="direct">direct — непосредственный вызыватель</option><option value="stack" disabled>stack — недоступно до проверки стека в обработчиках</option></select></div>
+    </div>
+    <div id="edCondBox"></div>
+    <p class="note" style="margin-top:10px">Условия генерируются из каталога API: для каждого перехваченного API редактор показывает только те параметры, которые его обработчик реально проверяет.</p>`;
+  const sel = form.querySelector("#edApi");
+  const patchable = API.filter(a => a.kind === "bgs" || a.kind === "txt");
+  for (const a of patchable){
+    const o = document.createElement("option");
+    o.value = a.lib + "!" + a.name;
+    o.textContent = a.lib + "!" + a.name + (a.sess !== sessKey ? ` (по умолчанию: ${a.sess})` : "");
+    sel.append(o);
+  }
+  if (editing) sel.value = editing.api;
+  const refresh = () => {
+    const api = apiByKey(sel.value);
+    const modeSel = form.querySelector("#edMode");
+    modeSel.innerHTML = modesFor(api).map(m => `<option ${editing?.mode === m ? "selected" : ""}>${m}</option>`).join("");
+    const box = form.querySelector("#edCondBox");
+    box.innerHTML = `<fieldset style="border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:10px"><legend>Условия выполнения обработчика</legend>` +
+      buildConditionsEditor(api, editing?.conds || emptyConds()) + `</fieldset>`;
+    const fields = [...box.querySelectorAll(".field")].filter(f => f.querySelector("input[data-flag]"));
+    fields.forEach((f, fi) => f.querySelectorAll("input[data-flag]").forEach(i => i.dataset.scope = fi === 0 ? "require" : "forbid"));
+    if (editing && sel.value === editing.api) modeSel.value = editing.mode;
+  };
+  sel.addEventListener("change", refresh);
+  refresh();
+  const d = $("#hookDialog");
+  if (!d.open){ if (d.showModal) d.showModal(); else d.setAttribute("open", ""); }
+  setTimeout(() => sel.focus(), 50);
+}
+function closeHookDialog(){ const d = $("#hookDialog"); if (d.open) d.close(); }
+$("#hookDlgClose").addEventListener("click", closeHookDialog);
+$("#hookDlgCancel").addEventListener("click", closeHookDialog);
+$("#hookDlgSubmit").addEventListener("click", () => {
+  const form = $("#hookDlgForm");
+  const caller = form.querySelector("#edCaller").value.trim();
+  if (!caller){ form.querySelector("#edCaller").focus(); toast("Укажите вызывающий модуль"); return; }
+  const api = apiByKey(form.querySelector("#edApi").value);
+  const hook = { api: form.querySelector("#edApi").value,
+    mode: form.querySelector("#edMode").value, caller, conds: readConditionsEditor(api) };
+  if (hookDlgEditIndex !== null){ patch[activeTab][hookDlgEditIndex] = hook; toast(`Перехват обновлён: ${hook.api}`); }
+  else { patch[activeTab].push(hook); toast(`Перехват добавлен: ${hook.api} [${hook.mode}]`); }
+  hookDlgEditIndex = null; closeHookDialog(); renderCenterTop();
+});
+$("#hookDialog").addEventListener("cancel", () => { hookDlgEditIndex = null; });
+$("#hookDialog").addEventListener("close", () => { hookDlgEditIndex = null; });
+
+function setTab(tab){
+  activeTab = tab;
+  $$("#sessionTabs button").forEach(x => {
+    const on = x.dataset.tab === tab; x.classList.toggle("on", on); x.setAttribute("aria-selected", on);
+  });
+  renderCenterTop(); renderCenterBottom();
+}
+
+/* ---------- center bottom: call log + detail ---------- */
+function renderCenterBottom(){
+  const host = $("#centerBottom");
+  const rows = activeTab === "all" ? LOG.map((l, i) => [l, i]) : LOG.map((l, i) => [l, i]).filter(([l]) => l.sess === activeTab);
+  host.innerHTML = `<div class="logHead"><span>Время</span><span>API</span><span>Аргументы</span><span>Сессия</span></div>` +
+    rows.map(([l, gi]) => `<div class="logRow ${selectedCall === gi ? "sel" : ""}" data-idx="${gi}" title="Клик — подробности справа; двойной клик — все параметры">
+      <span>${l.time}</span><span>${l.api}</span><span class="args">${l.args}</span><span class="sess ${l.sess}">${l.sess}</span></div>`).join("") +
+    `<p class="stat">Показано ${rows.length} из ${LOG.length} вызовов. Вкладка: <b>${activeTab}</b>.</p>`;
+  host.querySelectorAll(".logRow").forEach(r => {
+    r.addEventListener("click", () => { selectedCall = +r.dataset.idx; renderCenterBottom(); renderCallCard(); });
+    r.addEventListener("dblclick", () => openCallDialog(+r.dataset.idx));
+  });
+}
+function callDetailRows(l){
+  const rows = [["Время", l.time], ["Сессия", l.sess], ["API", l.api], ["Аргументы (строкой)", l.args], ...l.detail];
+  if (l.dc){
+    rows.push(["— Состояние DC —", ""]);
+    rows.push(["Цвет фона (bkColor)", `<span class="swatch" style="background:${l.dc.bkColor.startsWith("0x000000") ? "#111" : l.dc.bkColor.startsWith("0xFFFFFF") ? "#fff" : "#888"}"></span>${l.dc.bkColor}`]);
+    rows.push(["Цвет текста", l.dc.textColor]);
+    rows.push(["Режим фона (bkMode)", l.dc.bkMode]);
+    rows.push(["Кисть DC", l.dc.brush]);
+    rows.push(["Шрифт DC", l.dc.font]);
+  }
+  return rows;
+}
+function renderCallCard(){
+  const l = selectedCall !== null ? LOG[selectedCall] : null;
+  $("#callEmpty").style.display = l ? "none" : "";
+  $("#callKv").style.display = l ? "" : "none";
+  $("#callBtns").style.display = l ? "" : "none";
+  if (!l) return;
+  $("#callKv").innerHTML = callDetailRows(l).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+}
+function openCallDialog(idx){
+  const l = LOG[idx]; if (!l) return;
+  selectedCall = idx; renderCenterBottom(); renderCallCard();
+  $("#dlgTitle").textContent = `${l.api} · ${l.sess} · ${l.time}`;
+  $("#dlgKv").innerHTML = callDetailRows(l).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+  const d = $("#callDialog"); d.showModal ? d.showModal() : d.setAttribute("open", "");
+}
+$("#dlgClose").addEventListener("click", () => $("#callDialog").close());
+$("#dlgClose2").addEventListener("click", () => $("#callDialog").close());
+$("#btnCallDialog").addEventListener("click", () => { if (selectedCall !== null) openCallDialog(selectedCall); });
+$$("#sessionTabs button").forEach(b => b.addEventListener("click", () => setTab(b.dataset.tab)));
+
+/* ---------- actions ---------- */
+function toast(msg){
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2200);
+}
+$("#btnTrace").addEventListener("click", () => {
+  toast(`Трассировка для ${selectedNode.cls} (${selectedNode.hwnd}) — лог ниже`);
+  renderCenterBottom();
+});
+$("#btnRepaint").addEventListener("click", () => toast(`Запрос перерисовки: ${selectedNode.hwnd}`));
+$("#btnApplyTemp").addEventListener("click", () => toast("Временный патч → %TEMP%\\GlassPlatform\\Temp\\… и GlassPatchStore_ApplyTempPatch(path)"));
+$("#btnSavePatch").addEventListener("click", () => toast("Патч сохранён в рабочую папку Patches"));
+$("#selRole").addEventListener("change", e => {
+  const other = e.target.value === "Other";
+  $("#selKind").disabled = other;
+});
+
+/* ---------- header: visual only (no duplicate logic) ---------- */
+$("#btnPlatform").addEventListener("click", e => {
+  const on = e.currentTarget.getAttribute("aria-pressed") !== "true";
+  e.currentTarget.setAttribute("aria-pressed", on);
+  toast(on ? "Платформа запущена" : "Платформа остановлена");
+});
+$("#btnProbe").addEventListener("click", () => toast("Probe: Aim — ЛКМ фиксирует окно, ПКМ открывает меню"));
+$("#btnSaveTop").addEventListener("click", () => toast("Патч сохранён и включён (Local + Enabled)"));
+
+/* ---------- splitters ---------- */
+function dragSplitter(el, onMove){
+  el.addEventListener("pointerdown", e => {
+    el.setPointerCapture(e.pointerId);
+    const move = ev => onMove(ev);
+    const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); saveLayout(); };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", up);
+  });
+}
+dragSplitter($("#splitL"), e => { $("#leftCol").style.width = Math.max(220, Math.min(480, e.clientX)) + "px"; });
+dragSplitter($("#splitR"), e => { $("#rightCol").style.width = Math.max(240, Math.min(520, innerWidth - e.clientX)) + "px"; });
+dragSplitter($("#splitC"), e => {
+  const r = $("#centerCol").getBoundingClientRect();
+  $("#centerTop").style.height = Math.max(120, Math.min(r.height - 140, e.clientY - r.top - 48)) + "px";
+  $("#centerTop").style.flex = "none";
+});
+function saveLayout(){
+  localStorage.setItem("glassui-layout", JSON.stringify({
+    left: $("#leftCol").style.width, right: $("#rightCol").style.width, centerTop: $("#centerTop").style.height,
+  }));
+  toast("Раскладка сохранена (в WinUI — в реестре)");
+}
+// Кнопок «Сохранить/Сбросить раскладку» в шапке нет — раскладка сохраняется
+// автоматически при перетаскивании разделителей (saveLayout).
+(function restore(){
+  try {
+    const l = JSON.parse(localStorage.getItem("glassui-layout") || "{}");
+    if (l.left) $("#leftCol").style.width = l.left;
+    if (l.right) $("#rightCol").style.width = l.right;
+    if (l.centerTop){ $("#centerTop").style.height = l.centerTop; $("#centerTop").style.flex = "none"; }
+  } catch {}
+})();
+
+/* ---------- init ---------- */
+renderApiTree(); renderWindowTree(); renderElementCard(); renderCenterTop(); renderCenterBottom(); renderCallCard();
+</script>
+</body>
+</html>

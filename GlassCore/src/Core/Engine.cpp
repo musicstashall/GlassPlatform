@@ -15,7 +15,8 @@
 #include "Subsystems\TextInkClientRegistry.h"
 #include <Hooks/DropDown.h>
 #include <Hooks/PaintTrace.h>
-#include <Hooks/PatchPaintRuntime.h>
+#include <Hooks/PatchProvider.h>
+#include <Hooks/ApiProbe.h>
 #include <Hooks/ComboLBox.h>
 #include <Hooks/MonthCal.h>
 #include <Hooks/DirectUI.h>
@@ -63,7 +64,7 @@ namespace GlassCore::Engine
     static std::atomic<bool> g_initFailed{ false };
     // Последний успешно начатый шаг Initialize (для диагностики AV / soft-abort).
     static std::atomic<unsigned> g_initStep{ 0 };
-    static HMODULE g_module = nullptr;
+    static std::atomic<HMODULE> g_module{ nullptr };
 
     static void LogInitStep(unsigned step) noexcept
     {
@@ -78,6 +79,16 @@ namespace GlassCore::Engine
     [[nodiscard]] bool InitFailed() noexcept
     {
         return g_initFailed.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] bool IsActive() noexcept
+    {
+        // g_module remains set through engine shutdown. A failed initialization
+        // also keeps ownership: AbortPartialInit may already have installed hooks.
+        return g_initialized.load(std::memory_order_acquire) ||
+               g_initInProgress.load(std::memory_order_acquire) ||
+               g_initFailed.load(std::memory_order_acquire) ||
+               g_module.load(std::memory_order_acquire) != nullptr;
     }
 
     bool Initialize(HMODULE module)
@@ -111,6 +122,16 @@ namespace GlassCore::Engine
         }
 
         if (g_initFailed.load(std::memory_order_acquire))
+        {
+            g_initInProgress.store(false, std::memory_order_release);
+            return false;
+        }
+
+        // Зонд при незапущенной платформе (этап 5): полная инициализация
+        // сначала снимает ApiProbe — детуры зонда и продуктовые не сосуществуют.
+        // If a detour cannot be removed, do not install the product hooks on
+        // top of a partially stopped probe.
+        if (!GlassCore::ApiProbe::Stop())
         {
             g_initInProgress.store(false, std::memory_order_release);
             return false;
@@ -203,6 +224,7 @@ namespace GlassCore::Engine
         GlassCore::DelphiInputIcons::Startup();
         GlassCore::UiRibbon::Startup();
         GlassCore::Root::Startup();
+        GlassCore::PatchProvider::Startup(); // этап 4: сессионные провайдеры патча
         GlassCore::ExplorerFrameControl::Startup();
         GlassCore::IeServerControl::Startup();
         // PaintDispatcher запускается последним среди Startup — провайдеры уже зарегистрированы
@@ -257,7 +279,6 @@ namespace GlassCore::Engine
         if (!g_initialized.exchange(false))
             return;
 
-        GlassCore::PatchPaintRuntime::ReleaseAll();
         GlassCore::PaintTrace::DetachAll();
         GlassCore::Animation::ShutdownHostExit();
         BufferedPaintUnInit();
@@ -272,10 +293,6 @@ namespace GlassCore::Engine
             return;
 
 
-        // Этап 4: сессия студии закрывается раньше PaintDispatcher/DetachAll —
-        // сначала патчевый рантайм (IAT по caller-модулям) и детуры трассы,
-        // без SendMessage: тела хуков видят shutdown-флаги и проходят в оригиналы.
-        GlassCore::PatchPaintRuntime::ReleaseAll();
         GlassCore::PaintTrace::DetachAll();
 
         // 0) Сначала останавливаем анимационный поток

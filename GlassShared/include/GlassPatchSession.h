@@ -15,7 +15,18 @@ namespace GlassShared
 {
     inline constexpr DWORD kGlassPatchSessionVersion = 2; // v2: rect/color/theme/caller в записи трассы
     inline constexpr DWORD kGlassPatchSessionJsonBufferBytes = 16384;
-    inline constexpr DWORD kGlassPatchSessionTraceCapacity = 512;
+    // Root-window repaints can produce several thousand records in the short
+    // trace window. Provide headroom for the observed 3085-record capture so
+    // its opening BeginPaint is not overwritten after only 512 records.
+    inline constexpr DWORD kGlassPatchSessionTraceCapacity = 4096;
+    // ApiProbe и PaintTrace пишут глубину вложенного детура в свободные биты
+    // reserved1. bit3 — признак новой записи; bits 28..31 — глубина (0 —
+    // внешний детур, 1 — вызов внутри него). Оба продьюсера пишут post-order;
+    // старые записи без признака читаются как плоский список с сессионной
+    // группировкой.
+    inline constexpr DWORD kGlassPatchTraceDepthFlag = 1u << 3;
+    inline constexpr DWORD kGlassPatchTraceDepthShift = 28;
+    inline constexpr DWORD kGlassPatchTraceDepthMask = 0x0Fu;
     inline constexpr ULONGLONG kGlassPatchSessionHeartbeatTimeoutMs = 3000;
     inline constexpr const wchar_t* kGlassPatchSessionSectionPrefix =
         L"Local\\GlassPlatform.PatchSession.";
@@ -25,7 +36,7 @@ namespace GlassShared
         GlassPatchSessionCmdNone = 0,
         GlassPatchSessionCmdApplyPreview = 1, // временная классификация HWND по JSON из секции
         GlassPatchSessionCmdClearPreview = 2, // снять предпросмотр (откат по записи)
-        GlassPatchSessionCmdStartTrace = 3,   // traceEnabled = 1 (кольцо уже сброшено студией)
+        GlassPatchSessionCmdStartTrace = 3,   // traceEnabled = 1 (кольцо сброшено при выключенной записи)
         GlassPatchSessionCmdStopTrace = 4,    // traceEnabled = 0
     };
 
@@ -70,9 +81,68 @@ namespace GlassShared
         GlassPatchTraceGradientFill,
         GlassPatchTraceDrawThemeBackground,
         GlassPatchTraceDrawThemeBackgroundEx,
+        // ApiProbe (этап 5): остальные слоты галереи, в конец списка.
+        GlassPatchTraceGetDCEx,
+        GlassPatchTraceCreateCompatibleDC,
+        GlassPatchTraceDeleteDC,
+        GlassPatchTraceDrawTextA,
+        GlassPatchTraceDrawTextExA,
+        GlassPatchTraceExtTextOutA,
+        GlassPatchTraceTextOutA,
+        GlassPatchTraceTabbedTextOutW,
+        GlassPatchTraceTabbedTextOutA,
+        GlassPatchTraceDrawThemeText,
+        GlassPatchTraceGetSysColor,
+        GlassPatchTraceCreateSolidBrush,
+        GlassPatchTraceGetSysColorBrush,
+        GlassPatchTraceGetStockObject,
+        GlassPatchTraceSetDCBrushColor,
+        GlassPatchTraceSetDIBits,
+        GlassPatchTraceDwmSetWindowAttribute,
+        GlassPatchTraceSetWindowCompositionAttribute,
+        GlassPatchTraceDwmExtendFrameIntoClientArea,
+        GlassPatchTraceDwmEnableBlurBehindWindow,
+        GlassPatchTraceAnimateWindow,
+        GlassPatchTraceBeginBufferedPaint,
+        GlassPatchTraceEndBufferedPaint,
+        GlassPatchTraceBufferedPaintClear,
+        GlassPatchTraceBufferedPaintSetAlpha,
+        GlassPatchTraceSetSystemVisualStyle,
+        GlassPatchTraceSetClassLongPtrW,
+        GlassPatchTraceDrawTextWithGlow,
+        GlassPatchTracePaintBackground,
+        GlassPatchTraceRectangle,
+        GlassPatchTraceGdiDrawStream,
+        GlassPatchTraceGetThemeColor,
+        // ApiProbe: объекты, регионы и состояние DC,visible в API Monitor.
+        // Новые ID добавляются только в конец, чтобы старые кольца и фильтр
+        // студии не получали сдвинутые номера API.
+        GlassPatchTraceSelectObject,
+        GlassPatchTraceDeleteObject,
+        GlassPatchTraceCreateCompatibleBitmap,
+        GlassPatchTraceGetObjectW,
+        GlassPatchTraceGetObjectType,
+        GlassPatchTraceCreateRectRgn,
+        GlassPatchTraceGetClipRgn,
+        GlassPatchTraceSelectClipRgn,
+        GlassPatchTraceExtSelectClipRgn,
+        GlassPatchTraceIntersectClipRect,
+        GlassPatchTraceExcludeClipRect,
+        GlassPatchTraceGetRandomRgn,
+        GlassPatchTraceOffsetRgn,
+        GlassPatchTraceGetLayout,
+        GlassPatchTraceGetBoundsRect,
+        GlassPatchTraceSetBoundsRect,
+        GlassPatchTraceSetBkMode,
+        GlassPatchTraceSetTextColor,
+        GlassPatchTraceGetTextMetricsW,
+        GlassPatchTraceMoveToEx,
+        GlassPatchTraceSetTextAlign,
+        GlassPatchTraceGetDeviceCaps,
+        GlassPatchTraceGdiFlush,
     };
 
-    // Одна запись трассы (v2, этап 3): 72 байта при любой разрядности.
+    // Одна запись трассы (v2, этап 3): 88 байт при любой разрядности.
     // Вызыватель — базовый адрес модуля; имя резолвит студия по TOOLHELP-снимку
     // процесса-наблюдателя (строкой в кольце не хранится).
     struct GlassPatchSessionTraceEntry
@@ -90,15 +160,21 @@ namespace GlassShared
         LONG themeState = 0;
         UINT64 callerModuleBase = 0;
         DWORD reserved0 = 0; // этап 2-lite: смещение return address от базы caller-модуля (0 — нет)
-        DWORD reserved1 = 0; // bit0: handled платформой; bit1: сессия из GetDC (не BeginPaint); bits 4..31: номер paint-сессии
+        DWORD reserved1 = 0; // bit0: handled платформой; bit1: сессия из GetDC (не BeginPaint);
+                              // bit2: сессия CompatDC (ApiProbe); bit3: есть глубина детура;
+                              // bits 4..27: номер paint-сессии; bits 28..31: глубина детура
+        UINT64 hdc = 0; // DC вызова (ApiProbe): студия собирает сессии по
+                         // одноименному DC и потоку; 0 — вызов без DC
+        UINT64 returnValue = 0; // возвращаемое значение вызова (ApiProbe;
+                                 // детуры пишут после оригинального API)
     };
 
     // Индексы диагностических счётчиков записи трассы (хвост секции, этап 1):
     // студия сбрасывает перед стартом, PaintTrace инкрементит по причинам.
     inline constexpr DWORD kGlassPatchTraceDbgRecorded = 0;     // записано в кольцо
     inline constexpr DWORD kGlassPatchTraceDbgDisabled = 1;     // пропуск: нет вида/не включено
-    inline constexpr DWORD kGlassPatchTraceDbgHwndMismatch = 2; // пропуск: hwnd != targetHwnd
-    inline constexpr DWORD kGlassPatchTraceDbgThreadMismatch = 3; // пропуск: поток не владелец окна
+    inline constexpr DWORD kGlassPatchTraceDbgHwndMismatch = 2; // пропуск: hwnd вне дерева targetHwnd
+    inline constexpr DWORD kGlassPatchTraceDbgThreadMismatch = 3; // пропуск: окно принадлежит другому процессу (legacy slot name)
     inline constexpr DWORD kGlassPatchTraceDbgNoDcOwner = 4;    // пропуск: DC не из стека сессии
     inline constexpr DWORD kGlassPatchTraceDbgReentry = 5;      // пропуск: реентерабельность Record
     inline constexpr DWORD kGlassPatchTraceDbgBeginPaint = 6;   // paint-сессий (BeginPaint при записи)

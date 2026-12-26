@@ -13,14 +13,16 @@
   <data name="Verify_AskNoPreview" xml:space="preserve"><value>Успешного предпросмотра для этого документа ещё не было. Запустите Auto preview или Test (temp) перед принятием — либо примите патч без отметки verified.</value></data>
   <data name="Verify_Confirm" xml:space="preserve"><value>Подтвердить: работает</value></data>
   <data name="Verify_AcceptUnverified" xml:space="preserve"><value>Принять без verified</value></data>
+  <data name="Trace_HookEditTitle" xml:space="preserve"><value>Изменить перехват</value></data>
+  <data name="Dlg_Save" xml:space="preserve"><value>Сохранить</value></data>
   <data name="Dlg_Cancel" xml:space="preserve"><value>Отмена</value></data>
+  <data name="Dlg_Close" xml:space="preserve"><value>Закрыть</value></data>
   <data name="Btn_PatchMenu" xml:space="preserve"><value>Патч ▾</value></data>
   <data name="Btn_InspectorToggle" xml:space="preserve"><value>Инспектор</value></data>
   <data name="Tree_FilterHint" xml:space="preserve"><value>Фильтр дерева: класс или заголовок</value></data>
   <data name="Scope_AllWords" xml:space="preserve"><value>Область действия: все приложения. Патч применится к любому процессу, где совпал класс окна.</value></data>
   <data name="Scope_ProcessWordsFormat" xml:space="preserve"><value>Область действия: только {0} ({1}). В других приложениях патч не действует.</value></data>
   <data name="Btn_Probe" xml:space="preserve"><value>Probe</value></data>
-  <data name="Btn_CancelProbe" xml:space="preserve"><value>Отменить Probe</value></data>
   <data name="Btn_InteractMode" xml:space="preserve"><value>Взаимодействие</value></data>
   <data name="Btn_AimMode" xml:space="preserve"><value>Наведение</value></data>
   <data name="Btn_SaveEnable" xml:space="preserve"><value>Сохранить и включить</value></data>
@@ -54,7 +56,6 @@
   <data name="Btn_RefreshCatalog" xml:space="preserve"><value>Обновить каталог</value></data>
   <data name="Btn_DownloadEnable" xml:space="preserve"><value>Скачать и включить</value></data>
   <data name="Btn_Disable" xml:space="preserve"><value>Выключить</value></data>
-  <data name="Btn_CancelProbeEsc" xml:space="preserve"><value>Отменить Probe (Esc)</value></data>
   <data name="Btn_TestTemp" xml:space="preserve"><value>Проверить (temp)</value></data>
   <data name="Btn_AcceptTemp" xml:space="preserve"><value>Принять temp</value></data>
   <data name="Btn_DiscardTemp" xml:space="preserve"><value>Удалить temp</value></data>
@@ -63,25 +64,30 @@
   <data name="Status_TempAcceptedFormat" xml:space="preserve"><value>Временный патч принят: сохранён в Local и Enabled, temp-файл удалён ({0}).</value></data>
   <data name="Status_TempDiscardedFormat" xml:space="preserve"><value>Временный патч удалён: {0}.</value></data>
   <data name="Status_NoTempPatch" xml:space="preserve"><value>Нет временного патча для принятия или удаления.</value></data>
-  <data name="Trace_Title" xml:space="preserve"><value>Трасса API (probe-агент)</value></data>
+  <data name="Trace_Title" xml:space="preserve"><value>Конструктор патчей</value></data>
   <data name="Btn_Trace" xml:space="preserve"><value>Собрать трассу API</value></data>
   <data name="Trace_Mode" xml:space="preserve"><value>Режим фона</value></data>
-  <data name="Trace_StatusInitial" xml:space="preserve"><value>Зафиксируй HWND и нажми «Собрать трассу API»: probe-агент принудительно перерисует окно и запишет вызовы API с вызывающим модулем и аргументами.</value></data>
+  <data name="Trace_StatusInitial" xml:space="preserve"><value>Зафиксируй HWND: при включённом «Авто зондирование» трасса собирается автоматически, иначе нажми «Собрать трассу API». Окно перерисуется принудительно, а вызовы API запишутся в кольцо сессии.</value></data>
+  <data name="AutoProbe_Header" xml:space="preserve"><value>Авто зондирование</value></data>
+  <data name="AutoProbe_On" xml:space="preserve"><value>При захвате</value></data>
+  <data name="AutoProbe_Off" xml:space="preserve"><value>Выкл. — вручную</value></data>
+  <data name="Probe_ManageTitle" xml:space="preserve"><value>Управление зондом</value></data>
+  <data name="UnloadProbe_Header" xml:space="preserve"><value>Выгружать зонд после трассировки</value></data>
+  <data name="UnloadProbe_On" xml:space="preserve"><value>Выгружать (платформа выкл.)</value></data>
+  <data name="UnloadProbe_Off" xml:space="preserve"><value>Оставлять загруженным</value></data>
   <data name="Trace_StatusRunning" xml:space="preserve"><value>Трассировка цели…</value></data>
-  <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Собрано групп вызовов: {0}. Отметь хуки, которые нужно включить в патч.</value></data>
+  <data name="Trace_AnalysisRunning" xml:space="preserve"><value>Выполняется анализ...</value></data>
+  <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Собрано групп вызовов: {0} — в логе вызовов ниже. Конструктор патчей не заполняется автоматически.</value></data>
   <data name="Trace_StatusErrorFormat" xml:space="preserve"><value>Ошибка трассы: {0}</value></data>
   <data name="Trace_StatusSessionEmpty" xml:space="preserve"><value>Сессионная трасса платформы пуста: окно не перерисовалось или цель недоступна. Список трасс не изменён.</value></data>
   <data name="Trace_ReasonDisabled" xml:space="preserve"><value>Трасса включена, но цель не задана.</value></data>
   <data name="Trace_ReasonHwnd" xml:space="preserve"><value>Вызовы принадлежат другим окнам (целевой HWND не совпадает).</value></data>
-  <data name="Trace_ReasonThread" xml:space="preserve"><value>Отрисовка идёт в другом потоке.</value></data>
+  <data name="Trace_ReasonThread" xml:space="preserve"><value>Вызовы отрисовки принадлежат другому процессу.</value></data>
   <data name="Trace_ReasonDcOwner" xml:space="preserve"><value>DC не связаны с paint-сессией цели.</value></data>
   <data name="Trace_ReasonReentry" xml:space="preserve"><value>Запись трассы отклонена как реентерабельная.</value></data>
   <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>Окно не перерисовалось за время ожидания.</value></data>
   <data name="Trace_HeaderSessionsFormat" xml:space="preserve"><value>Paint-сессии: {0}</value></data>
   <data name="Trace_FilterByApi" xml:space="preserve"><value>Фильтр по API</value></data>
-  <data name="Trace_SessionAll" xml:space="preserve"><value>Все сессии</value></data>
-  <data name="Trace_SessionBeginPaint" xml:space="preserve"><value>BeginPaint</value></data>
-  <data name="Trace_SessionGetDc" xml:space="preserve"><value>GetDC</value></data>
   <data name="Trace_CondNone" xml:space="preserve"><value>(нет)</value></data>
   <data name="Trace_CondForbid" xml:space="preserve"><value>Запретить флаг:</value></data>
   <data name="Trace_CondRequire" xml:space="preserve"><value>Требовать флаг:</value></data>
@@ -94,7 +100,10 @@
   <data name="Trace_RoleBackground" xml:space="preserve"><value>Фон</value></data>
   <data name="Trace_RoleAll" xml:space="preserve"><value>Все роли</value></data>
   <data name="Trace_SessionHeaderFormat" xml:space="preserve"><value>Paint-сессия S{0} ({1}) · вызовов: {2}</value></data>
-  <data name="Trace_ProbeHeader" xml:space="preserve"><value>Probe-трасса (без paint-сессий)</value></data>
+  <data name="Trace_ThreadHeaderFormat" xml:space="preserve"><value>Поток {0}</value></data>
+  <data name="Trace_LogUnmatchedCloser" xml:space="preserve"><value>сессия открыта вне снимка</value></data>
+  <data name="Trace_LogUnclosedSession" xml:space="preserve"><value>сессия не закрыта в снимке</value></data>
+  <data name="Trace_ProbeHeader" xml:space="preserve"><value>Группы из трассы</value></data>
   <data name="Trace_FilterAllApis" xml:space="preserve"><value>Все API</value></data>
   <data name="Trace_HooksFromRule" xml:space="preserve"><value>Хуки загружены из сохранённого правила. Собери новую трассу или измени выбор.</value></data>
   <data name="ArchWarningTitle" xml:space="preserve"><value>Несовпадение битности — анализ заблокирован</value></data>
@@ -126,9 +135,8 @@
   <data name="Status_InvalidStyleMask" xml:space="preserve"><value>Некорректная маска стиля; используй hex вроде 0x10000000 или оставь поле пустым.</value></data>
   <data name="Status_RepaintRequestedFormat" xml:space="preserve"><value>Запрошена перерисовка: {0}.</value></data>
   <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>Этот HWND больше не существует; дерево — снимок последнего состояния цели.</value></data>
-  <data name="Tree_Title" xml:space="preserve"><value>Дерево окна</value></data>
-  <data name="Tree_Hint" xml:space="preserve"><value>Дерево только по HWND. Включи Probe, при необходимости открой меню/списки в «Взаимодействии», вернись в «Наведение» и наведи на контрол; один корень заменяет прежнее дерево.</value></data>
-  <data name="Tree_SummaryFormat" xml:space="preserve"><value>Одно дерево · корень {0} · узлов: {1}. Клик по узлу подсвечивает элемент в цели.</value></data>
+  <data name="Tree_Title" xml:space="preserve"><value>Окна</value></data>
+  <data name="Tree_EmptyHint" xml:space="preserve"><value>Дерево пока пусто. С помощью HUB курсора (Ctrl+Alt+Shift+P), наведите на окно и зафиксируйте элемент — здесь появится иерархия окон.</value></data>
   <data name="Tree_PathPlaceholder" xml:space="preserve"><value>корень › … › элемент</value></data>
   <data name="Hover_None" xml:space="preserve"><value>Наведение: —</value></data>
   <data name="Hover_Format" xml:space="preserve"><value>Наведение: {0} · {1} · {2}</value></data>
@@ -218,6 +226,7 @@
   <data name="Role_Root" xml:space="preserve"><value>Корень — корневое окно</value></data>
   <data name="Role_Popup" xml:space="preserve"><value>Popup — всплывающее окно</value></data>
   <data name="Role_Control" xml:space="preserve"><value>Control — дочерний контрол</value></data>
+  <data name="Role_Other" xml:space="preserve"><value>Другие — только по патчу</value></data>
   <data name="Role_Tray" xml:space="preserve"><value>Tray — панель задач</value></data>
   <data name="Role_Special" xml:space="preserve"><value>Special — выпадающий список</value></data>
   <data name="Role_Ignored" xml:space="preserve"><value>Ignored — игнорировать</value></data>
@@ -265,10 +274,49 @@
   <data name="Platform_StartFailed" xml:space="preserve">
     <value>Не удалось запустить платформу: GlassCompat.dll не найден рядом со студией или в установленной платформе.</value>
   </data>
+  <data name="Platform_ProbeStopFailed" xml:space="preserve">
+    <value>Платформа не запущена: не удалось безопасно остановить активный зонд.</value>
+  </data>
   <data name="Platform_ConnectedFormat" xml:space="preserve">
     <value>Платформа запущена и подключена к процессу {0}. Нажмите «Авто-предпросмотр».</value>
   </data>
   <data name="Platform_StartedNotConnectedFormat" xml:space="preserve">
     <value>Платформа запущена, но к процессу {0} пока не подключилась. Подождите несколько секунд и нажмите «Авто-предпросмотр» ещё раз.</value>
   </data>
+  <data name="ApiTree_Title" xml:space="preserve"><value>API перехватов</value></data>
+  <data name="ApiTree_EmptyHint" xml:space="preserve"><value>API перехваты пока пусты.</value></data>
+  <data name="Log_Title" xml:space="preserve"><value>Снимок трассы</value></data>
+  <data name="Trace_EmptyInstruction" xml:space="preserve"><value>Выполните захват цели с помощью HUB курсора (Ctrl+Alt+Shift+P), затем инициируйте трассировку автоматически при захвате цели, либо вручную.</value></data>
+  <data name="Log_ColNumber" xml:space="preserve"><value>№</value></data>
+  <data name="Log_ColTime" xml:space="preserve"><value>Время</value></data>
+  <data name="Log_ColModule" xml:space="preserve"><value>Модуль</value></data>
+  <data name="Log_ColApi" xml:space="preserve"><value>API</value></data>
+  <data name="Call_Title" xml:space="preserve"><value>Выбранный вызов</value></data>
+  <data name="Call_Card_Title" xml:space="preserve"><value>Параметры API</value></data>
+  <data name="Call_Column_Parameter" xml:space="preserve"><value>Параметр</value></data>
+  <data name="Call_Column_Value" xml:space="preserve"><value>Значение</value></data>
+  <data name="Call_Api" xml:space="preserve"><value>API</value></data>
+  <data name="Call_Caller" xml:space="preserve"><value>Вызывающий</value></data>
+  <data name="Call_Args" xml:space="preserve"><value>Аргументы</value></data>
+  <data name="Call_Param_Api" xml:space="preserve"><value>API</value></data>
+  <data name="Call_Param_Time" xml:space="preserve"><value>Время</value></data>
+  <data name="Call_Param_Hwnd" xml:space="preserve"><value>HWND</value></data>
+  <data name="Call_Param_Hdc" xml:space="preserve"><value>HDC</value></data>
+  <data name="Call_Param_Rect" xml:space="preserve"><value>Rect</value></data>
+  <data name="Call_Param_Color" xml:space="preserve"><value>Цвет</value></data>
+  <data name="Call_Param_PartState" xml:space="preserve"><value>Part / State</value></data>
+  <data name="Call_Param_Return" xml:space="preserve"><value>return</value></data>
+  <data name="Element_Title" xml:space="preserve"><value>Выбранный элемент</value></data>
+  <data name="Element_Class" xml:space="preserve"><value>Имя класса</value></data>
+  <data name="Element_Hwnd" xml:space="preserve"><value>HWND</value></data>
+  <data name="Element_Size" xml:space="preserve"><value>Размер</value></data>
+  <data name="Element_Pos" xml:space="preserve"><value>Позиция</value></data>
+  <data name="Element_Screen" xml:space="preserve"><value>Экранные координаты</value></data>
+  <data name="Element_Text" xml:space="preserve"><value>Текст окна</value></data>
+  <data name="Element_Process" xml:space="preserve"><value>Процесс</value></data>
+  <data name="Element_Style" xml:space="preserve"><value>Стиль (WS_*)</value></data>
+  <data name="Element_ExStyle" xml:space="preserve"><value>Расширенный стиль (WS_EX_*)</value></data>
+  <data name="Element_NoChips" xml:space="preserve"><value>(нет стандартных битов)</value></data>
+  <data name="Manage_Title" xml:space="preserve"><value>Управление элементом</value></data>
+  <data name="Patch_Title" xml:space="preserve"><value>Патч</value></data>
 </root>

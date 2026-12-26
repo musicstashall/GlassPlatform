@@ -150,6 +150,9 @@
     <ClInclude Include="include\GlassLogProtocol.h" />
     <ClInclude Include="include\GlassMessages.h" />
     <ClInclude Include="include\GlassPatch.h" />
+    <ClInclude Include="include\GlassPatchApiCatalog.h" />
+    <ClInclude Include="include\GlassPatchMatch.h" />
+    <ClInclude Include="include\GlassPatchIndex.h" />
     <ClInclude Include="include\GlassProcessState.h" />
     <ClInclude Include="include\GlassPatchSession.h" />
     <ClInclude Include="include\GlassModuleRefCount.h" />
@@ -253,6 +256,7 @@
     <ClCompile Include="src\PlatformPresenceMonitor.cpp" />
     <ClCompile Include="src\PlatformPresenceState.cpp" />
     <ClCompile Include="src\GlassPatch.cpp" />
+    <ClCompile Include="src\GlassPatchIndex.cpp" />
     <ClCompile Include="src\InjectProcessMap.cpp" />
     <ClCompile Include="src\InjectModuleScan.cpp" />
     <ClCompile Include="src\ForceUnloadGlassModules.cpp" />

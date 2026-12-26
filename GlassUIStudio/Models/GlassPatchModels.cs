@@ -2,28 +2,39 @@ using System.Text.Json.Serialization;
 
 namespace GlassUIStudio.Models;
 
+// Каталог API патчей (схема glasspatch/2). Источник истины —
+// GlassShared/include/GlassPatchApiCatalog.h; здесь зеркало для UI
+// (подписи, фильтры, флаги). Различие с нативным каталогом — ошибка.
 public static class GlassPatchCatalog
 {
-    public sealed record HookSpec(string Api, string Role, bool OpaqueBlack, bool AlphaBrush, bool AlphaText = false);
+    // Вид API: fill — заливка фона (mode black/opaqueBrush), text — текст
+    // (режим не задаётся, альфа по умолчанию).
+    public sealed record HookSpec(
+        string Api, string Kind, string DefaultSession,
+        bool Black = false, bool OpaqueBrush = false, string ConditionFields = "");
 
-    // Только API с реальным IAT-слотом Root-хуков GlassCore (этап IAT-only).
     public static readonly IReadOnlyList<HookSpec> Hooks =
     [
-        new("user32!FillRect", "background", true, true),
-        new("gdi32!PatBlt", "background", true, false),
-        new("uxtheme!DrawThemeBackground", "background", true, true),
-        new("user32!DrawTextW", "text", false, false, true),
-        new("user32!DrawTextExW", "text", false, false, true),
-        new("gdi32!ExtTextOutW", "text", false, false, true),
-        new("uxtheme!DrawThemeTextEx", "text", false, false, true),
-        // gdi32!TextOutW и msimg32!GradientFill убраны из каталога (этап 3):
-        // их Root-тела работают только для rarext.dll; честного патчевого
-        // поведения для произвольного окна нет, а молчаливый no-op вводит
-        // в заблуждение. Трасса покажет эти API как неподдерживаемые.
+        new("user32!FillRect", "fill", "paint", true, true),
+        new("gdi32!PatBlt", "fill", "paint", true, false),
+        new("uxtheme!DrawThemeBackground", "fill", "paint", true, true, "theme"),
+        new("msimg32!GradientFill", "fill", "paint", true, false),
+        new("user32!DrawTextW", "text", "getdc", ConditionFields: "flags|opaqueFill"),
+        new("user32!DrawTextA", "text", "getdc", ConditionFields: "flags|opaqueFill"),
+        new("user32!DrawTextExW", "text", "getdc", ConditionFields: "flags|opaqueFill"),
+        new("user32!DrawTextExA", "text", "getdc", ConditionFields: "flags|opaqueFill"),
+        new("uxtheme!DrawThemeText", "text", "getdc", ConditionFields: "flags|theme"),
+        new("uxtheme!DrawThemeTextEx", "text", "getdc", ConditionFields: "flags|theme"),
+        new("gdi32!TextOutW", "text", "getdc", ConditionFields: "opaqueFill"),
+        new("gdi32!TextOutA", "text", "getdc", ConditionFields: "opaqueFill"),
+        new("gdi32!ExtTextOutW", "text", "getdc", ConditionFields: "flags|opaqueFill|clip|glyph"),
+        new("gdi32!ExtTextOutA", "text", "getdc", ConditionFields: "flags|opaqueFill|clip|glyph"),
+        new("gdi32!TabbedTextOutW", "text", "getdc", ConditionFields: "flags|opaqueFill"),
+        new("gdi32!TabbedTextOutA", "text", "getdc", ConditionFields: "flags|opaqueFill"),
     ];
 
     public static readonly IReadOnlyList<string> Roles =
-        ["Root", "Popup", "Control", "Tray", "Special", "Ignored"];
+        ["Root", "Popup", "Control", "Special", "Other"];
 
     public static readonly IReadOnlyList<string> Kinds =
     [
@@ -39,9 +50,7 @@ public static class GlassPatchCatalog
         "WinUiContentBridge", "WinUiPopupBridge", "ListviewPopup", "ViewControl", "ComboLBox",
         "InternetExplorer_Server", "ShellTray", "ShellNotificationCore", "ShellStartMenuCore",
         "NativeTopLevelRoot", "FileExplorerShellRoot", "FileExplorerIslandContainer",
-        "PopupMenu", "PopupTooltip", "PopupGeneric",
-        "Wtl_PropertyGrid", "Wtl_InplacePropertyEdit", "Wtl_InplacePropertyList",
-        "Wtl_SplitterWindow",
+        "PopupMenu", "PopupTooltip", "PopupGeneric", "Custom",
     ];
 
     // Имена флагов text-out API: инструменты условий студии (forbid/require)
@@ -67,8 +76,9 @@ public static class GlassPatchCatalog
 
     public static IReadOnlyList<(string Name, uint Value)> FlagsFor(string? api) => api switch
     {
-        "gdi32!ExtTextOutW" => EtoFlags,
-        "user32!DrawTextW" or "user32!DrawTextExW" or "uxtheme!DrawThemeTextEx" => DtFlags,
+        "gdi32!ExtTextOutW" or "gdi32!ExtTextOutA" => EtoFlags,
+        "user32!DrawTextW" or "user32!DrawTextA" or "user32!DrawTextExW" or "user32!DrawTextExA" or
+        "uxtheme!DrawThemeText" or "uxtheme!DrawThemeTextEx" => DtFlags,
         _ => [],
     };
 
@@ -86,18 +96,18 @@ public static class GlassPatchCatalog
     public static HookSpec? FindHook(string? api) =>
         api is null ? null : Hooks.FirstOrDefault(h => string.Equals(h.Api, api, StringComparison.OrdinalIgnoreCase));
 
-    public static IReadOnlyList<HookSpec> BackgroundHooks =>
-        Hooks.Where(h => h.Role == "background").ToList();
+    public static bool IsFill(string? api) => FindHook(api)?.Kind == "fill";
+
+    public static IReadOnlyList<HookSpec> FillHooks =>
+        Hooks.Where(h => h.Kind == "fill").ToList();
 
     public static IReadOnlyList<HookSpec> TextHooks =>
-        Hooks.Where(h => h.Role == "text").ToList();
-
+        Hooks.Where(h => h.Kind == "text").ToList();
 }
 
 public sealed class GlassPatchDocument
 {
-    public string Schema { get; set; } = "glasspatch/1";
-    public string Arch { get; set; } = "";
+    public string Schema { get; set; } = "glasspatch/2";
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string? Description { get; set; }
@@ -110,23 +120,13 @@ public sealed class GlassPatchDocument
 public sealed class GlassPatchProcess
 {
     public string Exe { get; set; } = "";
-    public string? Arch { get; set; }
-    public string? Product { get; set; }
-    public GlassPatchVersion? Version { get; set; }
-    public string? Sha256 { get; set; }
-}
-
-public sealed class GlassPatchVersion
-{
-    public string? Min { get; set; }
-    public string? Max { get; set; }
 }
 
 public sealed class GlassPatchRule
 {
     public GlassPatchMatch Match { get; set; } = new();
     public GlassPatchClassification Classify { get; set; } = new();
-    public GlassPatchHooks Hooks { get; set; } = new();
+    public GlassPatchSessions Sessions { get; set; } = new();
     public string Origin { get; set; } = "manual";
     public bool Verified { get; set; }
 }
@@ -134,7 +134,6 @@ public sealed class GlassPatchRule
 public sealed class GlassPatchMatch
 {
     public string Class { get; set; } = "";
-    public string Match { get; set; } = "exact";
     public string? ParentClass { get; set; }
     public bool? Popup { get; set; }
     public string? StyleMask { get; set; }
@@ -146,10 +145,18 @@ public sealed class GlassPatchClassification
     public string Kind { get; set; } = "Button";
 }
 
-public sealed class GlassPatchHooks
+// Хуки правила по сессиям отрисовки (зеркало PaintDispatcher).
+public sealed class GlassPatchSessions
 {
-    public List<GlassPatchHook> Background { get; set; } = [];
-    public List<GlassPatchHook> Text { get; set; } = [];
+    public List<GlassPatchHook> Paint { get; set; } = [];
+    public List<GlassPatchHook> PostPaint { get; set; } = [];
+    public List<GlassPatchHook> GetDC { get; set; } = [];
+    public List<GlassPatchHook> CompatDC { get; set; } = [];
+
+    public IEnumerable<GlassPatchHook> AllHooks() =>
+        Paint.Concat(PostPaint).Concat(GetDC).Concat(CompatDC);
+
+    public int Count => Paint.Count + PostPaint.Count + GetDC.Count + CompatDC.Count;
 }
 
 public sealed class GlassPatchHook
@@ -160,10 +167,10 @@ public sealed class GlassPatchHook
     public GlassPatchHookConditions? Conditions { get; set; }
 
     [JsonIgnore]
-    public bool IsBackground => Mode is "opaqueBlack" or "alphaBrush";
+    public bool IsFill => GlassPatchCatalog.IsFill(Api);
 }
 
-// Условия перехвата хука (схема+1): числовые флаги Win32 API этого вызова.
+// Условия перехвата хука: числовые флаги Win32 API этого вызова.
 public sealed class GlassPatchHookConditions
 {
     public int? RequireFlag { get; set; }
@@ -179,5 +186,4 @@ public sealed class GlassPatchCaller
 {
     public string Module { get; set; } = "";
     public string Match { get; set; } = "direct";
-    public int? MaxDepth { get; set; }
 }

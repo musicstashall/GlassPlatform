@@ -9,30 +9,41 @@ namespace GlassUIStudio.Services;
 
 public sealed class WindowElement
 {
-    public IntPtr Hwnd { get; init; }
-    public string ClassName { get; init; } = "";
-    public string Title { get; init; } = "";
-    public uint ProcessId { get; init; }
-    public string ExeName { get; init; } = "";
-    public string ProcessArch { get; init; } = "x64";
-    public NativeMethods.RECT Rect { get; init; }
-    public NativeMethods.RECT HighlightRect { get; init; }
-    public IntPtr RootOwnerHwnd { get; init; }
-    public bool IsPopup { get; init; }
+    public IntPtr Hwnd { get; set; }
+    public string ClassName { get; set; } = "";
+    public string Title { get; set; } = "";
+    public uint ProcessId { get; set; }
+    public string ExeName { get; set; } = "";
+    public string ProcessArch { get; set; } = "x64";
+    public NativeMethods.RECT Rect { get; set; }
+    public NativeMethods.RECT HighlightRect { get; set; }
+    public IntPtr RootOwnerHwnd { get; set; }
+    public bool IsPopup { get; set; }
     // Captured at lock time so the rule can be edited after the popup HWND closes.
-    public uint Style { get; init; }
-    public string ParentClassName { get; init; } = "";
+    public uint Style { get; set; }
+    public string ParentClassName { get; set; } = "";
     public string DisplayName => ClassName;
+}
+
+public enum CapturedProcessAvailability
+{
+    Alive,
+    // The process object still exists, but the target has exited/crashed.
+    Exited,
+    // The captured process is no longer present (or its PID was reused).
+    NotFound,
+    // The OS could not answer; keep the last known tree rather than guessing.
+    Unknown,
 }
 
 public sealed class WindowNode : INotifyPropertyChanged
 {
-    public IntPtr Hwnd { get; init; }
-    public string ClassName { get; init; } = "";
-    public string Title { get; init; } = "";
-    public string Subtitle { get; init; } = "";
-    public bool IsPopup { get; init; }
-    public WindowNode? Parent { get; init; }
+    public IntPtr Hwnd { get; set; }
+    public string ClassName { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Subtitle { get; set; } = "";
+    public bool IsPopup { get; set; }
+    public WindowNode? Parent { get; set; }
     public List<WindowNode> Children { get; } = [];
 
     // Состояние узла (этап 3): "blocked" / "patch" / "platform" / "".
@@ -59,6 +70,52 @@ public sealed class WindowNode : INotifyPropertyChanged
         _ => new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
     };
 
+    // Видимость элемента (как в CV.au3): visible / hidden / missing.
+    // Выставляется при построении дерева и при переключении глазом.
+    private string _visibilityKind = "visible";
+    public string VisibilityKind
+    {
+        get => _visibilityKind;
+        set
+        {
+            if (_visibilityKind == value)
+                return;
+            _visibilityKind = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(VisibilityBrush));
+        }
+    }
+
+    public Brush VisibilityBrush => _visibilityKind switch
+    {
+        "visible" => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x10, 0x7C, 0x10)),
+        "hidden" => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9C, 0x9C, 0x9C)),
+        "missing" => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xE0, 0x00, 0x00)),
+        _ => new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
+    };
+
+    // Подсветка узла в дереве, как рамка окна при наведении курсором
+    // «крестик»: синяя — ховер прицела, фиолетовая — выбранный/захваченный.
+    public static readonly Brush HoverHighlightBrush =
+        new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x60, 0xCD, 0xFF));
+    public static readonly Brush SelectedHighlightBrush =
+        new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xA7, 0x8B, 0xFA));
+    public static readonly Brush NoHighlightBrush =
+        new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+
+    private Brush _highlightBrush = NoHighlightBrush;
+    public Brush HighlightBrush
+    {
+        get => _highlightBrush;
+        set
+        {
+            if (ReferenceEquals(_highlightBrush, value))
+                return;
+            _highlightBrush = value;
+            OnPropertyChanged();
+        }
+    }
+
     // Иконка узла по виду: контейнер/корень — папка, лист — документ
     // (те же коды, что в дереве GlassSettings).
     public string IconGlyph => Parent is null || Children.Count > 0 ? "\uE8B7" : "\uE8A5";
@@ -81,6 +138,21 @@ public sealed class WindowNode : INotifyPropertyChanged
 
     public string EyeGlyph => "\uE890";
     public double EyeOpacity => _isHidden ? 0.35 : 1.0;
+
+    // Глаз заблокирован скрытым родителем: потомки скрытого элемента
+    // показывают закрытый глаз, клики по ним не обрабатываются.
+    private bool _eyeBlocked;
+    public bool EyeBlocked
+    {
+        get => _eyeBlocked;
+        set
+        {
+            if (_eyeBlocked == value)
+                return;
+            _eyeBlocked = value;
+            OnPropertyChanged();
+        }
+    }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -199,6 +271,62 @@ public static class WindowProbe
 
     public static bool HasChildWindows(IntPtr hwnd) =>
         hwnd != IntPtr.Zero && NativeMethods.GetWindow(hwnd, NativeMethods.GW_CHILD) != IntPtr.Zero;
+
+    public static CapturedProcessAvailability GetCapturedProcessAvailability(WindowElement? info)
+    {
+        if (info is null || info.ProcessId == 0)
+            return CapturedProcessAvailability.NotFound;
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(checked((int)info.ProcessId));
+            // A PID can be reused by another executable. In that case the
+            // captured process is gone even though GetProcessById succeeded.
+            if (!IsSameCapturedProcess(process, info))
+                return CapturedProcessAvailability.NotFound;
+            if (process.HasExited)
+                return CapturedProcessAvailability.Exited;
+            return CapturedProcessAvailability.Alive;
+        }
+        catch (ArgumentException)
+        {
+            return CapturedProcessAvailability.NotFound;
+        }
+        catch (InvalidOperationException)
+        {
+            return CapturedProcessAvailability.NotFound;
+        }
+        catch (OverflowException)
+        {
+            return CapturedProcessAvailability.NotFound;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // Access denied is not evidence that the target exited.
+            return CapturedProcessAvailability.Unknown;
+        }
+        catch
+        {
+            return CapturedProcessAvailability.Unknown;
+        }
+    }
+
+    private static bool IsSameCapturedProcess(System.Diagnostics.Process process, WindowElement info)
+    {
+        if (string.IsNullOrWhiteSpace(info.ExeName))
+            return true;
+        try
+        {
+            var expected = Path.GetFileNameWithoutExtension(info.ExeName) ?? "";
+            var actual = process.ProcessName ?? "";
+            return expected.Length == 0 || actual.Length == 0 ||
+                   string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            // If the identity cannot be queried, do not destroy a valid snapshot.
+            return true;
+        }
+    }
 
     public static string ProcessExeOf(uint pid)
     {
@@ -331,9 +459,8 @@ public static class WindowProbe
             return null;
         }
 
-        if (depth > 0 && !NativeMethods.IsWindowVisible(hwnd) && hwnd != selectedHwnd)
-            return null;
-
+        // Все элементы окна целиком, включая невидимые (как в CV.au3):
+        // видимость показана маркером, скрытые ветки сворачиваются в дереве.
         var cls = ClassNameOf(hwnd);
         var style = (uint)NativeMethods.GetWindowLong32(hwnd, NativeMethods.GWL_STYLE);
         var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
@@ -370,6 +497,42 @@ public static class WindowProbe
         return node;
     }
 
+    // The tree is a snapshot: closing one HWND must not rebuild it and lose
+    // the other captured elements. Mark the destroyed branch with the existing
+    // red missing marker instead.
+    public static void RefreshWindowTreeAvailability(WindowNode? root, bool forceUnavailable = false)
+    {
+        if (root is null)
+            return;
+        RefreshWindowTreeAvailabilityCore(root, forceUnavailable);
+    }
+
+    private static void RefreshWindowTreeAvailabilityCore(WindowNode node, bool ancestorUnavailable)
+    {
+        var exists = !ancestorUnavailable && NativeMethods.IsWindow(node.Hwnd);
+        if (!exists)
+        {
+            node.VisibilityKind = "missing";
+        }
+        else if (node.VisibilityKind == "missing")
+        {
+            // HWND values can be reused; do not leave a stale red marker after
+            // a new window has appeared at the same handle.
+            node.VisibilityKind = NativeMethods.IsWindowVisible(node.Hwnd) ? "visible" : "hidden";
+        }
+        foreach (var child in node.Children)
+            RefreshWindowTreeAvailabilityCore(child, !exists);
+    }
+
+    public static void MarkWindowTreeUnavailable(WindowNode? root)
+    {
+        if (root is null)
+            return;
+        root.VisibilityKind = "missing";
+        foreach (var child in root.Children)
+            MarkWindowTreeUnavailable(child);
+    }
+
     private static IEnumerable<IntPtr> DirectChildren(IntPtr hwnd)
     {
         var result = new List<IntPtr>();
@@ -388,7 +551,7 @@ public static class WindowProbe
         NativeMethods.GetWindowThreadProcessId(root, out var rootPid);
         NativeMethods.EnumWindows((hwnd, _) =>
         {
-            if (hwnd == root || added.Contains(hwnd) || !NativeMethods.IsWindowVisible(hwnd) ||
+            if (hwnd == root || added.Contains(hwnd) ||
                 IsOwnWindow(hwnd) || NativeMethods.GetWindow(hwnd, NativeMethods.GW_OWNER) == IntPtr.Zero)
                 return true;
             NativeMethods.GetWindowThreadProcessId(hwnd, out var pid);

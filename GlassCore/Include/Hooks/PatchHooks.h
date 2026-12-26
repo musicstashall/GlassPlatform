@@ -19,8 +19,10 @@ namespace GlassCore::PatchHooks
         size_t ohk = 0;
         bool paint = true;
         bool dc = true;
-        GlassShared::GlassPatchHookRole role = GlassShared::GlassPatchHookRole::Text;
-        GlassShared::GlassPatchBackgroundMode mode = GlassShared::GlassPatchBackgroundMode::OpaqueBlack;
+        GlassShared::GlassPatchSessionKind session = GlassShared::GlassPatchSessionKind::Paint;
+        bool custom = false; // слот CustomHooks (DrawThemeText, TabbedTextOut*)
+        GlassShared::GlassPatchApiKind kind = GlassShared::GlassPatchApiKind::Text;
+        GlassShared::GlassPatchFillMode mode = GlassShared::GlassPatchFillMode::Black;
         std::wstring api;
         bool alphaText = false;
         GlassShared::GlassPatchHookConditions conditions;
@@ -34,14 +36,21 @@ namespace GlassCore::PatchHooks
 
     [[nodiscard]] bool ResolveHooks(HWND hwnd, std::vector<ResolvedHook>& out) noexcept;
 
-    void RegisterActive(HWND hwnd, const std::vector<ResolvedHook>& hooks) noexcept;
-    void UnregisterActive(HWND hwnd) noexcept;
+    // Только хуки одной сессии (PatchProvider, этап 4).
+    [[nodiscard]] bool ResolveHooksForSession(HWND hwnd, GlassShared::GlassPatchSessionKind session,
+                                              std::vector<ResolvedHook>& out) noexcept;
+
+    // Активное состояние по сессиям: сессии независимы, одна не сносит
+    // другую (paint/postpaint/getdc/compatdc).
+    void RegisterActiveSession(HWND hwnd, GlassShared::GlassPatchSessionKind session,
+                               const std::vector<ResolvedHook>& hooks) noexcept;
+    void UnregisterActiveSession(HWND hwnd, GlassShared::GlassPatchSessionKind session) noexcept;
 
     [[nodiscard]] bool IsActive(HWND hwnd, size_t ohk) noexcept;
     [[nodiscard]] bool GetActiveMode(
-        HWND hwnd, size_t ohk, GlassShared::GlassPatchBackgroundMode& mode) noexcept;
+        HWND hwnd, size_t ohk, GlassShared::GlassPatchFillMode& mode) noexcept;
     [[nodiscard]] bool GetActiveBackgroundMode(
-        HWND hwnd, GlassShared::GlassPatchBackgroundMode& mode) noexcept;
+        HWND hwnd, GlassShared::GlassPatchFillMode& mode) noexcept;
     // Дешёвый гейт фазы 6: один shared-lock + поиск по ohk; аллокаций нет.
     [[nodiscard]] bool GetActiveHookInfo(HWND hwnd, size_t ohk, HookRuntimeInfo& out) noexcept;
 }

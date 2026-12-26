@@ -1,4 +1,6 @@
-﻿using System.ComponentModel;
+using System.Buffers.Binary;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
@@ -7,19 +9,282 @@ using System.Text.Json;
 using System.Runtime.CompilerServices;
 using GlassUIStudio.Models;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
 namespace GlassUIStudio.Services;
 
 public sealed record TraceEventInfo(string Api, string Caller, int Count, string Sample, bool HandledByPlatform = false);
 
+// Snapshot is intentionally taken before the potentially slow probe stop and
+// module resolution. Entries retain caller base addresses; names are resolved
+// later by AnalyzeTraceSnapshot on a worker thread.
+// Head/Total are the native ring cursors. Native Record increments Head before
+// filling an entry and Total at the end, so unequal cursors also detect an
+// in-flight write that a simple post-stop metadata comparison could miss.
+public sealed record TraceSnapshot(
+    IReadOnlyList<TraceRawEntry> Entries, int[] DebugValues, int Head, int Total);
+
+public sealed record TraceAnalysisResult(
+    IReadOnlyList<TraceRawEntry> Raw,
+    IReadOnlyList<TraceEventInfo> Events,
+    int[] DebugValues);
+
+// A single wall-clock/uptime pair keeps all displayed event times in one
+// projection consistent. Native Tick64 values use the same Windows boot clock.
+internal sealed record TraceLogTimeAnchor(DateTime UtcNow, long TickCount64)
+{
+    public static TraceLogTimeAnchor Capture() => new(DateTime.UtcNow, Environment.TickCount64);
+
+    public DateTime ToUtc(long eventTick) =>
+        UtcNow.AddMilliseconds(eventTick - TickCount64);
+}
+
 // Сырая запись сессионной трассы (этап 2): rect/color/theme + caller/session/handled.
+// Hwnd/Tick64/Hdc/ThreadId — для дерева лога: студия собирает сессии
+// по (ThreadId, HDC, тип сессии), не смешивая вызовы разных потоков.
+// ApiProbe и текущий PaintTrace пишут post-order записи с CallDepth; старые
+// PaintTrace записи без глубины сохраняют legacy session fallback.
 public sealed record TraceRawEntry(
     string Api,
     int Left, int Top, int Right, int Bottom,
     uint Color, int Part, int State,
     long CallerModuleBase, uint CallerOffset,
-    uint SessionId, bool HandledByPlatform, string Caller = "", bool SessionFromGetDc = false);
+    uint SessionId, bool HandledByPlatform, string Caller = "", bool SessionFromGetDc = false, bool SessionFromCompatDc = false,
+    long Hwnd = 0, long Tick64 = 0, long Hdc = 0, long ReturnValue = 0,
+    int CallDepth = 0, bool HasCallDepth = false, uint ThreadId = 0);
+
+public enum TraceSessionKind
+{
+    None,
+    Paint,
+    GetDc,
+    CompatDc,
+}
+
+// Узел дерева лога вызовов (центр, нижняя карточка): открыватель сессии
+// и его вызовы; закрыватель — последний child открывателя, поэтому native
+// TreeView скрывает всю сессию вместе при collapse.
+// Клик — подробности в «Выбранном вызове», двойной клик — диалог хука.
+public sealed class TraceLogNode
+{
+    public TraceRawEntry Entry { get; set; } = null!;
+    public List<TraceLogNode> Children { get; } = [];
+    public bool Expanded { get; set; } = true;
+    public bool IsCloser { get; set; }
+    public int RawIndex { get; set; }
+    public TraceSessionKind SessionKind { get; set; }
+    public TraceLogNode? SessionOpener { get; set; }
+    public TraceLogNode? SessionCloser { get; set; }
+    public bool IsAnomalous { get; set; }
+    public bool IsUnclosed { get; set; }
+    public bool IsUnmatchedCloser { get; set; }
+    public bool HasChildren => Children.Count > 0;
+    // Связь с визуальной моделью нужна только для построения RootNodes;
+    // сырое API-дерево по-прежнему принадлежит одному ThreadId.
+    public TraceLogRowViewModel? ViewRow { get; set; }
+}
+
+// Строка таблицы «Параметры API»: имя параметра и его значение.
+public sealed class CallParamRow
+{
+    public string Name { get; set; } = "";
+    public string Value { get; set; } = "";
+    // Чередование фона таблицы «Параметры API» по видимому порядку строк.
+    public bool IsAltRow { get; set; }
+}
+
+// Одна строка визуального API-дерева. Children — сырая иерархия, а не
+// плоский список видимых строк: TreeView сам показывает только раскрытые
+// ветви и не создаёт заново контейнеры остальных строк при expand/collapse.
+public sealed class TraceLogRowViewModel : INotifyPropertyChanged
+{
+    public const double RowHeight = 28;
+
+    public TraceLogNode Node { get; set; } = null!;
+    public TraceRawEntry Raw => Node.Entry;
+    private int _number;
+    public int Number
+    {
+        get => _number;
+        set { if (_number != value) { _number = value; OnPropertyChanged(); } }
+    }
+    public string TimeText { get; set; } = "";
+    internal TraceLogTimeAnchor TimeAnchor { get; set; } = null!;
+    public string Module { get; set; } = "";
+    public string ApiText { get; set; } = "";
+    private double _contentWidth = 720;
+    public double ContentWidth
+    {
+        get => _contentWidth;
+        set { if (_contentWidth != value) { _contentWidth = value; OnPropertyChanged(); } }
+    }
+    public int Level { get; set; }
+    // A closer is the last child of its opener. Align its API text with the
+    // opener instead of adding one more child indentation level. Unmatched
+    // root closers must not produce a negative indentation.
+    public int IndentLevel => Node.IsCloser ? Math.Max(0, Level - 1) : Level;
+    // One guide column per visible API-tree level; the expander has its own slot.
+    // 24 px makes deep API nesting visible without changing the header columns.
+    public const double IndentStep = 24;
+    public double IndentWidth => IndentLevel * IndentStep;
+    public GridLength IndentGridLength => new GridLength(IndentWidth);
+    // Stripe parity describes the visible projection, not the raw capture
+    // number. Number remains RawIndex + 1 and is never used for striping.
+    private bool _isAltRow;
+    public bool IsAltRow
+    {
+        get => _isAltRow;
+        set { if (_isAltRow != value) { _isAltRow = value; OnPropertyChanged(); } }
+    }
+    public bool IsCloser => Node.IsCloser;
+    public bool IsNotCloser => !Node.IsCloser;
+    public bool HasChildren => Node.HasChildren;
+    public bool IsExpanded => Node.Expanded;
+    public bool ShowExpander => Node.HasChildren;
+    public string ExpanderGlyph => Node.Expanded ? "▾" : "▸";
+    // The closer's immediate-parent guide moves into the common expander slot
+    // when its indentation is reduced. Root unmatched closers have no parent.
+    public bool ShowCloserParentGuide => Node.IsCloser && Level > 0;
+    // Нижний сегмент собственной вертикали родителя. Он соединяется expander
+    // с первым ребёнком и поэтому необходим и на вложенных (Level > 0) узлах.
+    public bool ShowParentStart => Node.HasChildren && Node.Expanded;
+    public bool IsAnomalous => Node.IsAnomalous;
+    public Visibility AnomalyVisibility => Node.IsAnomalous ? Visibility.Visible : Visibility.Collapsed;
+    private string _anomalyText = "";
+    public string AnomalyText
+    {
+        get => _anomalyText;
+        set { if (_anomalyText != value) { _anomalyText = value; OnPropertyChanged(); } }
+    }
+    public TraceSessionKind SessionKind { get; set; }
+    public SolidColorBrush RowBackground => SessionKind switch
+    {
+        TraceSessionKind.Paint => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 45, 110, 190)),
+        TraceSessionKind.GetDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 45, 110, 190)),
+        TraceSessionKind.CompatDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 190, 150, 40)),
+        _ => new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
+    };
+    // Additional selected-row border, using the same brush as WindowTreeView.
+    // This is deliberately independent of RowBackground and IsAltRow: selecting
+    // a row must not erase its session color or visible stripe parity.
+    private Brush _highlightBrush = WindowNode.NoHighlightBrush;
+    public Brush HighlightBrush
+    {
+        get => _highlightBrush;
+        set
+        {
+            if (ReferenceEquals(_highlightBrush, value))
+                return;
+            _highlightBrush = value;
+            OnPropertyChanged();
+        }
+    }
+    // Линии связи предков. ShowVertical — сплошная линия предка; последняя
+    // ячейка — elbow immediate parent с верхним/нижним сегментами.
+    public IReadOnlyList<TraceLogGuideCell> Guides { get; set; } = [];
+    public ObservableCollection<TraceLogRowViewModel> Children { get; } = [];
+    internal TreeViewNode? NativeNode { get; set; }
+    internal TraceThreadLogViewModel? Owner { get; set; }
+
+    // These two properties are changed only for rows affected by a branch
+    // transition. The row container and the rest of the list stay in place.
+    private double _animationOffsetY;
+    public double AnimationOffsetY
+    {
+        get => _animationOffsetY;
+        set { if (_animationOffsetY != value) { _animationOffsetY = value; OnPropertyChanged(); } }
+    }
+    private double _animationOpacity = 1;
+    public double AnimationOpacity
+    {
+        get => _animationOpacity;
+        set { if (_animationOpacity != value) { _animationOpacity = value; OnPropertyChanged(); } }
+    }
+
+    public void NotifyExpansionChanged()
+    {
+        OnPropertyChanged(nameof(IsExpanded));
+        OnPropertyChanged(nameof(ExpanderGlyph));
+        OnPropertyChanged(nameof(ShowParentStart));
+    }
+
+    // Ширины настраиваемых колонок (таскаются за разделитель в заголовке).
+    private GridLength _numberWidth = new(44);
+    private GridLength _timeWidth = new(92);
+    private GridLength _moduleWidth = new(132);
+
+    public GridLength NumberWidth
+    {
+        get => _numberWidth;
+        set { if (_numberWidth != value) { _numberWidth = value; OnPropertyChanged(); } }
+    }
+
+    public GridLength TimeWidth
+    {
+        get => _timeWidth;
+        set { if (_timeWidth != value) { _timeWidth = value; OnPropertyChanged(); } }
+    }
+
+    public GridLength ModuleWidth
+    {
+        get => _moduleWidth;
+        set { if (_moduleWidth != value) { _moduleWidth = value; OnPropertyChanged(); } }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+// Отдельное API-дерево и его строки для одного потока.
+// Roots не смешиваются между вкладками: даже одинаковый HDC в разных
+// потоках образует разные session contexts. Rows содержит все модели (в том
+// числе скрытые закрытыми ветвями), поэтому ширины и localization применяются
+// без пересоздания TreeView; RootRows — корни для явных TreeViewNode.
+public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
+{
+    private string _header = "";
+    public uint ThreadId { get; set; }
+    public string Header
+    {
+        get => _header;
+        set { if (_header != value) { _header = value; OnPropertyChanged(); } }
+    }
+    public List<TraceLogNode> Roots { get; } = [];
+    public ObservableCollection<TraceLogRowViewModel> RootRows { get; } = [];
+    public ObservableCollection<TraceLogRowViewModel> Rows { get; } = [];
+    private double _contentWidth = 720;
+    public double ContentWidth
+    {
+        get => _contentWidth;
+        set { if (_contentWidth != value) { _contentWidth = value; OnPropertyChanged(); } }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+public sealed class TraceLogGuideCell
+{
+    public bool ShowVertical { get; set; }
+    public bool ShowTopVertical { get; set; }
+    public bool ShowBottomVertical { get; set; }
+    public bool ShowElbow { get; set; }
+}
+
+// RootNodes mode passes a TreeViewNode to ItemTemplate (not its Content).
+// This small adapter keeps the row template strongly typed with x:Bind.
+public sealed class TraceLogTreeNode : TreeViewNode
+{
+    public TraceLogTreeNode(TraceLogRowViewModel row)
+    {
+        Row = row;
+        Content = row;
+    }
+    public TraceLogRowViewModel Row { get; }
+}
 
 public sealed class TraceEventViewModel : INotifyPropertyChanged
 {
@@ -33,7 +298,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
     public string Sample { get; set; } = "";
 
     // Режимы фона (BWM): заливать чёрным / тем же цветом с альфой.
-    public IReadOnlyList<string> BackgroundModes { get; } = ["opaqueBlack", "alphaBrush"];
+    public IReadOnlyList<string> BackgroundModes { get; } = ["black", "opaqueBrush"];
 
     public string? Mode
     {
@@ -57,6 +322,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
     // Источник сессии заголовка: false — BeginPaint, true — GetDC.
     // HasSessionSource=false у probe-группы (сессий там нет — фильтр не применяется).
     public bool SessionFromGetDc { get; set; }
+    public bool SessionFromCompatDc { get; set; }
     public bool HasSessionSource { get; set; }
 
     // Цвет первого вызова группы (сессионная трасса, поле color записи):
@@ -72,7 +338,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
         ? ""
         : StudioResources.Get(IsBackground ? "Trace_RoleBackground" : "Trace_RoleText");
 
-    public bool SupportsAlphaText => GlassPatchCatalog.FindHook(Api)?.AlphaText == true;
+    public bool SupportsAlphaText => GlassPatchCatalog.FindHook(Api)?.Kind == "text";
     public bool ShowAlphaToggle => !IsSessionHeader && Supported && !IsBackground && SupportsAlphaText;
 
     public bool AlphaText
@@ -255,8 +521,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
         }
     }
 
-    public bool IsBackground =>
-        string.Equals(GlassPatchCatalog.FindHook(Api)?.Role, "background", StringComparison.OrdinalIgnoreCase);
+    public bool IsBackground => GlassPatchCatalog.FindHook(Api)?.Kind == "fill";
 
     public string Detail
     {
@@ -265,7 +530,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
             if (IsSessionHeader)
                 return HeaderText;
             var text = IsBackground
-                ? $"{Caller} ×{Count} [{Mode ?? "opaqueBlack"}] · {Sample}"
+                ? $"{Caller} ×{Count} [{Mode ?? "black"}] · {Sample}"
                 : $"{Caller} ×{Count} · {Sample}";
             if (!IsBackground && FlagsValue != 0)
             {
@@ -312,13 +577,16 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
-public sealed record TraceResult(bool Ok, string Error, IReadOnlyList<TraceEventInfo> Events);
+// Raw — сырые записи кольца (нижний «Снимок трассы»); null при неудаче.
+public sealed record TraceResult(bool Ok, string Error, IReadOnlyList<TraceEventInfo> Events,
+    IReadOnlyList<TraceRawEntry>? Raw = null);
 
-/// <summary>
-/// Injects GlassUIStudio.Probe into the target process and requests an API trace
-/// for one HWND over a per-process named pipe. Agent stays loaded and reconnects
-/// when Studio reopens; hooks are active only during a trace request.
-/// </summary>
+// Зонд (этап 5, D7): встроенный ApiProbe в GlassCore. Старый агент
+// GlassUIStudio.Probe.dll удалён без фолбэка. При незапущенной платформе:
+// маркер Local\GlassCore.ProbeOnly.<pid> -> LoadLibrary(GlassCore) ->
+// GlassCore_ProbeOnlyInit -> ApiProbe пишет в кольцо GlassPatchSession ->
+// перерисовка -> GlassCore_ProbeStop. При запущенной платформе путь —
+// сессионный (MainWindow.RunSessionTraceAsync), здесь не вызываем.
 public sealed class ProbeTraceClient : IAsyncDisposable
 {
     private const uint PROCESS_CREATE_THREAD = 0x0002;
@@ -361,65 +629,48 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         ExactSpelling = true, SetLastError = true)]
     private static extern IntPtr GetModuleHandleW(string? name);
 
-    // GetProcAddress has no A/W variants; ExactSpelling avoids probing GetProcAddressW.
     [DllImport("kernel32.dll", EntryPoint = "GetProcAddress", CharSet = CharSet.Ansi,
         ExactSpelling = true, SetLastError = true)]
     private static extern IntPtr GetProcAddress(IntPtr module, string name);
 
-    private readonly SemaphoreSlim _gate = new(1, 1);
-    private NamedPipeServerStream? _pipe;
-    private uint _pid;
 
-    public async Task<TraceResult> TraceAsync(uint pid, string arch, IntPtr hwnd, int durationMs = 900,
-        CancellationToken ct = default)
+    // «Выгружать зонд после трассировки»: после ProbeStop снять
+    // GlassCore.dll из процесса (только при незапущенной платформе).
+    public bool UnloadAfterTrace { get; set; } = true;
+
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    // Последний pid, в который мог остаться загруженный GlassCore.dll
+    // (если выгрузка после ProbeStop не удалась) — для повторной попытки
+    // при DisposeAsync. 0 — зондов нет.
+    private uint _lastProbePid;
+
+    public async Task<TraceResult> TraceAsync(uint pid, string arch, IntPtr hwnd, int durationMs = 3000,
+        IReadOnlyList<uint>? apiFilter = null, CancellationToken ct = default, IProgress<double>? progress = null)
     {
         if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
             return new TraceResult(false,
                 $"architecture mismatch: studio {PatchPaths.Arch} cannot trace {arch} target", []);
-        // Последняя линия обороны: GlassCore в процессе — Probe не инжектим
-        // (две копии Detours в цепочке портят вызовы; дамп 86976).
-        if (PlatformLauncher.HasGlassCoreLoaded(pid))
+        // null means "all APIs" for callers that do not use the tree. An
+        // explicitly empty tree selection is not the same thing: native
+        // ProbeApiFilter.count == 0 means all, so reject it instead of
+        // silently enabling every detour.
+        if (apiFilter is { Count: 0 })
+            return new TraceResult(false, "no probe APIs selected; enable at least one API", []);
+        // Только запущенная платформа (control-окно) запрещает зонд: GlassCore,
+        // оставшаяся загруженной после прошлого probe-инжекта, безопасна —
+        // ApiProbe::Start идемпотентен.
+        if (PlatformLauncher.HasControlWindow(pid))
             return new TraceResult(false,
-                "platform present (GlassCore loaded): probe injection refused, use session trace", []);
+                "platform present (control window): use session trace", []);
         await _gate.WaitAsync(ct);
         try
         {
-            var connectError = await EnsureConnectedAsync(pid, arch, ct);
-            if (connectError is not null)
-                return new TraceResult(false, connectError, []);
-
-            var request = $"{{\"cmd\":\"trace\",\"hwnd\":{hwnd.ToInt64()},\"durationMs\":{durationMs}}}";
-            await WriteMessageAsync(_pipe!, request, ct);
-            var response = await ReadMessageAsync(_pipe!, ct);
-            StudioLog.Info($"probe trace response pid={pid} hwnd=0x{hwnd.ToInt64():X} bytes={response.Length}");
-            using var doc = JsonDocument.Parse(response);
-            var root = doc.RootElement;
-            if (!root.TryGetProperty("ok", out var ok) || !ok.GetBoolean())
-            {
-                var err = root.TryGetProperty("error", out var e) ? e.GetString() : "trace failed";
-                return new TraceResult(false, err ?? "trace failed", []);
-            }
-            var events = new List<TraceEventInfo>();
-            if (root.TryGetProperty("events", out var evs) && evs.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var ev in evs.EnumerateArray())
-                {
-                    var api = ev.TryGetProperty("api", out var a) ? a.GetString() ?? "" : "";
-                    var caller = ev.TryGetProperty("caller", out var c) ? c.GetString() ?? "" : "";
-                    var count = ev.TryGetProperty("count", out var n) ? n.GetInt32() : 0;
-                    var sample = ev.TryGetProperty("sample", out var s) ? s.GetString() ?? "" : "";
-                    events.Add(new TraceEventInfo(api, caller, count, sample));
-                }
-            }
-            return new TraceResult(true, "", events);
+            return await Task.Run(() => TraceCore(pid, hwnd, durationMs, apiFilter, ct, progress), ct);
         }
         catch (Exception ex)
         {
-            // Раньше фильтр пропускал прочие исключения (например, форму JSON)
-            // наружу с потерей стека. Теперь любой сбой трассы — в crash log.
             App.LogCrash("ProbeTraceClient.TraceAsync", ex);
             StudioLog.Error($"probe trace failed pid={pid}: {ex}");
-            await DisconnectAsync();
             return new TraceResult(false, ex.Message, []);
         }
         finally
@@ -428,90 +679,516 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    // GlassCore.dll в dev-выкладке лежит в родительском каталоге
+    // (Build\\<arch>\\Debug\\GlassUIStudioUnpackaged\\ -> ..), как
+    // и GlassCompat.dll в PlatformLauncher.ResolveCompatDll.
+    private static string? FindCoreDll()
     {
-        await _gate.WaitAsync();
-        try
+        var candidates = new[]
         {
-            await DisconnectAsync();
-        }
-        finally
+            Path.Combine(AppContext.BaseDirectory, "GlassCore.dll"),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "GlassCore.dll")),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "GlassCore.dll")),
+        };
+        foreach (var candidate in candidates)
         {
-            _gate.Release();
-            _gate.Dispose();
+            if (File.Exists(candidate))
+                return candidate;
         }
-    }
-
-    private async Task DisconnectAsync()
-    {
-        if (_pipe is null)
-            return;
-        try
-        {
-            if (_pipe.IsConnected)
-            {
-                await WriteMessageAsync(_pipe, "{\"cmd\":\"quit\"}", CancellationToken.None);
-            }
-        }
-        catch
-        {
-            // target may already be gone
-        }
-        _pipe.Dispose();
-        _pipe = null;
-        _pid = 0;
-    }
-
-    private async Task<string?> EnsureConnectedAsync(uint pid, string arch, CancellationToken ct)
-    {
-        if (_pipe is not null && _pipe.IsConnected && _pid == pid)
-            return null;
-        await DisconnectAsync();
-
-        var dll = FindProbeDll(arch);
-        if (dll is null)
-            return "probe agent GlassUIStudio.Probe.dll not found near studio";
-        if (!File.Exists(dll))
-            return "probe agent is missing: " + dll;
-
-        var pipeName = $"GlassUIStudio.Probe.{pid}";
-        var server = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
-            PipeOptions.Asynchronous);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(6));
-        var waitTask = server.WaitForConnectionAsync(timeout.Token);
-        // Инжекция синхронная (WaitForSingleObject до 5 с): на UI-потоке это
-        // мгновенное зависание студии при старте трассы — только в пул.
-        var injectError = await Task.Run(() => InjectDll(pid, dll));
-        if (injectError is not null)
-        {
-            server.Dispose();
-            return injectError;
-        }
-        try
-        {
-            await waitTask;
-        }
-        catch (OperationCanceledException)
-        {
-            server.Dispose();
-            return "probe agent did not connect to pipe (target protected or injection blocked?)";
-        }
-        _pipe = server;
-        _pid = pid;
-        StudioLog.Info($"probe agent connected pid={pid} arch={arch} dll={dll}");
         return null;
     }
 
-    private static string? FindProbeDll(string arch)
+    private TraceResult TraceCore(uint pid, IntPtr hwnd, int durationMs, IReadOnlyList<uint>? apiFilter,
+        CancellationToken ct, IProgress<double>? progress)
     {
-        if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
+        progress?.Report(0.05);
+        var corePath = FindCoreDll();
+        if (corePath is null)
+            return new TraceResult(false, "GlassCore.dll not found near studio", []);
+
+        PatchSessionClient? session = null;
+        IntPtr marker = IntPtr.Zero;
+        IntPtr remoteBase = IntPtr.Zero;
+        var moduleLoaded = false;
+        var stopCompleted = false;
+        var unloadCompleted = false;
+
+        string? StopProbe()
+        {
+            if (remoteBase == IntPtr.Zero)
+                return "GlassCore module base is unavailable";
+            var called = CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out var ok, out var error);
+            if (!called)
+                return error ?? "GlassCore_ProbeStop call failed";
+            return ok ? null : $"GlassCore_ProbeStop returned failure ({error})";
+        }
+
+        try
+        {
+            if (apiFilter is { Count: 0 })
+                return new TraceResult(false, "no probe APIs selected; enable at least one API", []);
+
+            session = new PatchSessionClient(pid);
+            session.SetTraceTarget(hwnd);
+            // Do not let an already loaded probe write into the new target's
+            // ring while injection and filter setup are in progress.
+            session.SetTraceEnabled(false);
+            session.ResetTraceDbg();
+
+            // Маркер «только зонд»: DllMain пропустит Engine.
+            marker = NativeMethods.CreateFileMappingW(IntPtr.Zero, IntPtr.Zero,
+                NativeMethods.PAGE_READWRITE, 0, 4, $"Local\\GlassCore.ProbeOnly.{pid}");
+            if (marker == IntPtr.Zero)
+                return new TraceResult(false, $"CreateFileMapping(ProbeOnly,{pid}) failed: {Marshal.GetLastWin32Error()}", []);
+
+            var injectError = InjectDll(pid, corePath);
+            if (injectError is not null)
+                return new TraceResult(false, injectError, []);
+            moduleLoaded = true;
+
+            remoteBase = WaitForModuleBase(pid, "GlassCore.dll", 5000);
+            if (remoteBase == IntPtr.Zero)
+                return new TraceResult(false, "GlassCore.dll did not load in target", []);
+
+            // A previous probe may still be installed on a reused GlassCore
+            // image. Stop it before changing the filter; Start is idempotent
+            // and would otherwise keep the old detour set.
+            var previousStopError = StopProbe();
+            if (previousStopError is not null)
+                return new TraceResult(false, $"could not reset previous probe: {previousStopError}", []);
+
+            // The filter is mandatory whenever the caller supplied one. A
+            // failure must never fall back to tracing all detours.
+            if (apiFilter is not null &&
+                !SetRemoteApiFilter(pid, corePath, remoteBase, apiFilter, out var filterErr))
+            {
+                return new TraceResult(false, $"probe api filter failed: {filterErr}", []);
+            }
+
+            if (!CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeOnlyInit", out var initOk, out var initErr))
+                return new TraceResult(false, initErr ?? "GlassCore_ProbeOnlyInit call failed", []);
+            if (!initOk)
+                return new TraceResult(false, "GlassCore_ProbeOnlyInit returned failure", []);
+            _lastProbePid = pid;
+            progress?.Report(0.20);
+
+            // Reset only after the old probe is stopped and the new detours
+            // are installed, then enable recording immediately before repaint.
+            session.ResetTraceRing();
+            session.SetTraceEnabled(true);
+
+            WindowProbe.Repaint(hwnd);
+            var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
+            if (root != IntPtr.Zero && root != hwnd)
+                WindowProbe.Repaint(root);
+
+            // Keep collecting for the whole duration so interaction-dependent
+            // painting is not cut off after the first repaint.
+            progress?.Report(0.35);
+            var deadline = Environment.TickCount64 + Math.Max(900, durationMs);
+            while (Environment.TickCount64 < deadline)
+            {
+                ct.ThrowIfCancellationRequested();
+                Thread.Sleep(50);
+            }
+
+            // Take the quick in-memory snapshot before the potentially slow
+            // stop/drain. If a detour was writing during that copy, recapture
+            // after StopProbe; analysis never consumes a partially written ring.
+            session.SetTraceEnabled(false);
+            var snapshot = session.CaptureTraceSnapshot();
+            progress?.Report(0.40);
+            var stopError = StopProbe();
+            stopCompleted = stopError is null;
+            progress?.Report(0.55);
+            if (stopCompleted &&
+                (snapshot.Head != snapshot.Total ||
+                 snapshot.Head != session.TraceHeadRaw || snapshot.Total != session.TraceCountRaw))
+                snapshot = session.CaptureTraceSnapshot();
+            progress?.Report(0.65);
+            if (stopCompleted && UnloadAfterTrace)
+                unloadCompleted = UnloadProbeDll(pid);
+            progress?.Report(0.75);
+
+            // TraceCore itself runs on Task.Run. Analyze only after the
+            // snapshot and stop, keeping Toolhelp/module resolution off the UI.
+            var analysis = session.AnalyzeTraceSnapshot(pid, snapshot);
+            var events = analysis.Events;
+            var raw = analysis.Raw;
+            progress?.Report(0.90);
+            StudioLog.Info($"probe trace read pid={pid} count={session.TraceCountRaw} " +
+                           $"head={session.TraceHeadRaw} raw={raw.Count} " +
+                           $"dbg=[{string.Join(",", analysis.DebugValues)}]");
+            if (stopError is not null)
+                return new TraceResult(false, stopError, events, raw);
+            if (UnloadAfterTrace && !unloadCompleted)
+                StudioLog.Warn($"probe trace pid={pid}: GlassCore.dll is still loaded after unload attempts");
+            return new TraceResult(true, "", events, raw);
+        }
+        catch (OperationCanceledException)
+        {
+            return new TraceResult(false, "probe cancelled", []);
+        }
+        finally
+        {
+            // Early errors and cancellation must not leave detours recording.
+            // If stop could not complete, do not unload the image: native
+            // ProbeUnload also refuses an unsafe unload, but keeping this
+            // guard here avoids relying on that implementation detail.
+            session?.SetTraceEnabled(false);
+            if (moduleLoaded)
+            {
+                if (remoteBase == IntPtr.Zero)
+                    remoteBase = WaitForModuleBase(pid, "GlassCore.dll", 2000);
+                if (!stopCompleted)
+                {
+                    var cleanupError = StopProbe();
+                    stopCompleted = cleanupError is null;
+                    if (!stopCompleted)
+                        StudioLog.Warn($"probe cleanup pid={pid}: {cleanupError}");
+                }
+                if (UnloadAfterTrace && stopCompleted && !unloadCompleted)
+                    unloadCompleted = UnloadProbeDll(pid);
+            }
+            if (marker != IntPtr.Zero)
+                CloseHandle(marker);
+            session?.Dispose();
+        }
+    }
+
+    // Снять зонд из процесса: один удалённый вызов GlassCore_ProbeUnload —
+    // внутри GlassCore зонд останавливается и модуль выгружается сам
+    // (FreeLibraryAndExitThread). Студия не делает «слепого» FreeLibrary
+    // по remoteBase. Только когда платформа не запущена: движок использует
+    // тот же образ. Модуля нет — тихо выходим. Успех — исчезновение
+    // модуля из снимка процессов.
+    private bool UnloadProbeDll(uint pid)
+    {
+        if (PlatformLauncher.HasControlWindow(pid))
+        {
+            // Платформа использует тот же образ GlassCore.dll — выгрузка
+            // убила бы движок; зонд снимается только внутри GlassCore.
+            StudioLog.Info($"probe unload pid={pid}: platform running, DLL kept");
+            return true; // no safe unload is required for the engine-owned image
+        }
+        // До трёх попыток: первая может проиграть гонку с рисованием
+        // (потоки ещё внутри детуров) или с refcount > 1. База модуля
+        // перерезолвливается на каждой попытке.
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            var remoteBase = WaitForModuleBase(pid, "GlassCore.dll", 2000);
+            if (remoteBase == IntPtr.Zero)
+            {
+                if (_lastProbePid == pid)
+                    _lastProbePid = 0;
+                return true;
+            }
+            var corePath = FindCoreDll();
+            string? err = corePath is null ? "GlassCore.dll not found near studio" : null;
+            if (corePath is not null &&
+                CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeUnload", out _, out err))
+            {
+                // Выгрузка завершается после выхода удалённого потока:
+                // ждём, пока модуль исчезнет из списка процессов.
+                var deadline = Environment.TickCount64 + 2000;
+                while (Environment.TickCount64 < deadline)
+                {
+                    if (WaitForModuleBase(pid, "GlassCore.dll", 200) == IntPtr.Zero)
+                    {
+                        if (_lastProbePid == pid)
+                            _lastProbePid = 0;
+                        StudioLog.Info($"probe unloaded pid={pid} (GlassCore.dll freed)");
+                        return true;
+                    }
+                }
+            }
+            else
+            {
+                StudioLog.Warn($"probe unload pid={pid} attempt {attempt}: ProbeUnload did not complete ({err})");
+            }
+            if (attempt < 3)
+                Thread.Sleep(300);
+        }
+        StudioLog.Warn($"probe unload pid={pid}: module still present after 3 ProbeUnload attempts");
+        return false;
+    }
+
+    private static IntPtr WaitForModuleBase(uint pid, string moduleName, int timeoutMs)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (Environment.TickCount64 < deadline)
+        {
+            var snapshot = NativeMethods.CreateToolhelp32Snapshot(
+                NativeMethods.TH32CS_SNAPMODULE | NativeMethods.TH32CS_SNAPMODULE32, pid);
+            if (snapshot != IntPtr.Zero)
+            {
+                try
+                {
+                    var me = new NativeMethods.MODULEENTRY32W
+                    {
+                        dwSize = (uint)Marshal.SizeOf<NativeMethods.MODULEENTRY32W>(),
+                    };
+                    if (NativeMethods.Module32FirstW(snapshot, ref me))
+                    {
+                        do
+                        {
+                            if (string.Equals(me.szModule, moduleName, StringComparison.OrdinalIgnoreCase))
+                                return me.hModule;
+                        } while (NativeMethods.Module32NextW(snapshot, ref me));
+                    }
+                }
+                finally
+                {
+                    CloseHandle(snapshot);
+                }
+            }
+            Thread.Sleep(100);
+        }
+        return IntPtr.Zero;
+    }
+
+    // Вызов экспорта в целевом процессе: RVA — из локальной копии DLL,
+    // загруженной как datafile (DllMain не выполняется).
+    // Фильтр детуров зонда: структура ApiProbe::ProbeApiFilter
+    // (uint32 count + uint32 ids[256]) пишется в удалённую память и
+    // передаётся единым аргументом CreateRemoteThread.
+    private static bool SetRemoteApiFilter(uint pid, string localDll, IntPtr remoteBase,
+        IReadOnlyList<uint> apiFilter, out string? error)
+    {
+        error = null;
+        if (apiFilter.Count > 256)
+        {
+            error = $"probe API filter has {apiFilter.Count} entries; native capacity is 256";
+            return false;
+        }
+        // ProbeApiFilter is a fixed 1028-byte struct (count + ids[256]).
+        // Allocate and write the complete struct: the native setter copies the
+        // whole object, not just the meaningful prefix.
+        const int probeApiFilterSize = 4 + 256 * 4;
+        var bytes = new byte[probeApiFilterSize];
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(0), (uint)apiFilter.Count);
+        for (var i = 0; i < apiFilter.Count; i++)
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4 + i * 4), apiFilter[i]);
+        var process = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
+                                  PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, false, pid);
+        if (process == IntPtr.Zero)
+        {
+            error = $"OpenProcess failed (win32 {Marshal.GetLastWin32Error()})";
+            return false;
+        }
+        var remote = IntPtr.Zero;
+        var remoteMayBeInUse = false;
+        try
+        {
+            remote = VirtualAllocEx(process, IntPtr.Zero, (UIntPtr)bytes.Length,
+                MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            if (remote == IntPtr.Zero)
+            {
+                error = $"VirtualAllocEx failed (win32 {Marshal.GetLastWin32Error()})";
+                return false;
+            }
+            if (!WriteProcessMemory(process, remote, bytes, (UIntPtr)bytes.Length, out _))
+            {
+                error = $"WriteProcessMemory failed (win32 {Marshal.GetLastWin32Error()})";
+                return false;
+            }
+            var rva = ExportRvaFromFile(localDll, "GlassCore_ProbeSetApiFilter");
+            if (rva is null)
+            {
+                error = "export GlassCore_ProbeSetApiFilter not found";
+                return false;
+            }
+            var thread = CreateRemoteThread(process, IntPtr.Zero, UIntPtr.Zero,
+                remoteBase + rva.Value, remote, 0, out _);
+            if (thread == IntPtr.Zero)
+            {
+                error = $"CreateRemoteThread(ProbeSetApiFilter) failed (win32 {Marshal.GetLastWin32Error()})";
+                return false;
+            }
+            remoteMayBeInUse = true;
+            try
+            {
+                if (WaitForSingleObject(thread, 15000) != WAIT_OBJECT_0)
+                {
+                    // The thread may still be running and holding `remote`.
+                    // Leave the allocation in place rather than creating a
+                    // use-after-free in the target process.
+                    error = "remote call ProbeSetApiFilter timed out";
+                    return false;
+                }
+                remoteMayBeInUse = false;
+                if (!GetExitCodeThread(thread, out var exitCode) || exitCode == 0)
+                {
+                    error = "GlassCore_ProbeSetApiFilter rejected the filter";
+                    return false;
+                }
+                return true;
+            }
+            finally
+            {
+                CloseHandle(thread);
+            }
+        }
+        finally
+        {
+            if (remote != IntPtr.Zero && !remoteMayBeInUse)
+                VirtualFreeEx(process, remote, UIntPtr.Zero, MEM_RELEASE);
+            CloseHandle(process);
+        }
+    }
+
+    private static bool CallRemoteExport(uint pid, string localDll, IntPtr remoteBase, string exportName,
+        out bool ok, out string? error)
+    {
+        ok = false;
+        error = null;
+        // RVA из PE-заголовков файла: GetProcAddress на модуле,
+        // загруженном как datafile/image-resource, экспорты не резолвит.
+        var rva = ExportRvaFromFile(localDll, exportName);
+        if (rva is null)
+        {
+            error = $"export {exportName} not found";
+            return false;
+        }
+        {
+            var remoteAddr = remoteBase + rva.Value;
+            var process = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
+                                      PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, false, pid);
+            if (process == IntPtr.Zero)
+            {
+                error = $"OpenProcess failed (win32 {Marshal.GetLastWin32Error()})";
+                return false;
+            }
+            try
+            {
+                var thread = CreateRemoteThread(process, IntPtr.Zero, UIntPtr.Zero, remoteAddr, IntPtr.Zero, 0, out _);
+                if (thread == IntPtr.Zero)
+                {
+                    error = $"CreateRemoteThread({exportName}) failed (win32 {Marshal.GetLastWin32Error()})";
+                    return false;
+                }
+                try
+                {
+                    if (WaitForSingleObject(thread, 15000) != WAIT_OBJECT_0)
+                    {
+                        error = $"remote call {exportName} timed out";
+                        return false;
+                    }
+                    if (!GetExitCodeThread(thread, out var exitCode))
+                    {
+                        error = $"GetExitCodeThread({exportName}) failed";
+                        return false;
+                    }
+                    ok = exitCode != 0;
+                    return true;
+                }
+                finally
+                {
+                    CloseHandle(thread);
+                }
+            }
+            finally
+            {
+                CloseHandle(process);
+            }
+        }
+    }
+
+    // RVA экспорта по имени из PE-заголовков файла (без загрузки DLL).
+    private static IntPtr? ExportRvaFromFile(string path, string exportName)
+    {
+        try
+        {
+            var bytes = File.ReadAllBytes(path);
+            if (bytes.Length < 0x40 || bytes[0] != (byte)'M' || bytes[1] != (byte)'Z')
+                return null;
+            var peOffset = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(0x3C));
+            if (peOffset < 0 || peOffset + 24 > bytes.Length ||
+                bytes[peOffset] != (byte)'P' || bytes[peOffset + 1] != (byte)'E')
+                return null;
+            var numSections = BinaryPrimitives.ReadUInt16LittleEndian(
+                bytes.AsSpan(peOffset + 4 + 2));
+            var optSize = BinaryPrimitives.ReadUInt16LittleEndian(
+                bytes.AsSpan(peOffset + 4 + 16));
+            var opt = peOffset + 24;
+            if (opt + 2 > bytes.Length)
+                return null;
+            var magic = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(opt));
+            var dataDir = magic == 0x20B ? opt + 112 : opt + 96; // PE32+ / PE32
+            if (opt + 60 > bytes.Length)
+                return null;
+            var sizeOfImage = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(opt + 56));
+            if (dataDir + 8 > bytes.Length || opt + optSize > bytes.Length)
+                return null;
+            var exportRva = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dataDir));
+            var exportSize = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dataDir + 4));
+            if (exportRva == 0 || exportSize == 0)
+                return null;
+
+            int RvaToOffset(uint rva)
+            {
+                var sections = opt + optSize;
+                for (var i = 0; i < numSections; ++i)
+                {
+                    var sh = sections + i * 40;
+                    if (sh + 40 > bytes.Length)
+                        return -1;
+                    var vsize = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 8));
+                    var vaddr = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 12));
+                    var rawSize = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 16));
+                    var rawPtr = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 20));
+                    if (rva >= vaddr && rva < vaddr + Math.Max(vsize, rawSize))
+                        return (int)(rawPtr + (rva - vaddr));
+                }
+                return -1;
+            }
+
+            var dirOffset = RvaToOffset(exportRva);
+            if (dirOffset < 0 || dirOffset + 48 > bytes.Length)
+                return null;
+            var numberOfNames = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 24));
+            // IMAGE_EXPORT_DIRECTORY: 28 AddressOfFunctions, 32 AddressOfNames,
+            // 36 AddressOfNameOrdinals (20 NumberOfFunctions, 24 NumberOfNames).
+            var addressOfFunctions = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 28));
+            var addressOfNames = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 32));
+            var addressOfOrdinals = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 36));
+            for (uint i = 0; i < numberOfNames; ++i)
+            {
+                var nameOffset = RvaToOffset(addressOfNames + i * 4);
+                if (nameOffset < 0 || nameOffset + 4 > bytes.Length)
+                    return null;
+                var nameRva = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(nameOffset));
+                var strOffset = RvaToOffset(nameRva);
+                if (strOffset < 0)
+                    return null;
+                var end = strOffset;
+                while (end < bytes.Length && bytes[end] != 0)
+                    ++end;
+                if (string.Compare(Encoding.ASCII.GetString(bytes, strOffset, end - strOffset),
+                        exportName, StringComparison.Ordinal) != 0)
+                    continue;
+                var ordinalOffset = RvaToOffset(addressOfOrdinals + i * 2);
+                if (ordinalOffset < 0 || ordinalOffset + 2 > bytes.Length)
+                    return null;
+                var functionOffset = RvaToOffset(addressOfFunctions +
+                    (uint)BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(ordinalOffset)) * 4u);
+                if (functionOffset < 0 || functionOffset + 4 > bytes.Length)
+                    return null;
+                var functionRva = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(functionOffset));
+                // Переадресация (forwarder) — не функция модуля.
+                if (functionRva >= exportRva && functionRva < exportRva + exportSize)
+                    return null;
+                // Защита от мусора: RVA функции обязан лежать внутри образа.
+                if (functionRva == 0 || functionRva >= sizeOfImage)
+                    return null;
+                return new IntPtr(unchecked((int)functionRva));
+            }
             return null;
-        // x64/x86 — разные продукты в разных каталогах: имя одно, без разрядности.
-        var fileName = "GlassUIStudio.Probe.dll";
-        var baseDir = AppContext.BaseDirectory;
-        var candidate = Path.Combine(baseDir, fileName);
-        return File.Exists(candidate) ? candidate : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static string? InjectDll(uint pid, string dllPath)
@@ -572,26 +1249,94 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
     }
 
-    private static async Task WriteMessageAsync(Stream stream, string text, CancellationToken ct)
+    // Остановить зонд внутри GlassCore (снять детуры ApiProbe), не
+    // выгружая DLL: при запущенной платформе образ принадлежит движку.
+    // Ждёт конца текущей трассы (_gate), чтобы не размонтировать хуки
+    // посреди сбора. Возвращает true, если вызов ProbeStop завершился.
+    public async Task<bool> StopProbeAsync(uint pid)
     {
-        var body = Encoding.UTF8.GetBytes(text);
-        var header = BitConverter.GetBytes((uint)body.Length);
-        await stream.WriteAsync(header, ct);
-        await stream.WriteAsync(body, ct);
-        await stream.FlushAsync(ct);
+        await _gate.WaitAsync();
+        try
+        {
+            var remoteBase = WaitForModuleBase(pid, "GlassCore.dll", 2000);
+            if (remoteBase == IntPtr.Zero)
+                return true; // зонда нет — нечего останавливать
+            var corePath = FindCoreDll();
+            if (corePath is null)
+            {
+                StudioLog.Warn($"stop probe pid={pid}: GlassCore.dll not found near studio");
+                return false;
+            }
+            var called = CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out var stopped, out var err);
+            if (!called || !stopped)
+            {
+                StudioLog.Warn($"stop probe pid={pid}: {err ?? "GlassCore_ProbeStop returned failure"}");
+                return false;
+            }
+            if (_lastProbePid == pid)
+                _lastProbePid = 0;
+            return true;
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
-    private static async Task<string> ReadMessageAsync(Stream stream, CancellationToken ct)
+    // Синхронная выгрузка при закрытии студии: fire-and-forget
+    // DisposeAsync() не успевал — процесс уходил раньше, чем
+    // удалённый FreeLibrary завершился, и зонд оставался в цели.
+    // Тогл «выгружать после трассировки» на закрытии не гейтит:
+    // это уборка, а не трассировка.
+    public void Dispose()
     {
-        var header = new byte[4];
-        await stream.ReadExactlyAsync(header, ct);
-        var size = BitConverter.ToUInt32(header, 0);
-        if (size == 0 || size > 1024 * 1024)
-            throw new IOException("invalid probe response size");
-        var body = new byte[size];
-        await stream.ReadExactlyAsync(body, ct);
-        return Encoding.UTF8.GetString(body);
+        var gateTaken = false;
+        try
+        {
+            // Идущая трасса владеет _gate: выгрузка посреди TraceCore
+            // (ProbeStop поверх живого захвата) только портит сбор.
+            // Ждём её завершения (с запасом на таймауты TraceCore).
+            gateTaken = _gate.Wait(TimeSpan.FromSeconds(10));
+            if (!gateTaken)
+            {
+                // TraceCore's own finally performs stop/unload when the trace
+                // finishes. Never unload underneath a live detour drain.
+                StudioLog.Warn("probe unload on close: trace still running after 10s; leaving cleanup to the trace");
+                return;
+            }
+            if (_lastProbePid != 0)
+            {
+                StudioLog.Info($"probe unload on close pid={_lastProbePid} (platform running: {PlatformLauncher.HasControlWindow(_lastProbePid)})");
+                UnloadProbeDll(_lastProbePid);
+            }
+            else
+            {
+                StudioLog.Info("probe unload on close: no probe pid recorded");
+            }
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn($"probe unload on close failed: {ex}");
+        }
+        finally
+        {
+            if (gateTaken)
+                _gate.Release();
+        }
+    }
 
-        // unreachable
+    public async ValueTask DisposeAsync()
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            // _gate уже взят — выгружаем напрямую, без повторного ожидания.
+            if (_lastProbePid != 0)
+                UnloadProbeDll(_lastProbePid);
+            _gate.Dispose();
+        }
+        catch
+        {
+        }
     }
 }

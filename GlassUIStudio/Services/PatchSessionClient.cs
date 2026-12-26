@@ -32,9 +32,11 @@ public sealed class PatchSessionClient : IDisposable
     private const int OffPatchJson = 312; // 56 + 128 wchar
     private const int JsonBufferBytes = 16384;
     private const int OffTrace = OffPatchJson + JsonBufferBytes;
-    private const int TraceEntrySize = 72; // v2: rect/color/theme/callerModuleBase (GlassPatchSession.h)
-    private const int TraceCapacity = 512;
-    private const int TraceDbgCapacityCount = 9;
+    private const int TraceEntrySize = 88; // v2: rect/color/theme/callerModuleBase/hdc/returnValue (GlassPatchSession.h)
+    // Mirror kGlassPatchSessionTraceCapacity. The larger ring keeps the observed
+    // capture, including the BeginPaint immediately before the retained window.
+    private const int TraceCapacity = 4096;
+    private const int TraceDbgCapacityCount = 8; // kGlassPatchTraceDbgCapacity
     private const int TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize; // хвост (этап 1)
     private const int SectionSize = TraceDbgOffset + TraceDbgCapacityCount * 4;
 
@@ -54,6 +56,7 @@ public sealed class PatchSessionClient : IDisposable
 
     // Имена API в каталожной форме "модуль!Имя" (как Probe-трасса): каталог и
     // вердикт Auto считают группы по этим строкам.
+    // Порядок — зеркало GlassShared::GlassPatchTraceApi (GlassPatchSession.h).
     private static readonly string[] TraceApiNames =
     {
         "", "user32!BeginPaint", "user32!EndPaint", "user32!GetDC", "user32!ReleaseDC",
@@ -63,7 +66,44 @@ public sealed class PatchSessionClient : IDisposable
         "gdi32!StretchDIBits", "user32!DrawFrameControl", "user32!DrawEdge",
         "user32!DrawIconEx", "msimg32!GradientFill",
         "uxtheme!DrawThemeBackground", "uxtheme!DrawThemeBackgroundEx",
+        // ApiProbe (этап 5)
+        "user32!GetDCEx", "gdi32!CreateCompatibleDC", "gdi32!DeleteDC",
+        "user32!DrawTextA", "user32!DrawTextExA", "gdi32!ExtTextOutA", "gdi32!TextOutA",
+        "gdi32!TabbedTextOutW", "gdi32!TabbedTextOutA", "uxtheme!DrawThemeText",
+        "user32!GetSysColor", "gdi32!CreateSolidBrush", "user32!GetSysColorBrush",
+        "user32!GetStockObject", "gdi32!SetDCBrushColor", "gdi32!SetDIBits",
+        "dwmapi!DwmSetWindowAttribute", "user32!SetWindowCompositionAttribute",
+        "dwmapi!DwmExtendFrameIntoClientArea", "dwmapi!DwmEnableBlurBehindWindow",
+        "user32!AnimateWindow", "uxtheme!BeginBufferedPaint", "uxtheme!EndBufferedPaint",
+        "uxtheme!BufferedPaintClear", "uxtheme!BufferedPaintSetAlpha",
+        "uxtheme!SetSystemVisualStyle", "user32!SetClassLongPtrW",
+        "uxtheme!DrawTextWithGlow", "dui70!PaintBackground", "gdi32!Rectangle",
+        "gdi32!GdiDrawStream", "uxtheme!GetThemeColor",
+        "gdi32!SelectObject", "gdi32!DeleteObject", "gdi32!CreateCompatibleBitmap",
+        "gdi32!GetObjectW", "gdi32!GetObjectType", "gdi32!CreateRectRgn",
+        "gdi32!GetClipRgn", "gdi32!SelectClipRgn", "gdi32!ExtSelectClipRgn",
+        "gdi32!IntersectClipRect", "gdi32!ExcludeClipRect", "gdi32!GetRandomRgn",
+        "gdi32!OffsetRgn", "gdi32!GetLayout", "gdi32!GetBoundsRect",
+        "gdi32!SetBoundsRect", "gdi32!SetBkMode", "gdi32!SetTextColor",
+        "gdi32!GetTextMetricsW", "gdi32!MoveToEx", "gdi32!SetTextAlign",
+        "gdi32!GetDeviceCaps", "gdi32!GdiFlush",
     };
+
+    // Имя API («user32!FillRect») -> id записи кольца (индекс в TraceApiNames).
+    // Для фильтра детуров зонда по дереву API студии.
+    public static bool TryApiIdForName(string api, out uint id)
+    {
+        for (uint i = 0; i < (uint)TraceApiNames.Length; i++)
+        {
+            if (string.Equals(TraceApiNames[i], api, StringComparison.OrdinalIgnoreCase))
+            {
+                id = i;
+                return true;
+            }
+        }
+        id = 0;
+        return false;
+    }
 
     private readonly uint _pid;
     private readonly IntPtr _mapping;
@@ -225,6 +265,13 @@ public sealed class PatchSessionClient : IDisposable
 
     public Task StopTraceAsync() => Task.Run(StopTrace);
 
+    public Task<(bool Ok, string Error)> StopTraceWithResultAsync() =>
+        Task.Run(() =>
+        {
+            var ok = TryStopTrace(out var error);
+            return (ok, error);
+        });
+
     public bool TryStartTrace(out string error)
     {
         error = "";
@@ -234,9 +281,11 @@ public sealed class PatchSessionClient : IDisposable
             error = "WndCompat control window not found";
             return false;
         }
-        // Сброс кольца до старта: детуры ещё выключены (traceEnabled=0).
-        WriteInt32(OffTraceHead, 0);
-        WriteInt32(OffTraceCount, 0);
+        // StopTrace leaves detours attached but disables recording. Explicitly
+        // disable it before resetting so a previous session cannot append to
+        // the new ring while the start command is being prepared.
+        SetTraceEnabled(false);
+        ResetTraceRing();
         // Attach детуров приостанавливает все потоки цели: в большом процессе
         // это дольше 2 с. Короткий таймаут рвал протокол (StopTrace поверх
         // ещё идущего StartTrace терял обе команды, трасса оставалась пустой).
@@ -244,7 +293,10 @@ public sealed class PatchSessionClient : IDisposable
     }
 
     // Дренаж детуров на стороне платформы долгий — тот же запас времени.
-    public void StopTrace() => SendCommand(CmdStopTrace, 15000, out _);
+    public void StopTrace() => TryStopTrace(out _);
+
+    public bool TryStopTrace(out string error) =>
+        SendCommand(CmdStopTrace, 15000, out error);
 
     public void ClearPreview() => SendCommand(CmdClearPreview, out _);
 
@@ -254,6 +306,8 @@ public sealed class PatchSessionClient : IDisposable
     // нельзя выбрать в ручное правило (MainWindow: CanSelect=false).
     // Сырой счётчик кольца (диагностика/ожидание первых записей).
     public int TraceCountRaw => ReadInt32(OffTraceCount);
+    public int TraceHeadRaw => ReadInt32(OffTraceHead);
+    public int TraceEnabledRaw => ReadInt32(OffTraceEnabled);
 
     // Счётчики причин отброса записи трассы (этап 1): индексы — зеркало
     // kGlassPatchTraceDbg* в GlassPatchSession.h. Заполняется при каждом
@@ -292,99 +346,154 @@ public sealed class PatchSessionClient : IDisposable
     }
 
     // Сырые записи трассы (этап 2): окна/сессии для группировки в студии.
-    public IReadOnlyList<TraceRawEntry> ReadTraceRaw()
+    // Логический порядок кольца: слоты — (head - count .. head - 1) mod
+    // capacity. Чтение с физического 0 после оборачивания traceHead
+    // ротирует записи (новые первыми, старые следом) — дерево лога
+    // получалось «вверх ногами» по времени.
+    private static int RingFirstSlot(int head, int count) =>
+        ((head - count) % TraceCapacity + TraceCapacity) % TraceCapacity;
+
+    // Read the ring without resolving modules. Native Record increments Head
+    // before filling an entry and Total at the end. Retry a short copy until
+    // both cursors agree before and after it; a stable ring is read only once.
+    // Toolhelp module resolution is deliberately left to AnalyzeTraceSnapshot.
+    public TraceSnapshot CaptureTraceSnapshot()
     {
-        var total = ReadInt32(OffTraceCount);
-        if (total <= 0) return Array.Empty<TraceRawEntry>();
-        var start = total > TraceCapacity ? total - TraceCapacity : 0;
-        var modules = ResolveModuleNames(_pid);
-        var result = new List<TraceRawEntry>();
-        for (int i = start; i < total; i++)
+        for (var attempt = 0; attempt < 100; attempt++)
         {
-            var entry = IntPtr.Add(_view, OffTrace + (i % TraceCapacity) * TraceEntrySize);
-            var apiId = (uint)ReadInt32At(entry);
-            if (apiId == 0 || apiId >= (uint)TraceApiNames.Length) continue;
-            var reserved1 = (uint)ReadInt32At(IntPtr.Add(entry, 68));
-            var callerBase = ReadInt64At(IntPtr.Add(entry, 56));
-            var callerName = callerBase != 0 && modules.TryGetValue(callerBase, out var cn) ? cn : "";
-            result.Add(new TraceRawEntry(
-                TraceApiNames[apiId],
-                ReadInt32At(IntPtr.Add(entry, 24)), ReadInt32At(IntPtr.Add(entry, 28)),
-                ReadInt32At(IntPtr.Add(entry, 32)), ReadInt32At(IntPtr.Add(entry, 36)),
-                (uint)ReadInt32At(IntPtr.Add(entry, 40)),
-                ReadInt32At(IntPtr.Add(entry, 44)), ReadInt32At(IntPtr.Add(entry, 48)),
-                callerBase,
-                (uint)ReadInt32At(IntPtr.Add(entry, 60)),
-                reserved1 >> 4, (reserved1 & 1) != 0, callerName, (reserved1 & 2) != 0));
+            var snapshot = CaptureTraceSnapshotCore();
+            if (snapshot.Head == snapshot.Total &&
+                snapshot.Head == ReadInt32(OffTraceHead) &&
+                snapshot.Total == ReadInt32(OffTraceCount))
+            {
+                if (snapshot.Total > TraceCapacity)
+                {
+                    StudioLog.Warn($"session trace ring overflow pid={_pid}: total={snapshot.Total} " +
+                                   $"capacity={TraceCapacity}; oldest records were overwritten");
+                }
+                TraceSnapshotDiagnostics.TryWrite(_pid, snapshot);
+                return snapshot;
+            }
+            Thread.Sleep(1);
         }
-        return result;
+        throw new InvalidOperationException("trace ring did not become stable");
     }
 
-    public IReadOnlyList<TraceEventInfo> ReadTrace()
+    private TraceSnapshot CaptureTraceSnapshotCore()
     {
         var total = ReadInt32(OffTraceCount);
+        var head = ReadInt32(OffTraceHead);
+        var debug = ReadTraceDbgBlock();
+        TraceDbgValues = debug;
         if (total <= 0)
         {
-            StudioLog.Warn($"session trace read empty: count={total} head={ReadInt32(OffTraceHead)} " +
-                           $"enabled={ReadInt32(OffTraceEnabled)} targetHwnd=0x{ReadInt64At(IntPtr.Add(_view, OffTargetHwnd)):X}");
-            return Array.Empty<TraceEventInfo>();
+            StudioLog.Warn($"session trace read empty: count={total} head={head} " +
+                           $"enabled={ReadInt32(OffTraceEnabled)} targetHwnd=0x{ReadInt64At(IntPtr.Add(_view, OffTargetHwnd)):X} " +
+                           $"dbg=[{string.Join(",", debug)}]");
+            return new TraceSnapshot(Array.Empty<TraceRawEntry>(), debug, head, total);
         }
-        TraceDbgValues = ReadTraceDbgBlock();
-        var modules = ResolveModuleNames(_pid);
-        var start = total > TraceCapacity ? total - TraceCapacity : 0;
-        var order = new List<uint>();
-        var counts = new Dictionary<uint, int>();
-        var samples = new Dictionary<uint, string>();
-        var handled = new Dictionary<uint, bool>();
-        var callers = new Dictionary<uint, string>();
-        for (var i = start; i < total; i++)
+
+        var count = Math.Min(total, TraceCapacity);
+        var firstSlot = RingFirstSlot(head, count);
+        // One contiguous copy of the ring is much cheaper than a Marshal.Copy
+        // allocation for every field of every entry. The recording flag was
+        // cleared by the caller before this method, so head/count are stable.
+        var buffer = new byte[TraceCapacity * TraceEntrySize];
+        Marshal.Copy(IntPtr.Add(_view, OffTrace), buffer, 0, buffer.Length);
+        var result = new List<TraceRawEntry>(count);
+        for (var k = 0; k < count; k++)
         {
-            var entry = IntPtr.Add(_view, OffTrace + (i % TraceCapacity) * TraceEntrySize);
-            var apiId = (uint)ReadInt32At(entry);
+            var entryOffset = ((firstSlot + k) % TraceCapacity) * TraceEntrySize;
+            var apiId = (uint)BitConverter.ToInt32(buffer, entryOffset);
             if (apiId == 0 || apiId >= (uint)TraceApiNames.Length)
                 continue;
-            if (!counts.ContainsKey(apiId))
-            {
-                order.Add(apiId);
-                samples[apiId] = FormatSample(entry);
-            }
-            counts[apiId] = counts.GetValueOrDefault(apiId) + 1;
-            if ((ReadInt32At(IntPtr.Add(entry, 68)) & 1) != 0)
-                handled[apiId] = true;
-            if (!callers.ContainsKey(apiId))
-            {
-                var baseAddr = ReadInt64At(IntPtr.Add(entry, 56));
-                if (baseAddr != 0 && modules.TryGetValue(baseAddr, out var name))
-                    callers[apiId] = name;
-            }
+            var reserved1 = (uint)BitConverter.ToInt32(buffer, entryOffset + 68);
+            var hasCallDepth = (reserved1 & 8) != 0;
+            var callerBase = BitConverter.ToInt64(buffer, entryOffset + 56);
+            result.Add(new TraceRawEntry(
+                TraceApiNames[apiId],
+                BitConverter.ToInt32(buffer, entryOffset + 24), BitConverter.ToInt32(buffer, entryOffset + 28),
+                BitConverter.ToInt32(buffer, entryOffset + 32), BitConverter.ToInt32(buffer, entryOffset + 36),
+                (uint)BitConverter.ToInt32(buffer, entryOffset + 40),
+                BitConverter.ToInt32(buffer, entryOffset + 44), BitConverter.ToInt32(buffer, entryOffset + 48),
+                callerBase,
+                (uint)BitConverter.ToInt32(buffer, entryOffset + 64),
+                (reserved1 >> 4) & 0x00FFFFFFu, (reserved1 & 1) != 0, "", (reserved1 & 2) != 0, (reserved1 & 4) != 0,
+                BitConverter.ToInt64(buffer, entryOffset + 8), BitConverter.ToInt64(buffer, entryOffset + 16),
+                BitConverter.ToInt64(buffer, entryOffset + 72), BitConverter.ToInt64(buffer, entryOffset + 80),
+                hasCallDepth ? (int)((reserved1 >> 28) & 0x0F) : 0, hasCallDepth,
+                (uint)BitConverter.ToInt32(buffer, entryOffset + 4)));
         }
-        var result = new List<TraceEventInfo>(order.Count);
-        foreach (var apiId in order)
-        {
-            result.Add(new TraceEventInfo(TraceApiNames[apiId],
-                callers.GetValueOrDefault(apiId, ""),
-                counts[apiId], samples[apiId], handled.GetValueOrDefault(apiId)));
-        }
-        return result;
+        return new TraceSnapshot(result, debug, head, total);
     }
 
-    // Образец вызова из первой записи группы: rect/color/part/state (v2).
-    private static string FormatSample(IntPtr entry)
+    // Analyze a stable snapshot on a worker thread. Both public views are built
+    // from the same entries, so there is only one ring read and one Toolhelp
+    // module snapshot per capture instead of two independent reads.
+    public TraceAnalysisResult AnalyzeTraceSnapshot(uint pid, TraceSnapshot snapshot)
     {
-        var left = ReadInt32At(IntPtr.Add(entry, 24));
-        var top = ReadInt32At(IntPtr.Add(entry, 28));
-        var right = ReadInt32At(IntPtr.Add(entry, 32));
-        var bottom = ReadInt32At(IntPtr.Add(entry, 36));
-        var color = (uint)ReadInt32At(IntPtr.Add(entry, 40));
-        var part = ReadInt32At(IntPtr.Add(entry, 44));
-        var state = ReadInt32At(IntPtr.Add(entry, 48));
+        var entries = snapshot.Entries;
+        if (entries.Count == 0)
+            return new TraceAnalysisResult(Array.Empty<TraceRawEntry>(), Array.Empty<TraceEventInfo>(), snapshot.DebugValues);
+
+        var modules = ResolveModuleNames(pid);
+        var raw = new List<TraceRawEntry>(entries.Count);
+        foreach (var entry in entries)
+        {
+            var callerName = entry.CallerModuleBase != 0 && modules.TryGetValue(entry.CallerModuleBase, out var name)
+                ? name
+                : entry.Caller;
+            raw.Add(entry with { Caller = callerName });
+        }
+
+        // Preserve the ring order for API groups, while the call-log projection
+        // gets the same stable Tick64 ordering as ReadTraceRaw did previously.
+        var order = new List<string>();
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var samples = new Dictionary<string, string>(StringComparer.Ordinal);
+        var handled = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var callers = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in raw)
+        {
+            if (!counts.ContainsKey(entry.Api))
+            {
+                order.Add(entry.Api);
+                samples[entry.Api] = FormatSample(entry);
+            }
+            if (!callers.ContainsKey(entry.Api) && !string.IsNullOrEmpty(entry.Caller))
+                callers[entry.Api] = entry.Caller;
+            counts[entry.Api] = counts.GetValueOrDefault(entry.Api) + 1;
+            if (entry.HandledByPlatform)
+                handled[entry.Api] = true;
+        }
+
+        var events = new List<TraceEventInfo>(order.Count);
+        foreach (var api in order)
+        {
+            events.Add(new TraceEventInfo(api, callers.GetValueOrDefault(api, ""),
+                counts[api], samples[api], handled.GetValueOrDefault(api)));
+        }
+
+        // OrderBy is stable: equal timestamps retain their original ring order.
+        return new TraceAnalysisResult(raw.OrderBy(e => e.Tick64).ToList(), events, snapshot.DebugValues);
+    }
+
+    public IReadOnlyList<TraceRawEntry> ReadTraceRaw() =>
+        AnalyzeTraceSnapshot(_pid, CaptureTraceSnapshot()).Raw;
+
+    public IReadOnlyList<TraceEventInfo> ReadTrace() =>
+        AnalyzeTraceSnapshot(_pid, CaptureTraceSnapshot()).Events;
+
+    // Образец вызова из первой записи группы: rect/color/part/state (v2).
+    private static string FormatSample(TraceRawEntry entry)
+    {
         var text = "";
-        if (right != left || bottom != top)
-            text = $"rect=[{left},{top},{right},{bottom}]";
-        if (color != 0)
-            text += (text.Length > 0 ? " " : "") + $"color=0x{color:X6}";
-        if (part != 0 || state != 0)
-            text += (text.Length > 0 ? " " : "") + $"part={part} state={state}";
+        if (entry.Right != entry.Left || entry.Bottom != entry.Top)
+            text = $"rect=[{entry.Left},{entry.Top},{entry.Right},{entry.Bottom}]";
+        if (entry.Color != 0)
+            text += (text.Length > 0 ? " " : "") + $"color=0x{entry.Color:X6}";
+        if (entry.Part != 0 || entry.State != 0)
+            text += (text.Length > 0 ? " " : "") + $"part={entry.Part} state={entry.State}";
         return text;
     }
 
@@ -564,6 +673,17 @@ public sealed class PatchSessionClient : IDisposable
 
     // Установить целевую HWND окна трассы в секции.
     public void SetTraceTarget(IntPtr hwnd) => WriteInt64(OffTargetHwnd, hwnd.ToInt64());
+
+    // Режим «только зонд» (этап 5): без WndCompat флаг traceEnabled ставит
+    // сама студия, до GlassCore_ProbeOnlyInit.
+    public void SetTraceEnabled(bool enabled) => WriteInt32(OffTraceEnabled, enabled ? 1 : 0);
+
+    // Сбросить кольцо перед стартом ApiProbe.
+    public void ResetTraceRing()
+    {
+        WriteInt32(OffTraceHead, 0);
+        WriteInt32(OffTraceCount, 0);
+    }
 
     public void Dispose()
     {

@@ -8,14 +8,14 @@
 #include "WindowClassifier.h"
 
 // Применение включённых *.glasspatch к классификатору WndCompat.
-// Источник — %LOCALAPPDATA%\GlassPlatform\Patches\Enabled. Исполнение хуков
-// отрисовки относится к GlassCore; здесь используется только classification.
+// Источник (этап 3) — индекс хоста в общей памяти, скопированный
+// GlassCompat::PatchStore в DoInitialize; файлы процесс не читает.
+// Исполнение хуков отрисовки относится к GlassCore; здесь используется
+// только classification.
 namespace WndCompat::GlassPatchRegistry
 {
     void Initialize();
     void Shutdown();
-    void ReloadFromDisk();
-    void HandleReloadMessage();
 
     // PatchSession (этап 2): команда студии из секции процесса (control-поток).
     void HandleSessionMessage();

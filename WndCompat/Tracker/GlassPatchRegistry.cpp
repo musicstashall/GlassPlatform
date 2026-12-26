@@ -9,7 +9,6 @@
 #include <GlassPatchMatch.h>
 #include <DefaultProcessLists.h>
 #include <ProcessBlockList.h>
-#include "BackdropPolicyRescan.h"
 #include "WindowClassUtils.h"
 #include "WinEventHandler.h"
 #include "ControlReattach.h"
@@ -18,19 +17,13 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
-#include <bcrypt.h>
-#include <winver.h>
-#pragma comment(lib, "version.lib")
-#pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "advapi32.lib")
 
 namespace WndCompat::GlassPatchRegistry
@@ -38,33 +31,17 @@ namespace WndCompat::GlassPatchRegistry
     namespace
     {
 
-        struct Version
-        {
-            std::array<DWORD, 4> p{ 0, 0, 0, 0 };
-            bool valid = false;
-        };
-
         struct ProcessInfo
         {
             std::wstring exeLower;
-            std::wstring productLower;
-            Version version;
-            std::wstring sha256Lower;
-            bool shaAttempted = false;
         };
 
         struct Entry
         {
             bool global = false;
             std::wstring exeLower;
-            std::wstring arch;
-            std::wstring productLower;
-            Version versionMin;
-            Version versionMax;
-            std::wstring sha256Lower;
 
             std::wstring clsLower;
-            GlassShared::GlassPatchClassMatch classMatch = GlassShared::GlassPatchClassMatch::Exact;
             bool hasParent = false;
             std::wstring parentLower;
             bool hasPopup = false;
@@ -82,7 +59,6 @@ namespace WndCompat::GlassPatchRegistry
         struct Snapshot
         {
             std::vector<Entry> entries;
-            bool needsSha = false;
             bool hasGlobal = false;
         };
 
@@ -102,11 +78,6 @@ namespace WndCompat::GlassPatchRegistry
         std::mutex g_infoMutex;
         std::unordered_map<DWORD, ProcessInfo> g_info;
 
-        std::mutex g_watcherMutex;
-        std::thread g_watcher;
-        HANDLE g_stopEvent = nullptr;
-        std::atomic<bool> g_running{ false };
-        std::atomic<bool> g_reloadQueued{ false };
 
         bool Ci(std::wstring_view a, std::wstring_view b) noexcept
         {
@@ -136,56 +107,13 @@ namespace WndCompat::GlassPatchRegistry
             return s;
         }
 
-        const wchar_t* ThisArch() noexcept
-        {
-#if defined(_WIN64)
-            return L"x64";
-#else
-            return L"x86";
-#endif
-        }
-
-        Version ParseVersion(const std::wstring& text)
-        {
-            Version out;
-            size_t start = 0;
-            for (size_t i = 0; i < 4 && start <= text.size(); ++i)
-            {
-                const size_t dot = text.find(L'.', start);
-                const std::wstring part =
-                    dot == std::wstring::npos ? text.substr(start) : text.substr(start, dot - start);
-                if (part.empty())
-                    return {};
-                wchar_t* end = nullptr;
-                const unsigned long value = wcstoul(part.c_str(), &end, 10);
-                if (!end || *end != L'\0' || value > 65535)
-                    return {};
-                out.p[i] = value;
-                out.valid = true;
-                if (dot == std::wstring::npos)
-                    break;
-                start = dot + 1;
-            }
-            return out;
-        }
-
-        int CompareVersion(const Version& a, const Version& b) noexcept
-        {
-            for (size_t i = 0; i < a.p.size(); ++i)
-            {
-                if (a.p[i] != b.p[i])
-                    return a.p[i] < b.p[i] ? -1 : 1;
-            }
-            return 0;
-        }
-
         WindowRole ToRole(const std::wstring& name) noexcept
         {
             if (Ci(name, L"Root")) return WindowRole::Root;
             if (Ci(name, L"Popup")) return WindowRole::Popup;
             if (Ci(name, L"Control")) return WindowRole::Control;
-            if (Ci(name, L"Tray")) return WindowRole::Tray;
             if (Ci(name, L"Special")) return WindowRole::Special;
+            if (Ci(name, L"Other")) return WindowRole::Other;
             return WindowRole::Ignored;
         }
 
@@ -252,6 +180,7 @@ namespace WndCompat::GlassPatchRegistry
             if (Ci(name, L"PopupMenu")) return ControlKind::PopupMenu;
             if (Ci(name, L"PopupTooltip")) return ControlKind::PopupTooltip;
             if (Ci(name, L"PopupGeneric")) return ControlKind::PopupGeneric;
+            if (Ci(name, L"Custom")) return ControlKind::Custom;
             return ControlKind::Unknown;
         }
 
@@ -274,15 +203,6 @@ namespace WndCompat::GlassPatchRegistry
         {
             const size_t slash = path.find_last_of(L"\\/");
             return Lower(slash == std::wstring::npos ? path : path.substr(slash + 1));
-        }
-
-        bool ExeBaseLower(DWORD pid, std::wstring& out)
-        {
-            std::wstring path;
-            if (!ProcessPath(pid, path))
-                return false;
-            out = BaseLower(path);
-            return !out.empty();
         }
 
         // Значение реестра существует (любой тип): BlockList/AttachList — REG_DWORD,
@@ -318,103 +238,6 @@ namespace WndCompat::GlassPatchRegistry
             for (size_t i = 0; i < copy; ++i)
                 dst[i] = src[i];
             dst[copy] = L'\0';
-        }
-
-        void ReadVersion(const std::wstring& path, ProcessInfo& info)
-        {
-            DWORD dummy = 0;
-            const DWORD size = GetFileVersionInfoSizeW(path.c_str(), &dummy);
-            if (!size)
-                return;
-            std::vector<BYTE> data(size);
-            if (!GetFileVersionInfoW(path.c_str(), 0, size, data.data()))
-                return;
-
-            VS_FIXEDFILEINFO* ffi = nullptr;
-            UINT ffiSize = 0;
-            if (VerQueryValueW(data.data(), L"\\", reinterpret_cast<void**>(&ffi), &ffiSize) &&
-                ffi && ffiSize >= sizeof(VS_FIXEDFILEINFO))
-            {
-                info.version.p = {
-                    HIWORD(ffi->dwFileVersionMS), LOWORD(ffi->dwFileVersionMS),
-                    HIWORD(ffi->dwFileVersionLS), LOWORD(ffi->dwFileVersionLS),
-                };
-                info.version.valid = true;
-            }
-
-            struct Translation { WORD language; WORD codePage; };
-            Translation* tr = nullptr;
-            UINT trSize = 0;
-            if (!VerQueryValueW(data.data(), L"\\VarFileInfo\\Translation",
-                                reinterpret_cast<void**>(&tr), &trSize) ||
-                !tr || trSize < sizeof(Translation))
-            {
-                return;
-            }
-            wchar_t query[128]{};
-            swprintf_s(query, L"\\StringFileInfo\\%04x%04x\\ProductName",
-                       tr[0].language, tr[0].codePage);
-            wchar_t* product = nullptr;
-            UINT productSize = 0;
-            if (VerQueryValueW(data.data(), query, reinterpret_cast<void**>(&product), &productSize) &&
-                product && productSize > 0)
-            {
-                info.productLower = Lower(Trim(std::wstring(product)));
-            }
-        }
-
-        std::wstring FileSha256(const std::wstring& path)
-        {
-            HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
-                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                      nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-            if (file == INVALID_HANDLE_VALUE)
-                return {};
-            BCRYPT_ALG_HANDLE alg = nullptr;
-            BCRYPT_HASH_HANDLE hash = nullptr;
-            std::wstring result;
-            DWORD objectLen = 0;
-            DWORD hashLen = 0;
-            DWORD cb = 0;
-            const bool opened = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0;
-            bool ok = opened &&
-                      BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH,
-                                        reinterpret_cast<PUCHAR>(&objectLen), sizeof(objectLen), &cb, 0) >= 0 &&
-                      BCryptGetProperty(alg, BCRYPT_HASH_LENGTH,
-                                        reinterpret_cast<PUCHAR>(&hashLen), sizeof(hashLen), &cb, 0) >= 0 &&
-                      objectLen > 0 && hashLen == 32;
-            std::vector<BYTE> object(objectLen);
-            if (ok)
-                ok = BCryptCreateHash(alg, &hash, object.data(), objectLen, nullptr, 0, 0) >= 0;
-
-            std::vector<BYTE> buffer(64 * 1024);
-            while (ok)
-            {
-                DWORD read = 0;
-                if (!ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr) || read == 0)
-                    break;
-                ok = BCryptHashData(hash, buffer.data(), read, 0) >= 0;
-            }
-            BYTE digest[32]{};
-            if (ok)
-                ok = BCryptFinishHash(hash, digest, sizeof(digest), 0) >= 0;
-            if (hash)
-                BCryptDestroyHash(hash);
-            if (alg)
-                BCryptCloseAlgorithmProvider(alg, 0);
-            CloseHandle(file);
-
-            if (ok)
-            {
-                static constexpr wchar_t kHex[] = L"0123456789abcdef";
-                result.reserve(64);
-                for (const BYTE b : digest)
-                {
-                    result.push_back(kHex[b >> 4]);
-                    result.push_back(kHex[b & 0x0F]);
-                }
-            }
-            return result;
         }
 
         // ── PatchSession (этап 2) ──────────────────────────────────────────────
@@ -581,44 +404,20 @@ namespace WndCompat::GlassPatchRegistry
 
     } // анонимное пространство закрыто ради именованных Apply/Release ниже (этап 3)
 
-        // GlassCore PatchPaintRuntime (этап 4): экспорт через GetProcAddress.
-        // Непустые hooks патча = рантайм поверх назначенного kind.
-        bool ApplyPaintRuntime(HWND hwnd)
+        // Патчевые хуки теперь сессионные (GlassCore::PatchProvider, этап 4):
+        // включаются на BeginPaint/GetDC/CreateCompatibleDC и отключаются на
+        // EndPaint/ReleaseDC/DeleteDC для любого HWND, включая предпросмотр.
+        // Отдельный вызов не нужен: preview уже принят (ReportPreviewOutcome),
+        // провайдер подхватит окно на первой же сессии отрисовки.
+        bool ApplyPaintRuntime(HWND /*hwnd*/)
         {
-            HMODULE hCore = GetModuleHandleW(L"GlassCore.dll");
-            if (!hCore)
-                return false;
-            using PfnApply = BOOL(WINAPI*)(HWND);
-            auto pfn = reinterpret_cast<PfnApply>(GetProcAddress(hCore, "GlassPatchPaintRuntimeApplyForHwnd"));
-            if (!pfn)
-                return false;
-            __try
-            {
-                return pfn(hwnd) != FALSE;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                return false;
-            }
+            return true;
         }
 
-        void ReleasePaintRuntime(HWND hwnd)
+        void ReleasePaintRuntime(HWND /*hwnd*/)
         {
-            HMODULE hCore = GetModuleHandleW(L"GlassCore.dll");
-            if (!hCore)
-                return;
-            using PfnRelease = void(WINAPI*)(HWND);
-            auto pfn = reinterpret_cast<PfnRelease>(GetProcAddress(hCore, "GlassPatchPaintRuntimeReleaseForHwnd"));
-            if (!pfn)
-                return;
-            __try
-            {
-                pfn(hwnd);
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-            }
         }
+
 
     namespace
     {
@@ -652,43 +451,24 @@ namespace WndCompat::GlassPatchRegistry
             return PostMessageW(hwnd, WM_GLASS_FORCE_REATTACH, 0, 0) ? 1 : 2;
         }
 
-        ProcessInfo LookupInfo(DWORD pid, bool needSha)
+        ProcessInfo LookupInfo(DWORD pid)
         {
             {
                 std::lock_guard lock(g_infoMutex);
                 const auto it = g_info.find(pid);
-                if (it != g_info.end() && (!needSha || it->second.shaAttempted))
+                if (it != g_info.end())
                     return it->second;
             }
-
             ProcessInfo info;
             std::wstring path;
             if (ProcessPath(pid, path))
-            {
                 info.exeLower = BaseLower(path);
-                ReadVersion(path, info);
-                if (needSha)
-                {
-                    info.sha256Lower = FileSha256(path);
-                    info.shaAttempted = true;
-                }
-            }
-            else if (needSha)
-            {
-                info.shaAttempted = true;
-            }
-
             std::lock_guard lock(g_infoMutex);
             if (g_info.size() > 2048)
                 g_info.clear();
             auto& slot = g_info[pid];
             if (slot.exeLower.empty() && !info.exeLower.empty())
                 slot = info;
-            else if (needSha && !slot.shaAttempted)
-            {
-                slot.sha256Lower = info.sha256Lower;
-                slot.shaAttempted = true;
-            }
             return slot;
         }
 
@@ -700,15 +480,7 @@ namespace WndCompat::GlassPatchRegistry
                 Entry e;
                 e.global = global;
                 e.exeLower = global ? L"" : Lower(doc.process.exe);
-                e.arch = Lower(doc.process.arch);
-                if (e.arch == L"any")
-                    e.arch.clear();
-                e.productLower = Lower(doc.process.product);
-                e.versionMin = ParseVersion(doc.process.versionMin);
-                e.versionMax = ParseVersion(doc.process.versionMax);
-                e.sha256Lower = Lower(doc.process.sha256);
                 e.clsLower = Lower(rule.match.cls);
-                e.classMatch = rule.match.classMatch;
                 e.hasParent = !rule.match.parentClass.empty();
                 e.parentLower = Lower(rule.match.parentClass);
                 e.hasPopup = rule.match.hasPopup;
@@ -720,45 +492,11 @@ namespace WndCompat::GlassPatchRegistry
                 e.patchId = doc.id;
                 e.temp = temp;
                 e.score = GlassShared::GlassPatchRuleScore(
-                    global, temp, e.classMatch != GlassShared::GlassPatchClassMatch::Exact,
-                    e.hasParent, e.hasPopup, e.hasMask,
-                    !e.arch.empty(), !e.productLower.empty(),
-                    e.versionMin.valid || e.versionMax.valid, !e.sha256Lower.empty());
-                if (!global && !e.sha256Lower.empty())
-                    snapshot.needsSha = true;
+                    global, temp, e.hasParent, e.hasPopup, e.hasMask);
                 if (global)
                     snapshot.hasGlobal = true;
                 snapshot.entries.push_back(std::move(e));
             }
-        }
-
-        void LoadFile(const std::wstring& path, Snapshot& snapshot)
-        {
-            GlassShared::GlassPatchDocument doc;
-            std::wstring error;
-            if (!GlassShared::LoadGlassPatchFile(path.c_str(), doc, &error))
-            {
-                DebugLog(L"[WndCompat][GlassPatch] skip %s: %s", path.c_str(), error.c_str());
-                return;
-            }
-#if defined(_WIN64)
-            const wchar_t* platformArch = L"x64";
-#else
-            const wchar_t* platformArch = L"x86";
-#endif
-            if (!Ci(doc.arch, platformArch))
-            {
-                DebugLog(L"[WndCompat][GlassPatch] skip %s: arch %s != %s",
-                         path.c_str(), doc.arch.c_str(), platformArch);
-                return;
-            }
-            const size_t slash = path.find_last_of(L"\\/");
-            const std::wstring fileName = slash == std::wstring::npos ? path : path.substr(slash + 1);
-            const bool temp = fileName.size() > 5 && _wcsnicmp(fileName.c_str(), L"temp.", 5) == 0;
-            AppendDocEntries(doc, temp, snapshot);
-            DebugLog(L"[WndCompat][GlassPatch] loaded %s (%s, rules=%u)",
-                     doc.id.c_str(), doc.scope == GlassShared::GlassPatchScope::All ? L"all" : doc.process.exe.c_str(),
-                     static_cast<unsigned>(doc.rules.size()));
         }
 
         void Publish(std::shared_ptr<const Snapshot> next)
@@ -769,22 +507,43 @@ namespace WndCompat::GlassPatchRegistry
             g_info.clear();
         }
 
-        void LoadNow()
+        // Загрузка через центр патчей GlassCompat (этап 3): процесс не читает
+        // файлы и не следит за папкой. Источник — только индекс хоста в
+        // общей памяти, скопированный PatchStore в DoInitialize. JSON
+        // документов берём экспортом GlassCompat_PatchGetJsonUtf8.
+        void LoadFromCompat()
         {
             auto snapshot = std::make_shared<Snapshot>();
-            const std::wstring dir = GlassShared::GlassPatchEnabledDirectory();
-            if (!dir.empty())
+            HMODULE hCompat = GetModuleHandleW(L"GlassCompat.dll");
+            if (hCompat)
             {
-                WIN32_FIND_DATAW fd{};
-                HANDLE find = FindFirstFileW((dir + L"\\*.glasspatch").c_str(), &fd);
-                if (find != INVALID_HANDLE_VALUE)
+                using PfnCount = size_t(WINAPI*)();
+                using PfnGetJson = size_t(WINAPI*)(size_t, char*, size_t);
+                using PfnIsTemp = BOOL(WINAPI*)();
+                auto pCount = reinterpret_cast<PfnCount>(GetProcAddress(hCompat, "GlassCompat_PatchCount"));
+                auto pGetJson = reinterpret_cast<PfnGetJson>(GetProcAddress(hCompat, "GlassCompat_PatchGetJsonUtf8"));
+                auto pIsTemp = reinterpret_cast<PfnIsTemp>(GetProcAddress(hCompat, "GlassCompat_PatchIsTemp"));
+                if (pCount && pGetJson)
                 {
-                    do
+                    const bool temp = pIsTemp && pIsTemp() != FALSE;
+                    for (size_t i = 0; i < pCount(); ++i)
                     {
-                        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-                            LoadFile(dir + L"\\" + fd.cFileName, *snapshot);
-                    } while (FindNextFileW(find, &fd));
-                    FindClose(find);
+                        const size_t need = pGetJson(i, nullptr, 0);
+                        if (need == 0)
+                            continue;
+                        std::string json(need, '\0');
+                        if (pGetJson(i, json.data(), need) != need)
+                            continue;
+                        json.resize(need);
+                        GlassShared::GlassPatchDocument doc;
+                        std::wstring error;
+                        if (!GlassShared::ParseGlassPatchJson(json, doc, &error))
+                        {
+                            DebugLog(L"[WndCompat][GlassPatch] skip index doc %zu: %s", i, error.c_str());
+                            continue;
+                        }
+                        AppendDocEntries(doc, temp, *snapshot);
+                    }
                 }
             }
             Publish(std::move(snapshot));
@@ -803,26 +562,11 @@ namespace WndCompat::GlassPatchRegistry
             out = std::move(preview);
         }
 
-        bool Matches(const Entry& e, const ProcessInfo& info, const wchar_t* arch,
+        bool Matches(const Entry& e, const ProcessInfo& info,
                      std::wstring_view rawClass, std::wstring_view normalizedClass, HWND hwnd)
         {
-            if (!e.global)
-            {
-                if (!Ci(e.exeLower, info.exeLower))
-                    return false;
-                if (!e.arch.empty() && !Ci(e.arch, arch))
-                    return false;
-                if (!e.productLower.empty() && !Ci(e.productLower, info.productLower))
-                    return false;
-                if (e.versionMin.valid &&
-                    (!info.version.valid || CompareVersion(info.version, e.versionMin) < 0))
-                    return false;
-                if (e.versionMax.valid &&
-                    (!info.version.valid || CompareVersion(info.version, e.versionMax) > 0))
-                    return false;
-                if (!e.sha256Lower.empty() && !Ci(e.sha256Lower, info.sha256Lower))
-                    return false;
-            }
+            if (!e.global && !Ci(e.exeLower, info.exeLower))
+                return false;
 
             // Единая семантика правило↔окно — GlassShared (этап 3).
             GlassShared::GlassPatchMatchFacts facts;
@@ -843,167 +587,23 @@ namespace WndCompat::GlassPatchRegistry
             facts.style = e.hasMask ? static_cast<UINT>(GetWindowLongPtrW(hwnd, GWL_STYLE)) : 0;
             facts.isPopup = e.hasPopup && GlassShared::GlassPatchIsPopupWindow(hwnd);
             return GlassShared::GlassPatchWindowMatches(
-                e.classMatch, e.clsLower, e.parentLower,
+                e.clsLower, e.parentLower,
                 e.hasPopup, e.popup, e.hasMask, e.mask, facts);
         }
 
-        // Пересканировать нужно только СОБСТВЕННЫЙ процесс: реестр загружен в
-        // каждый процесс платформы, и watcher в каждом следит за каталогом
-        // Enabled — чужие процессы перезагрузятся и пересканируются сами.
-        // Сопоставление — по объединению снимков ДО и ПОСЛЕ загрузки: после
-        // удаления последнего патча exe не находится в новом снимке, но окна
-        // всё равно нужно пересканировать, чтобы снять старую классификацию.
-        void RescanMatchingProcesses(const Snapshot* previous)
-        {
-            const DWORD selfPid = GetCurrentProcessId();
-            std::wstring exe;
-            if (!ExeBaseLower(selfPid, exe))
-                return;
-
-            auto matches = [](const Snapshot* snap, const std::wstring& exeLower) {
-                if (!snap)
-                    return false;
-                for (const auto& e : snap->entries)
-                {
-                    if (e.global || Ci(e.exeLower, exeLower))
-                        return true;
-                }
-                return false;
-            };
-
-            std::shared_ptr<const Snapshot> current;
-            {
-                std::lock_guard lock(g_snapshotMutex);
-                current = g_snapshot;
-            }
-            if (!matches(previous, exe) && !matches(current.get(), exe))
-                return;
-
-            BackdropPolicyRescan::WindowScanContext scan;
-            scan.pid = selfPid;
-            scan.scanTid = GetCurrentThreadId();
-            scan.mode = WinEventHook_GetMode();
-            scan.phase = L"glasspatch-reload";
-            BackdropPolicyRescan::RunProcessWindowScan(scan);
-            DebugLog(L"[WndCompat][GlassPatch] rescan pid=%u top=%u/%u child=%u/%u",
-                     selfPid, scan.stats.topDirect, scan.stats.topPosted,
-                     scan.stats.childDirect, scan.stats.childPosted);
-        }
-
-        void WatcherMain()
-        {
-            const std::wstring dir = GlassShared::GlassPatchEnabledDirectory();
-            if (dir.empty())
-                return;
-            HANDLE directory = CreateFileW(
-                dir.c_str(), FILE_LIST_DIRECTORY,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
-            if (directory == INVALID_HANDLE_VALUE)
-                return;
-            HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-            if (!event)
-            {
-                CloseHandle(directory);
-                return;
-            }
-            OVERLAPPED ov{};
-            ov.hEvent = event;
-            alignas(DWORD) BYTE buffer[4096];
-
-            while (g_running.load())
-            {
-                ZeroMemory(buffer, sizeof(buffer));
-                DWORD bytes = 0;
-                if (!ReadDirectoryChangesW(directory, buffer, sizeof(buffer), FALSE,
-                                           FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE |
-                                               FILE_NOTIFY_CHANGE_SIZE,
-                                           &bytes, &ov, nullptr))
-                    break;
-                HANDLE waits[2] = { g_stopEvent, event };
-                const DWORD wait = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
-                if (wait != WAIT_OBJECT_0 + 1)
-                    break;
-                DWORD transferred = 0;
-                if (!GetOverlappedResult(directory, &ov, &transferred, FALSE))
-                {
-                    ResetEvent(event);
-                    continue;
-                }
-                ResetEvent(event);
-
-                // transferred == 0 при успешном чтении — буфер уведомлений
-                // переполнился, часть изменений потеряна: перезагружаем всё.
-                bool relevant = transferred == 0;
-                for (DWORD offset = 0; offset < transferred;)
-                {
-                    const auto* fni = reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(buffer + offset);
-                    const std::wstring name(fni->FileName, fni->FileNameLength / sizeof(wchar_t));
-                    if (name.size() >= 11 && Ci(std::wstring_view(name).substr(name.size() - 11), L".glasspatch"))
-                        relevant = true;
-                    if (!fni->NextEntryOffset)
-                        break;
-                    offset += fni->NextEntryOffset;
-                }
-                if (relevant && !g_reloadQueued.exchange(true))
-                {
-                    HWND control = WndCompat::GetControlWindow();
-                    if (!control || !PostMessageW(control, WM_GLASS_PATCH_RELOAD, 0, 0))
-                        g_reloadQueued.store(false);
-                }
-            }
-            // Буфер и ov лежат на стеке watcher-потока: дождаться завершения
-            // уже выданного чтения, иначе ядро запишет в освобождённый стек.
-            CancelIoEx(directory, &ov);
-            DWORD ignoredTransferred = 0;
-            (void)GetOverlappedResult(directory, &ov, &ignoredTransferred, TRUE);
-            CloseHandle(event);
-            CloseHandle(directory);
-        }
     }
 
     void Initialize()
     {
-        LoadNow();
-        g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (!g_stopEvent)
-            return;
-        g_running.store(true);
-        g_watcher = std::thread(WatcherMain);
+        // Один раз на процесс, из индекса хоста (этап 3). Слежки за папкой
+        // нет: перестроение индекса делает хост, а этот процесс при старте
+        // уже взял свои записи в DoInitialize.
+        LoadFromCompat();
     }
 
     void Shutdown()
     {
-        g_running.store(false);
-        if (g_stopEvent)
-            SetEvent(g_stopEvent);
-        if (g_watcher.joinable())
-            g_watcher.join();
-        if (g_stopEvent)
-        {
-            CloseHandle(g_stopEvent);
-            g_stopEvent = nullptr;
-        }
         Publish(nullptr);
-    }
-
-    void ReloadFromDisk()
-    {
-        std::shared_ptr<const Snapshot> previous;
-        {
-            std::lock_guard lock(g_snapshotMutex);
-            previous = g_snapshot;
-        }
-        LoadNow();
-        RescanMatchingProcesses(previous.get());
-    }
-
-    void HandleReloadMessage()
-    {
-        g_reloadQueued.store(false);
-        if (WndCompat::IsShuttingDown())
-            return;
-        ReloadFromDisk();
     }
 
     void HandleSessionMessage()
@@ -1040,11 +640,21 @@ namespace WndCompat::GlassPatchRegistry
             }
             break;
         case GlassShared::GlassPatchSessionCmdStartTrace:
+            // StopTrace leaves detours attached, so disable recording before
+            // resetting the ring. Reset again on the native side as well as
+            // in older Studio clients, while traceEnabled is still zero.
+            session->traceEnabled = 0;
             ok = EnablePaintTrace();
             if (ok)
+            {
+                session->traceHead = 0;
+                session->traceCount = 0;
                 session->traceEnabled = 1;
+            }
             else
+            {
                 rejectText = L"PaintTrace attach failed";
+            }
             break;
         case GlassShared::GlassPatchSessionCmdStopTrace:
             // Только флаг: детуры НЕ снимаем. Снятие — транзакция Detours с
@@ -1232,8 +842,7 @@ namespace WndCompat::GlassPatchRegistry
                 return result;
             const std::wstring raw = Lower(rawBuf);
             const std::wstring norm = Lower(normalizedClass);
-            const wchar_t* arch = ThisArch();
-            const ProcessInfo info = LookupInfo(pid, snapshot && snapshot->needsSha);
+            const ProcessInfo info = LookupInfo(pid);
 
             // PatchSession preview: самый высокий приоритет (выше файлового снапшота).
             // Привязан к конкретному HWND: другие окна preview не видят.
@@ -1243,7 +852,7 @@ namespace WndCompat::GlassPatchRegistry
                 {
                     for (const auto& e : g_previewSnapshot->entries)
                     {
-                        if (Matches(e, info, arch, raw, norm, hwnd))
+                        if (Matches(e, info, raw, norm, hwnd))
                         {
                             result.found = true;
                             result.temp = true;
@@ -1266,7 +875,7 @@ namespace WndCompat::GlassPatchRegistry
                 // применяются ко всем окнам класса без владельца.
                 if (e.temp && !SessionAlive())
                     continue;
-                if (!Matches(e, info, arch, raw, norm, hwnd))
+                if (!Matches(e, info, raw, norm, hwnd))
                     continue;
                 if (e.score > bestScore)
                 {

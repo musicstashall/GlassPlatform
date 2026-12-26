@@ -121,9 +121,6 @@ namespace WndCompat
     // 0xE13 (ранее ошибочно 0x226 — совпадал с WM_GLASS_SWCA_TINT_ANIM).
     inline constexpr UINT WM_GLASS_REATTACH = WM_APP + 0xE13;
 
-    // PostMessage → ControlWndProc → GlassPatchRegistry::HandleReloadMessage:
-    // каталог Enabled изменился (watcher), перечитать патчи и пересканировать процессы.
-    inline constexpr UINT WM_GLASS_PATCH_RELOAD = WM_APP + 0xE10;
 
     // PostMessage → ControlWndProc → GlassPatchRegistry::HandleSessionCommand:
     // студия записала команду в GlassPatchSession-секцию целевого процесса

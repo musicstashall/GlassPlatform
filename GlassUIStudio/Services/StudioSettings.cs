@@ -9,6 +9,56 @@ public static class StudioRegistry
     public const string SubKey = @"Software\StanislavKa\GlassPlatform\GlassUIStudio";
     public const string UiLanguageValue = "UiLanguage";
     public const string MainWindowPlacementValue = "MainWindowPlacement";
+    public const string LayoutLeftWidthValue = "LayoutLeftWidth";
+    public const string LayoutRightWidthValue = "LayoutRightWidth";
+    public const string LayoutCenterTopHeightValue = "LayoutCenterTopHeight";
+    public const string LayoutLeftTopHeightValue = "LayoutLeftTopHeight";
+    public const string AutoProbeValue = "AutoProbe";
+    public const string UnloadProbeValue = "UnloadProbeAfterTrace";
+    // Маска выбранных API зонда: один QWord, бит i — ProbeApis[i] включён.
+    // Отсутствует — все включены (как по умолчанию).
+    public const string ProbeApisMaskValue = "ProbeApisMask";
+}
+
+/// <summary>Draggable panel layout (splitters) in HKCU, mirroring the preview mockup's localStorage.</summary>
+public static class StudioLayout
+{
+    public static (int Left, int Right, int CenterTop, int LeftTop) Load()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            int Read(string name, int fallback) =>
+                key?.GetValue(name) is int v && v > 0 ? v : fallback;
+            return (Read(StudioRegistry.LayoutLeftWidthValue, 0),
+                    Read(StudioRegistry.LayoutRightWidthValue, 0),
+                    Read(StudioRegistry.LayoutCenterTopHeightValue, 0),
+                    Read(StudioRegistry.LayoutLeftTopHeightValue, 0));
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("layout load failed: " + ex.Message);
+            return (0, 0, 0, 0);
+        }
+    }
+
+    public static void Save(int left, int right, int centerTop, int leftTop)
+    {
+        if (left <= 0 || right <= 0)
+            return;
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.LayoutLeftWidthValue, left, RegistryValueKind.DWord);
+            key?.SetValue(StudioRegistry.LayoutRightWidthValue, right, RegistryValueKind.DWord);
+            key?.SetValue(StudioRegistry.LayoutCenterTopHeightValue, centerTop, RegistryValueKind.DWord);
+            key?.SetValue(StudioRegistry.LayoutLeftTopHeightValue, leftTop, RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("layout save failed: " + ex.Message);
+        }
+    }
 }
 
 /// <summary>
@@ -162,5 +212,104 @@ public static class StudioWindowPlacement
         width = Math.Max(0, rect.Right - rect.Left);
         height = Math.Max(0, rect.Bottom - rect.Top);
         return width > 0 && height > 0;
+    }
+}
+
+/// <summary>«Авто зондирование»: авто-трасса при захвате цели (по умолчанию вкл.).</summary>
+public static class StudioAutoProbe
+{
+    public static bool Load()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            return key?.GetValue(StudioRegistry.AutoProbeValue) is int v ? v != 0 : true;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("auto probe load failed: " + ex.Message);
+            return true;
+        }
+    }
+
+    public static void Save(bool on)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.AutoProbeValue, on ? 1 : 0, RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("auto probe save failed: " + ex.Message);
+        }
+    }
+}
+
+/// <summary>Выгрузка зонда (GlassCore.dll) из процесса после трассировки (по умолчанию вкл.).</summary>
+public static class StudioProbeUnload
+{
+    public static bool Load()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            return key?.GetValue(StudioRegistry.UnloadProbeValue) is int v ? v != 0 : true;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("probe unload load failed: " + ex.Message);
+            return true;
+        }
+    }
+
+    public static void Save(bool on)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.UnloadProbeValue, on ? 1 : 0, RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("probe unload save failed: " + ex.Message);
+        }
+    }
+}
+
+/// <summary>Маска выбранных API зонда (бит i — ProbeApis[i] включён).
+/// Одно QWord-значение; отсутствует — все включены.</summary>
+public static class StudioProbeApis
+{
+    public static ulong? Load()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            return key?.GetValue(StudioRegistry.ProbeApisMaskValue) switch
+            {
+                long v => (ulong)v,
+                ulong v => v,
+                _ => null,
+            };
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("probe apis mask load failed: " + ex.Message);
+            return null;
+        }
+    }
+
+    public static void Save(ulong mask)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.ProbeApisMaskValue, mask, RegistryValueKind.QWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("probe apis mask save failed: " + ex.Message);
+        }
     }
 }

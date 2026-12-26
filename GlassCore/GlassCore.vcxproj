@@ -216,10 +216,6 @@
     <ClCompile Include="src\Hooks\IeServerHooks.cpp" />
     <ClCompile Include="src\Hooks\ComboLBoxHooks.cpp" />
     <ClCompile Include="src\Hooks\ExplorerFrameHooks.cpp" />
-    <ClCompile Include="src\Core\Intercept\DebugDetourHooks.cpp">
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
-    </ClCompile>
     <ClCompile Include="src\Hooks\DirectUIHooks.cpp" />
     <ClCompile Include="src\Hooks\DropDownHooks.cpp" />
     <ClCompile Include="src\Core\Intercept\HookHelper.cpp" />
@@ -257,8 +253,12 @@
     <ClCompile Include="src\Subsystems\RootEvents.cpp" />
     <ClCompile Include="src\Hooks\RootWindowHooks.cpp" />
     <ClCompile Include="src\Hooks\RootGdiHooks.cpp" />
-    <ClCompile Include="src\Hooks\PatchPaintRuntime.cpp" />
     <ClCompile Include="src\Hooks\PatchHooks.cpp" />
+    <ClCompile Include="src\Hooks\PatchHookTable.cpp" />
+    <ClCompile Include="src\Hooks\PatchHookDispatcher.cpp" />
+    <ClCompile Include="src\Hooks\PatchProvider.cpp" />
+    <ClCompile Include="src\Hooks\CustomHooks.cpp" />
+    <ClCompile Include="src\Hooks\ApiProbe.cpp" />
     <ClCompile Include="src\Hooks\PaintTrace.cpp" />
     <ClCompile Include="src\Subsystems\GdiHookUtils.cpp" />
     <ClCompile Include="src\Subsystems\OpaqueBitmapSource.cpp" />
@@ -296,8 +296,12 @@
     <ClInclude Include="Include\Hooks\forms\DateTimePickerFormsNiDtbAccess.h" />
     <ClInclude Include="Include\Hooks\RootWindowHooks.h" />
     <ClInclude Include="Include\Hooks\RootGdiHooks.h" />
-    <ClInclude Include="Include\Hooks\PatchPaintRuntime.h" />
     <ClInclude Include="Include\Hooks\PatchHooks.h" />
+    <ClInclude Include="Include\Hooks\PatchHookTable.h" />
+    <ClInclude Include="Include\Hooks\PatchHookDispatcher.h" />
+    <ClInclude Include="Include\Hooks\PatchProvider.h" />
+    <ClInclude Include="Include\Hooks\CustomHooks.h" />
+    <ClInclude Include="Include\Hooks\ApiProbe.h" />
     <ClInclude Include="Include\Hooks\PaintTrace.h" />
     <ClInclude Include="Include\Hooks\TaskbarHooks.h" />
     <ClInclude Include="Include\Subsystems\GdiHookUtils.h" />
@@ -320,7 +324,6 @@
     <ClInclude Include="Include\Hooks\IeServer.h" />
     <ClInclude Include="Include\Hooks\ComboLBox.h" />
     <ClInclude Include="Include\Hooks\ComboAddressPieSkip.h" />
-    <ClInclude Include="Include\Core\Intercept\DebugDetourHooks.h" />
     <ClInclude Include="Include\Hooks\DirectUI.h" />
     <ClInclude Include="Include\Hooks\DropDown.h" />
     <ClInclude Include="Include\Core\Intercept\HookDispatcher.h" />

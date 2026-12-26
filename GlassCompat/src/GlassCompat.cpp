@@ -1,5 +1,6 @@
 ﻿#include "CompatPch.h"
 #include "GlassCompat.h"
+#include "PatchStore.h"
 #include <windows.h>
 #include <dwmapi.h>
 #include <tlhelp32.h>
@@ -2289,6 +2290,10 @@ namespace
                 L"[GlassCompat][Core] DoInitialize: blocked process — skip peer modules");
             return;
         }
+        // Центр патчей (этап 3): один раз на процесс, до GlassCore и WndCompat.
+        // Только индекс хоста в общей памяти — файлы Patches не читаются.
+        GlassCompat::PatchStore::LoadForCurrentProcess();
+
         const std::wstring corePath = ResolvePeerDllPath(hSelf, L"GlassCore.dll");
         const std::wstring wndPath = ResolvePeerDllPath(hSelf, L"WndCompat.dll");
         DebugLog(std::format(L"[GlassCompat][Core] Process name: {}", processName).c_str());

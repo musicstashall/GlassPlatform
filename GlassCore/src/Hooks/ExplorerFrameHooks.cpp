@@ -16,7 +16,6 @@
 #include <intrin.h>
 #include <unordered_map>
 #include <unordered_set>
-#include <Core/Intercept/DebugDetourHooks.h>
 using namespace GlassCore::Hooks;
 using namespace std::literals;
 namespace GlassCore::ExplorerFrameControl

@@ -93,11 +93,6 @@ namespace WndCompat
             return TRUE;
         }
 
-        if (msg == WM_GLASS_PATCH_RELOAD)
-        {
-            GlassPatchRegistry::HandleReloadMessage();
-            return 0;
-        }
 
         if (msg == WM_GLASS_PATCH_SESSION)
         {
@@ -454,8 +449,7 @@ namespace WndCompat
 
         // Control-окно и снапшот патчей — ДО первого скана окон в
         // WinEventHook_Initialize: иначе уже открытые окна классифицируются
-        // без загруженных патчей, а watcher постит WM_GLASS_PATCH_RELOAD
-        // в несуществующее окно.
+        // без загруженных патчей. Источник — индекс хоста (этап 3), без watcher'а.
         Internal::EnsureControlWindow();
         GlassPatchRegistry::Initialize();
 

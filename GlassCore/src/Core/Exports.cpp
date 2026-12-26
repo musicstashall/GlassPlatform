@@ -14,7 +14,7 @@
 #include <Hooks/delphi/THintWindowDraw.h>
 #include <Hooks/Static.h>
 #include <Hooks/PaintTrace.h>
-#include <Hooks/PatchPaintRuntime.h>
+#include <Hooks/ApiProbe.h>
 #include <Hooks/Rebar.h>
 #include <Hooks/delphi/TCoolBarDraw.h>
 #include <GlassCoreProviders.h>
@@ -49,6 +49,63 @@ void WINAPI GlassCore_Shutdown()
 
 // PaintTrace (этап 2): WndCompat вызывает при команде студии StartTrace —
 // открыть PatchSession своего процесса и установить Detours-хуки трассы.
+// Режим «только зонд» (этап 5): студия создала маркер, DllMain пропустил
+// Engine; здесь — только ApiProbe, без Hooks::Install и провайдеров.
+extern "C" __declspec(dllexport)
+BOOL WINAPI GlassCore_ProbeOnlyInit()
+{
+    return GlassCore::ApiProbe::Start() ? TRUE : FALSE;
+}
+
+// Фильтр детуров зонда по дереву API студии (вызывать до
+// GlassCore_ProbeOnlyInit; count == 0 — все детуры).
+extern "C" __declspec(dllexport)
+BOOL WINAPI GlassCore_ProbeSetApiFilter(const void* filter)
+{
+    return GlassCore::ApiProbe::SetApiFilter(
+        static_cast<const GlassCore::ApiProbe::ProbeApiFilter*>(filter)) ? TRUE : FALSE;
+}
+
+// Снять зонд и выгрузить GlassCore.dll только при отсутствии активного
+// движка, который использует общий образ. Студия не делает «слепого»
+// удалённого FreeLibrary по remoteBase: self-unload исключает use-after-unmap.
+extern "C" __declspec(dllexport)
+void WINAPI GlassCore_ProbeUnload()
+{
+    // When the engine owns GlassCore.dll, stop only the probe. Never free
+    // the shared image from this probe-only export.
+    // PaintTrace can outlive the Studio StopTrace command: that command only
+    // disables recording, while its detours remain attached until native
+    // cleanup. Do not unmap their code from the probe-only unload path.
+    if (GlassCore::Engine::IsActive() || GlassCore::PaintTrace::IsActive())
+    {
+        (void)GlassCore::ApiProbe::Stop();
+        return;
+    }
+
+    // Never free GlassCore while a detour transaction or an active detour
+    // still needs its code. The remote thread simply returns in that case;
+    // Studio can retry Stop/Unload after the target becomes quiescent.
+    if (!GlassCore::ApiProbe::Stop())
+        return;
+
+    // The engine or PaintTrace may have started while Stop was draining
+    // detours. General engine shutdown is intentionally left to its owner.
+    if (GlassCore::Engine::IsActive() || GlassCore::PaintTrace::IsActive() ||
+        GlassCore::ApiProbe::IsActive())
+        return;
+
+    if (HMODULE mod = GetModuleHandleW(L"GlassCore.dll"))
+        FreeLibraryAndExitThread(mod, 0);
+}
+
+// Снять зонд (идет до старта платформы; флаги Engine не трогаем).
+extern "C" __declspec(dllexport)
+BOOL WINAPI GlassCore_ProbeStop()
+{
+    return GlassCore::ApiProbe::Stop() ? TRUE : FALSE;
+}
+
 extern "C" __declspec(dllexport)
 BOOL WINAPI GlassPaintTraceEnsureSession()
 {
@@ -59,20 +116,6 @@ extern "C" __declspec(dllexport)
 void WINAPI GlassPaintTraceDetachAll()
 {
     GlassCore::PaintTrace::DetachAll();
-}
-
-// PatchPaintRuntime (этап 4): WndCompat вызывает при PatchSession preview —
-// применимые хуки патча включаются по caller-модулям через HookDispatcher.
-extern "C" __declspec(dllexport)
-BOOL WINAPI GlassPatchPaintRuntimeApplyForHwnd(HWND hwnd)
-{
-    return GlassCore::PatchPaintRuntime::ApplyForHwnd(hwnd) ? TRUE : FALSE;
-}
-
-extern "C" __declspec(dllexport)
-void WINAPI GlassPatchPaintRuntimeReleaseForHwnd(HWND hwnd)
-{
-    GlassCore::PatchPaintRuntime::ReleaseForHwnd(hwnd);
 }
 
 extern "C" __declspec(dllexport)

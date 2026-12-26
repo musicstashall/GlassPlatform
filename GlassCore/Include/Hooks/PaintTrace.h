@@ -21,6 +21,10 @@ namespace GlassCore::PaintTrace
     // Идёт ли запись в кольцо прямо сейчас (traceEnabled && секция открыта).
     [[nodiscard]] bool IsRecording() noexcept;
 
+    // Detours-хуки трассы ещё установлены или detach ещё не завершён.
+    // Используется перед выгрузкой общего образа GlassCore.
+    [[nodiscard]] bool IsActive() noexcept;
+
     // HWND цели сессии (nullptr — сессии нет). Лениво открывает представление.
     [[nodiscard]] HWND SessionTargetHwnd() noexcept;
 

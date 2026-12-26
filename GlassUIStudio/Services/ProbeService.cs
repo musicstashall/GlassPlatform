@@ -20,6 +20,7 @@ public sealed class ProbeService : IDisposable
     private const uint WM_PROBE_QUIT = 0x8000 + 4;
     private const uint WM_PROBE_LOCK_AT = 0x8000 + 10;
     private const uint WM_PROBE_SET_RECT = 0x8000 + 11; // rect из _pendingRect (этап 3)
+    private const uint WM_PROBE_POLL = 0x8000 + 12; // полл по WM_MOUSEMOVE из хука
 
     private const int HotkeyId = 1;
     private static readonly UIntPtr PollTimerId = new(1);
@@ -42,6 +43,7 @@ public sealed class ProbeService : IDisposable
     private enum CursorMode { None, Reticle, Forbidden }
 
     private IntPtr _probeCursor;
+    private IntPtr _handCursor;
     private bool _cursorReplaced;
     private CursorMode _cursorMode = CursorMode.None;
     private IntPtr _mismatchHwnd;
@@ -54,6 +56,10 @@ public sealed class ProbeService : IDisposable
     private WindowElement? _locked;
     private IntPtr _lastHoverHwnd;
     private IntPtr _staticHwnd;
+    // Подсветка выбранного элемента живёт, пока исследуемое окно в фокусе:
+    // при первой потере фокуса гаснет до выбора узла в дереве.
+    private bool _staticFocusLost;
+    private bool _staticHadForeground;
     private NativeMethods.RECT _pendingRect;
     private NativeMethods.RECT _staticRect;
     private bool _hasStaticRect;
@@ -64,7 +70,7 @@ public sealed class ProbeService : IDisposable
     private bool _frameShown;
     private bool _suppressLeftUp;
     private bool _dragging;
-    private bool _hudDragging; // нажата кнопка HUD и удерживается: отпускание = захват под курсором
+    private bool _hudPressed; // нажата кнопка HUD и удерживается: отпускание = захват под курсором
     private bool _disposed;
 
     public event Action<ProbeState>? StateChanged;
@@ -161,7 +167,8 @@ public sealed class ProbeService : IDisposable
                 0, 0, 0, 0, messageParent, IntPtr.Zero, instance, IntPtr.Zero);
             _frame = NativeMethods.CreateWindowExW(
                 NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_TRANSPARENT |
-                NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE,
+                NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE |
+                NativeMethods.WS_EX_TOPMOST,
                 WindowClassName, "ProbeFrame", NativeMethods.WS_POPUP,
                 0, 0, 10, 10, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
             _hud = NativeMethods.CreateWindowExW(
@@ -169,6 +176,11 @@ public sealed class ProbeService : IDisposable
                 NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_TOPMOST,
                 WindowClassName, "ProbeHud", NativeMethods.WS_POPUP,
                 0, 0, HudSize, HudSize, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
+            // Отдельная копия руки: переживает замену системных курсоров
+            // (SetSystemCursor в SetProbeCursorMode), нужна для HUD.
+            var handSource = NativeMethods.LoadCursorW(IntPtr.Zero, new IntPtr(32649)); // IDC_HAND
+            if (handSource != IntPtr.Zero)
+                _handCursor = NativeMethods.CopyImage(handSource, NativeMethods.IMAGE_CURSOR, 0, 0, 0);
             LoadProbeCursor();
 
             if (_hidden == IntPtr.Zero || _frame == IntPtr.Zero || _hud == IntPtr.Zero)
@@ -237,17 +249,60 @@ public sealed class ProbeService : IDisposable
         {
             if (msg == NativeMethods.WM_MOUSEACTIVATE)
                 return new IntPtr(NativeMethods.MA_NOACTIVATE);
+            if (msg == NativeMethods.WM_SETCURSOR)
+            {
+                // Наведение на HUD — рука с захватом, а не прицел/ожидание.
+                if (_handCursor != IntPtr.Zero)
+                    NativeMethods.SetCursor(_handCursor);
+                return new IntPtr(1); // TRUE
+            }
+            if (msg == NativeMethods.WM_MOUSEMOVE)
+            {
+                if (_handCursor != IntPtr.Zero)
+                    NativeMethods.SetCursor(_handCursor);
+                return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
+            }
             if (msg == NativeMethods.WM_LBUTTONDOWN)
             {
-                if (_state == ProbeState.Idle)
-                    Arm();
-                else if (_state == ProbeState.Interact)
-                    ResumeAimFromInteract();
-                // Этап 4: «нажал на HUD → ведёшь → отпустил = захват»: жест
-                // продолжается глобальным хуком (см. MouseHookCallback).
-                if (_state == ProbeState.Aim)
-                    _hudDragging = true;
+                // Нажатие на HUD: курсор остаётся «рукой», режим не включаем.
+                // SetCapture направляет WM_LBUTTONUP сюда, куда бы курсор
+                // ни ушёл — хуки в Idle не установлены, поэтому решение
+                // принимаем в WndProc HUD, а не в MouseHookCallbackCore.
+                if (_state == ProbeState.Idle || _state == ProbeState.Interact)
+                {
+                    _hudPressed = true;
+                    NativeMethods.SetCapture(_hud);
+                    StudioLog.Info($"hud pressed state={_state} captureSet={NativeMethods.GetCapture() == _hud}");
+                }
                 return IntPtr.Zero;
+            }
+            if (msg == NativeMethods.WM_LBUTTONUP && _hudPressed)
+            {
+                _hudPressed = false;
+                NativeMethods.ReleaseCapture();
+                if (!NativeMethods.GetCursorPos(out var pt))
+                    return IntPtr.Zero;
+                var overHud = NativeMethods.WindowFromPoint(pt) == _hud;
+                StudioLog.Info($"hud released at ({pt.X},{pt.Y}) overHud={overHud} state={_state}");
+                if (overHud)
+                {
+                    // Отпустили над HUD — включаем режим захвата (крестик).
+                    if (_state == ProbeState.Idle)
+                        Arm();
+                    else if (_state == ProbeState.Interact)
+                        ResumeAimFromInteract();
+                }
+                else if (HitTestTarget(pt) != IntPtr.Zero)
+                {
+                    // Перетаскивание с HUD — захват в точке отпускания.
+                    LockAt(pt);
+                }
+                return IntPtr.Zero;
+            }
+            if (msg == NativeMethods.WM_CAPTURECHANGED && wParam != _hud)
+            {
+                // Захват потерян извне (Alt+Tab и т.п.) — сбрасываем флаг.
+                _hudPressed = false;
             }
             return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
         }
@@ -295,11 +350,15 @@ public sealed class ProbeService : IDisposable
                 _hidden = IntPtr.Zero;
                 NativeMethods.PostQuitMessage(0);
                 return IntPtr.Zero;
-            case WM_PROBE_LOCK_AT:
+            case WM_PROBE_POLL:
                 if (_state == ProbeState.Aim)
+                    PollArmed();
+                return IntPtr.Zero;
+            case WM_PROBE_LOCK_AT:
+                if (_state == ProbeState.Aim || _state == ProbeState.Idle)
                 {
                     _dragging = false;
-                    _hudDragging = false;
+                    _hudPressed = false;
                     LockAt(new NativeMethods.POINT { X = wParam.ToInt32(), Y = lParam.ToInt32() });
                 }
                 return IntPtr.Zero;
@@ -354,7 +413,7 @@ public sealed class ProbeService : IDisposable
         _mismatchHwnd = IntPtr.Zero;
         _suppressLeftUp = false;
         _dragging = false;
-        _hudDragging = false;
+        _hudPressed = false;
         _staticHwnd = IntPtr.Zero;
         StudioLog.Info("state Idle -> Aim");
         HideFrame();
@@ -362,7 +421,9 @@ public sealed class ProbeService : IDisposable
             NativeMethods.ShowWindow(_hud, NativeMethods.SW_HIDE);
         InstallHooks();
         ApplyProbeCursor();
-        NativeMethods.SetTimer(_hidden, PollTimerId, 35, IntPtr.Zero);
+        _lastHookPollPoint = new NativeMethods.POINT { X = int.MinValue, Y = int.MinValue };
+        var timerId = NativeMethods.SetTimer(_hidden, PollTimerId, 35, IntPtr.Zero);
+        StudioLog.Info($"poll timer armed id=0x{timerId.ToUInt64():X}");
         PollArmed();
         PostToUi(() => StateChanged?.Invoke(ProbeState.Aim));
     }
@@ -379,7 +440,7 @@ public sealed class ProbeService : IDisposable
         _lastHoverHwnd = IntPtr.Zero;
         _suppressLeftUp = false;
         _dragging = false;
-        _hudDragging = false;
+        _hudPressed = false;
         ClearMismatch();
         RestoreProbeCursor();
         UninstallMouseHook();
@@ -410,12 +471,14 @@ public sealed class ProbeService : IDisposable
         _lastHoverHwnd = IntPtr.Zero;
         _suppressLeftUp = false;
         _dragging = false;
-        _hudDragging = false;
+        _hudPressed = false;
         if (_hud != IntPtr.Zero)
             NativeMethods.ShowWindow(_hud, NativeMethods.SW_HIDE);
         InstallHooks();
         ApplyProbeCursor();
-        NativeMethods.SetTimer(_hidden, PollTimerId, 35, IntPtr.Zero);
+        _lastHookPollPoint = new NativeMethods.POINT { X = int.MinValue, Y = int.MinValue };
+        var timerId = NativeMethods.SetTimer(_hidden, PollTimerId, 35, IntPtr.Zero);
+        StudioLog.Info($"poll timer armed id=0x{timerId.ToUInt64():X}");
         PollArmed();
         PostToUi(() => StateChanged?.Invoke(ProbeState.Aim));
     }
@@ -426,23 +489,41 @@ public sealed class ProbeService : IDisposable
         if (hwnd == IntPtr.Zero)
             return;
         var info = WindowProbe.Describe(hwnd);
-        _state = ProbeState.Locked;
         _locked = info;
         _hover = info;
         StudioLog.Info(
             $"locked hwnd=0x{info.Hwnd.ToInt64():X} class=\"{info.ClassName}\" pid={info.ProcessId} " +
             $"exe={info.ExeName} rect=[{info.HighlightRect.Left},{info.HighlightRect.Top} " +
             $"{info.HighlightRect.Width}x{info.HighlightRect.Height}]");
-        // Mouse hook stays until the suppressed button-up is swallowed, otherwise
-        // the control under the cursor could activate on release.
+        // Захват завершён: режим захвата отключается сразу — хуки снимаются,
+        // курсор восстанавливается, подсветка остаётся на выбранном
+        // элементе (Selected, через TrackFrame в Idle).
+        _staticHwnd = info.Hwnd;
+        _staticFocusLost = false;
+        _staticHadForeground = false;
         RestoreProbeCursor();
-        RenderFrame(info.HighlightRect, FrameKind.Locked, info.Hwnd);
+        UninstallHooks();
+        _state = ProbeState.Idle;
+        RenderFrame(info.HighlightRect, FrameKind.Selected, info.Hwnd);
         NativeMethods.SetTimer(_hidden, PollTimerId, 60, IntPtr.Zero);
+        // HUD возвращается: следующий клик по нему — новый захват цели.
+        ShowHud();
         PostToUi(() =>
         {
-            StateChanged?.Invoke(ProbeState.Locked);
+            StateChanged?.Invoke(ProbeState.Idle);
             Locked?.Invoke(info);
         });
+    }
+
+    private void ShowHud()
+    {
+        if (_hud == IntPtr.Zero)
+            return;
+        RenderHud(interact: false);
+        var screenW = NativeMethods.GetSystemMetrics(0);
+        NativeMethods.SetWindowPos(_hud, NativeMethods.HWND_TOPMOST, Math.Max(0, screenW - HudSize - 28), 28,
+            HudSize, HudSize, NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+        NativeMethods.ShowWindow(_hud, NativeMethods.SW_SHOWNOACTIVATE);
     }
 
     private void CancelSession()
@@ -454,21 +535,33 @@ public sealed class ProbeService : IDisposable
         _hover = null;
         _locked = null;
         _lastHoverHwnd = IntPtr.Zero;
-        _staticHwnd = IntPtr.Zero;
         _suppressLeftUp = false;
         _dragging = false;
-        _hudDragging = false;
+        _hudPressed = false;
         ClearMismatch();
-        if (_hidden != IntPtr.Zero)
-            NativeMethods.KillTimer(_hidden, PollTimerId);
+        if (_hudPressed)
+        {
+            _hudPressed = false;
+            NativeMethods.ReleaseCapture();
+        }
         UninstallHooks();
         RestoreProbeCursor();
-        HideFrame();
-        if (_hud != IntPtr.Zero)
+        // Выбранный в дереве элемент сохраняется: подсветка поддерживается
+        // в Idle через TrackFrame, пока выбор не снят (HandleSetHighlight(0)).
+        if (_staticHwnd == IntPtr.Zero || !NativeMethods.IsWindow(_staticHwnd))
         {
-            RenderHud(interact: false);
-            NativeMethods.ShowWindow(_hud, NativeMethods.SW_SHOWNOACTIVATE);
+            _staticHwnd = IntPtr.Zero;
+            if (_hidden != IntPtr.Zero)
+                NativeMethods.KillTimer(_hidden, PollTimerId);
+            HideFrame();
         }
+        else
+        {
+            if (_hidden != IntPtr.Zero)
+                NativeMethods.SetTimer(_hidden, PollTimerId, 60, IntPtr.Zero);
+            RenderFrame(WindowProbe.WindowRect(_staticHwnd), FrameKind.Selected, _staticHwnd);
+        }
+        ShowHud();
         if (wasActive)
         {
             PostToUi(() =>
@@ -512,6 +605,9 @@ public sealed class ProbeService : IDisposable
             return;
         }
         _staticHwnd = hwnd;
+        // Выбор узла восстанавливает подсветку после потери фокуса.
+        _staticFocusLost = false;
+        _staticHadForeground = false;
         var rect = WindowProbe.WindowRect(hwnd);
         RenderFrame(rect, FrameKind.Selected, hwnd);
         if (_state == ProbeState.Idle)
@@ -524,7 +620,6 @@ public sealed class ProbeService : IDisposable
             return;
         if (!NativeMethods.GetCursorPos(out var cursor))
             return;
-
         var candidate = HitTestCandidate(cursor);
         if (candidate != IntPtr.Zero && !WindowProbe.MatchesStudioArch(candidate))
         {
@@ -555,6 +650,12 @@ public sealed class ProbeService : IDisposable
         var hwnd = candidate != IntPtr.Zero && WindowProbe.MatchesStudioArch(candidate) ? candidate : IntPtr.Zero;
         if (hwnd == IntPtr.Zero)
         {
+            if (candidate != _lastNoneCandidate)
+            {
+                _lastNoneCandidate = candidate;
+                StudioLog.Info($"aim hover none: candidate=0x{candidate.ToInt64():X} " +
+                               $"class={WindowProbe.ClassNameOf(candidate)} at ({cursor.X},{cursor.Y})");
+            }
             if (_hover is not null)
             {
                 _hover = null;
@@ -572,7 +673,11 @@ public sealed class ProbeService : IDisposable
 
         var info = WindowProbe.Describe(hwnd);
         _lastHoverHwnd = hwnd;
+        _lastNoneCandidate = IntPtr.Zero;
         _hover = info;
+        StudioLog.Info($"aim hover hwnd=0x{hwnd.ToInt64():X} class={info.ClassName} " +
+                       $"rect=[{info.HighlightRect.Left},{info.HighlightRect.Top} " +
+                       $"{info.HighlightRect.Width}x{info.HighlightRect.Height}]");
         RenderFrame(info.HighlightRect, FrameKind.Hover, info.Hwnd);
         PostToUi(() => HoverChanged?.Invoke(info));
     }
@@ -637,7 +742,9 @@ public sealed class ProbeService : IDisposable
             return;
         }
 
-        // Idle with a selected tree node: keep the frame attached to the element.
+        // Idle with a selected tree node: keep the frame attached to the element,
+        // но только пока исследуемое окно в фокусе — при первой потере фокуса
+        // подсветка гаснет до выбора узла в дереве (HandleSetHighlight).
         if (_staticHwnd != IntPtr.Zero)
         {
             if (!NativeMethods.IsWindow(_staticHwnd))
@@ -647,6 +754,31 @@ public sealed class ProbeService : IDisposable
                 NativeMethods.KillTimer(_hidden, PollTimerId);
                 return;
             }
+            if (!NativeMethods.IsWindowVisible(_staticHwnd))
+            {
+                // Элемент скрыт глазом: рамка гаснет, таймер живёт —
+                // при показе элемент подсветится на следующем тике.
+                HideFrame();
+                return;
+            }
+            var root = NativeMethods.GetAncestor(_staticHwnd, NativeMethods.GA_ROOT);
+            var fg = NativeMethods.GetForegroundWindow();
+            if (root != IntPtr.Zero && fg != IntPtr.Zero && fg != root)
+            {
+                if (_staticHadForeground)
+                {
+                    _staticHadForeground = false;
+                    _staticFocusLost = true;
+                    HideFrame();
+                    return;
+                }
+            }
+            else
+            {
+                _staticHadForeground = true;
+            }
+            if (_staticFocusLost)
+                return;
             var rect = WindowProbe.WindowRect(_staticHwnd);
             if (!RectEquals(rect, _frameRect) || _frameKind != FrameKind.Selected)
                 RenderFrame(rect, FrameKind.Selected, _staticHwnd);
@@ -678,6 +810,7 @@ public sealed class ProbeService : IDisposable
                 _hiddenHwnds.Add(hwnd);
             else
                 _hiddenHwnds.Remove(hwnd);
+            StudioLog.Info($"hidden set: hwnd=0x{hwnd.ToInt64():X} hidden={hidden} count={_hiddenHwnds.Count}");
         }
     }
 
@@ -707,7 +840,7 @@ public sealed class ProbeService : IDisposable
         for (var w = NativeMethods.GetTopWindow(IntPtr.Zero); w != IntPtr.Zero;
              w = NativeMethods.GetWindow(w, NativeMethods.GW_HWNDNEXT))
         {
-            if (IsHiddenNow(w) || !NativeMethods.IsWindowVisible(w))
+            if (IsHiddenNow(w) || WindowProbe.IsOwnWindow(w) || !NativeMethods.IsWindowVisible(w))
                 continue;
             if (NativeMethods.GetWindowRect(w, out var rect) && NativeMethods.PtInRect(ref rect, pt))
                 return w;
@@ -734,9 +867,31 @@ public sealed class ProbeService : IDisposable
         return IntPtr.Zero;
     }
 
+    private NativeMethods.POINT _lastHookPollPoint = new() { X = int.MinValue, Y = int.MinValue };
+    private IntPtr _lastNoneCandidate;
+    private IntPtr _lastRawCandidate;
+    private IntPtr _lastFinalCandidate;
+
+    private IntPtr LogCandidate(IntPtr candidate, NativeMethods.POINT pt)
+    {
+        if (candidate != _lastFinalCandidate)
+        {
+            _lastFinalCandidate = candidate;
+            StudioLog.Info($"hit-test candidate hwnd=0x{candidate.ToInt64():X} " +
+                           $"class={WindowProbe.ClassNameOf(candidate)} at ({pt.X},{pt.Y})");
+        }
+        return candidate;
+    }
+
     private IntPtr HitTestCandidate(NativeMethods.POINT pt)
     {
         var hwnd = TopLevelAtPoint(pt);
+        if (hwnd != _lastRawCandidate)
+        {
+            _lastRawCandidate = hwnd;
+            StudioLog.Info($"hit-test top-level hwnd=0x{hwnd.ToInt64():X} " +
+                           $"class={WindowProbe.ClassNameOf(hwnd)} at ({pt.X},{pt.Y})");
+        }
         if (hwnd == IntPtr.Zero)
             return IntPtr.Zero;
         if (!HasHiddenElements)
@@ -755,7 +910,7 @@ public sealed class ProbeService : IDisposable
                     break;
                 hwnd = child;
             }
-            return FinishCandidateChecks(hwnd);
+            return LogCandidate(FinishCandidateChecks(hwnd), pt);
         }
         // Глаз активен: ручной спуск со пропуском скрытых.
         for (var i = 0; i < 64; i++)
@@ -765,16 +920,20 @@ public sealed class ProbeService : IDisposable
                 break;
             hwnd = child;
         }
-        return FinishCandidateChecks(hwnd);
+        return LogCandidate(FinishCandidateChecks(hwnd), pt);
     }
 
     private static IntPtr FinishCandidateChecks(IntPtr hwnd)
     {
         if (WindowProbe.IsOwnWindow(hwnd) || !NativeMethods.IsWindowVisible(hwnd))
             return IntPtr.Zero;
-        var cls = WindowProbe.ClassNameOf(hwnd);
-        if (cls is "Progman" or "WorkerW")
-            return IntPtr.Zero;
+        // Рабочий стол не исследуется: ни само окно иконок, ни его потомки.
+        for (var w = hwnd; w != IntPtr.Zero; w = NativeMethods.GetParent(w))
+        {
+            var cls = WindowProbe.ClassNameOf(w);
+            if (cls is "SysListView32" or "Progman" or "WorkerW")
+                return IntPtr.Zero;
+        }
         return hwnd;
     }
 
@@ -795,9 +954,15 @@ public sealed class ProbeService : IDisposable
     {
         var module = NativeMethods.GetModuleHandleW(null);
         if (_keyboardHook == IntPtr.Zero)
+        {
             _keyboardHook = NativeMethods.SetWindowsHookExW(NativeMethods.WH_KEYBOARD_LL, _keyboardProc, module, 0);
+            StudioLog.Info($"keyboard hook installed={_keyboardHook != IntPtr.Zero} handle=0x{_keyboardHook.ToInt64():X}");
+        }
         if (_mouseHook == IntPtr.Zero)
+        {
             _mouseHook = NativeMethods.SetWindowsHookExW(NativeMethods.WH_MOUSE_LL, _mouseProc, module, 0);
+            StudioLog.Info($"mouse hook installed={_mouseHook != IntPtr.Zero} handle=0x{_mouseHook.ToInt64():X}");
+        }
     }
 
     private void UninstallMouseHook()
@@ -849,20 +1014,20 @@ public sealed class ProbeService : IDisposable
             }
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         }
+        var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
         if (_state != ProbeState.Aim)
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         if (msg == NativeMethods.WM_MOUSEMOVE)
-            return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
-        var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
-        if (_hudDragging && msg == NativeMethods.WM_LBUTTONUP)
         {
-            // Отпускание после нажатия на HUD — захват в точке отпускания
-            // (в т.ч. прямо на HUD: HitTestTarget вернёт ноль, LockAt молчит,
-            // остаёмся в Aim — обычный клик-режим не сломан).
-            _hudDragging = false;
-            _suppressLeftUp = false;
-            NativeMethods.PostMessageW(_hidden, WM_PROBE_LOCK_AT, new IntPtr(info.pt.X), new IntPtr(info.pt.Y));
-            return new IntPtr(1);
+            // Подсветка не должна зависеть только от WM_TIMER: каждый
+            // новый пункт курсора ставит полл в очередь overlay-потока.
+            if ((info.pt.X != _lastHookPollPoint.X || info.pt.Y != _lastHookPollPoint.Y) &&
+                _hidden != IntPtr.Zero)
+            {
+                _lastHookPollPoint = info.pt;
+                NativeMethods.PostMessageW(_hidden, WM_PROBE_POLL, new IntPtr(info.pt.X), new IntPtr(info.pt.Y));
+            }
+            return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         }
         if (msg == NativeMethods.WM_LBUTTONDOWN)
         {
@@ -879,7 +1044,7 @@ public sealed class ProbeService : IDisposable
             if (msg == NativeMethods.WM_LBUTTONUP)
             {
                 _dragging = false;
-        _hudDragging = false;
+        _hudPressed = false;
                 _suppressLeftUp = false;
                 NativeMethods.PostMessageW(_hidden, WM_PROBE_LOCK_AT, new IntPtr(info.pt.X), new IntPtr(info.pt.Y));
                 return new IntPtr(1);
@@ -919,13 +1084,12 @@ public sealed class ProbeService : IDisposable
         if (nCode < 0 || _state == ProbeState.Idle)
             return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
         var info = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
-        var msg = (uint)wParam.ToInt64();
-        if (info.vkCode == NativeMethods.VK_ESCAPE &&
-            (msg == NativeMethods.WM_KEYDOWN || msg == NativeMethods.WM_SYSKEYDOWN ||
-             msg == NativeMethods.WM_KEYUP || msg == NativeMethods.WM_SYSKEYUP))
+        // Для WH_KEYBOARD_LL wParam — это vkCode, а не сообщение; нажатие и
+        // отпускание различаются флагом LLKHF_UP в KBDLLHOOKSTRUCT.
+        if (info.vkCode == NativeMethods.VK_ESCAPE && (info.flags & NativeMethods.LLKHF_UP) == 0)
         {
-            if (msg is NativeMethods.WM_KEYDOWN or NativeMethods.WM_SYSKEYDOWN)
-                NativeMethods.PostMessageW(_hidden, WM_PROBE_CANCEL, IntPtr.Zero, IntPtr.Zero);
+            StudioLog.Info("escape key: cancel requested");
+            NativeMethods.PostMessageW(_hidden, WM_PROBE_CANCEL, IntPtr.Zero, IntPtr.Zero);
             return new IntPtr(1);
         }
         return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
@@ -938,7 +1102,11 @@ public sealed class ProbeService : IDisposable
     private void RenderFrame(NativeMethods.RECT rect, FrameKind kind, IntPtr targetHwnd)
     {
         if (_frame == IntPtr.Zero || rect.Width <= 0 || rect.Height <= 0)
+        {
+            StudioLog.Warn($"RenderFrame skipped: frame=0x{_frame.ToInt64():X} " +
+                           $"rect=[{rect.Left},{rect.Top} {rect.Width}x{rect.Height}] kind={kind}");
             return;
+        }
         var dpi = NativeMethods.GetDpiForWindow(targetHwnd);
         var scale = dpi > 0 ? dpi / 96.0 : 1.0;
         var pad = (int)Math.Ceiling(7 * scale);
@@ -988,32 +1156,12 @@ public sealed class ProbeService : IDisposable
         PresentLayered(_frame, pixels, width, height, rect.Left - pad, rect.Top - pad,
             constantAlpha: 255, showNoActivate: true);
 
-        // Z-order: above the target root, but not over unrelated windows that are above it;
-        // topmost/popup/tooltip targets require a topmost frame.
-        var root = NativeMethods.GetAncestor(targetHwnd, NativeMethods.GA_ROOT);
-        if (root == IntPtr.Zero)
-            root = targetHwnd;
-        var rootClass = WindowProbe.ClassNameOf(root);
-        var rootEx = (uint)NativeMethods.GetWindowLong32(root, NativeMethods.GWL_EXSTYLE);
-        var topmost = (rootEx & NativeMethods.WS_EX_TOPMOST) != 0 ||
-                      rootClass.Equals("#32768", StringComparison.OrdinalIgnoreCase) ||
-                      rootClass.Equals("tooltips_class32", StringComparison.OrdinalIgnoreCase);
-        IntPtr insertAfter;
-        if (topmost)
-        {
-            insertAfter = NativeMethods.HWND_TOPMOST;
-        }
-        else
-        {
-            var above = NativeMethods.GetWindow(root, NativeMethods.GW_HWNDPREV);
-            if (above != IntPtr.Zero &&
-                (NativeMethods.GetWindowLong32(above, NativeMethods.GWL_EXSTYLE) & NativeMethods.WS_EX_TOPMOST) == 0)
-                insertAfter = above;
-            else
-                insertAfter = NativeMethods.HWND_TOP;
-        }
-        NativeMethods.SetWindowPos(_frame, insertAfter, 0, 0, 0, 0,
+        // Highlight is always on top of the whole stack: the frame is
+        // topmost, above the target root and its children alike.
+        var reordered = NativeMethods.SetWindowPos(_frame, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+        StudioLog.Info($"frame shown kind={kind} target=0x{targetHwnd.ToInt64():X} " +
+                       $"reordered={reordered} rect=[{rect.Left},{rect.Top} {rect.Width}x{rect.Height}]");
 
         _frameRect = rect;
         _frameKind = kind;
@@ -1127,6 +1275,11 @@ public sealed class ProbeService : IDisposable
             NativeMethods.SystemParametersInfoW(NativeMethods.SPI_SETCURSORS, 0, IntPtr.Zero,
                 NativeMethods.SPIF_SENDCHANGE);
             _cursorReplaced = false;
+            // SPI_SETCURSORS обновляет таблицу, но текущий рисунок курсора
+            // остаётся до следующего WM_SETCURSOR: сбрасываем явно.
+            var arrow = NativeMethods.LoadCursorW(IntPtr.Zero, new IntPtr(32512)); // IDC_ARROW
+            if (arrow != IntPtr.Zero)
+                NativeMethods.SetCursor(arrow);
         }
         _cursorMode = mode;
         if (mode == CursorMode.None)
@@ -1224,8 +1377,11 @@ public sealed class ProbeService : IDisposable
                 SourceConstantAlpha = constantAlpha,
                 AlphaFormat = NativeMethods.AC_SRC_ALPHA,
             };
-            NativeMethods.UpdateLayeredWindow(hwnd, IntPtr.Zero, ref dst, ref size, screenDc, ref src, 0, ref blend,
+            var presented = NativeMethods.UpdateLayeredWindow(hwnd, IntPtr.Zero, ref dst, ref size, screenDc, ref src, 0, ref blend,
                 NativeMethods.ULW_ALPHA);
+            if (!presented)
+                StudioLog.Warn($"UpdateLayeredWindow failed hwnd=0x{hwnd.ToInt64():X} " +
+                               $"dst=({dst.X},{dst.Y}) size={size.Cx}x{size.Cy} err={Marshal.GetLastWin32Error()}");
             NativeMethods.SelectObject(screenDc, old);
             if (showNoActivate)
                 NativeMethods.ShowWindow(hwnd, NativeMethods.SW_SHOWNOACTIVATE);

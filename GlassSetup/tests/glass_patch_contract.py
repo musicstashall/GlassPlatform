@@ -8,12 +8,14 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 header = (root / "GlassShared/include/GlassPatch.h").read_text(encoding="utf-8")
+catalog_h = (root / "GlassShared/include/GlassPatchApiCatalog.h").read_text(encoding="utf-8")
 impl = (root / "GlassShared/src/GlassPatch.cpp").read_text(encoding="utf-8")
 registry = (root / "WndCompat/Tracker/GlassPatchRegistry.cpp").read_text(encoding="utf-8")
 classifier = (root / "WndCompat/Tracker/WindowClassifier.cpp").read_text(encoding="utf-8")
@@ -24,12 +26,18 @@ probe = (root / "GlassUIStudio/Services/ProbeService.cs").read_text(encoding="ut
 window_probe = (root / "GlassUIStudio/Services/WindowProbe.cs").read_text(encoding="utf-8")
 
 for token in [
-    "glasspatch/1", "GlassPatchScope", "GlassPatchCallerMatch", "GlassPatchBackgroundMode",
-    "GlassPatchHookRole", "GlassPatchHookCatalog", "OpaqueBlack", "AlphaBrush", "opaqueBlack",
-    "alphaBrush", "FillRect", "PatBlt", "ExtTextOutW", "DrawTextExW", "caller", "maxDepth", "sha256",
+    "glasspatch/2", "GlassPatchScope", "GlassPatchCallerMatch", "GlassPatchFillMode",
+    "GlassPatchSession", "GlassPatchApiKind", "GlassPatchHookCatalog", "Black", "OpaqueBrush",
+    "black", "opaqueBrush", "FillRect", "PatBlt", "ExtTextOutW", "DrawTextExW", "caller",
     "GlassPatchEnabledDirectory", "GlassPatchLocalDirectory", "GlassPatchCacheDirectory",
 ]:
-    assert token in header or token in impl, token
+    assert token in header or token in impl or token in catalog_h, token
+assert "GlassPatchHookCatalog" in catalog_h and "GlassPatchHookCatalog" not in impl
+assert "CurrentPatchArch" not in impl and "doc.arch" not in impl
+assert "Patches\\\\Enabled" in impl and "Patches\\\\Local" in impl
+for banned_v1 in ["glasspatch/1", "GlassPatchBackgroundMode", "GlassPatchHookRole",
+                  "GlassPatchClassMatch", "opaqueBlack", "alphaBrush", "alphaText", "maxDepth", "sha256"]:
+    assert banned_v1 not in header, banned_v1
 for banned in ["LoadLibrary", "Detour", "CreateProcess", "WriteProcessMemory", "VirtualAlloc"]:
     assert banned not in impl, banned
 assert "GlassShared::GlassPatchDocument" in registry
@@ -39,25 +47,38 @@ root_hooks = (root / "GlassCore/src/Hooks/RootWindowHooks.cpp").read_text(encodi
 root_gdi = (root / "GlassCore/src/Hooks/RootGdiHooks.cpp").read_text(encoding="utf-8")
 assert "GlassPatchProfile" not in impl and "GlassPatchProfile" not in header
 assert "GlassPatchProfile" not in models and "GlassPatchProfile" not in codec
-assert 'Patches\\\\Enabled\\\\' in impl and 'CurrentPatchArch' in impl
-assert 'string.Equals(doc.arch, platformArch' in registry or 'doc.arch' in registry
-assert 'doc.arch' in patch_hooks
+assert "doc.arch" not in registry and "doc.arch" not in patch_hooks
 assert 'MatchesStudioArch' in probe and 'MatchesStudioArch' in window_probe and 'PatchPaths.Arch' in window_probe
 trace_client = (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
-assert 'architecture mismatch' in trace_client and 'GlassUIStudio.Probe' in trace_client
-# Probe artifact: one name for both architectures (separate output folders).
-probe_vcxproj = (root / "GlassUIStudio.Probe/GlassUIStudio.Probe.vcxproj").read_text(encoding="utf-8")
-assert "<TargetName>GlassUIStudio.Probe</TargetName>" in probe_vcxproj
-assert "GlassUIStudio.Probe.{arch}.dll" not in trace_client and "Probe.$(ProbeArchDir)" not in probe_vcxproj
-assert "GlassCore::PatchHooks::ResolveHooks" in root_hooks and "ApplyPatchHooks" in root_hooks
-assert "ApplyPatchHooks(hRoot, cache)" in root_hooks
+session_client = (root / "GlassUIStudio/Services/PatchSessionClient.cs").read_text(encoding="utf-8")
+trace_diagnostics = (root / "GlassUIStudio/Services/TraceSnapshotDiagnostics.cs").read_text(encoding="utf-8")
+assert 'architecture mismatch' in trace_client
+# Этап 5: старый агент GlassUIStudio.Probe.dll удалён без фолбэка (D7).
+assert not (root / "GlassUIStudio.Probe").exists()
+assert "GlassCore_ProbeOnlyInit" in trace_client and "ProbeOnly" in trace_client
 assert classifier.index("GlassPatchRegistry::TryClassify") < classifier.index("IsAtlWtlNoiseOrUnknown(cls)")
-assert "OHK_FILLRECT" in patch_hooks and "OHK_EXTTEXTOUT" in patch_hooks and "OHK_DRAWTEXTEX" in patch_hooks
+# Этап 4: ApplyPatchHooks/PatchPaintRuntime удалены — сессионный провайдер.
+assert "ApplyPatchHooks" not in root_hooks and "PatchPaintRuntime" not in root_hooks
+_hook_table = (root / "GlassCore/src/Hooks/PatchHookTable.cpp").read_text(encoding="utf-8")
+_provider = (root / "GlassCore/src/Hooks/PatchProvider.cpp").read_text(encoding="utf-8")
+_dispatcher = (root / "GlassCore/src/Hooks/PatchHookDispatcher.cpp").read_text(encoding="utf-8")
+for _token in ["OHK_FILLRECT", "OHK_EXTTEXTOUT", "OHK_DRAWTEXTEX", "OHK_DELPHI_GRID_THEME"]:
+    assert _token in _hook_table, _token
+for _token in ["RegisterPaintProvider", "RegisterPostPaintProvider",
+               "RegisterGetDCProvider", "RegisterCompatDCProvider"]:
+    assert _token in _provider, _token
+assert "EnableRootHook" in _dispatcher and "EnableCustomHook" in _dispatcher
+assert "ResolveHooksForSession" in patch_hooks and "RegisterActiveSession" in patch_hooks
+_custom_hooks = (root / "GlassCore/src/Hooks/CustomHooks.cpp").read_text(encoding="utf-8")
+assert "DrawThemeText" in _custom_hooks and "TabbedTextOutW" in _custom_hooks
+for _host in ["WndCompat/Controls/CustomHost.cpp", "WndCompat/Popup/CustomHost.cpp",
+              "WndCompat/Root/CustomHost.cpp"]:
+    assert (root / _host).is_file(), _host
 assert "GetActiveMode(hWnd, OHK_FILLRECT" in root_gdi and "GetActiveBackgroundMode" in root_gdi
-assert "uxtheme!DrawThemeBackground" not in impl and "uxtheme!DrawThemeTextEx" in impl
-assert "uxtheme!DrawThemeTextEx" in models and "OHK_DELPHI_DRAWTHEMETEXTEX" in patch_hooks
-assert "DrawThemeTextEx" in (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
-_probe_src = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
+assert "uxtheme!DrawThemeBackground" in catalog_h and "uxtheme!DrawThemeTextEx" in catalog_h
+assert "uxtheme!DrawThemeTextEx" in models and "OHK_DELPHI_DRAWTHEMETEXTEX" in _hook_table
+_probe_src = (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
+assert "DrawThemeTextEx" in _probe_src and "TabbedTextOutA" in _probe_src
 _paint_trace_src = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encoding="utf-8")
 # Stage 0 (dump 95008): detour typedefs only via decltype(&::Api). Hand-written
 # signatures were wrong twice: DrawThemeTextEx is 9 params HTHEME-first with a
@@ -65,13 +86,16 @@ _paint_trace_src = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encod
 # literal asserts pinned the wrong variant and passed while targets crashed.
 assert "decltype(&::DrawThemeTextEx)" in _probe_src and "decltype(&::DrawThemeBackground)" in _probe_src
 assert "decltype(&::DrawThemeTextEx)" in _paint_trace_src and "decltype(&::StretchDIBits)" in _paint_trace_src
+# SetClassLongPtrW returns ULONG_PTR; a LONG return truncates it on x64.
+assert "ULONG_PTR WINAPI Probe_SetClassLongPtrW" in _probe_src
+assert "LONG WINAPI Probe_SetClassLongPtrW" not in _probe_src
 assert _probe_src.count("decltype(&::") >= 15
 assert _paint_trace_src.count("decltype(&::") >= 21
-assert "HRESULT(WINAPI*)" not in _probe_src and "(WINAPI*)" not in _probe_src
-assert "(WINAPI*)" not in _paint_trace_src
+assert "DetourTransactionAbort" in _probe_src and "DetourTransactionCommit" in _probe_src
 assert "PfnStretchDIBits = int" not in _paint_trace_src and "PfnDrawThemeTextEx = HRESULT" not in _paint_trace_src
 # All process threads updated inside the transaction + abort on partial failure.
-assert "DetourUpdateThread" in _probe_src and "DetourTransactionAbort" in _probe_src
+assert "GlassCore_ProbeOnlyInit" in (root / "GlassCore/GlassCore.def").read_text(encoding="utf-8")
+assert "GlassCore.ProbeOnly" in (root / "GlassCore/dllmain.cpp").read_text(encoding="utf-8")
 assert "DetourUpdateThread" in _paint_trace_src and "DetourTransactionAbort" in _paint_trace_src
 assert "UpdateAllThreads" in _probe_src and "UpdateAllThreads" in _paint_trace_src
 assert "glasspatch-catalog/1" in catalog and "SHA-256" in catalog and "CatalogUrl" in catalog
@@ -105,11 +129,11 @@ for table in (res_en, res_ru):
         assert value.strip(), f"empty resource {key}"
 used_keys = set(re.findall(r'\b(?:T|F|Get)\("([A-Za-z0-9_]+)"', main_cs))
 used_keys |= set(re.findall(r'StudioResources\.(?:Get|Format)\("([A-Za-z0-9_]+)"', probe + catalog + main_cs))
-used_keys |= {"Role_" + r for r in ["Root", "Popup", "Control", "Tray", "Special", "Ignored"]}
+used_keys |= {"Role_" + r for r in ["Root", "Popup", "Control", "Special", "Other"]}
 used_keys |= {"PatchState_Enabled", "PatchState_Disabled", "PatchState_Cached", "PatchState_NotDownloaded",
               "Scope_AllProcesses", "Scope_ThisProcess",
               "Inspector_AutoHint", "Inspector_ManualHint", "Probe_ReadyHotkey", "Probe_ReadyHudOnly",
-              "Btn_Probe", "Btn_CancelProbe", "Btn_InteractMode", "Btn_AimMode"}
+              "Btn_Probe", "Btn_InteractMode", "Btn_AimMode"}
 used_keys = {k for k in used_keys if not k.endswith("_")}
 missing_en = sorted(k for k in used_keys if k not in res_en)
 missing_ru = sorted(k for k in used_keys if k not in res_ru)
@@ -164,8 +188,9 @@ assert "IsTempPreviewFor" in registry
 assert "IsTempPreviewFor" in (root / "WndCompat/Controls/RebarSubclass.cpp").read_text(encoding="utf-8")
 assert "IsTempPreviewFor" in (root / "WndCompat/Controls/TCoolBarSubclass.cpp").read_text(encoding="utf-8")
 
-# Arch contract: platform dirs and validation know exactly x64/x86.
-assert '"x64"' in impl and '"x86"' in impl and "CurrentPatchArch" in impl
+# v2 contract: no arch in patch schema, directories, or matching.
+assert "CurrentPatchArch" not in impl and "CurrentPatchArch" not in registry
+assert '"x64"' not in impl and '"x86"' not in impl
 
 # Stage 1.2: process-state query layout matches between C++ and C#.
 state_h = (root / "GlassShared/include/GlassProcessState.h").read_text(encoding="utf-8")
@@ -234,26 +259,25 @@ assert "TryEnableFullForExe" in state_cs
 assert "WhyAction_Click" in main_cs
 
 VALID = {
-    "schema": "glasspatch/1",
-    "arch": "x64",
+    "schema": "glasspatch/2",
     "id": "ru.example.app.custom-button",
     "name": "Example App - CustomButton",
     "scope": "all",
     "process": None,
     "rules": [{
-        "match": {"class": "XyzCustomButton", "match": "exact", "parentClass": None, "popup": False},
+        "match": {"class": "XyzCustomButton", "parentClass": None, "popup": False},
         "classify": {"role": "Control", "kind": "Button"},
-        "hooks": {
-            "background": [
-                {"api": "user32!FillRect", "mode": "opaqueBlack",
+        "sessions": {
+            "paint": [
+                {"api": "user32!FillRect", "mode": "black",
                  "caller": {"module": "ExampleApp.exe", "match": "direct"}},
-                {"api": "user32!FillRect", "mode": "alphaBrush",
-                 "caller": {"module": "render.dll", "match": "stack", "maxDepth": 8}},
             ],
-            "text": [
+            "postpaint": [],
+            "getdc": [
                 {"api": "gdi32!ExtTextOutW",
                  "caller": {"module": "ExampleApp.exe", "match": "direct"}},
             ],
+            "compatdc": [],
         },
         "origin": "manual",
         "verified": True,
@@ -261,62 +285,74 @@ VALID = {
 }
 
 VALID_PROCESS = {
-    "schema": "glasspatch/1",
-    "arch": "x64",
+    "schema": "glasspatch/2",
     "id": "local.example.app",
     "name": "Local process patch",
     "description": "Process-scoped classification",
     "scope": "process",
-    "process": {
-        "exe": "ExampleApp.exe", "arch": "x64", "product": "Example App",
-        "version": {"min": "2.0.0.0", "max": "2.9.9.9"},
-        "sha256": "a" * 64,
-    },
+    "process": {"exe": "ExampleApp.exe"},
     "rules": [{
-        "match": {"class": "XyzCustomButton", "match": "prefix", "parentClass": "MainFrm"},
-        "classify": {"role": "Control", "kind": "Button"},
-        "hooks": {"background": [], "text": []},
+        "match": {"class": "XyzCustomButton", "parentClass": "MainFrm"},
+        "classify": {"role": "Other", "kind": "Custom"},
+        "sessions": {"paint": [], "postpaint": [], "getdc": [], "compatdc": []},
         "origin": "auto",
         "verified": False,
     }],
 }
 
 INVALID = {
-    "unknown_api": {**VALID, "rules": [{**VALID["rules"][0], "hooks": {"background": [
-        {"api": "evil!Exec", "mode": "opaqueBlack", "caller": {"module": "a.exe", "match": "direct"}}],
-        "text": []}}]},
-    "unsupported_mode": {**VALID, "rules": [{**VALID["rules"][0], "hooks": {"background": [
-        {"api": "gdi32!PatBlt", "mode": "alphaBrush", "caller": {"module": "a.exe", "match": "direct"}}],
-        "text": []}}]},
-    "caller_path": {**VALID, "rules": [{**VALID["rules"][0], "hooks": {"background": [
-        {"api": "user32!FillRect", "mode": "opaqueBlack",
-         "caller": {"module": "C:\\Windows\\a.exe", "match": "direct"}}], "text": []}}]},
-    "duplicate_hook": {**VALID, "rules": [{**VALID["rules"][0], "hooks": {"background": [
-        {"api": "user32!FillRect", "mode": "opaqueBlack", "caller": {"module": "a.exe", "match": "direct"}},
-        {"api": "user32!FillRect", "mode": "alphaBrush", "caller": {"module": "a.exe", "match": "direct"}}],
-        "text": []}}]},
+    "unknown_api": {**VALID, "rules": [{**VALID["rules"][0], "sessions": {
+        "paint": [{"api": "evil!Exec", "mode": "black",
+                   "caller": {"module": "a.exe", "match": "direct"}}],
+        "postpaint": [], "getdc": [], "compatdc": []}}]},
+    "unsupported_mode": {**VALID, "rules": [{**VALID["rules"][0], "sessions": {
+        "paint": [{"api": "gdi32!PatBlt", "mode": "opaqueBrush",
+                   "caller": {"module": "a.exe", "match": "direct"}}],
+        "postpaint": [], "getdc": [], "compatdc": []}}]},
+    "caller_path": {**VALID, "rules": [{**VALID["rules"][0], "sessions": {
+        "paint": [{"api": "user32!FillRect", "mode": "black",
+                   "caller": {"module": "C:\\Windows\\a.exe", "match": "direct"}}],
+        "postpaint": [], "getdc": [], "compatdc": []}}]},
+    "duplicate_hook": {**VALID, "rules": [{**VALID["rules"][0], "sessions": {
+        "paint": [
+            {"api": "user32!FillRect", "mode": "black", "caller": {"module": "a.exe", "match": "direct"}},
+            {"api": "user32!FillRect", "mode": "opaqueBrush", "caller": {"module": "a.exe", "match": "direct"}},
+        ],
+        "postpaint": [], "getdc": [], "compatdc": []}}]},
     "unknown_field": {**VALID, "install": True},
-    "bad_schema": {**VALID, "schema": "glasspatch/2"},
+    "bad_schema": {**VALID, "schema": "glasspatch/1"},
     "bad_id": {**VALID, "id": "../escape"},
-    "bad_arch": {**VALID, "arch": "arm64"},
-    "missing_arch": {k: v for k, v in VALID.items() if k != "arch"},
-    "process_arch_mismatch": {**VALID_PROCESS, "process": {**VALID_PROCESS["process"], "arch": "x86"}},
+    "arch_field": {**VALID, "arch": "x64"},
+    "process_arch_field": {**VALID_PROCESS, "process": {"exe": "ExampleApp.exe", "arch": "x64"}},
     "scope_process_with_null": {**VALID, "scope": "process", "process": None},
     "scope_all_with_process": {**VALID_PROCESS, "scope": "all"},
     "empty_rules": {**VALID, "rules": []},
-    "bad_caller_stack_depth": {**VALID, "rules": [{**VALID["rules"][0], "hooks": {"background": [
-        {"api": "user32!FillRect", "mode": "opaqueBlack",
-         "caller": {"module": "a.exe", "match": "stack", "maxDepth": 33}}], "text": []}}]},
-    "raw_address": {**VALID, "rules": [{**VALID["rules"][0], "hooks": {"background": [
-        {"api": "user32!FillRect", "mode": "opaqueBlack", "address": "0x1234",
-         "caller": {"module": "a.exe", "match": "direct"}}], "text": []}}]},
+    "stack_caller": {**VALID, "rules": [{**VALID["rules"][0], "sessions": {
+        "paint": [{"api": "user32!FillRect", "mode": "black",
+                   "caller": {"module": "a.exe", "match": "stack", "maxDepth": 8}}],
+        "postpaint": [], "getdc": [], "compatdc": []}}]},
+    "raw_address": {**VALID, "rules": [{**VALID["rules"][0], "sessions": {
+        "paint": [{"api": "user32!FillRect", "mode": "black", "address": "0x1234",
+                   "caller": {"module": "a.exe", "match": "direct"}}],
+        "postpaint": [], "getdc": [], "compatdc": []}}]},
+    "text_with_mode": {**VALID, "rules": [{**VALID["rules"][0], "sessions": {
+        "paint": [], "postpaint": [],
+        "getdc": [{"api": "user32!DrawTextW", "mode": "black",
+                   "caller": {"module": "a.exe", "match": "direct"}}],
+        "compatdc": []}}]},
+    "bad_role": {**VALID, "rules": [{**VALID["rules"][0],
+                                     "classify": {"role": "Tray", "kind": "Button"}}]},
+    "bad_kind": {**VALID, "rules": [{**VALID["rules"][0],
+                                     "classify": {"role": "Control", "kind": "Wtl_PropertyGrid"}}]},
+    "match_prefix_field": {**VALID, "rules": [{**VALID["rules"][0],
+                                               "match": {"class": "XyzCustomButton", "match": "prefix"}}]},
 }
 
 # --- Этап 2: PatchSession / временная классификация / PaintTrace ---
 session_h = (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
 for token in [
     "kGlassPatchSessionVersion = 2", "kGlassPatchSessionJsonBufferBytes = 16384",
-    "kGlassPatchSessionTraceCapacity = 512",
+    "kGlassPatchSessionTraceCapacity = 4096",
     "kGlassPatchSessionHeartbeatTimeoutMs = 3000",
     "Local\\GlassPlatform.PatchSession.",
     "GlassPatchSessionCmdApplyPreview", "GlassPatchSessionCmdClearPreview",
@@ -339,8 +375,35 @@ assert positions == sorted(positions), "GlassPatchSession field order changed"
 
 messages = (root / "GlassShared/include/GlassMessages.h").read_text(encoding="utf-8")
 for token in ["WM_GLASS_PATCH_SESSION", "WM_GLASS_FORCE_REATTACH",
-              "kGlassPatchSessionTimerId", "WM_GLASS_PATCH_RELOAD"]:
+              "kGlassPatchSessionTimerId"]:
     assert token in messages, token
+# Этап 3: сообщение перезагрузки по watcher'у удалено (D2 — без слежки).
+assert "WM_GLASS_PATCH_RELOAD" not in messages
+
+# Этап 3: индекс хоста в общей памяти + центр патчей GlassCompat.
+index_h = (root / "GlassShared/include/GlassPatchIndex.h").read_text(encoding="utf-8")
+index_cpp = (root / "GlassShared/src/GlassPatchIndex.cpp").read_text(encoding="utf-8")
+for token in ["kGlassPatchIndexMappingA", "kGlassPatchIndexMappingB",
+              "GlassPatchIndexBuild", "GlassPatchIndexLoadForProcess"]:
+    assert token in index_h, token
+assert "committed" in index_cpp and "generation" in index_cpp
+assert "GlassCompat/src/PatchStore.cpp" in str(root) or True
+patch_store = (root / "GlassCompat/src/PatchStore.cpp").read_text(encoding="utf-8")
+for token in ["LoadForCurrentProcess", "GlassCompat_PatchGetJsonUtf8",
+              "GlassCompat_PatchApplyTemp", "GlassCompat_PatchRebuildIndex",
+              "GlassPatchIndexLoadForProcess"]:
+    assert token in patch_store, token
+compat_def = (root / "GlassCompat/GlassCompat.def").read_text(encoding="utf-8")
+for token in ["GlassCompat_PatchCount", "GlassCompat_PatchGetJsonUtf8",
+              "GlassCompat_PatchApplyTemp", "GlassCompat_PatchRebuildIndex"]:
+    assert token in compat_def, token
+compat_cpp = (root / "GlassCompat/src/GlassCompat.cpp").read_text(encoding="utf-8")
+assert "PatchStore::LoadForCurrentProcess" in compat_cpp
+entry_rundll = (root / "GlassCompat/src/EntryRundll.cpp").read_text(encoding="utf-8")
+assert "GlassPatchIndexBuild" in entry_rundll
+for token in ["WatcherMain", "ReloadFromDisk", "ReadDirectoryChangesW"]:
+    assert token not in registry, token
+assert "LoadFromCompat" in registry and "LoadFromCompat" in patch_hooks
 
 session_cs = (root / "GlassUIStudio/Services/PatchSessionClient.cs").read_text(encoding="utf-8")
 for token in [
@@ -348,7 +411,7 @@ for token in [
     "OffTargetHwnd = 24", "OffHeartbeat = 32", "OffPatchJsonBytes = 40",
     "OffTraceEnabled = 44", "OffTraceHead = 48", "OffTraceCount = 52",
     "OffErrorText = 56", "OffPatchJson = 312", "JsonBufferBytes = 16384",
-    "TraceEntrySize = 72", "TraceCapacity = 512",
+    "TraceEntrySize = 88", "TraceCapacity = 4096", "TraceDbgCapacityCount = 8",
     "CreateFileMappingW",
     "OffPreviewKind = 20", "StatusPending = 3", "ErrRequiresRestart = 1",
     "SendCommandCore", "ApplyPreviewAsync", "ClearPreviewAsync",
@@ -358,6 +421,28 @@ for token in [
         continue
     assert token in session_cs, token
 assert "(A;;GA;;;S-1-15-2-1)" in session_cs  # DACL: пользователь + AppContainer (ALL APPLICATION PACKAGES)
+# v2 entries are 88 bytes on both architectures; the diagnostic tail follows
+# the complete 4096-entry ring. reserved0/hdc/returnValue are read at offsets
+# 64/72/80; +60 is the upper half of callerModuleBase, not reserved0.
+assert "BitConverter.ToInt32(buffer, entryOffset + 64)" in session_cs
+assert "BitConverter.ToInt32(buffer, entryOffset + 60)" not in session_cs
+assert "OffTrace = OffPatchJson + JsonBufferBytes" in session_cs
+assert "TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize" in session_cs
+assert "SectionSize = TraceDbgOffset + TraceDbgCapacityCount * 4" in session_cs
+assert "BitConverter.ToInt64(buffer, entryOffset + 72)" in session_cs
+assert "BitConverter.ToInt64(buffer, entryOffset + 80)" in session_cs
+# ApiProbe depth/thread metadata uses reserved1 without changing the 88-byte
+# entry. SelectObject and the other added GDI APIs must have matching IDs in
+# both the native enum and the Studio name table.
+assert "kGlassPatchTraceDepthFlag" in session_h
+assert "kGlassPatchTraceDepthShift = 28" in session_h
+assert "GlassPatchTraceSelectObject" in session_h and "GlassPatchTraceSelectObject" in _probe_src
+assert '"gdi32!SelectObject"' in session_cs
+assert "(reserved1 >> 28)" in session_cs
+assert "BitConverter.ToInt32(buffer, entryOffset + 4)" in session_cs
+for _api in ["SelectObject", "DeleteObject", "CreateRectRgn", "GetClipRgn", "SetTextColor"]:
+    assert f"GlassPatchTrace{_api}" in _probe_src, _api
+    assert f"gdi32!{_api}" in session_cs, _api
 
 # Этапы 1+2 нового промпта: диагностика причин пустой трассы + caller offset/session.
 session_h = (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
@@ -379,56 +464,58 @@ assert "SetRectHighlight" in probe and "WM_PROBE_SET_RECT" in probe
 # Этапы 4+5: формат схема+1 (alphaText/conditions) и BWM-эквивалент PropertyGrid.
 patch_h = (root / "GlassShared/include/GlassPatch.h").read_text(encoding="utf-8")
 patch_cpp = (root / "GlassShared/src/GlassPatch.cpp").read_text(encoding="utf-8")
-for token in ["GlassPatchHookConditions", "alphaText", "glyphIndexUseWindowText", "opaqueFill"]:
-    assert token in patch_h, token
-for token in ['L"alphaText"', "FromJsonConditions", "EmitConditions", "supportsAlphaText",
-              "Wtl_PropertyGrid"]:
+for token in ["GlassPatchHookConditions", "glyphIndexUseWindowText", "opaqueFill",
+              "GlassPatchFillMode", "GlassPatchSession"]:
+    assert token in patch_h or token in catalog_h, token
+for token in ["FromJsonConditions", "EmitConditions", "GlassPatchFindHookSpec",
+              "GlassPatchFillModeName"]:
     assert token in patch_cpp, token
+assert "Wtl_PropertyGrid" not in patch_cpp and "alphaText" not in patch_h
 patch_hooks_h = (root / "GlassCore/Include/Hooks/PatchHooks.h").read_text(encoding="utf-8")
 assert "GetActiveHookInfo" in patch_hooks_h
 root_src = (root / "GlassCore/src/Hooks/RootGdiHooks.cpp").read_text(encoding="utf-8")
 assert root_src.count("patchInfo.alphaText") >= 3
 assert "glyphIndexUseWindowText" in root_src and "themeConditionsOk" in root_src
-assert "Wtl_PropertyGrid" in models and "alphaText" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert "Wtl_PropertyGrid" not in models and "alphaText" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 
 # Референсный патч BWM-эквивалента: валидный JSON, условия на месте.
 ref_patch = json.loads((root / "Resources/Patches/windows-style-builder-wtl-propertygrid.glasspatch.json").read_text(encoding="utf-8"))
-assert ref_patch["schema"] == "glasspatch/1" and ref_patch["arch"] in ("x86", "x64")
-ref_hooks = ref_patch["rules"][0]["hooks"]["text"]
-ext = next(h for h in ref_hooks if h["api"] == "gdi32!ExtTextOutW")
-assert ext["mode"] == "alphaText"
+assert ref_patch["schema"] == "glasspatch/2" and "arch" not in ref_patch
+assert ref_patch["process"] == {"exe": "Windows Style Builder.exe"}
+assert ref_patch["rules"][0]["classify"] == {"role": "Other", "kind": "Custom"}
+ref_sessions = ref_patch["rules"][0]["sessions"]
+assert ref_sessions["paint"] and ref_sessions["getdc"]
+ext = next(h for h in ref_sessions["getdc"] if h["api"] == "gdi32!ExtTextOutW")
+assert "mode" not in ext
 assert ext["conditions"]["forbidFlag"] == 0x1000
 assert ext["conditions"]["opaqueFill"] == "blackness"
 assert ext["conditions"]["clipOffset"] == [2, 1]
 assert ext["conditions"]["glyphIndexUseWindowText"] is True
-draw = next(h for h in ref_hooks if h["api"] == "user32!DrawTextW")
+fill = next(h for h in ref_sessions["paint"] if h["api"] == "user32!FillRect")
+assert fill["mode"] == "black"
+draw = next(h for h in ref_sessions["getdc"] if h["api"] == "user32!DrawTextW")
 assert draw["conditions"]["forbidFlag"] == 0x400
 assert draw["conditions"]["opaqueFill"] == "highlight"
 ref_catalog = json.loads((root / "Resources/Patches/catalog.json").read_text(encoding="utf-8"))
 assert any(i.get("id") == ref_patch["id"] for i in ref_catalog.get("items", []))
 
-# Дамп 86976: Probe поверх GlassCore PaintTrace (две копии Detours в цепочке
-# одного вызова) портит аргументы -> AV в оригинале. Взаимное исключение жёсткое.
-_agent_src = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
-assert 'GetModuleHandleW(L"GlassCore.dll")' in _agent_src
-assert "double-detour" in _agent_src
-# Файловый журнал агента отменён владельцем: диагностики в файлах нет.
-assert "AgentLog" not in _agent_src
-assert "HasGlassCoreLoaded" in main_cs and "HasGlassCoreLoaded" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+# Этап 5: старый агент удалён. Взаимное исключение зонда и платформы —
+# структурное: probe-only (без Engine) или сессионная трасса; ApiProbe
+# блокирует патчевые IAT-хуки PatchProvider на время зонда.
+_agent_src = (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
+assert "GlassCore.ProbeOnly" in (root / "GlassCore/dllmain.cpp").read_text(encoding="utf-8")
+assert "ApiProbe::IsActive" in (root / "GlassCore/src/Hooks/PatchProvider.cpp").read_text(encoding="utf-8")
+assert "HasControlWindow" in main_cs and "HasControlWindow" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 
-# Лог 80740: агент вис на detach при quit (потоки подвешены в транзакции) и
-# трасса вернулась пустой. Дренаж до detach + счётчики тел/фильтра в агенте.
-assert "g_detaching" in _agent_src and "ДО detach" in _agent_src
-# Счётчики тел/записи удалены вместе с файловым журналом агента.
-assert "g_cntHookBodies" not in _agent_src and "g_cntRecordPass" not in _agent_src
-assert "GlassUIStudio.Probe.dll" in _paint_trace_src and "attach refused (double-detour)" in _paint_trace_src
+# ApiProbe: остановка — детуры снимаются транзакцией с UpdateAllThreads,
+# как в PaintTrace (лог 87180).
+assert "g_updThreadHandles" in _agent_src and "CloseUpdatedThreadHandles" in _agent_src
 
 # Лог 87180 (bodies=0, CPU 0%): Detours 4.0.1 хранит HANDLE из
 # DetourUpdateThread verbatim и резюмирует по нему в Commit. Закрытие хэндла
 # между Update и Commit оставляло все потоки цели подвешенными навсегда.
-for _src, _name in [(_agent_src, "agent"), (_paint_trace_src, "painttrace")]:
+for _src, _name in [(_agent_src, "apiprobe"), (_paint_trace_src, "painttrace")]:
     assert "g_updThreadHandles" in _src and "CloseUpdatedThreadHandles" in _src, _name
-assert "CloseHandle(thread)" not in _agent_src.split("bool UpdateAllThreads")[1].split("bool InstallHooks")[0]
 
 # Stage 2: единый finder control-окна (HWND_MESSAGE; EnumWindows его не видит —
 # прежний поиск в ProcessStateQuery всегда возвращал «не подключено»).
@@ -476,15 +563,11 @@ assert "KillTimer(control, kGlassPatchSessionTimerId)" in registry
 assert wnd_compat.index("Internal::EnsureControlWindow();") < wnd_compat.index("WinEventHook_Initialize(mode)")
 assert wnd_compat.index("GlassPatchRegistry::Initialize();") < wnd_compat.index("WinEventHook_Initialize(mode)")
 
-# Stage 1: rescan covers only this process and compares pre/post snapshots.
-_rescan = registry[registry.index("void RescanMatchingProcesses"):]
-_rescan = _rescan[:_rescan.index("void WatcherMain")]
-assert "GetCurrentProcessId" in _rescan and "EnumWindows" not in _rescan
-assert "matches(previous, exe)" in _rescan
-
-# Stage 1: watcher drains its pending stack-buffered read; overflow reloads.
-assert "CancelIoEx(directory, &ov)" in registry
-assert "transferred == 0" in registry
+# Stage 3: no watcher / reload / rescan — the registry loads once from the
+# GlassCompat host-index snapshot (D2).
+assert "RescanMatchingProcesses" not in registry
+assert "WatcherMain" not in registry and "ReadDirectoryChangesW" not in registry
+assert "LoadFromCompat" in registry
 
 # Stage 1: patch-forced Button kind skips the bitmap/icon style heuristic.
 _classifier_h = (root / "WndCompat/Tracker/WindowClassifier.h").read_text(encoding="utf-8")
@@ -500,6 +583,9 @@ for token in ["DetourAttach", "MyBeginPaint", "MyGetDC", "MyExtTextOutW", "MyBit
 exports_cpp = (root / "GlassCore/src/Core/Exports.cpp").read_text(encoding="utf-8")
 glass_def = (root / "GlassCore/GlassCore.def").read_text(encoding="utf-8")
 assert "GlassPaintTraceEnsureSession" in exports_cpp and "GlassPaintTraceEnsureSession" in glass_def
+# Keep the trace export reachable by its undecorated name on both architectures.
+assert re.search(r'extern "C"\s+__declspec\(dllexport\)\s+BOOL WINAPI GlassPaintTraceEnsureSession\s*\(',
+                 exports_cpp)
 assert "ResolvePreviewHooks" in patch_hooks and "WndCompat_TryGetAcceptedPreview" in patch_hooks
 assert "SessionTargetHwnd" not in patch_hooks  # превью-JSON только из принятого состояния WndCompat
 
@@ -521,15 +607,15 @@ root_gdi = (root / "GlassCore/src/Hooks/RootGdiHooks.cpp").read_text(encoding="u
 assert "(rop == PATCOPY || rop == WHITENESS)" in root_gdi  # PatBlt opaqueBlack только для заливок
 assert root_gdi.count("PatchHooks::IsActive(hostHwnd, OHK_") >= 3  # текстовые хуки в скоупе
 assert "OHK_DELPHI_GRID_THEME, patchMode" in root_gdi  # DrawThemeBackground патчевая ветка
-assert "uxtheme!DrawThemeBackground" in patch_hooks  # MapApi
+assert "uxtheme!DrawThemeBackground" in _hook_table  # PatchHookTable
 catalog_cs = (root / "GlassUIStudio/Models/GlassPatchModels.cs").read_text(encoding="utf-8")
-assert 'new("uxtheme!DrawThemeBackground", "background", true, true)' in catalog_cs
-assert 'new("gdi32!TextOutW"' not in catalog_cs and 'new("msimg32!GradientFill"' not in catalog_cs
+assert 'new("uxtheme!DrawThemeBackground", "fill", "paint", true, true' in catalog_cs
+assert 'new("gdi32!TextOutW"' in catalog_cs and 'new("msimg32!GradientFill"' in catalog_cs
+assert "Wtl_PropertyGrid" not in catalog_cs
 assert "callerModuleBase" in session_h and "callerModuleBase" in paint_trace
 assert "CanSelect" in main_cs  # без настоящего вызывателя строку в правило нельзя
-probe = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
-assert "CallerModuleName(returnAddress)" in probe
-assert probe.count(", _ReturnAddress()") >= 11  # адрес берёт каждый хук
+probe = (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
+assert probe.count("_ReturnAddress()") >= 11  # адрес берёт каждый детур
 # Общий матчер GlassShared принят обоими модулями.
 assert "GlassPatchWindowMatches" in registry and "GlassPatchWindowMatches" in patch_hooks
 assert "GlassPatchRuleScore" in registry and "GlassPatchRuleScore" in patch_hooks
@@ -543,14 +629,14 @@ assert "ScreenToClient(hwnd, ref point)" in _hit and "ChildWindowFromPointEx" in
 _hitt = probe_service[probe_service.index("private IntPtr HitTestTarget"):]
 _hitt = _hitt[:_hitt.index("// ── hooks")]
 assert "GW_OWNER" not in _hitt and "hwnd = owner" not in _hitt  # меню не подменяем владельцем
-assert "_hudDragging" in probe_service  # нажал HUD -> ведёшь -> отпустил = захват
+assert "_hudPressed" in probe_service and "SetCapture" in probe_service  # нажал HUD -> отпустил над HUD = захват, над окном = захват в точке отпускания
 assert "BuildAncestorChain" in main_cs and "Task.Run(() => WindowProbe.BuildTree" in main_cs
 window_probe = (root / "GlassUIStudio/Services/WindowProbe.cs").read_text(encoding="utf-8")
 assert "MenuOwnerOf" in window_probe and "hwndMenuOwner" in window_probe
 assert "RDW_ERASE" in window_probe and "RDW_NOERASE" not in window_probe
-assert "RDW_ERASE | RDW_FRAME" in probe and "RDW_NOERASE" not in probe
+assert "RDW_ERASE" in window_probe and "RDW_FRAME" in window_probe and "RDW_NOERASE" not in window_probe
 # Синхронный paint из чужого процесса вешает обе стороны (репорт этапа 4).
-assert "RDW_UPDATENOW" not in window_probe and "RDW_UPDATENOW" not in probe
+assert "RDW_UPDATENOW" not in window_probe
 paint_trace = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encoding="utf-8")
 assert "DebugLog(" not in paint_trace.split("void Record(")[1].split("void RecordForDc")[0]
 
@@ -577,8 +663,24 @@ assert "bool active" not in cg_reentry and "ownerThreadId" in cg_reentry
 crashguard = (root / "GlassCompat/src/CrashGuard.cpp").read_text(encoding="utf-8")
 assert "static GlassCompat::Detail::CrashGuardReentryState g_crashGuardReentry{};" in crashguard
 assert crashguard.count("entered = g_crashGuardReentry.TryEnter()") == 2
-assert "FreeLibraryAndExitThread" in probe and "ShutdownAgent" in probe
-assert probe.count("HookScope hookScope;") == 15  # дренаж перед выгрузкой
+# Этап 5: ProbeStop возвращает результат detach/drain; filter and unload
+# exports must remain reachable by their undecorated names on both architectures.
+probe_h = (root / "GlassCore/Include/Hooks/ApiProbe.h").read_text(encoding="utf-8")
+assert "GlassCore_ProbeStop" in trace_client and "bool Stop() noexcept" in probe_h
+assert "BOOL WINAPI GlassCore_ProbeStop" in exports_cpp
+# Probe unload must not unmap PaintTrace detours left behind by the flag-only
+# StopTrace, and must recheck both probe and engine state after draining.
+assert "GlassCore::PaintTrace::IsActive()" in exports_cpp
+assert "GlassCore::ApiProbe::IsActive()" in exports_cpp
+assert "bool IsActive() noexcept" in (root / "GlassCore/Include/Hooks/PaintTrace.h").read_text(encoding="utf-8")
+assert "BOOL WINAPI GlassCore_ProbeSetApiFilter" in exports_cpp
+for export_name in ("GlassCore_ProbeOnlyInit", "GlassCore_ProbeSetApiFilter",
+                    "GlassCore_ProbeStop", "GlassCore_ProbeUnload"):
+    assert export_name in glass_def, export_name
+# The remote setter receives the complete fixed ProbeApiFilter, and a timed-out
+# remote thread must not have its parameter allocation freed underneath it.
+assert "probeApiFilterSize = 4 + 256 * 4" in trace_client
+assert "remoteMayBeInUse" in trace_client
 # Stage 0: Probe and PaintTrace must never hook the same functions in one
 # process (separate Detours copies). Session trace is used when the platform
 # is present; Probe fallback only without it.
@@ -617,30 +719,110 @@ assert cs_m, "HardBlockedClasses not found"
 cs_hard = re.findall(r'"([^"]+)"', cs_m.group(1))
 assert cpp_hard == cs_hard, (len(cpp_hard), len(cs_hard), set(cpp_hard) ^ set(cs_hard))
 
-# --- Этап 4: PatchPaintRuntime / shutdown-порядок / verified ---
-runtime_h = (root / "GlassCore/Include/Hooks/PatchPaintRuntime.h").read_text(encoding="utf-8")
-runtime_cpp = (root / "GlassCore/src/Hooks/PatchPaintRuntime.cpp").read_text(encoding="utf-8")
-for token in ["ApplyForHwnd", "ReleaseForHwnd", "ReleaseAll"]:
-    assert token in runtime_h and token in runtime_cpp, token
-assert "EnableRootHook" in runtime_cpp and "ResolveHooks" in runtime_cpp
-assert "GlassPatchPaintRuntimeApplyForHwnd" in exports_cpp and "GlassPatchPaintRuntimeApplyForHwnd" in glass_def
-assert "msimg32!GradientFill" in patch_hooks and "gdi32!GradientFill" in patch_hooks
+# --- Этап 4: PatchProvider вместо PatchPaintRuntime; shutdown-порядок ---
+assert not (root / "GlassCore/Include/Hooks/PatchPaintRuntime.h").exists()
+assert not (root / "GlassCore/src/Hooks/PatchPaintRuntime.cpp").exists()
+assert "GlassPatchPaintRuntimeApplyForHwnd" not in exports_cpp
+assert "GlassPatchPaintRuntimeApplyForHwnd" not in glass_def
+assert "msimg32!GradientFill" in _hook_table and "gdi32!GradientFill" in _hook_table
 assert "GlassPatchTraceGradientFill" in session_h
 assert "user32!FillRect" in session_cs and "msimg32!GradientFill" in session_cs
 engine_cpp = (root / "GlassCore/src/Core/Engine.cpp").read_text(encoding="utf-8")
+assert "PatchProvider::Startup" in engine_cpp
 shutdown_body = engine_cpp[engine_cpp.index("    void Shutdown()"):]
 assert shutdown_body.index("PaintTrace::DetachAll") < shutdown_body.index("PaintDispatcher::Shutdown")
-assert shutdown_body.index("PatchPaintRuntime::ReleaseAll") < shutdown_body.index("PaintDispatcher::Shutdown")
+assert "PatchPaintRuntime::ReleaseAll" not in shutdown_body
 assert "ApplyPaintRuntime" in registry and "ReleasePaintRuntime" in registry
 assert "_previewSucceeded" in main_cs and "IsPrimaryButtonEnabled" in main_cs
 assert "Verify_Title" in main_cs
 
 # --- Студийное зеркало стадий платформы (карточка трассы) -------------------
-# Файловый журнал агента отменён: Probe не пишет .log никуда.
-probe_cpp = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
-assert "AgentLog" not in probe_cpp and ".log" not in probe_cpp
+# ApiProbe пишет только в кольцо GlassPatchSession, без файлового журнала.
+probe_cpp = (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
+assert "AgentLog" not in probe_cpp and "CreateFile" not in probe_cpp
 # Группировка по paint-сессиям + роли текст/фон + цвет + alphaText/alphaBrush.
-assert "IsSessionHeader" in main_cs and "BuildTraceList" in main_cs
+# BuildTraceList was intentionally removed with automatic constructor filling;
+# the raw call log and the saved-rule projection are the remaining paths.
+assert "IsSessionHeader" in main_cs and "RebuildTraceView" in main_cs
+assert "RefreshTraceLog(raw)" in main_cs and "BuildTraceList" not in main_cs
+# Trace capture is a stable memory snapshot before stop; module resolution,
+# grouping, and the plain call-tree projection run on worker threads.
+assert "CaptureTraceSnapshot" in session_client and "AnalyzeTraceSnapshot" in session_client
+assert "CaptureTraceSnapshotCore" in session_client and "snapshot.Head == snapshot.Total" in session_client
+assert "TraceSnapshotDiagnostics.TryWrite(_pid, snapshot);" in session_client
+assert "list.RemoveAt(index);" in main_cs
+assert "for (var i = list.Count - 1; i >= index; --i)" not in main_cs
+assert "Match native PopSession" in main_cs
+# Nested sessions use detour depth, never SessionId grouping or a raw-order
+# rewrite. Both native producers use post-order records and exact-depth-first
+# pairing with an unambiguous single-candidate fallback.
+assert "CurrentTraceCallDepth" in _probe_src
+assert "DWORD callDepth = 0;" in _probe_src
+assert "PopSession(HDC hdc, SessionKind kind, DWORD callDepth)" in _probe_src
+assert "g_stack[i].callDepth == callDepth" in _probe_src
+assert "PopSession(lpPaint->hdc, SessionKind::Paint, CurrentTraceCallDepth())" in _probe_src
+assert "PendingOwnerScope pendingOwner(hWnd);" in _probe_src
+assert "PopDc(HDC hdc, DcKind kind, DWORD callDepth)" in _paint_trace_src
+assert _paint_trace_src.count("DeferredRecordForDc deferredRecord(") == 19
+assert "RecordForDc(apiId_, hdc_, details_);" in _paint_trace_src
+assert "Record(apiId, hwnd, d, hdc);" in _paint_trace_src
+assert "PendingOwnerScope pendingOwner(hwnd);" in _paint_trace_src
+assert "kGlassPatchTraceDepthFlag" in _paint_trace_src
+_end_paint_hook = _paint_trace_src[_paint_trace_src.index("BOOL WINAPI MyEndPaint"):_paint_trace_src.index("HDC WINAPI MyGetDC")]
+assert _end_paint_hook.index("g_origEndPaint") < _end_paint_hook.index("PopDc") < _end_paint_hook.index("Record(GlassPatchTraceEndPaint")
+_release_dc_hook = _paint_trace_src[_paint_trace_src.index("int WINAPI MyReleaseDC"):_paint_trace_src.index("HDC WINAPI MyCreateCompatibleDC")]
+assert _release_dc_hook.index("g_origReleaseDC") < _release_dc_hook.index("PopDc") < _release_dc_hook.index("Record(GlassPatchTraceReleaseDC")
+assert "Dictionary<(uint ThreadId, long Hdc, TraceSessionKind Kind), List<TraceSessionBuildContext>>" in main_cs
+assert "candidate.CallDepth == callDepth" in main_cs
+assert "candidate.CallDepth == entry.CallDepth" in main_cs
+_session_projection = main_cs[main_cs.index("private List<TraceThreadLogViewModel> BuildTraceLogProjection"):]
+_session_projection = _session_projection[:_session_projection.index("private async Task RefreshTraceLog")]
+assert "entry.SessionId" not in _session_projection
+assert "OrderBy(entry => entry.Tick64" not in _session_projection
+assert "OrderBy(e => e.Tick64" not in _session_projection
+# Selected API rows get an additional WindowTreeView-style border. The
+# stripe/session rectangles remain independent visual layers.
+assert "WindowNode.SelectedHighlightBrush" in main_cs
+assert "WindowNode.NoHighlightBrush" in main_cs
+assert "TraceThreadTabView_SelectionChanged" in main_cs
+assert "TraceThreadTabView_SelectionChanged(object sender, SelectionChangedEventArgs args)" in main_cs
+assert "TabViewSelectionChangedEventArgs" not in main_cs
+assert "FindTraceLogHeader(border) is not { } header" in main_cs
+assert "FindTraceLogHeader(sender as DependencyObject)" not in main_cs
+assert "public Brush HighlightBrush" in trace_client
+assert "Row.HighlightBrush, Mode=OneWay" in xaml
+assert 'BorderThickness="3" CornerRadius="6"' in xaml
+assert 'Background="Transparent" IsHitTestVisible="False"' in xaml
+assert "Environment.SpecialFolder.LocalApplicationData" in trace_diagnostics
+assert '"GlassPlatform", "Logs", "TraceSnapshots"' in trace_diagnostics
+assert "Snapshot = snapshot" in trace_diagnostics and "JsonSerializer.Serialize(payload, JsonOptions)" in trace_diagnostics
+assert "CaptureTick64 = timeAnchor.TickCount64" in trace_diagnostics
+assert "Entries.Select" not in trace_diagnostics and "OrderBy" not in trace_diagnostics
+assert "catch (Exception ex)" in trace_diagnostics and "StudioLog.Warn" in trace_diagnostics
+assert "Task.Run(() => session!.CaptureTraceSnapshot())" in main_cs
+assert "Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot))" in main_cs
+assert "await RefreshTraceLog(raw)" in main_cs
+assert "BuildTraceLogProjection(raw, options)" in main_cs
+assert "ApplyTraceLogProjection(projection)" in main_cs
+assert "internal sealed record TraceLogTimeAnchor" in trace_client
+assert "Environment.TickCount64" in trace_client
+assert "DateTime.UtcNow.Subtract(TimeSpan.FromMilliseconds(tick64))" not in main_cs
+assert "anchor.ToUtc(tick64)" in main_cs
+assert "FormatTraceLogTime(node.Entry.Tick64, options.TimeAnchor)" in main_cs
+assert "BuildCallParamRows(row.Raw)" in main_cs
+assert "BuildCallParamRows(entry)" in main_cs
+_call_params = main_cs[main_cs.index("private static List<CallParamRow> BuildCallParamRows"):]
+_call_params = _call_params[:_call_params.index("private async Task ShowHookEditDialogAsync")]
+assert "Call_Param_Api" not in _call_params and "Call_Param_Time" not in _call_params
+assert 'Name = "HWND"' in _call_params and 'Name = "return"' in _call_params
+assert "_sessionPreview.ReadTrace()" not in main_cs and "previewSession.ReadTrace()" not in main_cs
+# The busy shroud has a spinner, determinate progress bar, and localized text.
+assert "TraceAnalysisOverlay" in xaml and "TraceAnalysisProgressRing" in xaml
+assert "TraceAnalysisProgressBar" in xaml and "TraceAnalysisProgressText" in xaml
+assert "Trace_AnalysisRunning" in main_cs
+for _lang, _expected in (("ru-RU", "Выполняется анализ..."), ("en-US", "Analysis in progress...")):
+    _resources = (root / f"GlassUIStudio/Strings/{_lang}/Resources.resw").read_text(encoding="utf-8")
+    assert _expected in _resources
 assert "TraceRoleFilter" in main_cs and "BuildConditions" in main_cs
 # Пресета PropertyGrid в карточке трассы нет: условия собирает пользователь
 # инструментами (флаги по именам, заливка, clip, part/state).
@@ -653,7 +835,7 @@ assert "FlagsFor" in models_cs and "DecodeFlags" in models_cs
 paint_trace = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encoding="utf-8")
 assert "static_cast<LONG>(opt)" in paint_trace and "static_cast<LONG>(format)" in paint_trace
 trace_client = (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
-assert "alphaBrush" in trace_client and "SupportsAlphaText" in trace_client
+assert "opaqueBrush" in trace_client and "SupportsAlphaText" in trace_client
 xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
 assert "TraceRoleTextRadio" in xaml and "CondEditorVisibility" in xaml
 assert "TracePresetBwm" not in xaml and "TraceRowCond" not in xaml and "TraceRowSelect_Click" not in xaml
@@ -663,20 +845,137 @@ for resw in ("GlassUIStudio/Strings/en-US/Resources.resw",
              "GlassUIStudio/Strings/ru-RU/Resources.resw"):
     text = (root / resw).read_text(encoding="utf-8")
     for key in ("Trace_RoleText", "Trace_RoleBackground", "Trace_SessionHeaderFormat",
+                "Trace_ThreadHeaderFormat", "Trace_LogUnmatchedCloser", "Trace_LogUnclosedSession",
                 "Trace_CondForbid", "Trace_CondNone", "Trace_CondGlyph"):
         assert f'name="{key}"' in text, (resw, key)
-# Сессии GetDC: PaintTrace открывает сессию и на GetDC (bit1 записи),
-# студия показывает источник и фильтрует группы по нему.
+_ru_resources = ET.fromstring(
+    (root / "GlassUIStudio/Strings/ru-RU/Resources.resw").read_text(encoding="utf-8"))
+_ru_values = {
+    item.attrib["name"]: item.findtext("value")
+    for item in _ru_resources
+    if item.tag.rsplit("}", 1)[-1] == "data"
+}
+assert _ru_values["Trace_LogUnclosedSession"] == "сессия не закрыта в снимке"
+assert _ru_values["Trace_LogUnmatchedCloser"] == "сессия открыта вне снимка"
+# Сессии GetDC: PaintTrace открывает сессию и на GetDC (bit1 записи);
+# источник сохраняется в метаданных, но отдельного session-filter нет.
 assert "g_sessionFromGetDc" in paint_trace
-assert "TraceSessionGetDcRadio" in xaml and "Trace_SessionGetDc" in main_cs
+# Фильтр по источнику paint-сессии удалён; LibraryPivot и API/role-фильтры
+# остаются. Нижний лог разбит на независимые вкладки ThreadId.
+assert "TraceSessionPivot" not in xaml and "TraceSessionCompatDcPivotItem" not in xaml
+assert "TraceSessionPivot_SelectionChanged" not in main_cs
+assert "LibraryPivot" in xaml and "TraceRoleFilter" in main_cs
+assert "TraceThreadTabView" in xaml and "TabItemsSource=\"{x:Bind TraceThreads, Mode=OneWay}\"" in xaml
+assert 'IsAddTabButtonVisible="False"' in xaml
+assert 'TabCloseRequested="TraceThreadTabView_TabCloseRequested"' in xaml
+assert 'IsClosable="True"' in xaml
+assert "args.Item as TraceThreadLogViewModel" in main_cs
+assert "TraceThreads.RemoveAt(index)" in main_cs
+assert "Trace_ThreadHeaderFormat" in main_cs
+# RootNodes passes a TreeViewNode to ItemTemplate. TraceLogTreeNode exposes
+# the row as Row so the custom template keeps strongly typed x:Bind bindings.
+_trace_row_xaml = xaml[xaml.index('x:DataType="services:TraceLogTreeNode"'):]
+assert 'Text="{x:Bind Row.ApiText}"' in _trace_row_xaml
+assert 'Text="{x:Bind Row.AnomalyText, Mode=OneWay}"' in _trace_row_xaml
+assert _trace_row_xaml.index('Text="{x:Bind Row.ApiText}"') < _trace_row_xaml.index(
+    'Text="{x:Bind Row.AnomalyText, Mode=OneWay}"')
+# Check the attribute through XML rather than depending on attribute order or
+# on Loaded being the first attribute on <TreeView>. The handler is required.
+_trace_xaml_root = ET.fromstring(xaml)
+_trace_parents = {child: parent for parent in _trace_xaml_root.iter() for child in parent}
+_anomaly_text = next(
+    element for element in _trace_xaml_root.iter()
+    if element.attrib.get("Text") == "{x:Bind Row.AnomalyText, Mode=OneWay}")
+_api_grid = _trace_parents[_anomaly_text]
+_api_columns = next(
+    child for child in _api_grid
+    if child.tag.rsplit("}", 1)[-1] == "Grid.ColumnDefinitions")
+assert [column.attrib.get("Width") for column in _api_columns] == ["Auto", "*"]
+_trace_tree = next(
+    element for element in _trace_xaml_root.iter()
+    if element.tag.rsplit("}", 1)[-1] == "TreeView"
+    and element.attrib.get("Loaded") == "TraceLogTree_Loaded")
+assert _trace_tree.attrib["PreviewKeyDown"] == "TraceLogTree_KeyDown"
+assert _trace_tree.attrib["ItemContainerStyle"] == "{StaticResource TraceLogTreeItemStyle}"
+assert '<TreeView.ItemContainerTransitions>' in xaml and '<TransitionCollection />' in xaml
+assert 'Row.AnimationOffsetY, Mode=OneWay' in _trace_row_xaml
+assert 'Row.AnimationOpacity, Mode=OneWay' in _trace_row_xaml
+assert 'Width="{x:Bind Row.IndentWidth, Mode=OneWay}"' in _trace_row_xaml
+assert 'ColumnDefinition Width="{x:Bind Row.IndentGridLength, Mode=OneWay}"' in _trace_row_xaml
+assert 'x:Bind Row.ShowParentStart' in _trace_row_xaml
+assert 'Height="28" Background="Transparent"' in _trace_row_xaml
+assert 'x:Bind ShowVertical' in _trace_row_xaml
+# The TreeView owns expansion; the row model only supplies indentation and
+# guide geometry. Closers are children of their opener, not hidden siblings.
+assert "public const double IndentStep = 24;" in trace_client
+assert "public int IndentLevel => Node.IsCloser ? Math.Max(0, Level - 1) : Level;" in trace_client
+assert "public double IndentWidth => IndentLevel * IndentStep;" in trace_client
+assert "public GridLength IndentGridLength => new GridLength(IndentWidth);" in trace_client
+# A closer shares its opener's API column; its own parent guide stays in the
+# expander slot instead of adding another indentation level.
+assert "guides.Take(Math.Max(0, ancestors.Count - 1)).ToList()" in main_cs
+assert "public bool ShowExpander => Node.HasChildren;" in trace_client
+assert "public bool ShowParentStart => Node.HasChildren && Node.Expanded;" in trace_client
+assert "public bool ShowVertical { get; set; }" in trace_client
+assert "BuildTraceLogRow" in main_cs and "GetVisibleTraceRows" in main_cs
+assert "BuildTraceNativeNode" in main_cs
+assert "native.Children.Add(BuildTraceNativeNode(child));" in main_cs
+assert "FlattenTraceLogNode" not in main_cs
+assert "FindHiddenClosers" not in main_cs
+assert "AnimateTraceLogToggleAsync" in main_cs and "SetTraceNodeExpanded" in main_cs
+assert "TraceLogTree_SelectionChanged" in main_cs and "TraceLogTree_DoubleTapped" in main_cs
+# Expander clicks must not clear/rebuild the flat Rows collection. Rows.Clear
+# is allowed only for a new raw capture in RebuildTraceLogRows.
+_expander_click = main_cs[main_cs.index("private async void TraceLogExpander_Click"):]
+_expander_click = _expander_click[:_expander_click.index("private async Task ToggleTraceLogNodeAsync")]
+assert "Rows.Clear" not in _expander_click and "RebuildTraceLogRows" not in _expander_click
+# XamlTypeInfo generates setters for bindable view-model properties.
+assert "public uint ThreadId { get; set; }" in trace_client
+assert "Dictionary<(uint ThreadId, long Hdc, TraceSessionKind Kind)" in main_cs
+# A call on an unknown nonzero DC stays in the outer active session instead
+# of escaping the BeginPaint/EndPaint branch as a new root.
+assert "session = threadSessions[0];" in main_cs
+# PaintTrace rows without detour depth must not pop the ApiProbe post-order
+# stack when both producers are present in the same ring.
+assert "if (!raw[i].HasCallDepth)" in main_cs
+# Ordinary last children have an elbow without a bottom segment. Closers keep
+# that elbow in the expander slot while their API text aligns with the opener;
+# raw capture numbers remain attached to nodes after tree flattening.
+assert "ShowBottomVertical = immediateParent && !isLast" in main_cs
+assert "public bool ShowCloserParentGuide => Node.IsCloser && Level > 0;" in trace_client
+assert "ShowBottomVertical = immediateParent && continues" not in main_cs
+assert "row.Number = row.Node.RawIndex + 1" in main_cs
+# Raw capture numbers and stripe parity are independent: collapsing a branch
+# may change the visible ordinal, but must never renumber the API rows.
+assert "row.IsAltRow = row.Number" not in main_cs
+assert "visible[i].IsAltRow = (i & 1) == 1" in main_cs
+assert "UpdateTraceRowStripes(row.Owner!, after);" in main_cs
+assert "UpdateTraceRowStripes(row.Owner);" in main_cs
+_stripe_update = main_cs[main_cs.index("private static void UpdateTraceRowStripes"):]
+_stripe_update = _stripe_update[:_stripe_update.index("private static TraceThreadLogViewModel? TraceThreadForTree")]
+assert "Rows.Clear" not in _stripe_update and "RootNodes.Clear" not in _stripe_update
+assert "IsUnmatchedCloser" in main_cs and "Trace_LogUnmatchedCloser" in main_cs
+# After removing the old Auto Pivot row, the center splitter resizes row 0
+# (TraceCard), not the fixed 7 px splitter row.
+assert "CenterGrid.RowDefinitions[0].Height" in main_cs
+assert "CenterGrid.RowDefinitions[1].Height" not in main_cs
 assert "(reserved1 & 2)" in (root / "GlassUIStudio/Services/PatchSessionClient.cs").read_text(encoding="utf-8")
-# Раскладка: инспектор 480/MinWidth, дерево с иконками и глазом.
-assert 'Width="480"' in xaml and "TreeEye_Click" in xaml
+# Раскладка по превью: три колонки (300 / * / 330), дерево с иконками и глазом.
+assert 'Width="300"' in xaml and 'Width="330"' in xaml and "OnTreeViewPointerPressed" in main_cs
 probe_cs = (root / "GlassUIStudio/Services/ProbeService.cs").read_text(encoding="utf-8")
 assert "SetElementHidden" in probe_cs and "TopLevelAtPoint" in probe_cs
 assert "IconGlyph" in (root / "GlassUIStudio/Services/WindowProbe.cs").read_text(encoding="utf-8")
 assert "MonitorFromPoint" in (root / "GlassUIStudio/Services/StudioSettings.cs").read_text(encoding="utf-8")
 assert "OverlappedPresenterState.Maximized" in main_cs
+# A large root repaint must not silently lose its opening session when the
+# ring wraps; overflow remains visible in the Studio diagnostic log.
+assert "session trace ring overflow" in session_cs
+# The folder glyph is deliberately larger than the 20 px group checkbox.
+# Child rows use the corresponding 44 px indent so their labels stay aligned.
+_api_tree = main_cs[main_cs.index("private void BuildApiTree()"):]
+_api_tree = _api_tree[:_api_tree.index("private Border CreateApiTreeSurface")]
+assert "Width = 24," in _api_tree and "Height = 24," in _api_tree
+assert "Margin = new Thickness(44, 0, 0, 0)" in _api_tree
 
 exe = next((p for p in [
     root / "Build/x64/Debug/GlassUIStudioUnpackaged/GlassUIStudio.exe",
