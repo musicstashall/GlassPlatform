@@ -2310,7 +2310,7 @@ public sealed partial class MainWindow : Window
         _traceSearchTimer.Tick += TraceSearchTimer_OnTick;
     }
 
-    private void TraceSearchTimer_OnTick(DispatcherQueueTimer sender, object args)
+    private void TraceSearchTimer_OnTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
         _traceSearchTimer?.Stop();
         RebuildTraceSearchMatches(jumpToFirst: true);
