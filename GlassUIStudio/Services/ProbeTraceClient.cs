@@ -697,13 +697,14 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
 
 // Raw — сырые записи кольца (нижний «Снимок трассы»); null при неудаче.
 public sealed record TraceResult(bool Ok, string Error, IReadOnlyList<TraceEventInfo> Events,
-    IReadOnlyList<TraceRawEntry>? Raw = null);
+    IReadOnlyList<TraceRawEntry>? Raw = null, bool CleanupDetached = false);
 
 // Зонд (этап 5, D7): встроенный ApiProbe в GlassCore. Старый агент
 // GlassUIStudio.Probe.dll удалён без фолбэка. При незапущенной платформе:
 // маркер Local\GlassCore.ProbeOnly.<pid> -> LoadLibrary(GlassCore) ->
 // GlassCore_ProbeOnlyInit -> ApiProbe пишет в кольцо GlassPatchSession ->
-// перерисовка -> GlassCore_ProbeStop. При запущенной платформе путь —
+// перерисовка -> снапшот -> анализ/UI; Stop/Unload после снапшота —
+// фоновая задача под _gate. При запущенной платформе путь —
 // сессионный (MainWindow.RunSessionTraceAsync), здесь не вызываем.
 public sealed class ProbeTraceClient : IAsyncDisposable
 {
@@ -762,6 +763,18 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     // при DisposeAsync. 0 — зондов нет.
     private uint _lastProbePid;
 
+    // Поколение последнего захвата, реально прошедшего под _gate.
+    // Фоновая остановка зонда после снапшота сверяет курсоры кольца;
+    // исправление публикуется, только пока его поколение актуально.
+    private long _traceGeneration;
+    public long CurrentTraceGeneration => Interlocked.Read(ref _traceGeneration);
+
+    // Поднимается на рабочем потоке, когда пост-стоп проверка нашла в
+    // кольце запись, дописанную после уже отданного в UI снапшота.
+    // Нагрузка — свежий анализ исправленного снапшота; подписчик сам
+    // маршалит вызов на UI-поток.
+    public event Action<long, TraceAnalysisResult>? TraceCorrected;
+
     public async Task<TraceResult> TraceAsync(uint pid, string arch, IntPtr hwnd, int durationMs = 3000,
         IReadOnlyList<uint>? apiFilter = null, CancellationToken ct = default, IProgress<double>? progress = null)
     {
@@ -781,9 +794,11 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             return new TraceResult(false,
                 "platform present (control window): use session trace", []);
         await _gate.WaitAsync(ct);
+        TraceResult? result = null;
         try
         {
-            return await Task.Run(() => TraceCore(pid, hwnd, durationMs, apiFilter, ct, progress), ct);
+            result = await Task.Run(() => TraceCore(pid, hwnd, durationMs, apiFilter, ct, progress), ct);
+            return result;
         }
         catch (Exception ex)
         {
@@ -793,7 +808,12 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
         finally
         {
-            _gate.Release();
+            // При CleanupDetached гейт освобождает фоновая задача жизненного
+            // цикла зонда по завершении Stop/Unload: путь построения трассы
+            // в UI её не ждёт, но следующий захват всё равно стартует только
+            // после полной остановки предыдущего зонда.
+            if (result?.CleanupDetached != true)
+                _gate.Release();
         }
     }
 
@@ -819,6 +839,8 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     private TraceResult TraceCore(uint pid, IntPtr hwnd, int durationMs, IReadOnlyList<uint>? apiFilter,
         CancellationToken ct, IProgress<double>? progress)
     {
+        var generation = Interlocked.Increment(ref _traceGeneration);
+        var stageTimer = Stopwatch.StartNew();
         progress?.Report(0.05);
         var corePath = FindCoreDll();
         if (corePath is null)
@@ -867,6 +889,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             remoteBase = WaitForModuleBase(pid, "GlassCore.dll", 5000);
             if (remoteBase == IntPtr.Zero)
                 return new TraceResult(false, "GlassCore.dll did not load in target", []);
+            StudioLog.Info($"probe stage=inject pid={pid} elapsedMs={stageTimer.ElapsedMilliseconds}");
 
             // A previous probe may still be installed on a reused GlassCore
             // image. Stop it before changing the filter; Start is idempotent
@@ -888,6 +911,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             if (!initOk)
                 return new TraceResult(false, "GlassCore_ProbeOnlyInit returned failure", []);
             _lastProbePid = pid;
+            StudioLog.Info($"probe stage=attach pid={pid} elapsedMs={stageTimer.ElapsedMilliseconds}");
             progress?.Report(0.20);
 
             // Reset only after the old probe is stopped and the new detours
@@ -910,38 +934,53 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                 Thread.Sleep(50);
             }
 
-            // Take the quick in-memory snapshot before the potentially slow
-            // stop/drain. If a detour was writing during that copy, recapture
-            // after StopProbe; analysis never consumes a partially written ring.
+            // Сначала снапшот и анализ: построение трассы в UI не ждёт
+            // штатных процедур остановки зонда. StopProbe (дренаж +
+            // detach-транзакция) и выгрузка DLL переезжают в фоновую задачу
+            // CleanupProbeAfterSnapshot — она продолжает владеть _gate до
+            // завершения, поэтому следующий захват не стартует поверх
+            // полуостановленного зонда.
+            //
+            // Целостность кольца без синхронного стопа: запись выключена,
+            // новые Record начаться не могут (детуры проверяют
+            // RecordingNow). Детур, успевший пройти проверку до сброса
+            // флага, может ещё дописать свою запись — ждём тишины курсоров,
+            // затем CaptureTraceSnapshot дополнительно перепроверяет
+            // стабильность head/total вокруг копии. Фоновая остановка
+            // после StopProbe сверяет курсоры ещё раз и при расхождении
+            // публикует исправленный анализ (TraceCorrected).
             session.SetTraceEnabled(false);
+            WaitForStableRingCounters(session);
             var snapshot = session.CaptureTraceSnapshot();
             progress?.Report(0.40);
-            var stopError = StopProbe();
-            stopCompleted = stopError is null;
-            progress?.Report(0.55);
-            if (stopCompleted &&
-                (snapshot.Head != snapshot.Total ||
-                 snapshot.Head != session.TraceHeadRaw || snapshot.Total != session.TraceCountRaw))
-                snapshot = session.CaptureTraceSnapshot();
-            progress?.Report(0.65);
-            if (stopCompleted && UnloadAfterTrace)
-                unloadCompleted = UnloadProbeDll(pid);
-            progress?.Report(0.75);
+            StudioLog.Info($"probe stage=snapshot pid={pid} elapsedMs={stageTimer.ElapsedMilliseconds} " +
+                           $"entries={snapshot.Entries.Count}");
 
-            // TraceCore itself runs on Task.Run. Analyze only after the
-            // snapshot and stop, keeping Toolhelp/module resolution off the UI.
+            // Анализ на этом рабочем потоке (Toolhelp-резолв модулей вне UI);
+            // дальше RefreshTraceLog строит проекцию и дерево.
             var analysis = session.AnalyzeTraceSnapshot(pid, snapshot);
             var events = analysis.Events;
             var raw = analysis.Raw;
-            progress?.Report(0.90);
+            progress?.Report(0.65);
             StudioLog.Info($"probe trace read pid={pid} count={session.TraceCountRaw} " +
                            $"head={session.TraceHeadRaw} raw={raw.Count} " +
                            $"dbg=[{string.Join(",", analysis.DebugValues)}]");
-            if (stopError is not null)
-                return new TraceResult(false, stopError, events, raw);
-            if (UnloadAfterTrace && !unloadCompleted)
-                StudioLog.Warn($"probe trace pid={pid}: GlassCore.dll is still loaded after unload attempts");
-            return new TraceResult(true, "", events, raw);
+
+            // Владение сессией/маркером и освобождением _gate переходит
+            // фоновой задаче: finally ниже на этом пути — no-op.
+            var cleanupSession = session;
+            var cleanupMarker = marker;
+            var cleanupRemoteBase = remoteBase;
+            var cleanupCorePath = corePath;
+            var cleanupUnload = UnloadAfterTrace;
+            session = null;
+            marker = IntPtr.Zero;
+            moduleLoaded = false;
+            _ = Task.Run(() => CleanupProbeAfterSnapshot(
+                generation, pid, cleanupCorePath, cleanupRemoteBase,
+                cleanupSession, cleanupMarker, snapshot, cleanupUnload,
+                stageTimer.ElapsedMilliseconds));
+            return new TraceResult(true, "", events, raw, CleanupDetached: true);
         }
         catch (OperationCanceledException)
         {
@@ -971,6 +1010,106 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             if (marker != IntPtr.Zero)
                 CloseHandle(marker);
             session?.Dispose();
+        }
+    }
+
+    // Фоновая часть жизненного цикла зонда после снапшота: штатные
+    // GlassCore_ProbeStop (дренаж + detach) и выгрузка модуля выполняются
+    // здесь, а не на пути построения трассы. Задача владеет _gate до
+    // завершения (TraceAsync не освобождает его при CleanupDetached).
+    // После стопа курсоры кольца сверяются со снапшотом: поздний писатель
+    // (детур, успевший пройти RecordingNow до выключения записи) мог
+    // дописать запись уже после копии — тогда публикуем исправленный
+    // анализ через TraceCorrected, пока поколение захвата актуально.
+    private void CleanupProbeAfterSnapshot(
+        long generation, uint pid, string corePath, IntPtr remoteBase,
+        PatchSessionClient session, IntPtr marker, TraceSnapshot snapshot,
+        bool unloadAfterTrace, long detachedAtElapsedMs)
+    {
+        var cleanupTimer = Stopwatch.StartNew();
+        try
+        {
+            string? StopProbeDetached()
+            {
+                if (remoteBase == IntPtr.Zero)
+                    return "GlassCore module base is unavailable";
+                var called = CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out var ok, out var error);
+                if (!called)
+                    return error ?? "GlassCore_ProbeStop call failed";
+                return ok ? null : $"GlassCore_ProbeStop returned failure ({error})";
+            }
+
+            var stopError = StopProbeDetached();
+            var stopped = stopError is null;
+            if (!stopped)
+                StudioLog.Warn($"probe cleanup pid={pid}: {stopError}");
+            else if (snapshot.Head != snapshot.Total ||
+                     snapshot.Head != session.TraceHeadRaw || snapshot.Total != session.TraceCountRaw)
+            {
+                var corrected = session.CaptureTraceSnapshot();
+                var correctedAnalysis = session.AnalyzeTraceSnapshot(pid, corrected);
+                StudioLog.Info($"probe stage=snapshot-corrected pid={pid} entries={corrected.Entries.Count}");
+                if (generation == Interlocked.Read(ref _traceGeneration))
+                    TraceCorrected?.Invoke(generation, correctedAnalysis);
+            }
+
+            if (stopped && unloadAfterTrace && !UnloadProbeDll(pid))
+                StudioLog.Warn($"probe trace pid={pid}: GlassCore.dll is still loaded after unload attempts");
+            StudioLog.Info($"probe stage=cleanup-done pid={pid} cleanupMs={cleanupTimer.ElapsedMilliseconds} " +
+                           $"detachedAtMs={detachedAtElapsedMs}");
+        }
+        catch (Exception ex)
+        {
+            // Фоновая задача жизни зонда не должна ронять студию: трасса
+            // уже построена, задача только снимает зонд из цели.
+            StudioLog.Warn($"probe cleanup pid={pid} failed: {ex}");
+            App.LogCrash("ProbeTraceClient.CleanupProbeAfterSnapshot", ex);
+        }
+        finally
+        {
+            try
+            {
+                session.SetTraceEnabled(false);
+            }
+            catch
+            {
+                // Сессия могла умереть вместе с процессом цели; зонд к
+                // этому моменту уже снят или недоступен.
+            }
+            if (marker != IntPtr.Zero)
+                CloseHandle(marker);
+            session.Dispose();
+            _gate.Release();
+        }
+    }
+
+    // Тишина кольца после выключения записи: курсоры head/total не
+    // меняются непрерывно в течение окна. Детур, успевший пройти
+    // RecordingNow до сброса traceEnabled, заканчивает запись за мкс–мс;
+    // окно нужно, чтобы такой писатель не попал в копирование снапшота.
+    // Таймаут — страховка: CaptureTraceSnapshot всё равно перепроверит
+    // стабильность курсоров вокруг копии.
+    private static void WaitForStableRingCounters(PatchSessionClient session)
+    {
+        const int quietMs = 30;
+        const int timeoutMs = 1000;
+        var deadline = Environment.TickCount64 + timeoutMs;
+        var head = session.TraceHeadRaw;
+        var total = session.TraceCountRaw;
+        var lastChange = Environment.TickCount64;
+        while (Environment.TickCount64 < deadline)
+        {
+            Thread.Sleep(5);
+            var nextHead = session.TraceHeadRaw;
+            var nextTotal = session.TraceCountRaw;
+            if (nextHead != head || nextTotal != total)
+            {
+                head = nextHead;
+                total = nextTotal;
+                lastChange = Environment.TickCount64;
+            }
+            else if (Environment.TickCount64 - lastChange >= quietMs)
+                return;
         }
     }
 

@@ -807,6 +807,9 @@ assert "remoteMayBeInUse" in trace_client
 assert "PlatformLauncher.HasControlWindow(info.ProcessId)" in main_cs
 assert "session trace empty, Probe fallback" not in main_cs
 assert "RunSessionTraceAsync" in main_cs and "Trace_StatusSessionEmpty" in main_cs
+assert "CleanupDetached" in trace_client and "CleanupProbeAfterSnapshot" in trace_client
+assert "TraceCorrected" in trace_client and "_activeProbeGeneration" in main_cs
+assert "WaitForStableRingCounters" in trace_client and "CurrentTraceGeneration" in trace_client
 
 # --- Этап 3: окно студии (2 колонки, библиотека в меню) + Probe drag ---
 xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")

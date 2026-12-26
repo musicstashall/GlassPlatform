@@ -40,6 +40,11 @@ public sealed partial class MainWindow : Window
 
     private readonly ProbeService _probe;
     private readonly ProbeTraceClient _traceClient = new();
+
+    // Поколение пробного захвата, чьё дерево сейчас на экране: фоновое
+    // исправление снапшота применяется, только пока поколение совпадает.
+    // Сессионная трасса поколение сбрасывает в -1.
+    private long _activeProbeGeneration = -1;
     private PatchSessionClient? _sessionPreview;
     private bool _previewSucceeded;
     private string _treeFilter = "";
@@ -109,6 +114,7 @@ public sealed partial class MainWindow : Window
         _unloadProbeAfterTrace = StudioProbeUnload.Load();
         UnloadProbeToggle.IsOn = _unloadProbeAfterTrace;
         _traceClient.UnloadAfterTrace = _unloadProbeAfterTrace;
+        _traceClient.TraceCorrected += OnProbeTraceCorrected;
         Title = "GlassUI Studio";
         InitializeStudioWindow();
 
@@ -6836,6 +6842,29 @@ public sealed partial class MainWindow : Window
         TraceAnalysisOverlay.Visibility = Visibility.Collapsed;
     }
 
+    // Фоновая остановка зонда могла найти в кольце запись, дописанную
+    // после снапшота. Клиент публикует исправленный анализ только для
+    // актуального поколения; здесь перестраиваем ту же трассу с
+    // исправленными данными на UI-потоке.
+    private void OnProbeTraceCorrected(long generation, TraceAnalysisResult corrected)
+    {
+        if (generation != _activeProbeGeneration)
+            return;
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            if (generation != _activeProbeGeneration)
+                return;
+            try
+            {
+                await RefreshTraceLog(corrected.Raw);
+            }
+            catch (Exception ex)
+            {
+                App.LogCrash("MainWindow.OnProbeTraceCorrected", ex);
+            }
+        });
+    }
+
     // Этап 3: отпускание прицела = захват + трасса (ProbeService Locked).
     private async Task RunTraceAsync()
     {
@@ -6885,6 +6914,7 @@ public sealed partial class MainWindow : Window
             }
             else
             {
+                _activeProbeGeneration = -1;
                 var result = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 3000,
                     CheckedApiFilterIds(), progress: progress);
                 if (!result.Ok)
@@ -6895,6 +6925,10 @@ public sealed partial class MainWindow : Window
                 }
                 events = result.Events;
                 raw = result.Raw ?? Array.Empty<TraceRawEntry>();
+                // Фоновая остановка зонда ещё идёт: если её пост-проверка
+                // найдёт дописанную запись, клиент пришлёт исправление
+                // именно для этого поколения.
+                _activeProbeGeneration = _traceClient.CurrentTraceGeneration;
             }
 
             // RefreshTraceLog builds the plain projection on a worker and only
@@ -7048,6 +7082,9 @@ public sealed partial class MainWindow : Window
     // пауза на запись кольца, стоп. Возвращает null при отказе сессии.
     private async Task<TraceAnalysisResult?> RunSessionTraceAsync(WindowElement info, IProgress<double>? progress = null)
     {
+        // Сессионная трасса заменяет пробную на экране: фоновое исправление
+        // пробного снапшота больше не должно перестраивать дерево.
+        _activeProbeGeneration = -1;
         PatchSessionClient? session = null;
         var ownSession = false;
         if (_sessionPreview is not null && _sessionPreview.TargetPid == info.ProcessId)

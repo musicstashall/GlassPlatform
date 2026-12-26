@@ -178,6 +178,24 @@ Every horizontally scrolling surface — trace tree, window tree, element
 table, API params card — carries 18 px bottom padding inside its scrollable
 content so the horizontal scrollbar never covers the last row.
 
+## Probe lifecycle off the UI path
+
+After the collection window the probe path disables recording, waits for
+the ring counters to stay quiet briefly (a detour that passed the
+recording check just before the flag cleared may still finish its
+record), snapshots the ring and analyzes it — the UI builds the trace
+from that point on without waiting for the native shutdown. The
+standard lifecycle steps (`GlassCore_ProbeStop` drain and detach
+transaction, then `UnloadProbeDll`) run afterwards on a background task
+(`CleanupProbeAfterSnapshot`) that keeps owning the capture gate until
+it finishes, so a new capture still cannot inject over a half-stopped
+probe. If the post-stop cursor check finds the ring changed after the
+snapshot, the cleanup publishes a corrected analysis (`TraceCorrected`,
+generation-guarded) and the UI rebuilds the same trace from the
+corrected snapshot. Early errors and cancellation keep the synchronous
+cleanup in `TraceCore`'s finally. Stage timings (`probe stage=...` in
+the log) split inject/attach/snapshot/background-cleanup durations.
+
 ## Text in trace entries
 
 Text-drawing APIs (`DrawText*`, `ExtTextOut*`, `TextOut*`, `TabbedTextOut*`,
