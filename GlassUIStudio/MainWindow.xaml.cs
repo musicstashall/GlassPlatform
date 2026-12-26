@@ -3263,27 +3263,36 @@ public sealed partial class MainWindow : Window
             return;
         try
         {
-            var picker = new Windows.Storage.Pickers.FileSavePicker
+            // Диалог сохранения — классический Win32: WinRT FileSavePicker
+            // в unpackaged-сборке падал с пустым сообщением исключения
+            // до открытия диалога (LogViewer-9), GetSaveFileNameW — нет.
+            IntPtr owner;
+            try
             {
-                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
-                DefaultFileExtension = ".json",
-                SuggestedFileName = $"glass-trace-{_currentTraceTargetPid}-{DateTime.Now:yyyyMMdd-HHmmss}.json",
-            };
-            picker.FileTypeChoices.Add("JSON trace", new List<string> { ".json" });
-            WinRT.Interop.InitializeWithWindow.Initialize(
-                picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-            var file = await picker.PickSaveFileAsync();
-            if (file is null)
+                owner = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            }
+            catch
+            {
+                owner = IntPtr.Zero;
+            }
+            if (!NativeMethods.TryGetSaveFileName(owner, "Экспорт трассы",
+                    $"glass-trace-{_currentTraceTargetPid}-{DateTime.Now:yyyyMMdd-HHmmss}.json",
+                    "JSON trace (*.json)\0*.json\0All files (*.*)\0*.*\0\0", "json",
+                    out var path, out var extendedError))
+            {
+                if (extendedError != 0)
+                    StudioLog.Warn($"trace export dialog failed: extendedError={extendedError}");
                 return;
+            }
             var json = TraceJsonExporter.Serialize(
                 _currentTraceRaw, TraceThreads,
                 _currentTraceTargetPid, _currentTraceTargetHwnd, _currentTraceTargetClass);
-            await Task.Run(() => File.WriteAllText(file.Path, json, new System.Text.UTF8Encoding(false)));
-            StudioLog.Info($"trace exported path=\"{file.Path}\" entries={_currentTraceRaw.Count}");
+            await Task.Run(() => File.WriteAllText(path, json, new System.Text.UTF8Encoding(false)));
+            StudioLog.Info($"trace exported path=\"{path}\" entries={_currentTraceRaw.Count}");
         }
         catch (Exception ex)
         {
-            StudioLog.Warn($"trace export failed: {ex.Message}");
+            StudioLog.Warn($"trace export failed: {ex.GetType().Name} (0x{ex.HResult:X8}): {ex}");
         }
     }
 

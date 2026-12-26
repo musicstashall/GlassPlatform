@@ -577,4 +577,74 @@ public static class NativeMethods
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool Module32NextW(IntPtr hSnapshot, ref MODULEENTRY32W lpme);
 
+    // Классический диалог сохранения Win32 (comdlg32). В unpackaged
+    // WinUI WinRT FileSavePicker может падать с пустым сообщением
+    // COM-исключения; GetSaveFileNameW работает в любом десктопном
+    // процессе. False — отмена (extendedError == 0) или ошибка.
+    public const uint OFN_OVERWRITEPROMPT = 0x0002;
+    public const uint OFN_HIDEREADONLY = 0x0004;
+    public const uint OFN_NOCHANGEDIR = 0x0008;
+    public const uint OFN_PATHMUSTEXIST = 0x0000800;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct OPENFILENAMEW
+    {
+        public uint lStructSize;
+        public IntPtr hwndOwner;
+        public IntPtr hInstance;
+        public string? lpstrFilter;
+        public string? lpstrCustomFilter;
+        public uint nMaxCustFilter;
+        public uint nFilterIndex;
+        public StringBuilder? lpstrFile;
+        public uint nMaxFile;
+        public string? lpstrFileTitle;
+        public uint nMaxFileTitle;
+        public string? lpstrInitialDir;
+        public string? lpstrTitle;
+        public uint Flags;
+        public ushort nFileOffset;
+        public ushort nFileExtension;
+        public string? lpstrDefExt;
+        public IntPtr lCustData;
+        public IntPtr lpfnHook;
+        public string? lpTemplateName;
+        public IntPtr pvReserved;
+        public uint dwReserved;
+        public uint FlagsEx;
+    }
+
+    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool GetSaveFileNameW(ref OPENFILENAMEW ofn);
+
+    [DllImport("comdlg32.dll", SetLastError = true)]
+    public static extern uint CommDlgExtendedError();
+
+    public static bool TryGetSaveFileName(IntPtr owner, string title, string suggestedFileName,
+        string filter, string defaultExtension, out string path, out uint extendedError)
+    {
+        path = "";
+        extendedError = 0;
+        var buffer = new StringBuilder(suggestedFileName, 4096);
+        var ofn = new OPENFILENAMEW
+        {
+            lStructSize = (uint)Marshal.SizeOf<OPENFILENAMEW>(),
+            hwndOwner = owner,
+            lpstrFilter = filter,
+            nFilterIndex = 1,
+            lpstrFile = buffer,
+            nMaxFile = (uint)buffer.Capacity,
+            lpstrTitle = title,
+            Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY,
+            lpstrDefExt = defaultExtension,
+        };
+        if (!GetSaveFileNameW(ref ofn))
+        {
+            extendedError = CommDlgExtendedError();
+            return false;
+        }
+        path = buffer.ToString();
+        return true;
+    }
+
 }
