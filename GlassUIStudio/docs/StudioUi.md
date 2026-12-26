@@ -283,7 +283,16 @@ cache eviction), so the last buffered-paint CompatDC of a paint has
 no `DeleteDC` inside any bounded capture window. Such UxTheme-opened
 CompatDC sessions are marked cache-held (`Trace_LogCachedDc`) rather
 than anomalous — drawing into the DC did end with the paint session;
-only the handle outlives it in the cache.
+only the handle outlives it in the cache. Plain `GetDC` almost
+never appears in captured traces: client painting uses
+`BeginPaint`, while scroll/non-client drawing acquires DCs
+with `GetDCEx` (the `DCX_*` flags); `GetDC(NULL)` is not
+recorded because it has no HWND to attribute. The session
+producer (`PaintTrace`) therefore detours `GetDCEx`
+alongside `GetDC` — without it, every `ReleaseDC` of a
+`GetDCEx` DC (typical for scrollbar/non-client painting
+during Scroll traces) showed up as a closer without an
+opener.
 
 Probe path, foreground (all before `trace result`):
 

@@ -896,6 +896,8 @@ _end_paint_hook = _paint_trace_src[_paint_trace_src.index("BOOL WINAPI MyEndPain
 assert _end_paint_hook.index("g_origEndPaint") < _end_paint_hook.index("PopDc") < _end_paint_hook.index("Record(GlassPatchTraceEndPaint")
 _release_dc_hook = _paint_trace_src[_paint_trace_src.index("int WINAPI MyReleaseDC"):_paint_trace_src.index("HDC WINAPI MyCreateCompatibleDC")]
 assert _release_dc_hook.index("g_origReleaseDC") < _release_dc_hook.index("PopDc") < _release_dc_hook.index("Record(GlassPatchTraceReleaseDC")
+assert "HDC WINAPI MyGetDCEx" in _paint_trace_src and "Record(GlassPatchTraceGetDCEx" in _paint_trace_src
+assert "AttachOne(g_origGetDCEx, &MyGetDCEx)" in _paint_trace_src and "DetachOne(g_origGetDCEx, &MyGetDCEx)" in _paint_trace_src
 assert "Dictionary<(uint ThreadId, long Hdc, TraceSessionKind Kind), List<TraceSessionBuildContext>>" in main_cs
 assert "candidate.CallDepth == callDepth" in main_cs
 assert "candidate.CallDepth == entry.CallDepth" in main_cs

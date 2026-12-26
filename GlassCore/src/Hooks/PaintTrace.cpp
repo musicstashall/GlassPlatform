@@ -485,6 +485,7 @@ namespace GlassCore::PaintTrace
         using PfnBeginPaint = decltype(&::BeginPaint);
         using PfnEndPaint = decltype(&::EndPaint);
         using PfnGetDC = decltype(&::GetDC);
+        using PfnGetDCEx = decltype(&::GetDCEx);
         using PfnReleaseDC = decltype(&::ReleaseDC);
         using PfnExtTextOutW = decltype(&::ExtTextOutW);
         using PfnDrawTextW = decltype(&::DrawTextW);
@@ -509,6 +510,7 @@ namespace GlassCore::PaintTrace
         PfnBeginPaint g_origBeginPaint = nullptr;
         PfnEndPaint g_origEndPaint = nullptr;
         PfnGetDC g_origGetDC = nullptr;
+        PfnGetDCEx g_origGetDCEx = nullptr;
         PfnReleaseDC g_origReleaseDC = nullptr;
         PfnExtTextOutW g_origExtTextOutW = nullptr;
         PfnDrawTextW g_origDrawTextW = nullptr;
@@ -534,7 +536,7 @@ namespace GlassCore::PaintTrace
         PfnCreateCompatibleDC g_origCreateCompatibleDC = nullptr;
         PfnDeleteDC g_origDeleteDC = nullptr;
 
-        bool g_attachedBits[25] = {};
+        bool g_attachedBits[26] = {};
 
         // Число активных вызовов хуков на всех потоках. DetachAll ждёт нуля
         // перед возвратом, чтобы вызывающий мог выгрузить GlassCore, не
@@ -630,6 +632,30 @@ namespace GlassCore::PaintTrace
                 }
                 PushDc(DcKind::GetDC, hdc, hwnd);
                 Record(GlassPatchTraceGetDC, hwnd, { nullptr, 0, 0, 0, _ReturnAddress() }, hdc);
+            }
+            return hdc;
+        }
+
+        HDC WINAPI MyGetDCEx(HWND hwnd, HRGN hrgnClip, DWORD flags)
+        {
+            HookScope hookScope;
+            PendingOwnerScope pendingOwner(hwnd);
+            HDC hdc = g_origGetDCEx(hwnd, hrgnClip, flags);
+            if (hdc && hwnd)
+            {
+                if (RecordingNow())
+                {
+                    // GetDCEx открывает ту же GetDC-сессию, что и GetDC:
+                    // скролл/неклиентская отрисовка получает DC именно так
+                    // (DCX_*), а ReleaseDC без этого opener выглядел
+                    // закрывателем без пары.
+                    g_sessionSeq = static_cast<DWORD>(
+                        InterlockedIncrement(&g_paintSessionSeq));
+                    g_sessionFromGetDc = 1;
+                    DbgInc(kGlassPatchTraceDbgGetDc);
+                }
+                PushDc(DcKind::GetDC, hdc, hwnd);
+                Record(GlassPatchTraceGetDCEx, hwnd, { nullptr, 0, 0, 0, _ReturnAddress() }, hdc);
             }
             return hdc;
         }
@@ -984,6 +1010,7 @@ namespace GlassCore::PaintTrace
             g_origBeginPaint = reinterpret_cast<PfnBeginPaint>(Proc(user32, "BeginPaint"));
             g_origEndPaint = reinterpret_cast<PfnEndPaint>(Proc(user32, "EndPaint"));
             g_origGetDC = reinterpret_cast<PfnGetDC>(Proc(user32, "GetDC"));
+            g_origGetDCEx = reinterpret_cast<PfnGetDCEx>(Proc(user32, "GetDCEx"));
             g_origReleaseDC = reinterpret_cast<PfnReleaseDC>(Proc(user32, "ReleaseDC"));
             g_origExtTextOutW = reinterpret_cast<PfnExtTextOutW>(Proc(gdi32, "ExtTextOutW"));
             g_origDrawTextW = reinterpret_cast<PfnDrawTextW>(Proc(user32, "DrawTextW"));
@@ -1031,6 +1058,7 @@ namespace GlassCore::PaintTrace
             tally(AttachOne(g_origBeginPaint, &MyBeginPaint));
             tally(AttachOne(g_origEndPaint, &MyEndPaint));
             tally(AttachOne(g_origGetDC, &MyGetDC));
+            tally(AttachOne(g_origGetDCEx, &MyGetDCEx));
             tally(AttachOne(g_origReleaseDC, &MyReleaseDC));
             tally(AttachOne(g_origExtTextOutW, &MyExtTextOutW));
             tally(AttachOne(g_origDrawTextW, &MyDrawTextW));
@@ -1080,7 +1108,7 @@ namespace GlassCore::PaintTrace
                 for (bool bit : g_attachedBits)
                     if (bit)
                         ++attachedCount;
-                DebugLog(DBG_IMPORTANT, L"[GlassCore][PaintTrace] attached=%d/25", attachedCount);
+                DebugLog(DBG_IMPORTANT, L"[GlassCore][PaintTrace] attached=%d/26", attachedCount);
             }
             return true;
         }
@@ -1109,28 +1137,29 @@ namespace GlassCore::PaintTrace
             if (g_attachedBits[0]) ok &= DetachOne(g_origBeginPaint, &MyBeginPaint);
             if (g_attachedBits[1]) ok &= DetachOne(g_origEndPaint, &MyEndPaint);
             if (g_attachedBits[2]) ok &= DetachOne(g_origGetDC, &MyGetDC);
-            if (g_attachedBits[3]) ok &= DetachOne(g_origReleaseDC, &MyReleaseDC);
-            if (g_attachedBits[4]) ok &= DetachOne(g_origExtTextOutW, &MyExtTextOutW);
-            if (g_attachedBits[5]) ok &= DetachOne(g_origDrawTextW, &MyDrawTextW);
-            if (g_attachedBits[6]) ok &= DetachOne(g_origDrawTextExW, &MyDrawTextExW);
-            if (g_attachedBits[7]) ok &= DetachOne(g_origTextOutW, &MyTextOutW);
-            if (g_attachedBits[8]) ok &= DetachOne(g_origFillRect, &MyFillRect);
-            if (g_attachedBits[9]) ok &= DetachOne(g_origPatBlt, &MyPatBlt);
-            if (g_attachedBits[10]) ok &= DetachOne(g_origDrawThemeTextEx, &MyDrawThemeTextEx);
-            if (g_attachedBits[11]) ok &= DetachOne(g_origSetBkColor, &MySetBkColor);
-            if (g_attachedBits[12]) ok &= DetachOne(g_origBitBlt, &MyBitBlt);
-            if (g_attachedBits[13]) ok &= DetachOne(g_origStretchBlt, &MyStretchBlt);
-            if (g_attachedBits[14]) ok &= DetachOne(g_origAlphaBlend, &MyAlphaBlend);
-            if (g_attachedBits[15]) ok &= DetachOne(g_origTransparentBlt, &MyTransparentBlt);
-            if (g_attachedBits[16]) ok &= DetachOne(g_origStretchDIBits, &MyStretchDIBits);
-            if (g_attachedBits[17]) ok &= DetachOne(g_origDrawFrameControl, &MyDrawFrameControl);
-            if (g_attachedBits[18]) ok &= DetachOne(g_origDrawEdge, &MyDrawEdge);
-            if (g_attachedBits[19]) ok &= DetachOne(g_origDrawIconEx, &MyDrawIconEx);
-            if (g_attachedBits[20]) ok &= DetachOne(g_origGradientFill, &MyGradientFill);
-            if (g_attachedBits[21]) ok &= DetachOne(g_origDrawThemeBackground, &MyDrawThemeBackground);
-            if (g_attachedBits[22]) ok &= DetachOne(g_origDrawThemeBackgroundEx, &MyDrawThemeBackgroundEx);
-            if (g_attachedBits[23]) ok &= DetachOne(g_origCreateCompatibleDC, &MyCreateCompatibleDC);
-            if (g_attachedBits[24]) ok &= DetachOne(g_origDeleteDC, &MyDeleteDC);
+            if (g_attachedBits[3]) ok &= DetachOne(g_origGetDCEx, &MyGetDCEx);
+            if (g_attachedBits[4]) ok &= DetachOne(g_origReleaseDC, &MyReleaseDC);
+            if (g_attachedBits[5]) ok &= DetachOne(g_origExtTextOutW, &MyExtTextOutW);
+            if (g_attachedBits[6]) ok &= DetachOne(g_origDrawTextW, &MyDrawTextW);
+            if (g_attachedBits[7]) ok &= DetachOne(g_origDrawTextExW, &MyDrawTextExW);
+            if (g_attachedBits[8]) ok &= DetachOne(g_origTextOutW, &MyTextOutW);
+            if (g_attachedBits[9]) ok &= DetachOne(g_origFillRect, &MyFillRect);
+            if (g_attachedBits[10]) ok &= DetachOne(g_origPatBlt, &MyPatBlt);
+            if (g_attachedBits[11]) ok &= DetachOne(g_origDrawThemeTextEx, &MyDrawThemeTextEx);
+            if (g_attachedBits[12]) ok &= DetachOne(g_origSetBkColor, &MySetBkColor);
+            if (g_attachedBits[13]) ok &= DetachOne(g_origBitBlt, &MyBitBlt);
+            if (g_attachedBits[14]) ok &= DetachOne(g_origStretchBlt, &MyStretchBlt);
+            if (g_attachedBits[15]) ok &= DetachOne(g_origAlphaBlend, &MyAlphaBlend);
+            if (g_attachedBits[16]) ok &= DetachOne(g_origTransparentBlt, &MyTransparentBlt);
+            if (g_attachedBits[17]) ok &= DetachOne(g_origStretchDIBits, &MyStretchDIBits);
+            if (g_attachedBits[18]) ok &= DetachOne(g_origDrawFrameControl, &MyDrawFrameControl);
+            if (g_attachedBits[19]) ok &= DetachOne(g_origDrawEdge, &MyDrawEdge);
+            if (g_attachedBits[20]) ok &= DetachOne(g_origDrawIconEx, &MyDrawIconEx);
+            if (g_attachedBits[21]) ok &= DetachOne(g_origGradientFill, &MyGradientFill);
+            if (g_attachedBits[22]) ok &= DetachOne(g_origDrawThemeBackground, &MyDrawThemeBackground);
+            if (g_attachedBits[23]) ok &= DetachOne(g_origDrawThemeBackgroundEx, &MyDrawThemeBackgroundEx);
+            if (g_attachedBits[24]) ok &= DetachOne(g_origCreateCompatibleDC, &MyCreateCompatibleDC);
+            if (g_attachedBits[25]) ok &= DetachOne(g_origDeleteDC, &MyDeleteDC);
 
             if (!ok)
             {
