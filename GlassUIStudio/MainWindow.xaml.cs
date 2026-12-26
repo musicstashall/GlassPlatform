@@ -7180,6 +7180,22 @@ public sealed partial class MainWindow : Window
             progress?.Report(0.20);
             IntPtr hoverHit = IntPtr.Zero;
             TraceStimulus.ScrollState? scrollSave = null;
+            if (stimulus == TraceStimulusMode.Hover)
+            {
+                // Settle как на probe-пути: дать уже идущей hover-
+                // анимации завершиться и сбросить кольцо, чтобы её
+                // закрыватели CompatDC не попали в голову трассы без
+                // открывателей.
+                var settleStart = Environment.TickCount64;
+                await TraceStimulus.WaitForQuietAsync(() => session!.TraceCountRaw,
+                    TraceStimulus.HoverSettleQuietMs, TraceStimulus.HoverSettleTimeoutMs);
+                session.SetTraceEnabled(false);
+                session.ResetTraceRing();
+                session.ResetTraceDbg();
+                session.SetTraceEnabled(true);
+                StudioLog.Info($"session trace stimulus=hover settleMs={Environment.TickCount64 - settleStart}");
+            }
+            var stimulusStart = Environment.TickCount64;
             switch (stimulus)
             {
                 case TraceStimulusMode.Hover:
@@ -7201,9 +7217,22 @@ public sealed partial class MainWindow : Window
             }
             // Фиксированная пауза пропускала медленный paint: ждём первую
             // запись кольца (до 2.5 с), затем короткий хвост на докраску.
+            // Hover: хвост — не фикс, а ожидание конца анимации элемента
+            // (минимум HoverMinimumMs от стимула и HoverQuietMs тишины
+            // кольца), иначе запись оборвётся посреди fade-анимации и
+            // оставит открыватели CompatDC без закрывателей.
             for (var waited = 0; waited < 2500 && session.TraceCountRaw <= 0; waited += 50)
                 await Task.Delay(50);
-            await Task.Delay(300);
+            if (stimulus == TraceStimulusMode.Hover)
+            {
+                await TraceStimulus.WaitForQuietAsync(() => session!.TraceCountRaw,
+                    TraceStimulus.HoverQuietMs, 6000,
+                    startTick64: stimulusStart, minimumElapsedMs: TraceStimulus.HoverMinimumMs);
+            }
+            else
+            {
+                await Task.Delay(300);
+            }
             progress?.Report(0.35);
             StudioLog.Info($"session trace: before stop count={session.TraceCountRaw} " +
                            $"head={session.TraceHeadRaw} enabled={session.TraceEnabledRaw}");

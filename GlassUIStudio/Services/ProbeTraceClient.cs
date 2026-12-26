@@ -938,6 +938,22 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
             IntPtr hoverHit = IntPtr.Zero;
             TraceStimulus.ScrollState? scrollSave = null;
+            if (stimulus == TraceStimulusMode.Hover)
+            {
+                // Settle перед стимулом: анимация, уже идущая в цели
+                // (fade-out после RestoreHover при LockAt, физический
+                // ховер пользователя), должна завершиться до сброса
+                // кольца, иначе её закрыватели CompatDC попадут в голову
+                // трассы без открывателей.
+                var settleStart = Environment.TickCount64;
+                TraceStimulus.WaitForQuiet(() => session!.TraceCountRaw,
+                    TraceStimulus.HoverSettleQuietMs, TraceStimulus.HoverSettleTimeoutMs, ct: ct);
+                session.SetTraceEnabled(false);
+                session.ResetTraceRing();
+                session.ResetTraceDbg();
+                session.SetTraceEnabled(true);
+                StudioLog.Info($"probe stage=stimulus-hover-settle pid={pid} settleMs={Environment.TickCount64 - settleStart}");
+            }
             switch (stimulus)
             {
                 case TraceStimulusMode.Hover:
@@ -971,7 +987,16 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             progress?.Report(0.35);
             const int collectionMinimumMs = 500;
             const int collectionQuietMs = 250;
-            var hardDeadline = Environment.TickCount64 + Math.Max(collectionMinimumMs, durationMs);
+            // Hover: окно должно покрыть fade-анимацию элемента целиком
+            // (см. TraceStimulus.Hover*): минимум длиннее анимации,
+            // тишина — длиннее паузы между её кадрами; иначе запись
+            // оборвётся посреди анимации (открыватели CompatDC без
+            // закрывателей). durationMs остаётся жёстким потолком.
+            var effectiveMinimumMs = stimulus == TraceStimulusMode.Hover
+                ? TraceStimulus.HoverMinimumMs : collectionMinimumMs;
+            var effectiveQuietMs = stimulus == TraceStimulusMode.Hover
+                ? TraceStimulus.HoverQuietMs : collectionQuietMs;
+            var hardDeadline = Environment.TickCount64 + Math.Max(effectiveMinimumMs, durationMs);
             var collectionStart = Environment.TickCount64;
             var recordedCount = session.TraceCountRaw;
             var lastRecordChange = collectionStart;
@@ -986,9 +1011,9 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                     recordedCount = count;
                     lastRecordChange = now;
                 }
-                if (now - collectionStart >= collectionMinimumMs &&
+                if (now - collectionStart >= effectiveMinimumMs &&
                     recordedCount > 0 &&
-                    now - lastRecordChange >= collectionQuietMs)
+                    now - lastRecordChange >= effectiveQuietMs)
                     break;
             }
 

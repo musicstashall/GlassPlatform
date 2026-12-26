@@ -36,6 +36,21 @@ public static class TraceStimulus
 
     public sealed record ScrollState(IntPtr Owner, bool HasVert, int VertPos, bool HasHorz, int HorzPos);
 
+    // Hover-анимации стандартных контролов (fade через buffered paint
+    // uxtheme: BeginBufferedAnimation держит from/to CompatDC на всю
+    // длительность перехода и удаляет их в последнем кадре) длиннее
+    // обычного окна сбора: стоп записи посреди анимации оставляет
+    // открыватели CompatDC без закрывателей, а старт посреди уже идущей
+    // анимации — закрыватели без открывателей. Поэтому hover-режим:
+    // перед стимулом ждём тишины кольца и сбрасываем его (settle),
+    // после стимула собираем не короче HoverMinimumMs и завершаем
+    // только после HoverQuietMs без новых записей. Список классов с
+    // hover-анимацией — StudioUi.md, "Trace stimulus modes".
+    public const int HoverSettleQuietMs = 250;
+    public const int HoverSettleTimeoutMs = 1500;
+    public const int HoverMinimumMs = 1200;
+    public const int HoverQuietMs = 450;
+
     private static IntPtr PackPoint(int x, int y) =>
         new IntPtr(unchecked((int)(((uint)(ushort)y << 16) | (ushort)x)));
 
@@ -67,6 +82,62 @@ public static class TraceStimulus
         var hitClient = screen;
         NativeMethods.ScreenToClient(hit, ref hitClient);
         return (hit, hitClient, screen);
+    }
+
+    // Ждать, пока счётчик кольца не меняется quietMs (и, если заданы,
+    // minimumElapsedMs уже прошло от startTick64) — синхронно для
+    // рабочего потока probe-пути и асинхронно для session-пути.
+    // Возвращает false при таймауте (непрерывная отрисовка/анимация).
+    public static bool WaitForQuiet(Func<int> readCount, int quietMs, int timeoutMs,
+        long startTick64 = 0, int minimumElapsedMs = 0, CancellationToken ct = default)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        var count = readCount();
+        var lastChange = Environment.TickCount64;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var now = Environment.TickCount64;
+            if (now >= deadline)
+                return false;
+            Thread.Sleep(25);
+            var next = readCount();
+            now = Environment.TickCount64;
+            if (next != count)
+            {
+                count = next;
+                lastChange = now;
+            }
+            else if (now - lastChange >= quietMs &&
+                     (minimumElapsedMs <= 0 || startTick64 == 0 || now - startTick64 >= minimumElapsedMs))
+                return true;
+        }
+    }
+
+    public static async Task<bool> WaitForQuietAsync(Func<int> readCount, int quietMs, int timeoutMs,
+        long startTick64 = 0, int minimumElapsedMs = 0, CancellationToken ct = default)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        var count = readCount();
+        var lastChange = Environment.TickCount64;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var now = Environment.TickCount64;
+            if (now >= deadline)
+                return false;
+            await Task.Delay(25, ct);
+            var next = readCount();
+            now = Environment.TickCount64;
+            if (next != count)
+            {
+                count = next;
+                lastChange = now;
+            }
+            else if (now - lastChange >= quietMs &&
+                     (minimumElapsedMs <= 0 || startTick64 == 0 || now - startTick64 >= minimumElapsedMs))
+                return true;
+        }
     }
 
     // Синтетический вход курсора в центр элемента. Возвращает окно, которому

@@ -202,7 +202,8 @@ cleanup in `TraceCore`'s finally. The collection window is adaptive:
 at least 500 ms, then it ends after 250 ms without new ring records
 once recording has started, with the requested duration as a hard cap
 for late or continuous painting — a single repaint no longer costs the
-full window. A GlassCore image that was not present in the target
+full window. Hover mode widens the window (see the stimulus section
+below) so a hover fade animation is captured whole. A GlassCore image that was not present in the target
 before injection is fresh (probe-only DllMain installs nothing), so the
 previous-probe stop round-trip is skipped on that path and the module
 base is only polled for freshly injected images. Stage timings (`probe stage=...` in
@@ -236,6 +237,35 @@ invoke the low-level hook within 1 ms and drops it: the probe card is
 then replaced by an explanation with an Allow button that sets the
 value to 1000.
 
+Hover animations and the collection window. Themed controls since
+Windows Vista transition between states (normal/hot/pressed/focus)
+with a fade driven by the uxtheme buffered-paint animation API:
+`BeginBufferedAnimation` keeps the from/to compatible DCs alive for the
+whole transition and deletes them in the final frame, so a CompatDC
+session spans the animation (its intermediate frames arrive as
+timer-generated paints). Stopping the recording mid-animation therefore
+leaves openers (`CreateCompatibleDC`) without their `DeleteDC` closers,
+and enabling it mid-animation (for example the exit fade right after
+LockAt's hover restore, or a physical hover just before the trace)
+leaves closers without openers — the two DCs of one buffered animation
+show up as exactly that pair of broken sessions. Hover mode therefore
+settles before the stimulus (wait for ring quiet, then reset the ring)
+and collects animation-aware afterwards: at least `HoverMinimumMs`
+(1200 ms) from the stimulus and ending only after `HoverQuietMs`
+(450 ms) without new records, with the requested duration as the hard
+cap for continuously animating elements. The elements with a hot-state
+fade are the themed classes whose parts define HOT/HOVER states:
+BUTTON (push button, check box, radio, command link — including the
+continuously animating `CMDLS_DEFAULTED_ANIMATING` glyph), COMBOBOX
+(border and drop-down button), EDIT (background/border/text), TOOLBAR
+hot buttons (hot-tracking), TAB (hot tab), HEADER (hot item),
+SCROLLBAR (thumb/track/arrows `SCRBS_HOVER`), DATEPICKER and CLOCK hot
+parts, and any owner-drawn control using `BeginBufferedAnimation`
+itself. LISTBOX/LISTVIEW hot items change state without a fade as far
+as observed, but the hover timing is class-agnostic — it applies to
+every hover trace, so an unknown custom animation is covered too; the
+list only explains why the waits exist.
+
 Probe path, foreground (all before `trace result`):
 
 1. `trace requested pid=...`, then `trace branch=probe pid=...` (UI).
@@ -246,7 +276,8 @@ Probe path, foreground (all before `trace result`):
 5. Native `InstallAll updateThreadsMs=... attachesMs=... commitMs=...`,
    then `installed (probe detours + sessions)` (target process).
 6. `probe stage=attach ... elapsedMs=`.
-7. `probe stage=stimulus-hover hit=...` or
+7. `probe stage=stimulus-hover-settle ...` (Hover only, before the
+   stimulus), then `probe stage=stimulus-hover hit=...` or
    `probe stage=stimulus-scroll saved=...` — Hover/Scroll modes only;
    Default mode repaints instead and logs nothing here.
 8. `probe stage=snapshot ... entries=N` after the adaptive window.

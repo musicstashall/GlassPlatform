@@ -930,6 +930,13 @@ assert "TraceStimulusRow_SizeChanged" in main_cs and "TraceStimulusRow" in main_
 assert "MinWidth=\"120\"" in main_xaml and "MinWidth=\"150\"" in main_xaml
 assert "LowLevelHooksTimeout" in main_cs and "HookBlockedPanel" in main_xaml
 assert "StudioTraceStimulus" not in main_cs and "RestoreHover(hoverHit" in probe_service
+# Hover traces must settle before the stimulus and collect past the whole
+# fade animation, or buffered-paint CompatDC sessions end up broken.
+_stimulus_src = (root / "GlassUIStudio/Services/TraceStimulus.cs").read_text(encoding="utf-8")
+assert "HoverSettleQuietMs" in _stimulus_src and "HoverMinimumMs" in _stimulus_src and "HoverQuietMs" in _stimulus_src
+assert "WaitForQuiet" in _stimulus_src and "WaitForQuietAsync" in _stimulus_src
+assert "HoverSettleQuietMs" in trace_client and "HoverMinimumMs" in trace_client and "HoverQuietMs" in trace_client
+assert "WaitForQuietAsync" in main_cs and "HoverMinimumMs" in main_cs
 assert "Task.Run(() => session!.CaptureTraceSnapshot())" in main_cs
 assert "Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot))" in main_cs
 assert "await RefreshTraceLog(raw)" in main_cs
