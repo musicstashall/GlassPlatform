@@ -230,7 +230,9 @@ table's left edge. Expand/collapse preserves the list's scroll
 anchor, so the table does not jump when rows above the viewport
 appear or disappear. The chevron button matches the trace tree's
 (24 × 28, 18pt glyph); value texts always start after a fixed
-`ValueIndent` slot (24) so rows with and without a chevron align. The
+`ValueIndent` slot (24) so rows with and without a chevron align, plus a
+per-level left indent in the value column (16 per depth) mirroring the
+parameter column's `NameMargin`, so child rows step right in both columns. The
 card's horizontal scrollbar mirrors the trace tree: a `Visible` bar
 on the outer scroll viewer whose scrollable extent is the real content
 width (no artificial `MinWidth`), so the bar appears only when the

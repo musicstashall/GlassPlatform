@@ -134,6 +134,7 @@ public sealed class CallParamRow : INotifyPropertyChanged
             _level = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(NameMargin));
+            OnPropertyChanged(nameof(ValueTextMargin));
         }
     }
 
@@ -142,11 +143,13 @@ public sealed class CallParamRow : INotifyPropertyChanged
     // Шеврон разворота живёт в колонке параметра; имя сдвигает только глубина.
     public Thickness NameMargin => new(8 + Level * 16, 0, 0, 0);
 
-    // Левый отступ текста значения всегда равен ширине слота шеврона
-    // (24 — как кнопка шеврона в дереве трассы): строки с шевроном и без
-    // него начинают значение с одной вертикали, шеврон остаётся на месте.
+    // Левый отступ текста значения: базовый слот шеврона (24 — как кнопка
+    // шеврона в дереве трассы, строки с шевроном и без него начинают значение
+    // с одной вертикали) плюс симметричный первой колонке (NameMargin =
+    // 8 + Level*16) дополнительный отступ за глубину: дочерние строки
+    // сдвигают значение вправо на 16 за каждый уровень.
     public const double ValueIndent = 24;
-    public Thickness ValueTextMargin => new(ValueIndent, 0, 0, 0);
+    public Thickness ValueTextMargin => new(ValueIndent + Level * 16, 0, 0, 0);
 
     // Анимация разворота строки карточки — как у дерева трассы:
     // смещение/прозрачность на время анимации, затем сброс в 0/1.

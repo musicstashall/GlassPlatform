@@ -762,6 +762,7 @@ assert "Probe_CreatePen" in (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_tex
 assert "RopName" in main_cs and "BlitScalars" in main_cs and "AnimationOffsetY" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert "SnapshotParamRows" in main_cs and "OBJ_EXTPEN" in (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
 assert "ValueIndent" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert "ValueIndent + Level * 16" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert 'HorizontalScrollBarVisibility="Visible"' in (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
 assert "fIncUpdate" in main_cs and "CaptureCallParamsScrollAnchor" in main_cs
 assert "0xC0C0C0" in main_cs
