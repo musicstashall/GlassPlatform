@@ -152,8 +152,9 @@ close buttons. The options button (sliders icon) opens a menu with
 «С учетом регистра» (match case) and «Циклический переход» (wrap-around,
 on by default) toggles. Typing is debounced with a 1000 ms
 `DispatcherQueueTimer` (the same pattern as the GlassSettings search):
-when the pause elapses, matches over the current thread's rows are
-computed in the background, the `current / total` counter updates, and
+when the pause elapses, matches over the active thread's rows (resolved
+by the tab `SelectedIndex`) are computed in the background, the
+`current / total` counter updates, and
 the view jumps to the first match. `Enter` / `Shift+Enter` and the
 arrow buttons walk the matches (stopping at the ends when wrap-around
 is off); ancestors of a match are expanded automatically, and the list

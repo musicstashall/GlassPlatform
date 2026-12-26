@@ -88,7 +88,7 @@
   <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>The window produced no paint in the wait window.</value></data>
   <data name="Trace_HeaderSessionsFormat" xml:space="preserve"><value>Paint sessions: {0}</value></data>
   <data name="Trace_FilterByApi" xml:space="preserve"><value>Filter by API</value></data>
-  <data name="Trace_SearchHint" xml:space="preserve"><value>Search: API, caller, parameters, HWND/HDC (Ctrl+F)</value></data>
+  <data name="Trace_SearchHint" xml:space="preserve"><value>Search:</value></data>
   <data name="Trace_SearchNext" xml:space="preserve"><value>Next match (Enter)</value></data>
   <data name="Trace_SearchPrev" xml:space="preserve"><value>Previous match (Shift+Enter)</value></data>
   <data name="Trace_SearchClose" xml:space="preserve"><value>Close search (Esc)</value></data>

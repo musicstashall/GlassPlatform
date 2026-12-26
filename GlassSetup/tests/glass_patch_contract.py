@@ -748,6 +748,7 @@ assert "TraceSearchMatchCase_Click" in main_cs and "TraceSearchWrap_Click" in ma
 assert 'Width="380"' in main_xaml and "<MenuFlyout Placement=" in main_xaml
 assert "_traceSearchTimer" in main_cs and "TraceSearchTimer_OnTick" in main_cs and "_traceSearchGeneration" in main_cs
 assert "rowTop + rowHeight <= scroll.VerticalOffset" in main_cs
+assert "GetActiveTraceThread" in main_cs and "ContainerFromIndex" in main_cs
 assert "IsTraceLogFocused" in main_cs and "GetFocusedElement" in main_cs
 _xaml_lines = main_xaml.splitlines()
 _log_title_line = next(i for i, l in enumerate(_xaml_lines) if 'x:Name="LogTitleText"' in l)

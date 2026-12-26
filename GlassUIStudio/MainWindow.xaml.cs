@@ -2231,11 +2231,44 @@ public sealed partial class MainWindow : Window
     // числового запроса также HWND/HDC/возврат (открыватель сессии находится
     // по возвращённому HDC и сам попадает в результаты), цвет, часть/
     // состояние и прямоугольник. Enter — следующее, Shift+Enter — предыдущее.
+    // Активный поток — по SelectedIndex в TraceThreads: надёжно независимо
+    // от того, что именно возвращает SelectedItem у TabView (контейнер или
+    // элемент данных). Остальные ветки — фолбэки.
+    private TraceThreadLogViewModel? GetActiveTraceThread()
+    {
+        if (TraceThreadTabView is { } tabView)
+        {
+            if (tabView.SelectedIndex >= 0 && tabView.SelectedIndex < TraceThreads.Count)
+                return TraceThreads[tabView.SelectedIndex];
+            if (tabView.SelectedItem is TraceThreadLogViewModel selectedThread)
+                return selectedThread;
+            if (tabView.SelectedItem is TabViewItem item &&
+                item.DataContext is TraceThreadLogViewModel itemThread)
+                return itemThread;
+        }
+        if (GetActiveTraceLogTree() is { } tree)
+            return TraceThreadForTree(tree);
+        return _selectedTraceLogRow?.Owner;
+    }
+
     private TreeView? GetActiveTraceLogTree()
     {
-        if (TraceThreadTabView?.SelectedItem is TabViewItem { IsLoaded: true } item &&
-            FindDescendant<TreeView>(item) is { } tree)
-            return tree;
+        if (TraceThreadTabView is { } tabView)
+        {
+            if (tabView.SelectedIndex >= 0 &&
+                tabView.ContainerFromIndex(tabView.SelectedIndex) is TabViewItem { IsLoaded: true } indexedItem &&
+                FindDescendant<TreeView>(indexedItem) is { } indexedTree)
+                return indexedTree;
+            if (tabView.SelectedItem is TraceThreadLogViewModel selectedThread)
+            {
+                foreach (var candidate in FindTraceLogTrees(selectedThread))
+                    if (candidate.IsLoaded)
+                        return candidate;
+            }
+            if (tabView.SelectedItem is TabViewItem { IsLoaded: true } item &&
+                FindDescendant<TreeView>(item) is { } tree)
+                return tree;
+        }
         return _selectedTraceLogTree;
     }
 
@@ -2352,27 +2385,43 @@ public sealed partial class MainWindow : Window
         _traceSearchIndex = -1;
         UpdateTraceSearchCounter();
         var query = TraceSearchBox.Text.Trim();
-        if (query.Length == 0 ||
-            TraceThreadTabView?.SelectedItem is not TabViewItem item ||
-            item.DataContext is not TraceThreadLogViewModel thread)
+        if (query.Length == 0 || GetActiveTraceThread() is not { } thread)
             return;
         var rows = thread.Rows.ToArray();
         var matchCase = _traceSearchMatchCase;
         var hasNumber = TryParseTraceSearchNumber(query, out var number);
-        var found = await Task.Run(() =>
+        List<TraceLogRowViewModel> found;
+        try
         {
-            var result = new List<TraceLogRowViewModel>();
-            foreach (var row in rows)
-                if (TraceRowMatchesSearch(row, query, hasNumber, number, matchCase))
-                    result.Add(row);
-            return result;
-        });
-        if (generation != _traceSearchGeneration)
+            found = await Task.Run(() =>
+            {
+                var result = new List<TraceLogRowViewModel>();
+                foreach (var row in rows)
+                {
+                    bool matches;
+                    try { matches = TraceRowMatchesSearch(row, query, hasNumber, number, matchCase); }
+                    catch { matches = false; }
+                    if (matches)
+                        result.Add(row);
+                }
+                return result;
+            });
+        }
+        catch
+        {
             return;
-        _traceSearchMatches.AddRange(found);
-        UpdateTraceSearchCounter();
-        if (jumpToFirst && _traceSearchMatches.Count > 0)
-            GotoTraceSearchMatch(1);
+        }
+        // Применение — строго на UI-потоке, независимо от контекста await.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (generation != _traceSearchGeneration)
+                return;
+            _traceSearchMatches.Clear();
+            _traceSearchMatches.AddRange(found);
+            UpdateTraceSearchCounter();
+            if (jumpToFirst && _traceSearchMatches.Count > 0)
+                GotoTraceSearchMatch(1);
+        });
     }
 
     private void GotoTraceSearchMatch(int delta)
@@ -2439,26 +2488,41 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(() =>
         {
             tree.UpdateLayout();
-            double? targetOffset = null;
+            bool? wasVisible = null;
             if (tree.ContainerFromNode(native) is FrameworkElement container &&
                 FindDescendant<ScrollViewer>(tree) is { } scroll &&
                 TraceLogContentOffset(container, scroll) is { } rowTop)
             {
                 var rowHeight = container.ActualHeight > 0
                     ? container.ActualHeight : TraceLogRowViewModel.RowHeight;
-                var viewportHeight = scroll.ViewportHeight;
-                var visible = rowTop >= scroll.VerticalOffset &&
-                              rowTop + rowHeight <= scroll.VerticalOffset + viewportHeight;
-                if (viewportHeight > 0 && !visible)
-                {
-                    var maxOffset = Math.Max(0, scroll.ExtentHeight - viewportHeight);
-                    targetOffset = Math.Clamp(rowTop + rowHeight / 2 - viewportHeight / 2, 0, maxOffset);
-                }
+                wasVisible = rowTop >= scroll.VerticalOffset &&
+                             rowTop + rowHeight <= scroll.VerticalOffset + scroll.ViewportHeight;
             }
             tree.SelectedNode = native;
-            if (targetOffset is { } target &&
-                FindDescendant<ScrollViewer>(tree) is { } targetScroll)
-                targetScroll.ChangeView(null, target, null, true);
+            if (wasVisible != true)
+            {
+                // Строка была вне экрана (или её контейнер ещё не реализован
+                // виртуализацией): выделение заставит дерево её показать —
+                // следующим проходом доводим строку к середине списка.
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    tree.UpdateLayout();
+                    if (tree.ContainerFromNode(native) is FrameworkElement centeredContainer &&
+                        FindDescendant<ScrollViewer>(tree) is { } centeredScroll &&
+                        TraceLogContentOffset(centeredContainer, centeredScroll) is { } centeredTop)
+                    {
+                        var centeredHeight = centeredContainer.ActualHeight > 0
+                            ? centeredContainer.ActualHeight : TraceLogRowViewModel.RowHeight;
+                        var viewportHeight = centeredScroll.ViewportHeight;
+                        if (viewportHeight > 0)
+                        {
+                            var maxOffset = Math.Max(0, centeredScroll.ExtentHeight - viewportHeight);
+                            var target = Math.Clamp(centeredTop + centeredHeight / 2 - viewportHeight / 2, 0, maxOffset);
+                            centeredScroll.ChangeView(null, target, null, true);
+                        }
+                    }
+                });
+            }
         });
     }
 
@@ -2486,11 +2550,11 @@ public sealed partial class MainWindow : Window
                 return true;
         }
         var comparison = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        return entry.Api.Contains(query, comparison) ||
-               entry.Caller.Contains(query, comparison) ||
-               entry.Text.Contains(query, comparison) ||
-               row.ApiText.Contains(query, comparison) ||
-               row.Module.Contains(query, comparison) ||
+        return (!string.IsNullOrEmpty(entry.Api) && entry.Api.Contains(query, comparison)) ||
+               (!string.IsNullOrEmpty(entry.Caller) && entry.Caller.Contains(query, comparison)) ||
+               (!string.IsNullOrEmpty(entry.Text) && entry.Text.Contains(query, comparison)) ||
+               (!string.IsNullOrEmpty(row.ApiText) && row.ApiText.Contains(query, comparison)) ||
+               (!string.IsNullOrEmpty(row.Module) && row.Module.Contains(query, comparison)) ||
                BuildCallParamRows(entry).Any(param =>
                    param.Name.Contains(query, comparison) ||
                    param.Value.Contains(query, comparison));

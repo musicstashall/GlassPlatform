@@ -88,7 +88,7 @@
   <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>Окно не перерисовалось за время ожидания.</value></data>
   <data name="Trace_HeaderSessionsFormat" xml:space="preserve"><value>Paint-сессии: {0}</value></data>
   <data name="Trace_FilterByApi" xml:space="preserve"><value>Фильтр по API</value></data>
-  <data name="Trace_SearchHint" xml:space="preserve"><value>Поиск: API, вызыватель, параметры, HWND/HDC (Ctrl+F)</value></data>
+  <data name="Trace_SearchHint" xml:space="preserve"><value>Поиск:</value></data>
   <data name="Trace_SearchNext" xml:space="preserve"><value>Следующее совпадение (Enter)</value></data>
   <data name="Trace_SearchPrev" xml:space="preserve"><value>Предыдущее совпадение (Shift+Enter)</value></data>
   <data name="Trace_SearchClose" xml:space="preserve"><value>Закрыть поиск (Esc)</value></data>
