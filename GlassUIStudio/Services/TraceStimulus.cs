@@ -179,8 +179,10 @@ public static class TraceStimulus
     // Select: поставить каретку в поле ввода и выделить несколько пикселей
     // (примерно один символ) синтетическим drag'ом. Режим рассчитан на
     // текстовые поля; на контролах другого типа ответственность за
-    // результат несёт пользователь. Сообщения шлются без задержек:
-    // очередь окна сохраняет порядок, drag успевает отрисоваться.
+    // результат несёт пользователь. Перед drag — быстрый клик в ту же
+    // точку: он сбрасывает текущее выделение (чистый старт теста) и
+    // ставит каретку. Сообщения шлются без задержек: очередь окна
+    // сохраняет порядок, drag успевает отрисоваться.
     // Возвращает окно, которому слали сообщения (для RestoreSelect).
     public static IntPtr SendSelect(IntPtr hwnd)
     {
@@ -195,6 +197,9 @@ public static class TraceStimulus
         var (hit, client, _) = StimulusTargetAt(hwnd, start);
         const int dragPixels = 10;
         NativeMethods.PostMessageW(hit, WM_MOUSEMOVE, IntPtr.Zero, PackPoint(client.X, client.Y));
+        // Клик без перемещения: сброс текущего выделения и установка каретки.
+        NativeMethods.PostMessageW(hit, WM_LBUTTONDOWN, new IntPtr(MK_LBUTTON), PackPoint(client.X, client.Y));
+        NativeMethods.PostMessageW(hit, WM_LBUTTONUP, IntPtr.Zero, PackPoint(client.X, client.Y));
         NativeMethods.PostMessageW(hit, WM_LBUTTONDOWN, new IntPtr(MK_LBUTTON), PackPoint(client.X, client.Y));
         for (var step = 2; step <= dragPixels; step += 2)
         {

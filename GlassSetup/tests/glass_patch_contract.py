@@ -928,6 +928,7 @@ assert "Snapshot JSON diagnostics were removed" in (root / "GlassUIStudio/docs/S
 assert "TraceStimulusMode" in trace_client and "SendHover" in (root / "GlassUIStudio/Services/TraceStimulus.cs").read_text(encoding="utf-8")
 _stimulus_text = (root / "GlassUIStudio/Services/TraceStimulus.cs").read_text(encoding="utf-8")
 assert "Select = 3" in _stimulus_text and "SendSelect" in _stimulus_text and "WM_LBUTTONDOWN" in _stimulus_text and "RestoreSelect" in _stimulus_text
+assert "сбрасывает текущее выделение" in _stimulus_text
 assert 'Content="Select"' in main_xaml
 assert "TraceJsonExporter" in main_cs and "Экспортировать в файл" in main_cs and "TryGetSaveFileName" in main_cs
 assert "GetSaveFileNameW" in native_cs and "CommDlgExtendedError" in native_cs and "OPENFILENAMEW" in native_cs
