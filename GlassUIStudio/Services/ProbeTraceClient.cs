@@ -758,6 +758,11 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     // GlassCore.dll из процесса (только при незапущенной платформе).
     public bool UnloadAfterTrace { get; set; } = true;
 
+    // Блокировка физического движения мыши на время hover-сбора
+    // (ProbeService LL-хук): ставит MainWindow, снимает ProbeTraceClient
+    // сразу после конца окна сбора, до снапшота/анализа.
+    public Action<bool>? MouseMoveBlockChanged { get; set; }
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     // Последний pid, в который мог остаться загруженный GlassCore.dll
     // (если выгрузка после ProbeStop не удалась) — для повторной попытки
@@ -854,6 +859,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         var moduleLoaded = false;
         var stopCompleted = false;
         var unloadCompleted = false;
+        var mouseBlocked = false;
 
         string? StopProbe()
         {
@@ -940,6 +946,12 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             TraceStimulus.ScrollState? scrollSave = null;
             if (stimulus == TraceStimulusMode.Hover)
             {
+                // Движение мыши заблокировано на время сбора: пользователь
+                // не заведёт элемент обратно в анимацию физическим
+                // движением (синтетический стимул идёт PostMessage мимо
+                // LL-хука). Снимается после окна сбора, до анализа.
+                MouseMoveBlockChanged?.Invoke(true);
+                mouseBlocked = true;
                 // Settle перед стимулом: анимация, уже идущая в цели
                 // (fade-out после RestoreHover при LockAt, физический
                 // ховер пользователя), должна завершиться до сброса
@@ -1033,6 +1045,11 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             // после StopProbe сверяет курсоры ещё раз и при расхождении
             // публикует исправленный анализ (TraceCorrected).
             session.SetTraceEnabled(false);
+            if (mouseBlocked)
+            {
+                MouseMoveBlockChanged?.Invoke(false);
+                mouseBlocked = false;
+            }
             WaitForStableRingCounters(session);
             var snapshot = session.CaptureTraceSnapshot();
             progress?.Report(0.40);
@@ -1075,6 +1092,8 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
         finally
         {
+            if (mouseBlocked)
+                MouseMoveBlockChanged?.Invoke(false);
             // Early errors and cancellation must not leave detours recording.
             // If stop could not complete, do not unload the image: native
             // ProbeUnload also refuses an unsafe unload, but keeping this

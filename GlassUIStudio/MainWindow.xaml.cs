@@ -145,6 +145,8 @@ public sealed partial class MainWindow : Window
         _probe.Cancelled += OnProbeCancelled;
         _probe.Faulted += OnProbeFaulted;
         _probe.ArchMismatchChanged += OnProbeArchMismatch;
+        _probe.MoveCursorAwayOnLock = _traceStimulusMode == TraceStimulusMode.Hover;
+        _traceClient.MouseMoveBlockChanged = blocked => _probe.SetMouseMoveBlocked(blocked);
         Closed += (_, _) =>
         {
             // Temp предпросмотра не должен переживать студию: иначе платформа
@@ -7147,6 +7149,7 @@ public sealed partial class MainWindow : Window
         _activeProbeGeneration = -1;
         PatchSessionClient? session = null;
         var ownSession = false;
+        var mouseBlocked = false;
         if (_sessionPreview is not null && _sessionPreview.TargetPid == info.ProcessId)
         {
             session = _sessionPreview;
@@ -7182,6 +7185,8 @@ public sealed partial class MainWindow : Window
             TraceStimulus.ScrollState? scrollSave = null;
             if (stimulus == TraceStimulusMode.Hover)
             {
+                _probe.SetMouseMoveBlocked(true);
+                mouseBlocked = true;
                 // Settle как на probe-пути: дать уже идущей hover-
                 // анимации завершиться и сбросить кольцо, чтобы её
                 // закрыватели CompatDC не попали в голову трассы без
@@ -7241,6 +7246,11 @@ public sealed partial class MainWindow : Window
             // may still be finishing a record, so verify the ring metadata
             // after stop and recapture if it changed during the first copy.
             session.SetTraceEnabled(false);
+            if (mouseBlocked)
+            {
+                _probe.SetMouseMoveBlocked(false);
+                mouseBlocked = false;
+            }
             var snapshot = await Task.Run(() => session!.CaptureTraceSnapshot());
             // Восстановление состояния цели после синтетического стимула:
             // запись уже выключена, восстановительные перерисовки в трассу
@@ -7269,6 +7279,8 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
+            if (mouseBlocked)
+                _probe.SetMouseMoveBlocked(false);
             if (ownSession)
                 session?.Dispose();
         }
@@ -7353,6 +7365,8 @@ public sealed partial class MainWindow : Window
         if (TraceStimulusCombo.SelectedIndex < 0)
             return;
         _traceStimulusMode = (TraceStimulusMode)TraceStimulusCombo.SelectedIndex;
+        if (_probe is not null)
+            _probe.MoveCursorAwayOnLock = _traceStimulusMode == TraceStimulusMode.Hover;
         StudioLog.Info($"trace stimulus mode={_traceStimulusMode}");
     }
 

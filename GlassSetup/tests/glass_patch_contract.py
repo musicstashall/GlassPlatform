@@ -937,6 +937,11 @@ assert "HoverSettleQuietMs" in _stimulus_src and "HoverMinimumMs" in _stimulus_s
 assert "WaitForQuiet" in _stimulus_src and "WaitForQuietAsync" in _stimulus_src
 assert "HoverSettleQuietMs" in trace_client and "HoverMinimumMs" in trace_client and "HoverQuietMs" in trace_client
 assert "WaitForQuietAsync" in main_cs and "HoverMinimumMs" in main_cs
+# Hover lock physically moves the cursor away; collection blocks physical
+# mouse movement and lifts the block before analysis.
+assert "MoveCursorAwayOnLock" in probe_service and "SetMouseMoveBlocked" in probe_service
+assert "SetCursorPos" in native_cs and "MoveCursorAway" in probe_service
+assert "MouseMoveBlockChanged" in trace_client and "MouseMoveBlockChanged" in main_cs
 assert "Task.Run(() => session!.CaptureTraceSnapshot())" in main_cs
 assert "Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot))" in main_cs
 assert "await RefreshTraceLog(raw)" in main_cs

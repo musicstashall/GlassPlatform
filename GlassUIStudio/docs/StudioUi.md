@@ -231,7 +231,18 @@ platform is running, when the probe path is not used. While aiming,
 mouse moves reach the target normally (swallowing `WM_MOUSEMOVE` in
 the hook froze the target cursor); instead, at lock the element under
 the cursor is returned to its default state (move-out + `WM_MOUSELEAVE`,
-`BST_HOT` verified), so trace preparation starts clean. If
+`BST_HOT` verified), so trace preparation starts clean. For Hover
+mode the lock additionally releases capture and moves the physical
+cursor out of the element: synthetic move-out does not clear `BST_HOT`
+while the physical cursor still stands over the element (the control
+re-hovers on the next real move), which left a fade-out running into
+the next capture. During the hover collection itself physical mouse
+movement is blocked in the studio low-level hook (the synthetic
+stimulus is posted and bypasses the hook), so the user cannot re-enter
+the animation mid-capture; the block lifts right after the collection
+window, before snapshot analysis and UI build. Blocking is scoped to
+the trace — while aiming moves still pass through (swallowing them
+there froze the target cursor). If
 `HKCU\Control Panel\Desktop\LowLevelHooksTimeout` is 1, Windows cannot
 invoke the low-level hook within 1 ms and drops it: the probe card is
 then replaced by an explanation with an Allow button that sets the

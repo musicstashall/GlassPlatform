@@ -21,6 +21,7 @@ public sealed class ProbeService : IDisposable
     private const uint WM_PROBE_LOCK_AT = 0x8000 + 10;
     private const uint WM_PROBE_SET_RECT = 0x8000 + 11; // rect из _pendingRect (этап 3)
     private const uint WM_PROBE_POLL = 0x8000 + 12; // полл по WM_MOUSEMOVE из хука
+    private const uint WM_PROBE_SET_MOUSE_BLOCKED = 0x8000 + 13; // блокировка движения на время hover-трассы
 
     private const int HotkeyId = 1;
     private static readonly UIntPtr PollTimerId = new(1);
@@ -69,6 +70,8 @@ public sealed class ProbeService : IDisposable
     private FrameKind _frameKind = FrameKind.Hover;
     private bool _frameShown;
     private bool _suppressLeftUp;
+    private volatile bool _mouseMoveBlocked;
+    private bool _blockHookInstalled;
     private bool _dragging;
     private bool _hudPressed; // нажата кнопка HUD и удерживается: отпускание = захват под курсором
     private bool _disposed;
@@ -126,6 +129,21 @@ public sealed class ProbeService : IDisposable
             return;
         _pendingRect = rect;
         NativeMethods.PostMessageW(_hidden, WM_PROBE_SET_RECT, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    // При взведённом hover-режиме LockAt физически уводит курсор от цели:
+    // синтетический restore не снимает HOT, пока курсор стоит над элементом.
+    public bool MoveCursorAwayOnLock { get; set; }
+
+    // Блокировка физического движения мыши на время hover-трассы: ставится
+    // перед settle/стимулом, снимается после окна сбора. Выполнение — на
+    // overlay-потоке (владелец хука), вызов допустим с любого потока.
+    public void SetMouseMoveBlocked(bool blocked)
+    {
+        if (_disposed || _hidden == IntPtr.Zero)
+            return;
+        NativeMethods.PostMessageW(_hidden, WM_PROBE_SET_MOUSE_BLOCKED,
+            new IntPtr(blocked ? 1 : 0), IntPtr.Zero);
     }
 
     public void Dispose()
@@ -331,6 +349,9 @@ public sealed class ProbeService : IDisposable
             case WM_PROBE_SET_RECT:
                 HandleSetRect();
                 return IntPtr.Zero;
+            case WM_PROBE_SET_MOUSE_BLOCKED:
+                HandleSetMouseBlocked(wParam != IntPtr.Zero);
+                return IntPtr.Zero;
             case WM_PROBE_SET_HIGHLIGHT:
                 HandleSetHighlight(wParam);
                 return IntPtr.Zero;
@@ -416,6 +437,7 @@ public sealed class ProbeService : IDisposable
         _hudPressed = false;
         _staticHwnd = IntPtr.Zero;
         StudioLog.Info("state Idle -> Aim");
+        _mouseMoveBlocked = false; // в Aim движение не блокируется никогда
         HideFrame();
         if (_hud != IntPtr.Zero)
             NativeMethods.ShowWindow(_hud, NativeMethods.SW_HIDE);
@@ -483,6 +505,28 @@ public sealed class ProbeService : IDisposable
         PostToUi(() => StateChanged?.Invoke(ProbeState.Aim));
     }
 
+    // Увести физический курсор за пределы элемента (ближайшая грань
+    // наружу, в пределах виртуального экрана): реальное событие ухода
+    // возвращает элемент в дефолтное состояние надёжнее синтетики.
+    private void MoveCursorAway(NativeMethods.RECT rect)
+    {
+        const int margin = 12;
+        var left = NativeMethods.GetSystemMetrics(76); // SM_XVIRTUALSCREEN
+        var top = NativeMethods.GetSystemMetrics(77); // SM_YVIRTUALSCREEN
+        var width = NativeMethods.GetSystemMetrics(78); // SM_CXVIRTUALSCREEN
+        var height = NativeMethods.GetSystemMetrics(79); // SM_CYVIRTUALSCREEN
+        var x = rect.Left - margin;
+        if (x < left)
+            x = rect.Right + margin;
+        var y = rect.Top - margin;
+        if (y < top)
+            y = rect.Bottom + margin;
+        x = Math.Clamp(x, left, left + Math.Max(0, width - 1));
+        y = Math.Clamp(y, top, top + Math.Max(0, height - 1));
+        if (NativeMethods.SetCursorPos(x, y))
+            StudioLog.Info($"lock cursor moved away -> ({x},{y}) rect=[{rect.Left},{rect.Top} {rect.Width}x{rect.Height}]");
+    }
+
     private void LockAt(NativeMethods.POINT pt)
     {
         var hwnd = HitTestTarget(pt);
@@ -496,8 +540,16 @@ public sealed class ProbeService : IDisposable
             $"exe={info.ExeName} rect=[{info.HighlightRect.Left},{info.HighlightRect.Top} " +
             $"{info.HighlightRect.Width}x{info.HighlightRect.Height}]");
         // Элемент под курсором мог войти в HOT/ховер-состояние за время
-        // прицеливания: возвращаем его в дефолтное состояние (move-out +
-        // WM_MOUSELEAVE), чтобы подготовка трассы стартовала чисто.
+        // прицеливания: возвращаем его в дефолтное состояние, чтобы
+        // подготовка трассы стартовала чисто. Синтетический move-out +
+        // WM_MOUSELEAVE не помогает, пока физический курсор стоит над
+        // элементом (кнопка перепроверяет позицию и остаётся HOT —
+        // «button still HOT after restore»), поэтому при взведённом
+        // hover-режиме сначала отпускаем capture и физически уводим
+        // курсор за пределы элемента, затем шлём синтетический restore.
+        NativeMethods.ReleaseCapture();
+        if (MoveCursorAwayOnLock)
+            MoveCursorAway(info.HighlightRect);
         var hoverHit = NativeMethods.WindowFromPoint(pt);
         TraceStimulus.RestoreHover(hoverHit != IntPtr.Zero ? hoverHit : info.Hwnd);
         // Захват завершён: режим захвата отключается сразу — хуки снимаются,
@@ -955,6 +1007,16 @@ public sealed class ProbeService : IDisposable
     }
 
     // ── hooks ────────────────────────────────────────────────────────────────
+    private void InstallMouseHook()
+    {
+        if (_mouseHook == IntPtr.Zero)
+        {
+            var module = NativeMethods.GetModuleHandleW(null);
+            _mouseHook = NativeMethods.SetWindowsHookExW(NativeMethods.WH_MOUSE_LL, _mouseProc, module, 0);
+            StudioLog.Info($"mouse hook installed={_mouseHook != IntPtr.Zero} handle=0x{_mouseHook.ToInt64():X}");
+        }
+    }
+
     private void InstallHooks()
     {
         var module = NativeMethods.GetModuleHandleW(null);
@@ -963,10 +1025,32 @@ public sealed class ProbeService : IDisposable
             _keyboardHook = NativeMethods.SetWindowsHookExW(NativeMethods.WH_KEYBOARD_LL, _keyboardProc, module, 0);
             StudioLog.Info($"keyboard hook installed={_keyboardHook != IntPtr.Zero} handle=0x{_keyboardHook.ToInt64():X}");
         }
-        if (_mouseHook == IntPtr.Zero)
+        InstallMouseHook();
+    }
+
+    // Включение/выключение блокировки движения (overlay-поток): хук мыши
+    // ставится только ради блокировки и снимается с ней в Idle; в Aim
+    // установленный хук принадлежит прицеливанию и не трогается.
+    private void HandleSetMouseBlocked(bool blocked)
+    {
+        _mouseMoveBlocked = blocked;
+        if (blocked)
         {
-            _mouseHook = NativeMethods.SetWindowsHookExW(NativeMethods.WH_MOUSE_LL, _mouseProc, module, 0);
-            StudioLog.Info($"mouse hook installed={_mouseHook != IntPtr.Zero} handle=0x{_mouseHook.ToInt64():X}");
+            if (_mouseHook == IntPtr.Zero)
+            {
+                InstallMouseHook();
+                _blockHookInstalled = true;
+            }
+            StudioLog.Info($"mouse move block on hook={_mouseHook != IntPtr.Zero}");
+        }
+        else
+        {
+            if (_blockHookInstalled && _state == ProbeState.Idle)
+            {
+                UninstallMouseHook();
+                _blockHookInstalled = false;
+            }
+            StudioLog.Info("mouse move block off");
         }
     }
 
@@ -977,6 +1061,7 @@ public sealed class ProbeService : IDisposable
             NativeMethods.UnhookWindowsHookEx(_mouseHook);
             _mouseHook = IntPtr.Zero;
         }
+        _blockHookInstalled = false;
     }
 
     private void UninstallHooks()
@@ -1010,6 +1095,13 @@ public sealed class ProbeService : IDisposable
         if (nCode < 0)
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         var msg = (uint)wParam.ToInt64();
+        // Блокировка движения на время hover-трассы: физическое движение
+        // не доходит до окон (синтетический стимул идёт PostMessage и
+        // хуком не затрагивается), чтобы пользователь не завёл элемент
+        // обратно в анимацию посреди сбора. В Aim флаг всегда снят —
+        // там движение проходит (проглот в Aim замораживал курсор цели).
+        if (_mouseMoveBlocked && msg == NativeMethods.WM_MOUSEMOVE)
+            return new IntPtr(1);
         if (_state == ProbeState.Locked)
         {
             if (_suppressLeftUp && msg == NativeMethods.WM_LBUTTONUP)
