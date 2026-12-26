@@ -934,7 +934,7 @@ public sealed partial class MainWindow : Window
     private int _traceSearchIndex = -1;
     private bool _traceSearchMatchCase;
     private bool _traceSearchWrap = true;
-    private DispatcherQueueTimer? _traceSearchTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _traceSearchTimer;
     private int _traceSearchGeneration;
     private TreeView? _selectedTraceLogTree;
 
