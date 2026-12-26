@@ -985,6 +985,12 @@
                                           BorderThickness="0" Padding="0" Background="Transparent" Visibility="Visible"
                                           ContextRequested="ParamList_ContextRequested"
                                           PreviewKeyDown="ParamList_PreviewKeyDown">
+                                    <!-- Как у дерева трассы: без переходов контейнеров — пересоздание
+                                         контейнеров при перестройке проекции иначе проигрывает
+                                         дефолтную entrance-анимацию поверх анимации разворота. -->
+                                    <ListView.ItemContainerTransitions>
+                                        <TransitionCollection />
+                                    </ListView.ItemContainerTransitions>
                                     <ListView.ItemContainerStyle>
                                         <Style TargetType="ListViewItem">
                                             <Setter Property="Padding" Value="0" />

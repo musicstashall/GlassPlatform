@@ -2357,12 +2357,10 @@ public sealed partial class MainWindow : Window
         {
             if (expanding)
             {
-                row.IsExpanded = true;
-                RefreshCallParamsList();
-                applied = true;
-                CallParamsList.UpdateLayout();
-                RestoreCallParamsScrollAnchor(scrollViewer, after, row, scrollAnchor);
-                var heights = MeasureCallParamHeights(after);
+                // Как у дерева трассы: контр-сдвиг выставляем ДО применения
+                // проекции — пересоздаваемые контейнеры сразу рождаются на
+                // месте. Высоты добавленных строк ещё не измерены: 28 (фикс).
+                var heights = MeasureCallParamHeights(before);
                 foreach (var item in union)
                 {
                     var start = 0d;
@@ -2377,6 +2375,11 @@ public sealed partial class MainWindow : Window
                     item.AnimationOffsetY = start;
                     item.AnimationOpacity = addedSet.Contains(item) ? 0 : 1;
                 }
+                row.IsExpanded = true;
+                RefreshCallParamsList();
+                applied = true;
+                CallParamsList.UpdateLayout();
+                RestoreCallParamsScrollAnchor(scrollViewer, after, row, scrollAnchor);
                 await AnimateCallParamRowsAsync(union, startOffsets, targetOffsets, addedSet, removedSet, expanding, cancellation.Token);
             }
             else
