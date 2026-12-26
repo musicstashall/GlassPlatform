@@ -744,6 +744,10 @@ assert "_traceSearchMatchCase" in main_cs and "_traceSearchWrap" in main_cs
 assert "TraceLogTree_SizeChanged" in main_cs and "ViewportWidth" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert 'HorizontalAlignment="Left" Width="{x:Bind Row.FillWidth' in main_xaml
 assert "ApplyLogDragVisualWidths" in main_cs
+assert "TraceSearchMatchCase_Click" in main_cs and "TraceSearchWrap_Click" in main_cs
+_xaml_lines = main_xaml.splitlines()
+_log_title_line = next(i for i, l in enumerate(_xaml_lines) if 'x:Name="LogTitleText"' in l)
+assert any("TraceSearchHintText" in l for l in _xaml_lines[_log_title_line:_log_title_line + 8]), "Ctrl+F hint must sit in the snapshot card title row"
 assert "TraceApiTextBrush" in (root / "GlassUIStudio/App.xaml").read_text(encoding="utf-8")
 assert "{ThemeResource TraceApiTextBrush}" in main_xaml
 assert "TraceSearchHintText" in main_xaml and "Trace_SearchHotHint" in main_cs

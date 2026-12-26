@@ -2278,23 +2278,16 @@ public sealed partial class MainWindow : Window
 
     private void TraceSearchClose_Click(object sender, RoutedEventArgs e) => SetTraceSearchBarVisible(false);
 
-    private void TraceSearchMatchCase_Checked(object sender, RoutedEventArgs e)
+    // ToggleMenuFlyoutItem: события Checked/Unchecked нет (WMC0011) —
+    // только Click; к моменту Click элемент уже переключил IsChecked.
+    private void TraceSearchMatchCase_Click(object sender, RoutedEventArgs e)
     {
         _traceSearchMatchCase = sender is ToggleMenuFlyoutItem { IsChecked: true };
         RebuildTraceSearchMatches(jumpToFirst: false);
     }
 
-    private void TraceSearchMatchCase_Unchecked(object sender, RoutedEventArgs e)
-    {
-        _traceSearchMatchCase = false;
-        RebuildTraceSearchMatches(jumpToFirst: false);
-    }
-
-    private void TraceSearchWrap_Checked(object sender, RoutedEventArgs e) =>
+    private void TraceSearchWrap_Click(object sender, RoutedEventArgs e) =>
         _traceSearchWrap = sender is ToggleMenuFlyoutItem { IsChecked: true };
-
-    private void TraceSearchWrap_Unchecked(object sender, RoutedEventArgs e) =>
-        _traceSearchWrap = false;
 
     private void ClearTraceSearchMatches()
     {

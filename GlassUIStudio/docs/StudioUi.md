@@ -154,8 +154,9 @@ on by default) toggles; typing searches the current thread's rows and
 jumps to the first match. `Enter` / `Shift+Enter` and the arrow buttons
 walk the matches (counter shows `current / total`, stopping at the ends
 when wrap-around is off); ancestors of a match are expanded automatically.
-The «Для поиска нажмите Ctrl+F» hint sits at the right end of the trace
-card title row.
+The «Для поиска нажмите Ctrl+F» hint sits at the right end of the
+lower «Снимок трассы» card title row, opposite its heading (the upper
+card is «Конструктор патчей», a different panel).
 The list is not filtered. Matching covers all fields of the row: API name,
 caller module, text, and every parameter value shown in the card. A numeric
 query (decimal or `0x` hex) additionally matches the numeric entry fields —

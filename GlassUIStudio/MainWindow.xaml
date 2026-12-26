@@ -423,14 +423,7 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <StackPanel Spacing="8" Margin="0,0,0,8">
-                            <Grid HorizontalAlignment="Stretch">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="DrawingHooksTitleText" Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock x:Name="TraceSearchHintText" Grid.Column="1" Style="{StaticResource HintStyle}" HorizontalAlignment="Right" TextWrapping="NoWrap" Margin="16,0,0,0" VerticalAlignment="Center" Text="Для поиска нажмите Ctrl+F" />
-                            </Grid>
+                            <TextBlock x:Name="DrawingHooksTitleText" Style="{StaticResource SectionTitleStyle}" />
                             <TextBlock x:Name="TraceStatusText" Style="{StaticResource HintStyle}" />
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <TextBlock x:Name="TraceFilterLabel" Style="{StaticResource HintStyle}" VerticalAlignment="Center" />
@@ -554,7 +547,14 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <TextBlock x:Name="LogTitleText" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,6" />
+                        <Grid HorizontalAlignment="Stretch" Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="LogTitleText" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock x:Name="TraceSearchHintText" Grid.Column="1" Style="{StaticResource HintStyle}" HorizontalAlignment="Right" TextWrapping="NoWrap" Margin="16,0,0,0" VerticalAlignment="Center" Text="Для поиска нажмите Ctrl+F" />
+                        </Grid>
                         <TabView x:Name="TraceThreadTabView" Grid.Row="1" Visibility="Collapsed"
                                  IsAddTabButtonVisible="False"
                                  SelectionChanged="TraceThreadTabView_SelectionChanged"
@@ -823,11 +823,9 @@
                                             <Flyout Placement="TopEdgeAlignedRight">
                                                 <StackPanel>
                                                     <ToggleMenuFlyoutItem x:Name="TraceSearchMatchCaseItem" Text="С учетом регистра"
-                                                                                    Checked="TraceSearchMatchCase_Checked"
-                                                                                    Unchecked="TraceSearchMatchCase_Unchecked" />
+                                                                                    Click="TraceSearchMatchCase_Click" />
                                                     <ToggleMenuFlyoutItem x:Name="TraceSearchWrapItem" Text="Циклический переход" IsChecked="True"
-                                                                                    Checked="TraceSearchWrap_Checked"
-                                                                                    Unchecked="TraceSearchWrap_Unchecked" />
+                                                                                    Click="TraceSearchWrap_Click" />
                                                 </StackPanel>
                                             </Flyout>
                                         </Button.Flyout>
