@@ -205,6 +205,15 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public string ApiPrefix { get; set; } = "";
     public string ApiTextBody { get; set; } = "";
     public string ApiSuffix { get; set; } = "";
+    // Ширина заливок строки: вся прокручиваемая ширина потока
+    // (thread.ContentWidth + правый отступ presenter), чтобы фон доходил
+    // до правого края списка на любой горизонтальной прокрутке.
+    private double _fillWidth;
+    public double FillWidth
+    {
+        get => _fillWidth;
+        set { if (_fillWidth != value) { _fillWidth = value; OnPropertyChanged(); } }
+    }
     private double _contentWidth;
     public double ContentWidth
     {
@@ -360,6 +369,15 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
     // SizeChanged дерева): заливки строк не уже её, иначе при широкой
     // колонке студии фон обрывается справа, а не следует за шириной.
     public double ViewportWidth { get; set; }
+    // Правый отступ presenter внутри прокручиваемой области (= ширина
+    // вертикальной полосы): заливки строк шире содержимого на него и
+    // доходят до правого края прокручиваемой области.
+    private double _rightPaddingWidth;
+    public double RightPaddingWidth
+    {
+        get => _rightPaddingWidth;
+        set { if (_rightPaddingWidth != value) { _rightPaddingWidth = value; OnPropertyChanged(); } }
+    }
 
     public event PropertyChangedEventHandler? PropertyChanged;
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>

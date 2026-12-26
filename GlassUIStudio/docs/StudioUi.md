@@ -170,10 +170,10 @@ window load and splitter placement, plus the vertical scrollbar's
 width, so the required width accounts for the full list width; the
 items presenter also carries that width as right padding inside its
 scrollable content, so the right edge never sits under the vertical
-bar at maximum scroll. Row fills stretch to each row surface's
-width, so the background always ends exactly at the row's right edge;
-the header follows the same width and viewport resizes without
-clipping.
+bar at maximum scroll. Row fills cover the full scrollable width
+(content width plus that right padding), so the background always
+reaches the right edge of the list; the header follows the content
+width and viewport resizes without clipping.
 Every horizontally scrolling surface — trace tree, window tree, element
 table, API params card — carries 18 px bottom padding inside its scrollable
 content so the horizontal scrollbar never covers the last row.

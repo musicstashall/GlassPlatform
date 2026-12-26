@@ -1311,9 +1311,10 @@ public sealed partial class MainWindow : Window
     // (ViewportWidth с вертикальной полосой): пока самая широкая строка
     // не превышает её,
     // ширина равна вьюпорту и горизонтальной прокрутки нет; широкая
-    // строка растягивает содержимое до максимума по строкам. Заливки
-    // строк растягиваются шаблоном на ширину поверхности каждой строки,
-    // заголовок следует за той же шириной без обрезки по бокам.
+    // строка растягивает содержимое до максимума по строкам. Заливка
+    // строки — вся прокручиваемая ширина (содержимое + правый отступ
+    // presenter), чтобы фон доходил до правого края списка; заголовок
+    // следует за шириной содержимого без обрезки по бокам.
     private static void UpdateTraceContentWidth(TraceThreadLogViewModel thread)
     {
         var contentWidth = thread.ViewportWidth;
@@ -1323,6 +1324,9 @@ public sealed partial class MainWindow : Window
             row.ContentWidth = rowWidth;
             contentWidth = Math.Max(contentWidth, rowWidth);
         }
+        var fillWidth = contentWidth + thread.RightPaddingWidth;
+        foreach (var row in thread.Rows)
+            row.FillWidth = fillWidth;
         thread.ContentWidth = contentWidth;
     }
 
@@ -2155,8 +2159,11 @@ public sealed partial class MainWindow : Window
         // прокрутки перекрывали нижнюю строку и правый край даже в конце
         // прокрутки. Правый отступ обновится в RefreshTraceThreadWidth,
         // когда полоса получит фактическую ширину.
+        var barWidth = TraceTreeVerticalBarWidth(tree);
+        if (TraceThreadForTree(tree) is { } thread)
+            thread.RightPaddingWidth = barWidth;
         if (FindDescendant<ItemsPresenter>(tree) is { } presenter)
-            presenter.Margin = new Thickness(0, 0, TraceTreeVerticalBarWidth(tree), 20);
+            presenter.Margin = new Thickness(0, 0, barWidth, 20);
         // Контейнеры могли быть реализованы до включения горизонтальной
         // прокрутки (Loaded приходит после первого прохода раскладки):
         // перемеряем дерево в новой конфигурации.
@@ -2200,9 +2207,11 @@ public sealed partial class MainWindow : Window
         var viewport = TraceTreeViewportWidth(tree);
         if (viewport > 0)
             thread.ViewportWidth = viewport;
+        var barWidth = TraceTreeVerticalBarWidth(tree);
+        thread.RightPaddingWidth = barWidth;
         UpdateTraceContentWidth(thread);
         if (FindDescendant<ItemsPresenter>(tree) is { } presenter)
-            presenter.Margin = new Thickness(0, 0, TraceTreeVerticalBarWidth(tree), 20);
+            presenter.Margin = new Thickness(0, 0, barWidth, 20);
     }
 
     // Ширину содержимого выставляем после загрузки окна и расстановки всех
