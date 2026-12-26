@@ -710,6 +710,20 @@ assert 'HorizontalScrollBarVisibility="Auto"' in main_xaml  # таблица э�
 assert main_xaml.count('IsTextSelectionEnabled="True"') == 4  # имя/значение в обеих таблицах
 assert "ParamList_ContextRequested" in main_cs and "ParamList_PreviewKeyDown" in main_cs
 assert "Копировать" in main_cs
+# Строка пути меряется самим PathText (раньше пробный TextBlock вне дерева
+# давал мусорную ширину и путь урезался до одной буквы); таблица элемента не
+# подрезается горизонтальным скроллбаром (отступ снизу внутри прокрутки).
+assert "RefreshPathTextTrim(e.NewSize.Width)" in main_cs
+assert "PathText.Measure(" in main_cs
+assert "var probe = new TextBlock" not in main_cs
+assert 'Padding="0,0,0,18"' in main_xaml
+# «Параметры API» — сигнатурные имена по выбранному API, а не generic
+# Part/State из слотов записи: DrawTextW показывает format, ExtTextOut —
+# fuOptions, тема — iPartId/iStateId, BeginPaint — rcPaint.
+assert '"Part / State"' not in main_cs
+for _sig in ('Dec("format", entry.Part)', 'Dec("fuOptions", entry.Part)',
+             'Dec("iPartId", entry.Part)', 'Rect("rcPaint")', 'Dec("rop", entry.Color)'):
+    assert _sig in main_cs, _sig
 assert "BOOL WINAPI GlassCore_ProbeSetApiFilter" in exports_cpp
 for export_name in ("GlassCore_ProbeOnlyInit", "GlassCore_ProbeSetApiFilter",
                     "GlassCore_ProbeStop", "GlassCore_ProbeUnload"):
@@ -865,7 +879,7 @@ assert "BuildCallParamRows(entry)" in main_cs
 _call_params = main_cs[main_cs.index("private static List<CallParamRow> BuildCallParamRows"):]
 _call_params = _call_params[:_call_params.index("private async Task ShowHookEditDialogAsync")]
 assert "Call_Param_Api" not in _call_params and "Call_Param_Time" not in _call_params
-assert 'Name = "HWND"' in _call_params and 'Name = "return"' in _call_params
+assert 'Handle("hWnd", entry.Hwnd)' in _call_params and 'Name = "return"' in _call_params
 assert "_sessionPreview.ReadTrace()" not in main_cs and "previewSession.ReadTrace()" not in main_cs
 # The busy shroud has a spinner, determinate progress bar, and localized text.
 assert "TraceAnalysisOverlay" in xaml and "TraceAnalysisProgressRing" in xaml

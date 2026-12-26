@@ -2677,26 +2677,323 @@ public sealed partial class MainWindow : Window
         await dialog.ShowAsync();
     }
 
-    // Параметры записи кольца: HWND, HDC, rect, цвет, part/state и return.
-    // API и время уже показаны в строке лога, поэтому в эту таблицу не
-    // добавляем дублирующие служебные строки. Нулевые поля пропускаются
-    // (кроме return); caller, caller offset и сессия не выводятся.
+    // Параметры записи кольца по сигнатуре API: имена и число строк — как у
+    // выбранного вызова (DrawTextW — hdc/lprc/format, а не generic Part/State
+    // из слотов записи). Значения берутся из тех же полей, что разбирает
+    // FormatTraceLogApi; слоты Part/State/Color у разных API несут разные
+    // параметры (format у DrawText*, fuOptions у ExtTextOut*, rop у BitBlt,
+    // nIndex у GetSysColor*, ...), поэтому строки строятся switch'ем по API,
+    // а не дампом ненулевых полей. Параметры, которых нет в записи (текст,
+    // hTheme, dwTime, ...), строк не получают. Финальная строка «return» —
+    // значение возврата, не параметр. Нулевые слоты пропускаются (как в
+    // строке лога), кроме return.
     // Table captions are deliberately hardcoded English, independent of the
     // Studio language selected by the user.
     private static List<CallParamRow> BuildCallParamRows(TraceRawEntry entry)
     {
         var rows = new List<CallParamRow>();
-        if (entry.Hwnd != 0)
-            rows.Add(new() { Name = "HWND", Value = FormatTraceHandle(entry.Hwnd) });
-        if (entry.Hdc != 0)
-            rows.Add(new() { Name = "HDC", Value = FormatTraceHandle(entry.Hdc) });
-        if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
-            rows.Add(new() { Name = "Rect",
-                             Value = $"({entry.Left}, {entry.Top}, {entry.Right}, {entry.Bottom})" });
-        if (entry.Color != 0)
-            rows.Add(new() { Name = "Color", Value = $"0x{entry.Color:X}" });
-        if (entry.Part != 0 || entry.State != 0)
-            rows.Add(new() { Name = "Part / State", Value = $"{entry.Part}, {entry.State}" });
+        var name = entry.Api;
+        var bang = name.IndexOf('!');
+        if (bang >= 0)
+            name = name[(bang + 1)..];
+
+        void Dec(string paramName, long value)
+        {
+            if (value != 0)
+                rows.Add(new() { Name = paramName, Value = value.ToString(CultureInfo.InvariantCulture) });
+        }
+        void HexColor(string paramName, long value)
+        {
+            if (value != 0)
+                rows.Add(new() { Name = paramName, Value = $"0x{unchecked((uint)value):X}" });
+        }
+        void Handle(string paramName, long value)
+        {
+            if (value != 0)
+                rows.Add(new() { Name = paramName, Value = FormatTraceHandle(value) });
+        }
+        void Rect(string paramName)
+        {
+            if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
+                rows.Add(new() { Name = paramName,
+                                 Value = $"({entry.Left}, {entry.Top}, {entry.Right}, {entry.Bottom})" });
+        }
+        void ObjectTag(string paramName)
+        {
+            if (entry.Part != 0)
+                rows.Add(new() { Name = paramName, Value = $"0x{unchecked((uint)entry.Part):X}" });
+        }
+
+        switch (name)
+        {
+            case "BeginPaint":
+                Handle("hWnd", entry.Hwnd);
+                Rect("rcPaint");
+                break;
+            case "EndPaint":
+            case "GetDC":
+            case "GetDCEx":
+            case "DwmExtendFrameIntoClientArea":
+            case "DwmEnableBlurBehindWindow":
+                Handle("hWnd", entry.Hwnd);
+                break;
+            case "ReleaseDC":
+                Handle("hWnd", entry.Hwnd);
+                Handle("hDC", entry.Hdc);
+                break;
+            case "AnimateWindow":
+                Handle("hWnd", entry.Hwnd);
+                Dec("dwFlags", entry.Part);
+                break;
+            case "SetClassLongPtrW":
+                Handle("hWnd", entry.Hwnd);
+                Dec("nIndex", entry.Part);
+                break;
+            case "DwmSetWindowAttribute":
+                Handle("hWnd", entry.Hwnd);
+                Dec("dwAttribute", entry.Part);
+                break;
+            case "SetWindowCompositionAttribute":
+                Handle("hWnd", entry.Hwnd);
+                Dec("dwAttribute", entry.Part);
+                break;
+            case "SelectObject":
+                Handle("hdc", entry.Hdc);
+                ObjectTag("hObject");
+                break;
+            case "DeleteObject":
+            case "GetObjectType":
+                ObjectTag("hObject");
+                break;
+            case "GetObjectW":
+                ObjectTag("hObject");
+                Dec("bufferSize", entry.State);
+                break;
+            case "CreateCompatibleDC":
+                // В поле Hdc записан созданный DC; исходный аргумент не записан.
+                Handle("hdc (created)", entry.Hdc);
+                break;
+            case "DeleteDC":
+                Handle("hDC", entry.Hdc);
+                break;
+            case "DrawThemeBackground":
+            case "DrawThemeBackgroundEx":
+                Handle("hdc", entry.Hdc);
+                Dec("iPartId", entry.Part);
+                Dec("iStateId", entry.State);
+                Rect("prc");
+                break;
+            case "DrawThemeText":
+            case "DrawThemeTextEx":
+                Handle("hdc", entry.Hdc);
+                Dec("iPartId", entry.Part);
+                Dec("iStateId", entry.State);
+                Rect("prcText");
+                break;
+            case "DrawTextW":
+            case "DrawTextA":
+            case "DrawTextExW":
+            case "DrawTextExA":
+                Handle("hdc", entry.Hdc);
+                Rect("lprc");
+                Dec("format", entry.Part);
+                break;
+            case "ExtTextOutW":
+            case "ExtTextOutA":
+                Handle("hdc", entry.Hdc);
+                Dec("fuOptions", entry.Part);
+                Rect("lprc");
+                break;
+            case "TextOutW":
+            case "TextOutA":
+                Handle("hdc", entry.Hdc);
+                Dec("x", entry.Left);
+                Dec("y", entry.Top);
+                break;
+            case "TabbedTextOutW":
+            case "TabbedTextOutA":
+            case "SetDIBits":
+            case "GetTextMetricsW":
+                Handle("hdc", entry.Hdc);
+                break;
+            case "DrawTextWithGlow":
+                Handle("hdc", entry.Hdc);
+                Rect("prc");
+                Dec("format", entry.Part);
+                HexColor("color", entry.Color);
+                break;
+            case "PaintBackground":
+                Handle("hdc", entry.Hdc);
+                Rect("r1");
+                break;
+            case "BitBlt":
+            case "StretchBlt":
+                Handle("hdc", entry.Hdc);
+                Rect("rect");
+                Dec("rop", entry.Color);
+                break;
+            case "PatBlt":
+                // PaintTrace пишет в слот Color цвет текущей кисти, ApiProbe — rop:
+                // значение слота между продюсерами не различается, строку не выводим.
+                Handle("hdc", entry.Hdc);
+                Rect("rect");
+                break;
+            case "FillRect":
+                Handle("hdc", entry.Hdc);
+                Rect("lprc");
+                HexColor("hbr (color)", entry.Color);
+                break;
+            case "Rectangle":
+                Handle("hdc", entry.Hdc);
+                Dec("left", entry.Left);
+                Dec("top", entry.Top);
+                Dec("right", entry.Right);
+                Dec("bottom", entry.Bottom);
+                break;
+            case "AlphaBlend":
+            case "TransparentBlt":
+            case "StretchDIBits":
+            case "DrawIconEx":
+                Handle("hdc", entry.Hdc);
+                Rect("rect");
+                break;
+            case "DrawFrameControl":
+                Handle("hdc", entry.Hdc);
+                Rect("lpRect");
+                Dec("state", entry.State);
+                break;
+            case "DrawEdge":
+                Handle("hdc", entry.Hdc);
+                Rect("lprc");
+                break;
+            case "GradientFill":
+                Handle("hdc", entry.Hdc);
+                Rect("bounds");
+                break;
+            case "GdiDrawStream":
+                Handle("hdc", entry.Hdc);
+                Dec("bytes", entry.Part);
+                break;
+            case "CreateCompatibleBitmap":
+                Handle("hdc", entry.Hdc);
+                Dec("width", entry.Right);
+                Dec("height", entry.Bottom);
+                break;
+            case "GetClipRgn":
+            case "SelectClipRgn":
+                Handle("hdc", entry.Hdc);
+                ObjectTag("hrgn");
+                break;
+            case "ExtSelectClipRgn":
+                Handle("hdc", entry.Hdc);
+                ObjectTag("hrgn");
+                Dec("mode", entry.State);
+                break;
+            case "GetRandomRgn":
+                Handle("hdc", entry.Hdc);
+                ObjectTag("hrgn");
+                Dec("count", entry.State);
+                break;
+            case "IntersectClipRect":
+            case "ExcludeClipRect":
+                Handle("hdc", entry.Hdc);
+                Dec("left", entry.Left);
+                Dec("top", entry.Top);
+                Dec("right", entry.Right);
+                Dec("bottom", entry.Bottom);
+                break;
+            case "GetLayout":
+                Handle("hdc", entry.Hdc);
+                Dec("layout", entry.Part);
+                break;
+            case "GetBoundsRect":
+            case "SetBoundsRect":
+                Handle("hdc", entry.Hdc);
+                Rect("lpRect");
+                Dec("flags", entry.Part);
+                break;
+            case "SetBkMode":
+                Handle("hdc", entry.Hdc);
+                Dec("mode", entry.Part);
+                break;
+            case "SetTextColor":
+                Handle("hdc", entry.Hdc);
+                HexColor("color", entry.Color);
+                break;
+            case "SetBkColor":
+                Handle("hdc", entry.Hdc);
+                HexColor("crColor", entry.Color);
+                break;
+            case "SetDCBrushColor":
+                Handle("hdc", entry.Hdc);
+                HexColor("color", entry.Color);
+                break;
+            case "MoveToEx":
+                Handle("hdc", entry.Hdc);
+                Dec("x", entry.Left);
+                Dec("y", entry.Top);
+                break;
+            case "SetTextAlign":
+                Handle("hdc", entry.Hdc);
+                Dec("mode", entry.Part);
+                break;
+            case "GetDeviceCaps":
+                Handle("hdc", entry.Hdc);
+                Dec("index", entry.Part);
+                break;
+            case "BeginBufferedPaint":
+                Handle("hdcFrom", entry.Hdc);
+                Rect("prc");
+                break;
+            case "EndBufferedPaint":
+                Dec("fUpdateTarget", entry.Part);
+                break;
+            case "BufferedPaintClear":
+                Rect("prc");
+                break;
+            case "BufferedPaintSetAlpha":
+                Rect("prc");
+                Dec("dwAlpha", entry.Color);
+                break;
+            case "CreateSolidBrush":
+                HexColor("crColor", entry.Color);
+                break;
+            case "GetSysColorBrush":
+            case "GetSysColor":
+                Dec("nIndex", entry.Part);
+                break;
+            case "GetStockObject":
+                Dec("fnObject", entry.Part);
+                break;
+            case "GetThemeColor":
+                Dec("iPartId", entry.Part);
+                Dec("iStateId", entry.State);
+                HexColor("color", entry.Color);
+                break;
+            case "CreateRectRgn":
+                Dec("left", entry.Left);
+                Dec("top", entry.Top);
+                Dec("right", entry.Right);
+                Dec("bottom", entry.Bottom);
+                break;
+            case "OffsetRgn":
+                Dec("x", entry.Left);
+                Dec("y", entry.Top);
+                break;
+            case "SetSystemVisualStyle":
+                Dec("i", entry.Part);
+                break;
+            case "GdiFlush":
+                break;
+            default:
+                Handle("hWnd", entry.Hwnd);
+                Handle("hdc", entry.Hdc);
+                Rect("rect");
+                HexColor("color", entry.Color);
+                Dec("part", entry.Part);
+                Dec("state", entry.State);
+                break;
+        }
         rows.Add(new() { Name = "return", Value = FormatTraceHandle(entry.ReturnValue) });
         for (var i = 0; i < rows.Count; i++)
             rows[i].IsAltRow = i % 2 == 1;
@@ -3708,15 +4005,24 @@ public sealed partial class MainWindow : Window
         RefreshPathTextTrim();
     }
 
-    private void PathText_SizeChanged(object sender, SizeChangedEventArgs e) => RefreshPathTextTrim();
+    private void PathText_SizeChanged(object sender, SizeChangedEventArgs e) => RefreshPathTextTrim(e.NewSize.Width);
 
-    private void RefreshPathTextTrim()
+    private void RefreshPathTextTrim() => RefreshPathTextTrim(PathText.ActualWidth);
+
+    private void RefreshPathTextTrim(double available)
     {
         if (PathText is null)
             return;
         var full = string.IsNullOrEmpty(_pathTextFull) ? T("Tree_PathPlaceholder") : _pathTextFull;
-        var available = PathText.ActualWidth;
-        if (available <= 0 || MeasurePathTextWidth(full) <= available)
+        if (available <= 0)
+        {
+            PathText.Text = full;
+            return;
+        }
+        var fullWidth = MeasurePathTextWidth(full);
+        // Замер недоступен (не конечен) — строку не режем в одну букву:
+        // показываем целиком, следующий SizeChanged пересчитает по факту.
+        if (!double.IsFinite(fullWidth) || fullWidth <= available)
         {
             PathText.Text = full;
             return;
@@ -3751,18 +4057,14 @@ public sealed partial class MainWindow : Window
         return tail > 0 ? text[..head] + "…" + text[^tail..] : text[..head] + "…";
     }
 
+    // Ширину меряем самим PathText (тот же шрифт и стиль, что у строки):
+    // отдельный пробный TextBlock вне визуального дерева возвращал мусорную
+    // ширину, и путь урезался до одного символа с многоточием.
     private double MeasurePathTextWidth(string text)
     {
-        var probe = new TextBlock
-        {
-            Text = text,
-            FontFamily = PathText.FontFamily,
-            FontSize = PathText.FontSize,
-            FontWeight = PathText.FontWeight,
-            FontStyle = PathText.FontStyle,
-        };
-        probe.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-        return probe.DesiredSize.Width;
+        PathText.Text = text;
+        PathText.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        return PathText.DesiredSize.Width;
     }
 
     // Глаз узла дерева. События кнопки в шаблоне TreeViewItem в WinUI 3

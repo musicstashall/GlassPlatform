@@ -809,7 +809,7 @@
                                               HorizontalScrollMode="Enabled"
                                               VerticalScrollBarVisibility="Disabled"
                                               VerticalScrollMode="Disabled">
-                                    <StackPanel MinWidth="420">
+                                    <StackPanel MinWidth="420" Padding="0,0,0,18">
                                         <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                                 CornerRadius="4,4,0,0">
                                             <Grid x:Name="ElementParamsHeader" MinHeight="28">

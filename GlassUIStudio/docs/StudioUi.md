@@ -41,6 +41,13 @@ is retained (`_pathTextFull`) and the cut is recomputed from it whenever the
 panel width changes; switching the UI language no longer resets the current
 path to the placeholder.
 
+Widths are measured with the `PathText` element itself (same font/style as
+rendered) and the available width comes from `SizeChangedEventArgs.NewSize`.
+Measuring with a separate probe `TextBlock` outside the visual tree returned
+garbage widths and collapsed the path to a single letter plus `…`; if a
+measurement ever comes back non-finite, the full path is shown instead of
+truncating blindly.
+
 ## Striped trees
 
 Both trees on the left use the same alternating-row fill as the trace list
@@ -81,3 +88,20 @@ copying from cells:
 
 Copying never touches the trace ring or the target process; it only reads the
 already-rendered cell text of the selected element / API call.
+
+## API call card
+
+«Параметры API» rows are built from the selected call's **signature**, not
+from a dump of non-zero ring fields: parameter names and the row count follow
+the API (e.g. `DrawTextW` shows `hdc`, `lprc`, `format` — the `Part` slot
+holds `uFormat` for this API, `fuOptions` for `ExtTextOut`, `rop` for
+`BitBlt`, `nIndex` for `GetSysColor`, and so on). Values come from the same
+entry fields `FormatTraceLogApi` interprets; parameters the ring does not
+record (texts, theme handles, source DCs) get no row. Zero-valued slots are
+skipped, matching the log line. The final `return` row is the return value,
+not a parameter. One deliberate omission: `PatBlt`'s color slot means `rop`
+in probe traces but current-brush color in session traces, and the entry
+cannot tell the producers apart, so that row is not shown for `PatBlt`.
+
+The element table carries bottom padding inside its horizontal scroll area
+so the auto-appearing horizontal scrollbar never covers the last row.
