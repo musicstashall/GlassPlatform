@@ -813,6 +813,7 @@ assert "WaitForStableRingCounters" in trace_client and "CurrentTraceGeneration" 
 assert "collectionMinimumMs" in trace_client and "collectionQuietMs" in trace_client
 assert "FindModuleBaseOnce" in trace_client and "ExportRvaCache" in trace_client
 assert "InstallAll updateThreadsMs" in _probe_src and "UninstallAll updateThreadsMs" in _probe_src
+assert "GLASS_TRACE_SNAPSHOTS" in (root / "GlassUIStudio/Services/TraceSnapshotDiagnostics.cs").read_text(encoding="utf-8")
 
 # --- Этап 3: окно студии (2 колонки, библиотека в меню) + Probe drag ---
 xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")

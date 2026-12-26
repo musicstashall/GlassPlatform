@@ -203,6 +203,58 @@ previous-probe stop round-trip is skipped on that path and the module
 base is only polled for freshly injected images. Stage timings (`probe stage=...` in
 the log) split inject/attach/snapshot/background-cleanup durations.
 
+## Trace log order (expected sequence)
+
+This is the reference order for reading a capture in LogViewer: a
+missing or reordered line localizes the stalled stage. Thread ids
+switch between the UI thread (`trace requested/branch`,
+`trace log projection/result`), the trace worker (`probe stage=...`,
+`probe trace read`) and the target process (`[GlassCore][ApiProbe]...`).
+
+Probe path, foreground (all before `trace result`):
+
+1. `trace requested pid=...`, then `trace branch=probe pid=...` (UI).
+2. `probe stage=inject ... elapsedMs=` — injection done, module base known.
+3. `probe stage=prevstop ...` — only when GlassCore.dll was already
+   present before injection (reused image); absent on a fresh image.
+4. Native `InstallAll updateThreadsMs=... attachesMs=... commitMs=...`,
+   then `installed (probe detours + sessions)` (target process).
+5. `probe stage=attach ... elapsedMs=`.
+6. `probe stage=snapshot ... entries=N` after the adaptive window.
+7. `probe trace read pid=... raw=N dbg=[...]`.
+8. `trace log projection: raw=N ...`, then `trace result: events=...`
+   (UI) — the trace is visible at this point.
+
+Background (may appear after `trace result`; the next capture waits
+for the gate these steps hold):
+
+- `probe stage=snapshot-corrected ...` — rare: a late detour write
+  landed after the snapshot; the UI silently rebuilds the same trace
+  from the corrected snapshot.
+- Native `UninstallAll updateThreadsMs=... detachesMs=... commitMs=...`.
+- `probe unloaded pid=... (GlassCore.dll freed)` — only with
+  unload-after-trace enabled and a successful unload.
+- `probe stage=cleanup-done ... cleanupMs=...` — last; the capture
+  gate is released right after this line.
+
+`trace snapshot exported path=...` (JSON diagnostics under
+%LocalAppData%\GlassPlatform\Logs\TraceSnapshots) is asynchronous
+and unordered relative to the lines above; set `GLASS_TRACE_SNAPSHOTS=0`
+to disable it entirely. It must never delay `probe stage=snapshot`.
+
+Deviation hints: no `stage=inject` — stuck in injection or module-base
+search; `stage=attach` far above the previous capture — use the native
+`InstallAll` split to find the slow sub-step; `probe unloaded` before
+`trace result` — the lifecycle leaked back onto the UI path
+(regression); no `cleanup-done` — the next trace will wait on the gate
+(remote stop/unload calls have their own timeouts, see ProbeTraceClient).
+
+Session path (platform present) has no `probe stage=` lines:
+`trace branch=session`, `session trace: client ready`,
+`session trace: start returned`, `session trace: before stop`,
+`session trace: stopped, analyzing snapshot`,
+`session trace: after read`, then projection/result as above.
+
 ## Text in trace entries
 
 Text-drawing APIs (`DrawText*`, `ExtTextOut*`, `TextOut*`, `TabbedTextOut*`,
