@@ -293,6 +293,8 @@
   </data>
   <data name="ApiTree_Title" xml:space="preserve"><value>API перехватов</value></data>
   <data name="ApiTree_EmptyHint" xml:space="preserve"><value>API перехваты пока пусты.</value></data>
+  <data name="ApiTree_FilterHint" xml:space="preserve"><value>Фильтр дерева: модуль или API</value></data>
+  <data name="ApiTree_FilterEmptyHint" xml:space="preserve"><value>По фильтру ничего не найдено.</value></data>
   <data name="Log_Title" xml:space="preserve"><value>Снимок трассы</value></data>
   <data name="Trace_EmptyInstruction" xml:space="preserve"><value>Выполните захват цели с помощью HUB курсора (Ctrl+Alt+Shift+P), затем инициируйте трассировку автоматически при захвате цели, либо вручную.</value></data>
   <data name="Log_ColNumber" xml:space="preserve"><value>№</value></data>

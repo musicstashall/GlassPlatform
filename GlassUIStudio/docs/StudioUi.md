@@ -65,6 +65,15 @@ Both trees on the left use the same alternating-row fill as the trace list
 - **API tree** — parity follows the *visible* projection and is recomputed on
   every build and on every group collapse/expand, exactly like the trace rows.
 
+## API tree filter
+
+A filter box under the «API перехватов» heading works like the window tree
+filter: a match on an API name shows its module group with the matching
+rows; a match on the module name (`user32.dll`) shows the whole group with
+all children. Clearing the filter restores the previous group
+expand/collapse state, and group checkboxes keep operating on all rows of
+the group, visible or filtered out.
+
 ## Selected-element card
 
 The card under «Выбранный элемент» is the parameter table and nothing else:

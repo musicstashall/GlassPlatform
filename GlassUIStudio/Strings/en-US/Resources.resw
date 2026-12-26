@@ -293,6 +293,8 @@
   </data>
   <data name="ApiTree_Title" xml:space="preserve"><value>API hooks</value></data>
   <data name="ApiTree_EmptyHint" xml:space="preserve"><value>No API hooks are available.</value></data>
+  <data name="ApiTree_FilterHint" xml:space="preserve"><value>Tree filter: module or API</value></data>
+  <data name="ApiTree_FilterEmptyHint" xml:space="preserve"><value>No matches for the filter.</value></data>
   <data name="Log_Title" xml:space="preserve"><value>Trace snapshot</value></data>
   <data name="Trace_EmptyInstruction" xml:space="preserve"><value>Capture a target with the HUB cursor (Ctrl+Alt+Shift+P), then start tracing automatically when the target is captured, or manually.</value></data>
   <data name="Log_ColNumber" xml:space="preserve"><value>№</value></data>

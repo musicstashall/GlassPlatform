@@ -296,10 +296,14 @@
                 <Grid Padding="12,10,12,8">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <TextBlock x:Name="ApiTreeTitleText" Style="{StaticResource SectionTitleStyle}" Margin="2,0,0,6" />
-                    <Grid Grid.Row="1">
+                    <TextBox x:Name="ApiTreeFilterBox" Grid.Row="1" Margin="2,0,2,6"
+                             HorizontalAlignment="Stretch"
+                             TextChanged="ApiTreeFilter_TextChanged" />
+                    <Grid Grid.Row="2">
                         <ScrollViewer x:Name="ApiTreeScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel x:Name="ApiTreePanel" Spacing="2" Padding="0,0,4,0" HorizontalAlignment="Stretch" />
                         </ScrollViewer>

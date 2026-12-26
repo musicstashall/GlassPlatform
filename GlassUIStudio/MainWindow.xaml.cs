@@ -416,6 +416,8 @@ public sealed partial class MainWindow : Window
     private sealed class ApiGroupState
     {
         public required TextBlock Chevron { get; init; }
+        public string ModuleName { get; set; } = "";
+        public Border? HeaderSurface { get; set; }
         public CheckBox? Box { get; set; }
         public List<ApiTreeNode> Children { get; } = [];
         public List<UIElement> Rows { get; } = [];
@@ -427,6 +429,7 @@ public sealed partial class MainWindow : Window
     private readonly List<ApiTreeNode> _apiTreeNodes = [];
     private readonly List<ApiGroupState> _apiTreeGroups = [];
     private bool _apiTreeSelectionChanging;
+    private string _apiTreeFilter = "";
 
     // id отмеченных в дереве API; пустой список — фильтр не задан
     // (ApiProbe ставит все детуры).
@@ -560,6 +563,7 @@ public sealed partial class MainWindow : Window
         {
             var state = new ApiGroupState
             {
+                ModuleName = group.Key,
                 Chevron = new TextBlock { Text = "▾", FontSize = 10, Width = 14, VerticalAlignment = VerticalAlignment.Center }
             };
             var groupBox = new CheckBox
@@ -602,7 +606,9 @@ public sealed partial class MainWindow : Window
             });
             header.Tag = state;
             header.Tapped += ApiGroupHeader_Tapped;
-            ApiTreePanel.Children.Add(CreateApiTreeSurface(header));
+            var headerSurface = CreateApiTreeSurface(header);
+            state.HeaderSurface = headerSurface;
+            ApiTreePanel.Children.Add(headerSurface);
 
             foreach (var probeApi in group.OrderBy(p => p.Api, StringComparer.OrdinalIgnoreCase))
             {
@@ -688,8 +694,7 @@ public sealed partial class MainWindow : Window
             groupBox.Unchecked += ApiTreeGroupToggle_Click;
             groupBox.Indeterminate += ApiTreeGroupToggle_Click;
         }
-        UpdateApiTreeEmptyState();
-        UpdateApiTreeStripes();
+        ApplyApiTreeFilter();
     }
 
     private Border CreateApiTreeSurface(UIElement content)
@@ -725,9 +730,12 @@ public sealed partial class MainWindow : Window
     {
         if (ApiTreeScroll is null || ApiTreeEmptyText is null)
             return;
-        var hasNodes = _apiTreeNodes.Count > 0;
+        var hasNodes = _apiTreeFilter.Length == 0
+            ? _apiTreeNodes.Count > 0
+            : _apiTreeGroups.Any(g => g.HeaderSurface?.Visibility == Visibility.Visible);
         ApiTreeScroll.Visibility = hasNodes ? Visibility.Visible : Visibility.Collapsed;
         ApiTreeEmptyText.Visibility = hasNodes ? Visibility.Collapsed : Visibility.Visible;
+        ApiTreeEmptyText.Text = T(_apiTreeFilter.Length == 0 ? "ApiTree_EmptyHint" : "ApiTree_FilterEmptyHint");
     }
 
     private static readonly Brush ApiTreeTransparentBrush =
@@ -762,6 +770,44 @@ public sealed partial class MainWindow : Window
             _ => (Windows.UI.Color.FromArgb(36, 97, 97, 97), Windows.UI.Color.FromArgb(255, 66, 66, 66)),
         };
 
+    // Фильтр дерева API — аналогично фильтру дерева окна: совпадение по
+    // имени API показывает строку и её группу; совпадение по имени модуля
+    // показывает группу целиком со всеми детьми. Пустой фильтр возвращает
+    // обычное состояние (раскрытие групп как до фильтра).
+    private void ApiTreeFilter_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        _apiTreeFilter = ApiTreeFilterBox.Text.Trim();
+        ApplyApiTreeFilter();
+    }
+
+    private void ApplyApiTreeFilter()
+    {
+        var filter = _apiTreeFilter;
+        foreach (var group in _apiTreeGroups)
+        {
+            var moduleMatches = filter.Length > 0 &&
+                (group.ModuleName + ".dll").Contains(filter, StringComparison.OrdinalIgnoreCase);
+            var groupVisible = filter.Length == 0 || moduleMatches ||
+                group.Children.Any(child => ApiTreeNodeMatchesFilter(child, filter));
+            if (group.HeaderSurface is { } headerSurface)
+                headerSurface.Visibility = groupVisible ? Visibility.Visible : Visibility.Collapsed;
+            for (var i = 0; i < group.Children.Count; i++)
+            {
+                var childVisible = filter.Length == 0
+                    ? group.Expanded
+                    : moduleMatches || ApiTreeNodeMatchesFilter(group.Children[i], filter);
+                group.Rows[i].Visibility = childVisible ? Visibility.Visible : Visibility.Collapsed;
+            }
+            group.Chevron.Text = filter.Length == 0 && !group.Expanded ? "▸" : "▾";
+        }
+        UpdateApiTreeEmptyState();
+        UpdateApiTreeStripes();
+    }
+
+    private static bool ApiTreeNodeMatchesFilter(ApiTreeNode node, string filter) =>
+        node.Header.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+        (node.Api is not null && node.Api.Contains(filter, StringComparison.OrdinalIgnoreCase));
+
     private void ApiGroupHeader_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
     {
         // A parent checkbox must not also collapse/expand its group.
@@ -769,6 +815,9 @@ public sealed partial class MainWindow : Window
             (source is CheckBox || FindAncestor<CheckBox>(source) is not null))
             return;
         if (sender is not StackPanel { Tag: ApiGroupState state })
+            return;
+        // При активном фильтре раскрытие задаёт фильтр, а не ручной тоггл.
+        if (_apiTreeFilter.Length > 0)
             return;
         state.Expanded = !state.Expanded;
         state.Chevron.Text = state.Expanded ? "▾" : "▸";
@@ -3723,7 +3772,7 @@ public sealed partial class MainWindow : Window
 
             TreeTitleText.Text = T("Tree_Title");
             TreeEmptyHintText.Text = T("Tree_EmptyHint");
-            ApiTreeEmptyText.Text = T("ApiTree_EmptyHint");
+            ApiTreeEmptyText.Text = T(_apiTreeFilter.Length == 0 ? "ApiTree_EmptyHint" : "ApiTree_FilterEmptyHint");
             TraceEmptyText.Text = T("Trace_EmptyInstruction");
             // Смена языка не сбрасывает текущий путь: классы не локализуются,
             // а плейсхолдер применится, только если путь ещё не задан.
@@ -3733,6 +3782,7 @@ public sealed partial class MainWindow : Window
             RepaintButton.Content = T("Btn_Repaint");
             HighlightButton.Content = T("Btn_Highlight");
             ApiTreeTitleText.Text = T("ApiTree_Title");
+            ApiTreeFilterBox.PlaceholderText = T("ApiTree_FilterHint");
             LogTitleText.Text = T("Log_Title");
             TraceAnalysisProgressText.Text = T("Trace_AnalysisRunning");
             RefreshTraceLogHeaders();
