@@ -177,6 +177,13 @@ automatically its post-order API parent: the reverse depth stack grafts
 every depth>=1 block onto the next shallower record, which placed a complete
 independent `GetDCEx`/`ReleaseDC` block (own returned HDCs, closed before
 the `BeginPaint` record) inside the later `BeginPaint`/`EndPaint` session.
+By factual per-thread sequence, HWND-arg Paint/GetDC openers are sibling
+sessions of the sessions around them — a complete `GetDCEx` block between
+calls of an earlier `GetDCEx` session that merely still holds its DC is a
+sibling root, not a sub-session — while a CompatDC opener stays nested
+under the session whose DC created it. Only a same-kind HWND-arg session
+with the same HDC (a post-order inner/outer pair) keeps the forward
+parent link.
 The API parent is kept for an opener only with positive evidence of true
 post-order nesting: it resolves to the opener's parent session, the forward
 pass recorded it as a child of this opener (outer opener emitted after the

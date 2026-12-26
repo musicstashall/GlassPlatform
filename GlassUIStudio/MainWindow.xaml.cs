@@ -1228,15 +1228,24 @@ public sealed partial class MainWindow : Window
                 else
                 {
                     // Without a post-order API parent, a CompatDC opener belongs
-                    // to the active session with the same native owner. A new
-                    // outer Paint/GetDC opener must not inherit a CompatDC branch.
-                    // Depth and insertion order only break ties between owners'
-                    // active sessions; they do not reorder the captured ring.
+                    // to the active session with the same native owner: it is
+                    // created from that session's DC, so it stays nested.
+                    // Paint/GetDC openers take their HWND as the argument and
+                    // never consume the active session's DC; in the factual
+                    // per-thread sequence they are the next sibling session
+                    // (for example a complete GetDCEx block between two calls
+                    // of an earlier GetDCEx session that merely still holds
+                    // its DC), not a sub-session of it. The only HWND-arg
+                    // parent retained here is a same-kind session with the
+                    // same HDC, where post-order recording emitted the inner
+                    // opener before the outer one. Depth and insertion order
+                    // only break ties between owners' active sessions; they
+                    // do not reorder the captured ring.
                     var entryKind = TraceSessionKindForApi(entry.Api);
                     parent = threadSessions
                         .Where(candidate => candidate.Hwnd == entry.Hwnd &&
                             (entryKind == TraceSessionKind.CompatDc ||
-                             candidate.Kind != TraceSessionKind.CompatDc))
+                             (candidate.Kind == entryKind && candidate.Hdc == entry.Hdc)))
                         .OrderBy(candidate => candidate.CallDepth <= callDepth ? 1 : 0)
                         .ThenBy(candidate => candidate.HasCallDepth ? candidate.CallDepth : -1)
                         .ThenBy(candidate => candidate.Id)
@@ -1527,7 +1536,12 @@ public sealed partial class MainWindow : Window
                 // independent session that merely precedes a later depth-0
                 // opener (for example a complete GetDCEx/ReleaseDC block with
                 // its own HDC before a BeginPaint record) would otherwise be
-                // grafted inside that later session. The API parent is kept
+                // grafted inside that later session. The forward pass likewise
+                // keeps HWND-arg Paint/GetDC sessions as sequence siblings
+                // rather than nested by DC lifetime alone (a GetDCEx block
+                // acquired while an earlier GetDCEx DC is still held is a
+                // sibling root; only CompatDC stays nested via its source
+                // DC). The API parent is kept
                 // only with positive evidence of true post-order nesting:
                 // it resolves to the opener's parent session, the forward
                 // pass recorded it as a child of this opener (the outer

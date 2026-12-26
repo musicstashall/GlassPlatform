@@ -143,6 +143,13 @@ def project(entries: list[Entry]) -> Projection:
             # owner when there is no post-order API parent. In particular,
             # CreateCompatibleDC belongs to the BeginPaint/GetDC that created
             # it, while a new BeginPaint for another HWND remains a root.
+            # Paint/GetDC openers take HWND as their argument and never
+            # consume the active session's DC: by factual per-thread
+            # sequence they are the next sibling session (e.g. a complete
+            # GetDCEx block between calls of an earlier GetDCEx session
+            # still holding its DC), not a sub-session. Only a same-kind
+            # session with the same HDC (post-order inner/outer pair) is
+            # retained as their forward parent.
             parent = None
             if not has_depth or not has_native_context:
                 # Legacy records retain the original last-active-session
@@ -151,7 +158,9 @@ def project(entries: list[Entry]) -> Projection:
             elif has_native_context:
                 owned = [candidate for candidate in thread_sessions
                          if candidate.hwnd == entry.hwnd and
-                         (entry_kind == "CompatDc" or candidate.kind != "CompatDc")]
+                         (entry_kind == "CompatDc" or
+                          (candidate.kind == entry_kind
+                           and candidate.hdc == entry.hdc))]
                 if owned:
                     # Prefer the innermost compatible outer session. Depth is
                     # only a tie breaker; raw insertion order is not invocation
@@ -635,8 +644,12 @@ def main() -> None:
     # EndPaint rows 69/116 (studio91720 ticks: first block 872929015,
     # BeginPaint 872929031). The GetDCEx/ReleaseDC sessions are complete,
     # use their own returned HDCs, and close before the BeginPaint record,
-    # so they are independent roots preceding the BeginPaint session; only
-    # the sessions nested among themselves keep the forward parent chain.
+    # so they are independent roots preceding the BeginPaint session. The
+    # second GetDCEx likewise runs as a complete block between calls of
+    # the first GetDCEx session (whose DC is merely still held until its
+    # later ReleaseDC): by factual per-thread sequence the HWND-arg
+    # Paint/GetDC sessions are siblings, while the CompatDC created from
+    # the second GetDCEx DC stays nested inside it.
     # The reverse depth stack alone would graft the whole depth>=1 block
     # onto BeginPaint merely because it is the next depth-0 record.
     nested_get_dc_entries = [
@@ -655,7 +668,7 @@ def main() -> None:
     ]
     nested_get_dc = project(nested_get_dc_entries)
     assert nested_get_dc.pairs == {0: 8, 2: 7, 4: 6, 9: 11}
-    assert nested_get_dc.parents == [-1, 0, 0, 2, 2, 4, 4, 2, 0, -1, 9, 9]
+    assert nested_get_dc.parents == [-1, 0, -1, 2, 2, 4, 4, 2, 0, -1, 9, 9]
     assert not nested_get_dc.unmatched and not nested_get_dc.unclosed
     native, remaining = native_pairs(nested_get_dc_entries)
     assert native == nested_get_dc.pairs and not remaining
@@ -667,6 +680,8 @@ def main() -> None:
     # stay roots/nested by their own HDCs, the pre-opener paint-DC call
     # joins the BeginPaint session (exact future HDC match), and the
     # DC-less call stays in the CompatDC session selected by its hints.
+    # The second GetDCEx is a sibling root by sequence, not a child of
+    # the first GetDCEx session that still holds its DC.
     supplied_entries = [
         Entry("user32!GetDCEx", a, 1, hwnd=owner_a, from_get_dc=True),
         Entry(fill, a, 1, hwnd=owner_a, from_get_dc=True),
@@ -685,7 +700,7 @@ def main() -> None:
     ]
     supplied = project(supplied_entries)
     assert supplied.pairs == {0: 8, 2: 7, 3: 6, 10: 12}
-    assert supplied.parents == [-1, 0, 0, 2, 3, 3, 3, 2, 0, 10, -1, 10, 10]
+    assert supplied.parents == [-1, 0, -1, 2, 3, 3, 3, 2, 0, 10, -1, 10, 10]
     assert supplied.own_sessions[5] == 2 and supplied.own_sessions[9] == 3
     assert not supplied.unmatched and not supplied.unclosed
 
