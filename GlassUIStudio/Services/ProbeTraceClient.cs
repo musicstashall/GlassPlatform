@@ -134,14 +134,28 @@ public sealed class CallParamRow : INotifyPropertyChanged
             _level = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(NameMargin));
-            OnPropertyChanged(nameof(ExpanderMargin));
         }
     }
 
     public string ExpanderGlyph => IsExpanded ? "▾" : "▸";
     public Visibility ExpanderVisibility => HasChildren ? Visibility.Visible : Visibility.Collapsed;
-    public Thickness NameMargin => new(8 + Level * 16 + (HasChildren ? 16 : 0), 0, 8, 0);
-    public Thickness ExpanderMargin => new(Level * 16, 0, 0, 0);
+    // Шеврон разворота живёт в колонке параметра; имя сдвигает только глубина.
+    public Thickness NameMargin => new(8 + Level * 16, 0, 8, 0);
+
+    // Анимация разворота строки карточки — как у дерева трассы:
+    // смещение/прозрачность на время анимации, затем сброс в 0/1.
+    private double _animationOffsetY;
+    public double AnimationOffsetY
+    {
+        get => _animationOffsetY;
+        set { if (_animationOffsetY != value) { _animationOffsetY = value; OnPropertyChanged(); } }
+    }
+    private double _animationOpacity = 1;
+    public double AnimationOpacity
+    {
+        get => _animationOpacity;
+        set { if (_animationOpacity != value) { _animationOpacity = value; OnPropertyChanged(); } }
+    }
 
     // Цветовой параметр (COLORREF): карточка показывает образец с бордюром.
     // Кисть создаётся лениво при чтении; фоновый поиск свойство не трогает.

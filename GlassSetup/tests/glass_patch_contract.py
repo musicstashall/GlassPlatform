@@ -756,6 +756,10 @@ assert "ColorIndexName" in main_cs and "StockObjectName" in main_cs and "BuildTr
 assert "SwatchBrush" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert "CallParamExpand_Click" in main_cs and "RefreshCallParamsList" in main_cs
 assert "RectPointer" in main_cs and "ObjectHandle" in main_cs and "rectPointer" in (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
+assert "ProbeApisNames" in (root / "GlassUIStudio/Services/StudioSettings.cs").read_text(encoding="utf-8") and "LoadNames" in main_cs
+assert "GlassPatchTraceCreatePen" in (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
+assert "Probe_CreatePen" in (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
+assert "RopName" in main_cs and "BlitScalars" in main_cs and "AnimationOffsetY" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert "IsTraceLogFocused" in main_cs and "GetFocusedElement" in main_cs
 _xaml_lines = main_xaml.splitlines()
 _log_title_line = next(i for i, l in enumerate(_xaml_lines) if 'x:Name="LogTitleText"' in l)
@@ -771,7 +775,7 @@ assert "class CallParamRow : INotifyPropertyChanged" in (root / "GlassUIStudio/S
 # fuOptions, тема — iPartId/iStateId, BeginPaint — rcPaint.
 assert '"Part / State"' not in main_cs
 for _sig in ('Dec("format", entry.Part)', 'Dec("fuOptions", entry.Part)',
-             'Dec("iPartId", entry.Part)', 'Rect("rcPaint")', 'Dec("rop", entry.Color)'):
+             'Dec("iPartId", entry.Part)', 'Rect("rcPaint")', 'RopRow("rop", entry.Part)'):
     assert _sig in main_cs, _sig
 assert "BOOL WINAPI GlassCore_ProbeSetApiFilter" in exports_cpp
 for export_name in ("GlassCore_ProbeOnlyInit", "GlassCore_ProbeSetApiFilter",

@@ -140,6 +140,8 @@ namespace GlassShared
         GlassPatchTraceSetTextAlign,
         GlassPatchTraceGetDeviceCaps,
         GlassPatchTraceGdiFlush,
+        GlassPatchTraceCreatePen,
+        GlassPatchTraceCreateFontW,
     };
 
     // Одна запись трассы (v4, этап 3): 624 байта при любой разрядности.

@@ -566,6 +566,8 @@ namespace GlassCore::ApiProbe
         decltype(&::SetBkColor) g_origSetBkColor = ::SetBkColor;
         decltype(&::SetDCBrushColor) g_origSetDCBrushColor = ::SetDCBrushColor;
         decltype(&::CreateSolidBrush) g_origCreateSolidBrush = ::CreateSolidBrush;
+        decltype(&::CreatePen) g_origCreatePen = ::CreatePen;
+        decltype(&::CreateFontW) g_origCreateFontW = ::CreateFontW;
         decltype(&::GetSysColorBrush) g_origGetSysColorBrush = ::GetSysColorBrush;
         decltype(&::GetStockObject) g_origGetStockObject = ::GetStockObject;
         decltype(&::GetSysColor) g_origGetSysColor = ::GetSysColor;
@@ -923,7 +925,7 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             RECT r{ x, y, x + cx, y + cy };
             auto result = g_origBitBlt(hdc, x, y, cx, cy, hdcSrc, xSrc, ySrc, rop);
-            RecordForDc(GlassPatchTraceBitBlt, hdc, _ReturnAddress(), &r, rop, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceBitBlt, hdc, _ReturnAddress(), &r, 0, static_cast<LONG>(rop), 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -932,7 +934,7 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             RECT r{ x, y, x + cx, y + cy };
             auto result = g_origPatBlt(hdc, x, y, cx, cy, rop);
-            RecordForDc(GlassPatchTracePatBlt, hdc, _ReturnAddress(), &r, rop, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTracePatBlt, hdc, _ReturnAddress(), &r, 0, static_cast<LONG>(rop), 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -960,7 +962,7 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             RECT r{ xDest, yDest, xDest + cxDest, yDest + cyDest };
             auto result = g_origStretchBlt(hdc, xDest, yDest, cxDest, cyDest, hdcSrc, xSrc, ySrc, cxSrc, cySrc, rop);
-            RecordForDc(GlassPatchTraceStretchBlt, hdc, _ReturnAddress(), &r, rop, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceStretchBlt, hdc, _ReturnAddress(), &r, 0, static_cast<LONG>(rop), 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -989,6 +991,45 @@ namespace GlassCore::ApiProbe
             if (HWND host = TopSessionHwnd())
                 Record(GlassPatchTraceCreateSolidBrush, host, nullptr, crColor, 0, 0, _ReturnAddress(),
                        BaseSessionDc(), ReturnValueOf(result));
+            return result;
+        }
+
+        HPEN WINAPI Probe_CreatePen(int iStyle, int cWidth, COLORREF color)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origCreatePen(iStyle, cWidth, color);
+            // Стиль/ширина/цвет — в part/state/color: разворот объекта
+            // в студии показывает их параметрами создания.
+            if (HWND host = TopSessionHwnd())
+                Record(GlassPatchTraceCreatePen, host, nullptr, color, iStyle, cWidth, _ReturnAddress(),
+                       BaseSessionDc(), ReturnValueOf(result));
+            return result;
+        }
+
+        HFONT WINAPI Probe_CreateFontW(int cHeight, int cWidth, int cEscapement, int cOrientation,
+                                       int cWeight, BYTE bItalic, BYTE bUnderline, BYTE bStrikeOut,
+                                       BYTE iCharSet, BYTE iOutPrecision, BYTE iClipPrecision,
+                                       BYTE iQuality, BYTE iPitchAndFamily, LPCWSTR pszFaceName)
+        {
+            DetourGuard _detourGuard;
+            // Имя гарнитуры — в текстовое поле записи; высота/вес —
+            // в part/state. Остальные поля LOGFONT в слоты записи не влезают.
+            wchar_t faceName[64] = {};
+            DWORD faceLength = 0;
+            if (pszFaceName)
+            {
+                faceLength = static_cast<DWORD>(wcslen(pszFaceName));
+                const DWORD copied = faceLength < _countof(faceName) - 1 ? faceLength : _countof(faceName) - 1;
+                for (DWORD i = 0; i < copied; ++i)
+                    faceName[i] = pszFaceName[i];
+            }
+            auto result = g_origCreateFontW(cHeight, cWidth, cEscapement, cOrientation, cWeight,
+                                            bItalic, bUnderline, bStrikeOut, iCharSet, iOutPrecision,
+                                            iClipPrecision, iQuality, iPitchAndFamily, pszFaceName);
+            if (HWND host = TopSessionHwnd())
+                Record(GlassPatchTraceCreateFontW, host, nullptr, 0, cHeight, cWeight, _ReturnAddress(),
+                       BaseSessionDc(), ReturnValueOf(result),
+                       faceLength ? faceName : nullptr, faceLength);
             return result;
         }
 
@@ -1094,11 +1135,11 @@ namespace GlassCore::ApiProbe
 
         void RecordForObject(DWORD apiId, void* returnAddress,
                              const RECT* rect, LONG part, LONG state,
-                             UINT64 returnValue) noexcept
+                             UINT64 returnValue, UINT64 objectHandle = 0) noexcept
         {
             if (HWND host = TopSessionHwnd())
                 Record(apiId, host, rect, 0, part, state, returnAddress,
-                       TopSessionDc(), returnValue);
+                       TopSessionDc(), returnValue, nullptr, 0, 0, objectHandle);
             else
                 DbgInc(kGlassPatchTraceDbgNoDcOwner);
         }
@@ -1108,7 +1149,8 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             auto result = g_origSelectObject(hdc, object);
             RecordForDc(GlassPatchTraceSelectObject, hdc, _ReturnAddress(), nullptr,
-                        0, ObjectTag(object), 0, ReturnValueOf(result));
+                        0, ObjectTag(object), 0, ReturnValueOf(result), nullptr, 0, 0,
+                        reinterpret_cast<UINT64>(object));
             return result;
         }
 
@@ -1117,7 +1159,7 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             auto result = g_origDeleteObject(object);
             RecordForObject(GlassPatchTraceDeleteObject, _ReturnAddress(),
-                            nullptr, ObjectTag(object), 0, ReturnValueOf(result));
+                            nullptr, ObjectTag(object), 0, ReturnValueOf(result), reinterpret_cast<UINT64>(object));
             return result;
         }
 
@@ -1136,7 +1178,7 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             auto result = g_origGetObjectW(object, bufferSize, buffer);
             RecordForObject(GlassPatchTraceGetObjectW, _ReturnAddress(),
-                            nullptr, ObjectTag(object), bufferSize, ReturnValueOf(result));
+                            nullptr, ObjectTag(object), bufferSize, ReturnValueOf(result), reinterpret_cast<UINT64>(object));
             return result;
         }
 
@@ -1145,7 +1187,7 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             auto result = g_origGetObjectType(object);
             RecordForObject(GlassPatchTraceGetObjectType, _ReturnAddress(),
-                            nullptr, ObjectTag(object), 0, ReturnValueOf(result));
+                            nullptr, ObjectTag(object), 0, ReturnValueOf(result), reinterpret_cast<UINT64>(object));
             return result;
         }
 
@@ -1562,6 +1604,8 @@ namespace GlassCore::ApiProbe
             if (ApiEnabled(GlassPatchTraceSetBkColor)) ok = AttachOne(g_origSetBkColor, Probe_SetBkColor) && ok;
             if (ApiEnabled(GlassPatchTraceSetDCBrushColor)) ok = AttachOne(g_origSetDCBrushColor, Probe_SetDCBrushColor) && ok;
             if (ApiEnabled(GlassPatchTraceCreateSolidBrush)) ok = AttachOne(g_origCreateSolidBrush, Probe_CreateSolidBrush) && ok;
+            if (ApiEnabled(GlassPatchTraceCreatePen)) ok = AttachOne(g_origCreatePen, Probe_CreatePen) && ok;
+            if (ApiEnabled(GlassPatchTraceCreateFontW)) ok = AttachOne(g_origCreateFontW, Probe_CreateFontW) && ok;
             if (ApiEnabled(GlassPatchTraceGetSysColorBrush)) ok = AttachOne(g_origGetSysColorBrush, Probe_GetSysColorBrush) && ok;
             if (ApiEnabled(GlassPatchTraceGetStockObject)) ok = AttachOne(g_origGetStockObject, Probe_GetStockObject) && ok;
             if (ApiEnabled(GlassPatchTraceGetSysColor)) ok = AttachOne(g_origGetSysColor, Probe_GetSysColor) && ok;
@@ -1659,6 +1703,8 @@ namespace GlassCore::ApiProbe
             if (ApiEnabled(GlassPatchTraceSetBkColor)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetBkColor), reinterpret_cast<PVOID>(Probe_SetBkColor)) == NO_ERROR && ok;
             if (ApiEnabled(GlassPatchTraceSetDCBrushColor)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetDCBrushColor), reinterpret_cast<PVOID>(Probe_SetDCBrushColor)) == NO_ERROR && ok;
             if (ApiEnabled(GlassPatchTraceCreateSolidBrush)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origCreateSolidBrush), reinterpret_cast<PVOID>(Probe_CreateSolidBrush)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceCreatePen)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origCreatePen), reinterpret_cast<PVOID>(Probe_CreatePen)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceCreateFontW)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origCreateFontW), reinterpret_cast<PVOID>(Probe_CreateFontW)) == NO_ERROR && ok;
             if (ApiEnabled(GlassPatchTraceGetSysColorBrush)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetSysColorBrush), reinterpret_cast<PVOID>(Probe_GetSysColorBrush)) == NO_ERROR && ok;
             if (ApiEnabled(GlassPatchTraceGetStockObject)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetStockObject), reinterpret_cast<PVOID>(Probe_GetStockObject)) == NO_ERROR && ok;
             if (ApiEnabled(GlassPatchTraceGetSysColor)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetSysColor), reinterpret_cast<PVOID>(Probe_GetSysColor)) == NO_ERROR && ok;

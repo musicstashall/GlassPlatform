@@ -86,7 +86,7 @@ public sealed class PatchSessionClient : IDisposable
         "gdi32!OffsetRgn", "gdi32!GetLayout", "gdi32!GetBoundsRect",
         "gdi32!SetBoundsRect", "gdi32!SetBkMode", "gdi32!SetTextColor",
         "gdi32!GetTextMetricsW", "gdi32!MoveToEx", "gdi32!SetTextAlign",
-        "gdi32!GetDeviceCaps", "gdi32!GdiFlush",
+        "gdi32!GetDeviceCaps", "gdi32!GdiFlush", "gdi32!CreatePen", "gdi32!CreateFontW",
     };
 
     // Имя API («user32!FillRect») -> id записи кольца (индекс в TraceApiNames).

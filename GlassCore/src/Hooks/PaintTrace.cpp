@@ -726,7 +726,7 @@ namespace GlassCore::PaintTrace
             HookScope hookScope;
             const RECT pr{x, y, x + w, y + h};
             DeferredRecordForDc deferredRecord(GlassPatchTracePatBlt, hdc,
-                { &pr, SolidBrushColor(static_cast<HBRUSH>(GetCurrentObject(hdc, OBJ_BRUSH))), 0, 0, _ReturnAddress() });
+                { &pr, 0, static_cast<LONG>(rop), 0, _ReturnAddress() });
             return g_origPatBlt(hdc, x, y, w, h, rop);
         }
 
@@ -752,7 +752,7 @@ namespace GlassCore::PaintTrace
         {
             HookScope hookScope;
             const RECT br{x, y, x + w, y + h};
-            DeferredRecordForDc deferredRecord(GlassPatchTraceBitBlt, hdc, { &br, 0, 0, 0, _ReturnAddress() });
+            DeferredRecordForDc deferredRecord(GlassPatchTraceBitBlt, hdc, { &br, 0, static_cast<LONG>(rop), 0, _ReturnAddress() });
             return g_origBitBlt(hdc, x, y, w, h, src, sx, sy, rop);
         }
 
@@ -761,7 +761,7 @@ namespace GlassCore::PaintTrace
         {
             HookScope hookScope;
             const RECT sr{x, y, x + w, y + h};
-            DeferredRecordForDc deferredRecord(GlassPatchTraceStretchBlt, hdc, { &sr, 0, 0, 0, _ReturnAddress() });
+            DeferredRecordForDc deferredRecord(GlassPatchTraceStretchBlt, hdc, { &sr, 0, static_cast<LONG>(rop), 0, _ReturnAddress() });
             return g_origStretchBlt(hdc, x, y, w, h, src, sx, sy, sw, sh, rop);
         }
 

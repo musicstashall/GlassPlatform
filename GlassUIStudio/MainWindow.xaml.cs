@@ -487,6 +487,8 @@ public sealed partial class MainWindow : Window
         ("gdi32!Rectangle", "paint"),
         ("gdi32!SetBkColor", "paint"),
         ("gdi32!CreateSolidBrush", ""),
+        ("gdi32!CreatePen", ""),
+        ("gdi32!CreateFontW", ""),
         ("gdi32!SetDIBits", "paint"),
         ("gdi32!GdiDrawStream", "paint"),
         ("dwmapi!DwmExtendFrameIntoClientArea", ""),
@@ -551,11 +553,9 @@ public sealed partial class MainWindow : Window
         _apiTreeGroups.Clear();
         var catalogSession = GlassPatchCatalog.Hooks.ToDictionary(
             h => h.Api, h => h.DefaultSession, StringComparer.OrdinalIgnoreCase);
-        // Маска выбора из реестра: бит i — ProbeApis[i]. Нет значения —
-        // все включены (как по умолчанию).
-        var savedMask = StudioProbeApis.Load();
-        var probeApiIndex = ProbeApis.Select((p, i) => (p, i))
-            .ToDictionary(x => x.p.Api, x => x.i, StringComparer.OrdinalIgnoreCase);
+        // Выбор API из реестра списком имён (устойчив к росту списка
+        // ProbeApis); нет значения — все включены (как по умолчанию).
+        var savedNames = StudioProbeApis.LoadNames(ProbeApis.Select(p => p.Api).ToArray());
         var folderIcon = LoadApiFolderIcon();
         foreach (var group in ProbeApis
                      .GroupBy(p => p.Api.Split('!')[0], StringComparer.OrdinalIgnoreCase)
@@ -636,9 +636,8 @@ public sealed partial class MainWindow : Window
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                // Сохранённая маска из реестра; нет значения — все включены.
-                var enabled = savedMask is null ||
-                              (savedMask.Value & (1UL << probeApiIndex[probeApi.Api])) != 0;
+                // Сохранённый выбор из реестра; нет значения — все включены.
+                var enabled = savedNames is null || savedNames.Contains(probeApi.Api);
                 var box = new CheckBox
                 {
                     Height = TraceLogRowViewModel.RowHeight,
@@ -866,14 +865,21 @@ public sealed partial class MainWindow : Window
 
     private void SaveApiTreeSelection()
     {
-        // Выбор API зонда запоминается маской (бит i — ProbeApis[i]).
+        // Выбор API зонда запоминается списком имён; позиционная
+        // QWord-маска пишется рядом только для совместимости со старыми
+        // сборками (первые 64 API).
+        var names = new List<string>();
         ulong mask = 0;
         for (var i = 0; i < ProbeApis.Length; i++)
         {
             if (_apiTreeNodes.FirstOrDefault(n => string.Equals(n.Api, ProbeApis[i].Api, StringComparison.OrdinalIgnoreCase))?.IsChecked == true)
-                mask |= 1UL << i;
+            {
+                names.Add(ProbeApis[i].Api);
+                if (i < 64)
+                    mask |= 1UL << i;
+            }
         }
-        StudioProbeApis.Save(mask);
+        StudioProbeApis.SaveNames(names, mask);
     }
 
     private void ApiTreeToggle_Click(object sender, RoutedEventArgs e)
@@ -2261,7 +2267,7 @@ public sealed partial class MainWindow : Window
 
     // Развёрнутая проекция карточки: плоский список видимых строк с
     // пересчётом полос по видимому порядку (как в дереве трассы).
-    private void RefreshCallParamsList()
+    private List<CallParamRow> FlattenCallParams()
     {
         var flat = new List<CallParamRow>();
         void Walk(IReadOnlyList<CallParamRow> rows, int level)
@@ -2276,15 +2282,180 @@ public sealed partial class MainWindow : Window
             }
         }
         Walk(_callParamRoots, 0);
-        CallParamsList.ItemsSource = flat;
+        return flat;
     }
 
-    private void CallParamExpand_Click(object sender, RoutedEventArgs e)
+    private void RefreshCallParamsList() =>
+        CallParamsList.ItemsSource = FlattenCallParams();
+
+    private bool _callParamToggleAnimating;
+    private CancellationTokenSource? _callParamAnimCts;
+
+    private async void CallParamExpand_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: CallParamRow paramRow } && paramRow.HasChildren)
+        if (sender is not Button { Tag: CallParamRow paramRow } || !paramRow.HasChildren)
+            return;
+        try
         {
-            paramRow.IsExpanded = !paramRow.IsExpanded;
+            await AnimateCallParamToggleAsync(paramRow);
+        }
+        catch (OperationCanceledException)
+        {
+            // Смена выбранного вызова отменяет анимацию; finally всё равно
+            // приводит строки в согласованное состояние.
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("MainWindow.CallParamExpand_Click", ex);
+        }
+    }
+
+    // Разворот строки карточки — как у дерева трассы: компенсируем
+    // скачок layout контр-сдвигом следующих строк и анимируем
+    // смещение/прозрачность за 180 мс (см. AnimateTraceLogToggleAsync).
+    private async Task AnimateCallParamToggleAsync(CallParamRow row)
+    {
+        if (_callParamToggleAnimating)
+            return;
+        var expanding = !row.IsExpanded;
+        var roots = _callParamRoots;
+        if (!TraceLogAnimationsEnabled())
+        {
+            row.IsExpanded = expanding;
             RefreshCallParamsList();
+            return;
+        }
+        _callParamToggleAnimating = true;
+        using var cancellation = new CancellationTokenSource();
+        _callParamAnimCts = cancellation;
+        var before = FlattenCallParams();
+        row.IsExpanded = expanding;
+        var after = FlattenCallParams();
+        row.IsExpanded = !expanding;
+        var beforeSet = before.ToHashSet();
+        var afterSet = after.ToHashSet();
+        var added = after.Where(item => !beforeSet.Contains(item)).ToList();
+        var removed = before.Where(item => !afterSet.Contains(item)).ToList();
+        var addedSet = added.ToHashSet();
+        var removedSet = removed.ToHashSet();
+        var union = before.Concat(after).Distinct().ToList();
+        var beforeIndex = before.Select((item, index) => (item, index)).ToDictionary(pair => pair.item, pair => pair.index);
+        var afterIndex = after.Select((item, index) => (item, index)).ToDictionary(pair => pair.item, pair => pair.index);
+        var startOffsets = new Dictionary<CallParamRow, double>(union.Count);
+        var targetOffsets = new Dictionary<CallParamRow, double>(union.Count);
+        var applied = false;
+        try
+        {
+            if (expanding)
+            {
+                row.IsExpanded = true;
+                RefreshCallParamsList();
+                applied = true;
+                CallParamsList.UpdateLayout();
+                var heights = MeasureCallParamHeights(after);
+                foreach (var item in union)
+                {
+                    var start = 0d;
+                    if (beforeSet.Contains(item))
+                    {
+                        var shift = added.Where(addedRow => afterIndex[addedRow] < afterIndex[item])
+                            .Sum(addedRow => heights.GetValueOrDefault(addedRow, 28d));
+                        start = -shift;
+                    }
+                    startOffsets[item] = start;
+                    targetOffsets[item] = 0d;
+                    item.AnimationOffsetY = start;
+                    item.AnimationOpacity = addedSet.Contains(item) ? 0 : 1;
+                }
+                await AnimateCallParamRowsAsync(union, startOffsets, targetOffsets, addedSet, removedSet, expanding, cancellation.Token);
+            }
+            else
+            {
+                var heights = MeasureCallParamHeights(before);
+                foreach (var item in union)
+                {
+                    var target = 0d;
+                    if (afterSet.Contains(item))
+                    {
+                        var shift = removed.Where(removedRow => beforeIndex[removedRow] < beforeIndex[item])
+                            .Sum(removedRow => heights.GetValueOrDefault(removedRow, 28d));
+                        target = -shift;
+                    }
+                    startOffsets[item] = 0d;
+                    targetOffsets[item] = target;
+                    item.AnimationOffsetY = 0d;
+                    item.AnimationOpacity = 1;
+                }
+                await AnimateCallParamRowsAsync(union, startOffsets, targetOffsets, addedSet, removedSet, expanding, cancellation.Token);
+                row.IsExpanded = false;
+                if (ReferenceEquals(_callParamRoots, roots))
+                    RefreshCallParamsList();
+                applied = true;
+                CallParamsList.UpdateLayout();
+            }
+        }
+        finally
+        {
+            if (!applied && ReferenceEquals(_callParamRoots, roots))
+            {
+                row.IsExpanded = expanding;
+                RefreshCallParamsList();
+            }
+            foreach (var item in union)
+            {
+                item.AnimationOffsetY = 0;
+                item.AnimationOpacity = 1;
+            }
+            if (ReferenceEquals(_callParamAnimCts, cancellation))
+                _callParamAnimCts = null;
+            _callParamToggleAnimating = false;
+        }
+    }
+
+    private Dictionary<CallParamRow, double> MeasureCallParamHeights(IReadOnlyList<CallParamRow> rows)
+    {
+        var heights = new Dictionary<CallParamRow, double>(rows.Count);
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var height = 28d;
+            if (CallParamsList.ContainerFromIndex(i) is FrameworkElement { ActualHeight: > 0 } container)
+                height = container.ActualHeight;
+            heights[rows[i]] = height;
+        }
+        return heights;
+    }
+
+    private static async Task AnimateCallParamRowsAsync(
+        IReadOnlyList<CallParamRow> rows,
+        IReadOnlyDictionary<CallParamRow, double> startOffsets,
+        IReadOnlyDictionary<CallParamRow, double> targetOffsets,
+        HashSet<CallParamRow> added,
+        HashSet<CallParamRow> removed,
+        bool expanding,
+        CancellationToken cancellationToken)
+    {
+        const int durationMs = 180;
+        const int frameMs = 16;
+        var startTicks = Environment.TickCount64;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var elapsed = Environment.TickCount64 - startTicks;
+            var linear = Math.Min(1d, elapsed / (double)durationMs);
+            var eased = 1 - Math.Pow(1 - linear, 3);
+            foreach (var paramRow in rows)
+            {
+                var start = startOffsets[paramRow];
+                var target = targetOffsets[paramRow];
+                paramRow.AnimationOffsetY = start + (target - start) * eased;
+                if (added.Contains(paramRow))
+                    paramRow.AnimationOpacity = expanding ? eased : 1;
+                else if (removed.Contains(paramRow))
+                    paramRow.AnimationOpacity = expanding ? 1 : 1 - eased;
+            }
+            if (linear >= 1)
+                break;
+            await Task.Delay(frameMs, cancellationToken);
         }
     }
 
@@ -2299,6 +2470,9 @@ public sealed partial class MainWindow : Window
         TraceThreadTabView.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
         CallCard.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
         CallParamsList.Visibility = Visibility.Visible;
+        // Новый выбранный вызов перестраивает строки карточки: анимацию
+        // разворота старой проекции отменяем (finally приводит её в норму).
+        _callParamAnimCts?.Cancel();
         if (hasSnapshot && row is not null)
         {
             var map = row.Owner is { } owner
@@ -3364,11 +3538,16 @@ public sealed partial class MainWindow : Window
             parts.Add(entry.Right.ToString(CultureInfo.InvariantCulture));
             parts.Add(entry.Bottom.ToString(CultureInfo.InvariantCulture));
         }
-        if (name == "FillRect" && entry.ObjectHandle != 0)
+        if (name is "BitBlt" or "PatBlt" or "StretchBlt")
+        {
+            // rop продюсеры пишут в Part; показываем имя, как API Monitor.
+            parts.Add(RopName((uint)entry.Part) ?? entry.Part.ToString(CultureInfo.InvariantCulture));
+        }
+        else if (name == "FillRect" && entry.ObjectHandle != 0)
             parts.Add(FormatTraceHandle(unchecked((long)entry.ObjectHandle)));
-        else if (entry.Color != 0)
+        else if (entry.Color != 0 || name is "SetBkColor" or "SetTextColor" or "SetDCBrushColor")
             parts.Add(entry.Color.ToString(CultureInfo.InvariantCulture));
-        if (entry.Part != 0 || entry.State != 0)
+        if ((entry.Part != 0 || entry.State != 0) && name is not ("BitBlt" or "PatBlt" or "StretchBlt"))
         {
             // Индексы с именованными значениями показываем именем, как API Monitor.
             var partText = name switch
@@ -3476,6 +3655,34 @@ public sealed partial class MainWindow : Window
         1 => "TRANSPARENT", 2 => "OPAQUE", _ => null
     };
 
+    private static string? RopName(uint rop) => rop switch
+    {
+        0x00CC0020 => "SRCCOPY",
+        0x00EE0086 => "SRCPAINT",
+        0x008800C6 => "SRCAND",
+        0x00660046 => "SRCINVERT",
+        0x00440332 => "SRCERASE",
+        0x00330008 => "NOTSRCCOPY",
+        0x001100A6 => "NOTSRCERASE",
+        0x00AA0029 => "DSTCOPY",
+        0x00550009 => "DSTINVERT",
+        0x00C000CA => "MERGECOPY",
+        0x00BB0226 => "MERGEPAINT",
+        0x00F00021 => "PATCOPY",
+        0x00FB0DB9 => "PATPAINT",
+        0x005A0049 => "PATINVERT",
+        0x00000042 => "BLACKNESS",
+        0x00FF0062 => "WHITENESS",
+        _ => null
+    };
+
+    private static string? PenStyleName(int style) => style switch
+    {
+        0 => "PS_SOLID", 1 => "PS_DASH", 2 => "PS_DOT", 3 => "PS_DASHDOT",
+        4 => "PS_DASHDOTDOT", 5 => "PS_NULL", 6 => "PS_INSIDEFRAME",
+        _ => null
+    };
+
     private static string? StockObjectTypeName(int index) => index switch
     {
         0 or 1 or 2 or 3 or 4 or 5 or 18 => "OBJ_BRUSH (2)",
@@ -3491,6 +3698,8 @@ public sealed partial class MainWindow : Window
         "CreateCompatibleBitmap" => "OBJ_BITMAP (7)",
         "CreateRectRgn" or "CreateRectRgnIndirect" => "OBJ_REGION (8)",
         "CreateCompatibleDC" => "OBJ_MEMDC (11)",
+        "CreatePen" => "OBJ_PEN (1)",
+        "CreateFontW" => "OBJ_FONT (6)",
         "GetStockObject" => StockObjectTypeName(entry.Part),
         _ => null
     };
@@ -3514,7 +3723,8 @@ public sealed partial class MainWindow : Window
             var handle = api switch
             {
                 "CreateSolidBrush" or "GetSysColorBrush" or "GetStockObject" or
-                "CreateCompatibleBitmap" or "CreateRectRgn" or "CreateRectRgnIndirect" =>
+                "CreateCompatibleBitmap" or "CreateRectRgn" or "CreateRectRgnIndirect" or
+                "CreatePen" or "CreateFontW" =>
                     row.Raw.ReturnValue,
                 "CreateCompatibleDC" => row.Raw.Hdc,
                 _ => 0,
@@ -3539,10 +3749,35 @@ public sealed partial class MainWindow : Window
             if (value != 0)
                 rows.Add(new() { Name = paramName, Value = value.ToString(CultureInfo.InvariantCulture) });
         }
-        void HexColor(string paramName, long value)
+        void HexColor(string paramName, long value, bool force = false)
         {
-            if (value != 0)
+            // force — COLORREF-аргумент API всегда показывается, включая
+            // чёрный 0 (без force строка цвета пропадала целиком).
+            if (force || value != 0)
                 rows.Add(new() { Name = paramName, Value = $"0x{unchecked((uint)value):X}", ColorRef = unchecked((uint)value) });
+        }
+        void BlitScalars(string xName, string yName, string wName, string hName)
+        {
+            // Блиты не принимают RECT: dest-координаты приходят скалярно,
+            // продюсеры синтезируют прямоугольник только для записи;
+            // разворот ректы тут бессмыслен — показываем скаляры.
+            if (entry.Left == 0 && entry.Top == 0 && entry.Right == 0 && entry.Bottom == 0)
+                return;
+            rows.Add(new() { Name = xName, Value = entry.Left.ToString(CultureInfo.InvariantCulture) });
+            rows.Add(new() { Name = yName, Value = entry.Top.ToString(CultureInfo.InvariantCulture) });
+            rows.Add(new() { Name = wName, Value = (entry.Right - entry.Left).ToString(CultureInfo.InvariantCulture) });
+            rows.Add(new() { Name = hName, Value = (entry.Bottom - entry.Top).ToString(CultureInfo.InvariantCulture) });
+        }
+        void RopRow(string paramName, long rop)
+        {
+            var ropName = RopName(unchecked((uint)rop));
+            rows.Add(new()
+            {
+                Name = paramName,
+                Value = ropName is null
+                    ? rop.ToString(CultureInfo.InvariantCulture)
+                    : $"{ropName} ({unchecked((uint)rop)})"
+            });
         }
         void Handle(string paramName, long value)
         {
@@ -3574,23 +3809,27 @@ public sealed partial class MainWindow : Window
                 });
             }
         }
-        void ObjectTag(string paramName)
+        void ObjectTag(string paramName, bool expand = true)
         {
-            if (entry.Part != 0)
-                ObjectHandleRow(paramName, $"0x{unchecked((uint)entry.Part):X}", unchecked((uint)entry.Part));
+            // Полный хэндл объекта-аргумента (формат v4) либо усечённый
+            // тег ObjectTag в Part у записей без objectHandle.
+            if (entry.ObjectHandle != 0)
+                ObjectHandleRow(paramName, FormatTraceHandle(unchecked((long)entry.ObjectHandle)), unchecked((uint)entry.ObjectHandle), expand);
+            else if (entry.Part != 0)
+                ObjectHandleRow(paramName, $"0x{unchecked((uint)entry.Part):X}", unchecked((uint)entry.Part), expand);
         }
 
-        void ObjectHandleRow(string paramName, string value, uint mapKey)
+        void ObjectHandleRow(string paramName, string value, uint mapKey, bool expand = true)
         {
             var row = new CallParamRow
-                {
-                    Name = paramName,
-                    Value = value
-                };
-                // Разворот объекта по карте хэндлов потока: запись создания
-                // того же объекта (ключ — младшие 32 бита хэндла).
-                if (objectMap is not null &&
-                    objectMap.TryGetValue(mapKey, out var created))
+            {
+                Name = paramName,
+                Value = value
+            };
+            // Разворот объекта по карте хэндлов потока: запись создания
+            // того же объекта (ключ — младшие 32 бита хэндла).
+            if (expand && objectMap is not null &&
+                objectMap.TryGetValue(mapKey, out var created))
                 {
                     var createdApi = created.Raw.Api;
                     var bangIndex = createdApi.IndexOf('!');
@@ -3650,6 +3889,9 @@ public sealed partial class MainWindow : Window
                 ObjectTag("hObject");
                 break;
             case "DeleteObject":
+                // Разворот не нужен: объект уже удалён, достаточно хэндла.
+                ObjectTag("hObject", expand: false);
+                break;
             case "GetObjectType":
                 ObjectTag("hObject");
                 break;
@@ -3729,16 +3971,19 @@ public sealed partial class MainWindow : Window
                 Rect("r1");
                 break;
             case "BitBlt":
+                Handle("hdc", entry.Hdc);
+                BlitScalars("nXDest", "nYDest", "nWidth", "nHeight");
+                RopRow("rop", entry.Part);
+                break;
             case "StretchBlt":
                 Handle("hdc", entry.Hdc);
-                Rect("rect");
-                Dec("rop", entry.Color);
+                BlitScalars("nXOriginDest", "nYOriginDest", "nWidthDest", "nHeightDest");
+                RopRow("rop", entry.Part);
                 break;
             case "PatBlt":
-                // PaintTrace пишет в слот Color цвет текущей кисти, ApiProbe — rop:
-                // значение слота между продюсерами не различается, строку не выводим.
                 Handle("hdc", entry.Hdc);
-                Rect("rect");
+                BlitScalars("x", "y", "nWidth", "nHeight");
+                RopRow("rop", entry.Part);
                 break;
             case "FillRect":
                 Handle("hdc", entry.Hdc);
@@ -3757,7 +4002,13 @@ public sealed partial class MainWindow : Window
                 break;
             case "AlphaBlend":
             case "TransparentBlt":
+                Handle("hdc", entry.Hdc);
+                BlitScalars("xDest", "yDest", "wDest", "hDest");
+                break;
             case "StretchDIBits":
+                Handle("hdc", entry.Hdc);
+                BlitScalars("XDest", "YDest", "nDestWidth", "nDestHeight");
+                break;
             case "DrawIconEx":
                 Handle("hdc", entry.Hdc);
                 Rect("rect");
@@ -3829,15 +4080,15 @@ public sealed partial class MainWindow : Window
                 break;
             case "SetTextColor":
                 Handle("hdc", entry.Hdc);
-                HexColor("color", entry.Color);
+                HexColor("color", entry.Color, force: true);
                 break;
             case "SetBkColor":
                 Handle("hdc", entry.Hdc);
-                HexColor("crColor", entry.Color);
+                HexColor("crColor", entry.Color, force: true);
                 break;
             case "SetDCBrushColor":
                 Handle("hdc", entry.Hdc);
-                HexColor("color", entry.Color);
+                HexColor("color", entry.Color, force: true);
                 break;
             case "MoveToEx":
                 Handle("hdc", entry.Hdc);
@@ -3867,7 +4118,7 @@ public sealed partial class MainWindow : Window
                 Dec("dwAlpha", entry.Color);
                 break;
             case "CreateSolidBrush":
-                if (entry.Color != 0)
+                // crColor показывается всегда, включая чёрный 0.
                 {
                     rows.Add(new()
                     {
@@ -3881,6 +4132,26 @@ public sealed partial class MainWindow : Window
                         }
                     });
                 }
+                break;
+            case "CreatePen":
+            {
+                var styleName = PenStyleName(entry.Part);
+                rows.Add(new()
+                {
+                    Name = "iStyle",
+                    Value = styleName is null
+                        ? entry.Part.ToString(CultureInfo.InvariantCulture)
+                        : $"{styleName} ({entry.Part})"
+                });
+                rows.Add(new() { Name = "cWidth", Value = entry.State.ToString(CultureInfo.InvariantCulture) });
+                HexColor("color", entry.Color, force: true);
+                break;
+            }
+            case "CreateFontW":
+                rows.Add(new() { Name = "cHeight", Value = entry.Part.ToString(CultureInfo.InvariantCulture) });
+                rows.Add(new() { Name = "cWeight", Value = entry.State.ToString(CultureInfo.InvariantCulture) });
+                if (!string.IsNullOrEmpty(entry.Text))
+                    rows.Add(new() { Name = "faceName", Value = EscapeTraceText(entry.Text) });
                 break;
             case "GetSysColor":
             {

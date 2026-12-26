@@ -72,7 +72,10 @@ filter: a match on an API name shows its module group with the matching
 rows; a match on the module name (`user32.dll`) shows the whole group with
 all children. Clearing the filter restores the previous group
 expand/collapse state, and group checkboxes keep operating on all rows of
-the group, visible or filtered out.
+the group, visible or filtered out. The checked set is persisted in the
+registry as a comma-separated list of API names (a legacy positional
+QWord mask is migrated once on load), so additions to the API list never
+silently uncheck existing entries.
 
 ## Selected-element card
 
@@ -112,10 +115,14 @@ holds `uFormat` for this API, `fuOptions` for `ExtTextOut`, `rop` for
 `BitBlt`, `nIndex` for `GetSysColor`, and so on). Values come from the same
 entry fields `FormatTraceLogApi` interprets; parameters the ring does not
 record (texts, theme handles, source DCs) get no row. Zero-valued slots are
-skipped, matching the log line. The final `return` row is the return value,
-not a parameter. One deliberate omission: `PatBlt`'s color slot means `rop`
-in probe traces but current-brush color in session traces, and the entry
-cannot tell the producers apart, so that row is not shown for `PatBlt`.
+skipped, matching the log line — except explicit COLORREF arguments
+(`SetBkColor`, `SetTextColor`, `SetDCBrushColor`, `CreateSolidBrush`),
+which are always shown, black `0x0` included. The final `return` row is
+the return value, not a parameter. Blit APIs (`BitBlt`, `PatBlt`,
+`StretchBlt`, `AlphaBlend`, `TransparentBlt`, `StretchDIBits`) take scalar
+destination coordinates rather than a `RECT`, so the card shows
+`x/y/width/height` scalars (no rect expansion) plus the named `rop`
+(both producers store it in the `Part` slot).
 
 The element table carries bottom padding inside its horizontal scroll area
 so the auto-appearing horizontal scrollbar never covers the last row.
@@ -163,19 +170,28 @@ follow API Monitor: the list shows the name
 (`COLOR_WINDOWTEXT`, `NULL_PEN`, `OPAQUE`), the card shows the name with
 the numeric index in parentheses (`COLOR_WINDOWTEXT (8)`). Color
 parameters (`crColor`, `color`) carry a small bordered swatch next to the
-hex value. Rect parameters expand in the card (collapsed parent shows
-only the numeric `(left, top, right, bottom)` tuple; expanded shows
-`left/top/right/bottom/width/height`). Object parameters expand through
-the thread's handle map: the truncated handle stored in object rows is
+hex value — on the right of the value, including black `0x0` for explicit
+COLORREF arguments. Rect parameters expand in the card (collapsed parent
+shows the RECT pointer, or the numeric tuple for scalar coordinates;
+expanded shows `left/top/right/bottom/width/height`). Object parameters expand through
+the thread's handle map: the object's full handle (or the truncated
+tag in older records) is
 looked up among creation calls recorded earlier in the same thread
 (`CreateSolidBrush`, `GetSysColorBrush`, `GetStockObject`,
-`CreateCompatibleBitmap`, `CreateRectRgn`, `CreateCompatibleDC`), and
+`CreateCompatibleBitmap`, `CreateRectRgn`, `CreateCompatibleDC`,
+`CreatePen`, `CreateFontW`), and
 the expansion shows the object type plus the creation call's own
-parameters. Object contents beyond the creation arguments (pen styles,
-font faces, …) are not recorded by the current ring format; showing them
-needs probe-side object snapshots (reading the object via `GetObject`
+parameters. Creation arguments that fit the ring slots are shown in the expansion
+(pen style/width/color, font height/weight/face name, brush color);
+object contents beyond the creation arguments are not recorded — showing
+them needs probe-side object snapshots (reading the object via `GetObject`
 at creation time) streamed as auxiliary records — a format extension to
 agree before implementing.
+
+Card rows expand with the same animation as the trace tree
+(counter-translated following rows, 180 ms ease-out fade/slide), and the
+expander chevron sits in the parameter (value) column, not at the
+table's left edge.
 
 ## Searching the trace list
 

@@ -15,8 +15,11 @@ public static class StudioRegistry
     public const string LayoutLeftTopHeightValue = "LayoutLeftTopHeight";
     public const string AutoProbeValue = "AutoProbe";
     public const string UnloadProbeValue = "UnloadProbeAfterTrace";
-    // Маска выбранных API зонда: один QWord, бит i — ProbeApis[i] включён.
-    // Отсутствует — все включены (как по умолчанию).
+    // Выбранные API зонда списком имён через запятую (устойчиво к росту
+    // и перестановкам ProbeApis). Позиционная QWord-маска — легаси:
+    // читается один раз при миграции, пишется для старых сборок.
+    // Отсутствует и то и другое — все включены (как по умолчанию).
+    public const string ProbeApisNamesValue = "ProbeApisNames";
     public const string ProbeApisMaskValue = "ProbeApisMask";
 }
 
@@ -277,39 +280,72 @@ public static class StudioProbeUnload
     }
 }
 
-/// <summary>Маска выбранных API зонда (бит i — ProbeApis[i] включён).
-/// Одно QWord-значение; отсутствует — все включены.</summary>
+/// <summary>Выбранные API зонда: список имён (устойчив к перестановкам
+/// и росту ProbeApis — позиционная битовая маска при росте списка
+/// молча «уезжала» и выключала чужие API). Легаси-QWord мигрирует один
+/// раз при загрузке; отсутствует и то и другое — все включены.</summary>
 public static class StudioProbeApis
 {
-    public static ulong? Load()
+    public static HashSet<string>? LoadNames(IReadOnlyList<string> allApis)
     {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
-            return key?.GetValue(StudioRegistry.ProbeApisMaskValue) switch
+            if (key?.GetValue(StudioRegistry.ProbeApisNamesValue) is string saved)
             {
-                long v => (ulong)v,
-                ulong v => v,
-                _ => null,
-            };
+                return new HashSet<string>(
+                    saved.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+                    StringComparer.OrdinalIgnoreCase);
+            }
+            var raw = key?.GetValue(StudioRegistry.ProbeApisMaskValue);
+            if (raw is long or ulong)
+            {
+                var mask = raw is long l ? (ulong)l : (ulong)raw;
+                if (mask == 0)
+                    return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                // Биты за старшим установленным считаем включёнными:
+                // в старую маску APIs новее неё не попадали и выглядели
+                // выключенными, хотя пользователь их не трогал.
+                var highest = -1;
+                for (var b = 63; b >= 0; b--)
+                {
+                    if ((mask & (1UL << b)) != 0)
+                    {
+                        highest = b;
+                        break;
+                    }
+                }
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (var i = 0; i < allApis.Count; i++)
+                {
+                    if (i > highest || (mask & (1UL << i)) != 0)
+                        names.Add(allApis[i]);
+                }
+                return names;
+            }
+            return null;
         }
         catch (Exception ex)
         {
-            StudioLog.Warn("probe apis mask load failed: " + ex.Message);
+            StudioLog.Warn("probe apis load failed: " + ex.Message);
             return null;
         }
     }
 
-    public static void Save(ulong mask)
+    public static void SaveNames(IEnumerable<string> enabledNames, ulong legacyMask)
     {
         try
         {
             using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
-            key?.SetValue(StudioRegistry.ProbeApisMaskValue, mask, RegistryValueKind.QWord);
+            if (key is null)
+                return;
+            key.SetValue(StudioRegistry.ProbeApisNamesValue,
+                string.Join(",", enabledNames), RegistryValueKind.String);
+            key.SetValue(StudioRegistry.ProbeApisMaskValue, legacyMask, RegistryValueKind.QWord);
         }
         catch (Exception ex)
         {
-            StudioLog.Warn("probe apis mask save failed: " + ex.Message);
+            StudioLog.Warn("probe apis save failed: " + ex.Message);
         }
     }
 }
