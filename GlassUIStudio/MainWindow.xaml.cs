@@ -555,7 +555,7 @@ public sealed partial class MainWindow : Window
             h => h.Api, h => h.DefaultSession, StringComparer.OrdinalIgnoreCase);
         // Выбор API из реестра списком имён (устойчив к росту списка
         // ProbeApis); нет значения — все включены (как по умолчанию).
-        var savedNames = StudioProbeApis.LoadNames(ProbeApis.Select(p => p.Api).ToArray());
+        var savedNames = StudioProbeApis.LoadNames();
         var folderIcon = LoadApiFolderIcon();
         foreach (var group in ProbeApis
                      .GroupBy(p => p.Api.Split('!')[0], StringComparer.OrdinalIgnoreCase)
@@ -865,21 +865,14 @@ public sealed partial class MainWindow : Window
 
     private void SaveApiTreeSelection()
     {
-        // Выбор API зонда запоминается списком имён; позиционная
-        // QWord-маска пишется рядом только для совместимости со старыми
-        // сборками (первые 64 API).
+        // Выбор API зонда запоминается списком имён.
         var names = new List<string>();
-        ulong mask = 0;
         for (var i = 0; i < ProbeApis.Length; i++)
         {
             if (_apiTreeNodes.FirstOrDefault(n => string.Equals(n.Api, ProbeApis[i].Api, StringComparison.OrdinalIgnoreCase))?.IsChecked == true)
-            {
                 names.Add(ProbeApis[i].Api);
-                if (i < 64)
-                    mask |= 1UL << i;
-            }
         }
-        StudioProbeApis.SaveNames(names, mask);
+        StudioProbeApis.SaveNames(names);
     }
 
     private void ApiTreeToggle_Click(object sender, RoutedEventArgs e)

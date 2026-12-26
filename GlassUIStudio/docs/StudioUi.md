@@ -73,9 +73,10 @@ rows; a match on the module name (`user32.dll`) shows the whole group with
 all children. Clearing the filter restores the previous group
 expand/collapse state, and group checkboxes keep operating on all rows of
 the group, visible or filtered out. The checked set is persisted in the
-registry as a comma-separated list of API names (a legacy positional
-QWord mask is migrated once on load), so additions to the API list never
-silently uncheck existing entries.
+registry as a comma-separated list of API names (the superseded
+positional QWord value `ProbeApisMask` is no longer read or written and
+can simply be deleted from the registry), so additions to the API list
+never silently uncheck existing entries.
 
 ## Selected-element card
 

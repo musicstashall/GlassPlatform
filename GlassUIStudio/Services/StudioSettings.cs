@@ -16,11 +16,10 @@ public static class StudioRegistry
     public const string AutoProbeValue = "AutoProbe";
     public const string UnloadProbeValue = "UnloadProbeAfterTrace";
     // Выбранные API зонда списком имён через запятую (устойчиво к росту
-    // и перестановкам ProbeApis). Позиционная QWord-маска — легаси:
-    // читается один раз при миграции, пишется для старых сборок.
-    // Отсутствует и то и другое — все включены (как по умолчанию).
+    // и перестановкам ProbeApis). Старое позиционное значение
+    // ProbeApisMask больше не читается и не пишется — его можно удалить
+    // из реестра вручную. Отсутствует — все включены (как по умолчанию).
     public const string ProbeApisNamesValue = "ProbeApisNames";
-    public const string ProbeApisMaskValue = "ProbeApisMask";
 }
 
 /// <summary>Draggable panel layout (splitters) in HKCU, mirroring the preview mockup's localStorage.</summary>
@@ -282,11 +281,11 @@ public static class StudioProbeUnload
 
 /// <summary>Выбранные API зонда: список имён (устойчив к перестановкам
 /// и росту ProbeApis — позиционная битовая маска при росте списка
-/// молча «уезжала» и выключала чужие API). Легаси-QWord мигрирует один
-/// раз при загрузке; отсутствует и то и другое — все включены.</summary>
+/// молча «уезжала» и выключала чужие API). Старая QWord-маска не
+/// мигрируется: нет списка имён — все включены.</summary>
 public static class StudioProbeApis
 {
-    public static HashSet<string>? LoadNames(IReadOnlyList<string> allApis)
+    public static HashSet<string>? LoadNames()
     {
         try
         {
@@ -297,32 +296,6 @@ public static class StudioProbeApis
                     saved.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
                     StringComparer.OrdinalIgnoreCase);
             }
-            var raw = key?.GetValue(StudioRegistry.ProbeApisMaskValue);
-            if (raw is long or ulong)
-            {
-                var mask = raw is long l ? (ulong)l : (ulong)raw;
-                if (mask == 0)
-                    return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                // Биты за старшим установленным считаем включёнными:
-                // в старую маску APIs новее неё не попадали и выглядели
-                // выключенными, хотя пользователь их не трогал.
-                var highest = -1;
-                for (var b = 63; b >= 0; b--)
-                {
-                    if ((mask & (1UL << b)) != 0)
-                    {
-                        highest = b;
-                        break;
-                    }
-                }
-                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                for (var i = 0; i < allApis.Count; i++)
-                {
-                    if (i > highest || (mask & (1UL << i)) != 0)
-                        names.Add(allApis[i]);
-                }
-                return names;
-            }
             return null;
         }
         catch (Exception ex)
@@ -332,7 +305,7 @@ public static class StudioProbeApis
         }
     }
 
-    public static void SaveNames(IEnumerable<string> enabledNames, ulong legacyMask)
+    public static void SaveNames(IEnumerable<string> enabledNames)
     {
         try
         {
@@ -341,7 +314,6 @@ public static class StudioProbeApis
                 return;
             key.SetValue(StudioRegistry.ProbeApisNamesValue,
                 string.Join(",", enabledNames), RegistryValueKind.String);
-            key.SetValue(StudioRegistry.ProbeApisMaskValue, legacyMask, RegistryValueKind.QWord);
         }
         catch (Exception ex)
         {
