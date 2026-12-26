@@ -959,6 +959,8 @@ assert "WindowProbe.Repaint(saved.Owner)" in _stimulus_src
 # projection/apply stages are timed in the log for hang diagnosis.
 assert "candidate.Kind == TraceSessionKind.CompatDc ? 0 : 1" in main_cs
 assert "suffixOr" in main_cs and "trace log projection built" in main_cs and "trace log applied" in main_cs
+assert "bestExact" in main_cs and "trace log projection start" in main_cs
+assert "OrderBy(candidate => candidate.CallDepth <= callDepth" not in main_cs
 # uxtheme buffered paint caches its DC instead of deleting it: an open
 # UxTheme CompatDC at snapshot end is cache-held, not a broken session.
 assert "IsBufferedCacheDc" in main_cs and "Trace_LogCachedDc" in main_cs

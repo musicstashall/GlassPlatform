@@ -1525,16 +1525,39 @@ public sealed partial class MainWindow : Window
                     // between owners' active sessions; they do not reorder the
                     // captured ring.
                     var entryKind = TraceSessionKindForApi(entry.Api);
-                    parent = threadSessions
-                        .Where(candidate => candidate.Hwnd == entry.Hwnd &&
-                            (entryKind == TraceSessionKind.CompatDc ||
-                             (candidate.Kind == entryKind && candidate.Hdc == entry.Hdc)))
-                        .OrderBy(candidate => entryKind == TraceSessionKind.CompatDc &&
-                                          candidate.Kind == TraceSessionKind.CompatDc ? 0 : 1)
-                        .ThenBy(candidate => candidate.CallDepth <= callDepth ? 1 : 0)
-                        .ThenBy(candidate => candidate.HasCallDepth ? candidate.CallDepth : -1)
-                        .ThenBy(candidate => candidate.Id)
-                        .LastOrDefault();
+                    // Линейный максимум по прежнему кортежу ключей вместо
+                    // сортировки активных сессий на каждый opener: на полных
+                    // кольцах (4096 записей, тысячи незакрытых сессий)
+                    // сортировка давала квадратичный взрыв и вешала проекцию.
+                    var bestCompatKey = -1;
+                    var bestDepthLeKey = -1;
+                    var bestDepthValue = -1;
+                    var bestId = -1;
+                    foreach (var candidate in threadSessions)
+                    {
+                        if (candidate.Hwnd != entry.Hwnd)
+                            continue;
+                        if (entryKind != TraceSessionKind.CompatDc &&
+                            !(candidate.Kind == entryKind && candidate.Hdc == entry.Hdc))
+                            continue;
+                        var compatKey = entryKind == TraceSessionKind.CompatDc &&
+                                        candidate.Kind == TraceSessionKind.CompatDc ? 0 : 1;
+                        var depthLeKey = candidate.CallDepth <= callDepth ? 1 : 0;
+                        var depthValue = candidate.HasCallDepth ? candidate.CallDepth : -1;
+                        if (compatKey > bestCompatKey ||
+                            (compatKey == bestCompatKey && depthLeKey > bestDepthLeKey) ||
+                            (compatKey == bestCompatKey && depthLeKey == bestDepthLeKey &&
+                             depthValue > bestDepthValue) ||
+                            (compatKey == bestCompatKey && depthLeKey == bestDepthLeKey &&
+                             depthValue == bestDepthValue && candidate.Id > bestId))
+                        {
+                            parent = candidate;
+                            bestCompatKey = compatKey;
+                            bestDepthLeKey = depthLeKey;
+                            bestDepthValue = depthValue;
+                            bestId = candidate.Id;
+                        }
+                    }
                 }
                 var session = new TraceSessionBuildContext
                 {
@@ -1632,18 +1655,42 @@ public sealed partial class MainWindow : Window
                     // HDC is stronger than the native top-session flag. That flag
                     // can describe a stale CompatDC after the DC was closed; use
                     // it only to break ties between sessions with the same HDC.
-                    var exactSessions = threadSessions
-                        .Where(candidate => entry.Hdc != 0 && candidate.Hdc == entry.Hdc)
-                        .ToList();
-                    if (exactSessions.Count > 0)
+                    // Линейный максимум по прежнему кортежу ключей вместо
+                    // Where+OrderBy на каждую запись (см. выбор родителя выше).
+                    TraceSessionBuildContext? bestExact = null;
+                    var bestExactDepthKey = -1;
+                    var bestExactHwndKey = -1;
+                    var bestExactKindKey = -1;
+                    var bestExactId = -1;
+                    if (entry.Hdc != 0)
                     {
-                        session = exactSessions
-                            .OrderBy(candidate => candidate.HasCallDepth &&
-                                candidate.CallDepth == entry.CallDepth ? 1 : 0)
-                            .ThenBy(candidate => candidate.Hwnd == entry.Hwnd ? 1 : 0)
-                            .ThenBy(candidate => NativeKindMatch(entry, candidate) ? 1 : 0)
-                            .ThenBy(candidate => candidate.Id)
-                            .Last();
+                        foreach (var candidate in threadSessions)
+                        {
+                            if (candidate.Hdc != entry.Hdc)
+                                continue;
+                            var depthKey = candidate.HasCallDepth &&
+                                           candidate.CallDepth == entry.CallDepth ? 1 : 0;
+                            var hwndKey = candidate.Hwnd == entry.Hwnd ? 1 : 0;
+                            var kindKey = NativeKindMatch(entry, candidate) ? 1 : 0;
+                            if (bestExact is null ||
+                                depthKey > bestExactDepthKey ||
+                                (depthKey == bestExactDepthKey && hwndKey > bestExactHwndKey) ||
+                                (depthKey == bestExactDepthKey && hwndKey == bestExactHwndKey &&
+                                 kindKey > bestExactKindKey) ||
+                                (depthKey == bestExactDepthKey && hwndKey == bestExactHwndKey &&
+                                 kindKey == bestExactKindKey && candidate.Id > bestExactId))
+                            {
+                                bestExact = candidate;
+                                bestExactDepthKey = depthKey;
+                                bestExactHwndKey = hwndKey;
+                                bestExactKindKey = kindKey;
+                                bestExactId = candidate.Id;
+                            }
+                        }
+                    }
+                    if (bestExact is not null)
+                    {
+                        session = bestExact;
                         exactHdc[i] = true;
                     }
                     else
@@ -1964,6 +2011,7 @@ public sealed partial class MainWindow : Window
         _traceLogTimeAnchor = TraceLogTimeAnchor.Capture();
         var options = CurrentTraceLogBuildOptions();
         SetTraceAnalysisProgress(80);
+        StudioLog.Info($"trace log projection start raw={raw.Count}");
         var projectionWatch = System.Diagnostics.Stopwatch.StartNew();
         var projection = await Task.Run(() => BuildTraceLogProjection(raw, options));
         StudioLog.Info($"trace log projection built raw={raw.Count} ms={projectionWatch.ElapsedMilliseconds}");

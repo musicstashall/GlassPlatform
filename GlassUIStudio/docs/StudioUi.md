@@ -302,7 +302,10 @@ opener. Successive buffered-paint `CompatDC` sessions are
 siblings under the window-DC session, never nested into the
 previous (still cached) `CompatDC`: chaining them made tree
 depth grow per animation frame and row-guide construction
-quadratic, hanging the UI after large Scroll traces.
+quadratic, hanging the UI after large Scroll traces. Session
+parent/exact-HDC selection is a linear maximum scan (no
+per-entry sorting of active sessions), which matters on full
+rings that start mid-session after overflow.
 
 Probe path, foreground (all before `trace result`):
 
