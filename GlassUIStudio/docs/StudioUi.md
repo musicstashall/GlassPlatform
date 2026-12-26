@@ -166,8 +166,8 @@ maximum row width (the tree's horizontal bar is `Auto`), measured
 with the API text's real monospace advance (capped at 110 chars) so
 the widest row does not overstate its needed width. The
 available width is the tree scroll viewer's viewport measured after
-window load and splitter placement (excluding scrollbar tracks), so
-the minimum never falsely overflows by the vertical bar width. Row fills and
+window load and splitter placement, plus the vertical scrollbar's
+width, so the required width accounts for the full list width. Row fills and
 the header follow the same width and viewport resizes, so the fill edge
 never clips at the sides.
 Every horizontally scrolling surface — trace tree, window tree, element

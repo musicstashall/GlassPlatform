@@ -1307,8 +1307,9 @@ public sealed partial class MainWindow : Window
         return TraceLogApiCharacterWidth;
     }
 
-    // Минимум ширины содержимого — доступная ширина списка трассы
-    // (ViewportWidth): пока самая широкая строка не превышает вьюпорт,
+    // Минимум ширины содержимого — требуемая ширина списка трассы
+    // (ViewportWidth с вертикальной полосой): пока самая широкая строка
+    // не превышает её,
     // ширина равна вьюпорту и горизонтальной прокрутки нет; широкая
     // строка растягивает содержимое до максимума по строкам. Заливка
     // строк и заголовок следуют за той же шириной без обрезки по бокам.
@@ -2161,14 +2162,16 @@ public sealed partial class MainWindow : Window
         tree.InvalidateMeasure();
     }
 
-    // Фактическая ширина вьюпорта дерева: ViewportWidth внутреннего
-    // ScrollViewer уже без полос прокрутки. Ширина контрола больше неё на
-    // вертикальную полосу, и минимум по ширине контрола всегда давал
-    // ложную горизонтальную прокрутку.
+    // Требуемая ширина списка трассы: вьюпорт внутреннего ScrollViewer
+    // плюс ширина его вертикальной полосы прокрутки — разница между
+    // шириной контрола дерева и вьюпортом (полосы нет — прибавка 0).
     private static double TraceTreeViewportWidth(TreeView tree)
     {
         var viewport = FindDescendant<ScrollViewer>(tree)?.ViewportWidth ?? 0;
-        return viewport > 0 ? viewport : tree.ActualWidth;
+        if (viewport <= 0)
+            return tree.ActualWidth;
+        var controlWidth = tree.ActualWidth;
+        return controlWidth > viewport ? controlWidth : viewport;
     }
 
     private void RefreshTraceThreadWidth(TreeView tree, TraceThreadLogViewModel thread)
