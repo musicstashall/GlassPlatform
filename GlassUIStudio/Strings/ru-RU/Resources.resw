@@ -112,6 +112,7 @@
   <data name="Trace_ThreadHeaderFormat" xml:space="preserve"><value>Поток {0}</value></data>
   <data name="Trace_LogUnmatchedCloser" xml:space="preserve"><value>сессия открыта вне снимка</value></data>
   <data name="Trace_LogUnclosedSession" xml:space="preserve"><value>сессия не закрыта в снимке</value></data>
+  <data name="Trace_LogCachedDc" xml:space="preserve"><value>DC в кэше uxtheme</value></data>
   <data name="Trace_ProbeHeader" xml:space="preserve"><value>Группы из трассы</value></data>
   <data name="Trace_FilterAllApis" xml:space="preserve"><value>Все API</value></data>
   <data name="Trace_HooksFromRule" xml:space="preserve"><value>Хуки загружены из сохранённого правила. Собери новую трассу или измени выбор.</value></data>

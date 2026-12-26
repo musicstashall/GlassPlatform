@@ -80,6 +80,10 @@ public sealed class TraceLogNode
     public TraceLogNode? SessionCloser { get; set; }
     public bool IsAnomalous { get; set; }
     public bool IsUnclosed { get; set; }
+    // CompatDC от uxtheme (buffered paint): DC возвращён в кэш потока в
+    // EndBufferedPaint и физически удалится только при вытеснении —
+    // незакрытая в снимке сессия здесь ожидаема, а не аномалия.
+    public bool IsBufferedCacheDc { get; set; }
     public bool IsUnmatchedCloser { get; set; }
     public bool HasChildren => Children.Count > 0;
     // Связь с визуальной моделью нужна только для построения RootNodes;

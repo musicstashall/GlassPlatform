@@ -943,6 +943,10 @@ assert "MoveCursorAwayOnLock" in probe_service and "SetMouseMoveBlocked" in prob
 assert "SetCursorPos" in native_cs and "MoveCursorAway" in probe_service
 assert "MouseMoveBlockChanged" in trace_client and "MouseMoveBlockChanged" in main_cs
 assert "lock cursor-away armed=" in probe_service and "trace stimulus initial mode=" in main_cs
+# uxtheme buffered paint caches its DC instead of deleting it: an open
+# UxTheme CompatDC at snapshot end is cache-held, not a broken session.
+assert "IsBufferedCacheDc" in main_cs and "Trace_LogCachedDc" in main_cs
+assert "FromUxTheme" in main_cs
 assert "Task.Run(() => session!.CaptureTraceSnapshot())" in main_cs
 assert "Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot))" in main_cs
 assert "await RefreshTraceLog(raw)" in main_cs

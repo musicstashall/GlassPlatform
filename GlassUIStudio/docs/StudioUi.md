@@ -275,7 +275,15 @@ parts, and any owner-drawn control using `BeginBufferedAnimation`
 itself. LISTBOX/LISTVIEW hot items change state without a fade as far
 as observed, but the hover timing is class-agnostic — it applies to
 every hover trace, so an unknown custom animation is covered too; the
-list only explains why the waits exist.
+list only explains why the waits exist. One CompatDC session can
+still look open-ended in both Hover and Default traces: uxtheme
+buffered paint returns its DC to a per-thread cache in
+`EndBufferedPaint` instead of deleting it (the DC is deleted only on
+cache eviction), so the last buffered-paint CompatDC of a paint has
+no `DeleteDC` inside any bounded capture window. Such UxTheme-opened
+CompatDC sessions are marked cache-held (`Trace_LogCachedDc`) rather
+than anomalous — drawing into the DC did end with the paint session;
+only the handle outlives it in the cache.
 
 Probe path, foreground (all before `trace result`):
 

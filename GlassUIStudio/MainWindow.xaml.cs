@@ -1373,6 +1373,7 @@ public sealed partial class MainWindow : Window
         public int CallDepth { get; init; }
         public bool HasCallDepth { get; init; }
         public TraceSessionBuildContext? Parent { get; init; }
+        public bool FromUxTheme { get; init; }
     }
 
     // All values are captured on the UI thread before a worker builds the
@@ -1380,11 +1381,11 @@ public sealed partial class MainWindow : Window
     private sealed record TraceLogBuildOptions(
         double NumberWidth, double TimeWidth, double ModuleWidth,
         string ThreadHeaderFormat, string UnmatchedCloserText, string UnclosedSessionText,
-        CultureInfo Culture, TraceLogTimeAnchor TimeAnchor);
+        string CachedDcText, CultureInfo Culture, TraceLogTimeAnchor TimeAnchor);
 
     private TraceLogBuildOptions CurrentTraceLogBuildOptions() => new(
         _logNumberWidth, _logTimeWidth, _logModuleWidth,
-        T("Trace_ThreadHeaderFormat"), T("Trace_LogUnmatchedCloser"), T("Trace_LogUnclosedSession"),
+        T("Trace_ThreadHeaderFormat"), T("Trace_LogUnmatchedCloser"), T("Trace_LogUnclosedSession"), T("Trace_LogCachedDc"),
         CultureInfo.CurrentCulture, _traceLogTimeAnchor ??= TraceLogTimeAnchor.Capture());
 
     private static TraceSessionKind TraceSessionKindForApi(string api) =>
@@ -1540,6 +1541,7 @@ public sealed partial class MainWindow : Window
                     CallDepth = callDepth,
                     HasCallDepth = hasCallDepth,
                     Parent = parent,
+                    FromUxTheme = entry.Caller.EndsWith("uxtheme.dll", StringComparison.OrdinalIgnoreCase),
                 };
                 sessions.Add(session);
                 if (!activeByDc.TryGetValue(sessionKey, out var activeSessions))
@@ -1891,6 +1893,13 @@ public sealed partial class MainWindow : Window
             var isUnmatchedCloser = closers[i] && openerForCloser[i] < 0;
             var isUnclosed = openers[i] && ownSessions[i] >= 0 &&
                              sessions[ownSessions[i]].CloserIndex < 0;
+            // uxtheme buffered paint возвращает DC в кэш потока вместо
+            // DeleteDC: такой CompatDC физически живёт дольше снимка.
+            // Сессия при этом завершена логически (EndBufferedPaint внутри
+            // paint-сессии) — помечаем кэшированной, а не оборванной.
+            var isBufferedCacheDc = isUnclosed &&
+                                    sessions[ownSessions[i]].Kind == TraceSessionKind.CompatDc &&
+                                    sessions[ownSessions[i]].FromUxTheme;
             nodes[i] = new TraceLogNode
             {
                 Entry = raw[i],
@@ -1898,8 +1907,9 @@ public sealed partial class MainWindow : Window
                 IsCloser = IsTraceSessionCloser(raw[i].Api),
                 SessionKind = sessionKind,
                 IsUnmatchedCloser = isUnmatchedCloser,
-                IsUnclosed = isUnclosed,
-                IsAnomalous = isUnmatchedCloser || isUnclosed,
+                IsUnclosed = isUnclosed && !isBufferedCacheDc,
+                IsBufferedCacheDc = isBufferedCacheDc,
+                IsAnomalous = isUnmatchedCloser || (isUnclosed && !isBufferedCacheDc),
             };
         }
         foreach (var session in sessions)
@@ -1975,6 +1985,7 @@ public sealed partial class MainWindow : Window
 
     private static string TraceAnomalyText(TraceLogNode node) =>
         node.IsUnmatchedCloser ? T("Trace_LogUnmatchedCloser")
+        : node.IsBufferedCacheDc ? T("Trace_LogCachedDc")
         : node.IsUnclosed ? T("Trace_LogUnclosedSession") : "";
 
     private void RefreshTraceLogLanguage()
@@ -2065,6 +2076,7 @@ public sealed partial class MainWindow : Window
             Level = ancestors.Count,
             SessionKind = session,
             AnomalyText = node.IsUnmatchedCloser ? options.UnmatchedCloserText
+                : node.IsBufferedCacheDc ? options.CachedDcText
                 : node.IsUnclosed ? options.UnclosedSessionText : "",
             NumberWidth = new GridLength(options.NumberWidth),
             TimeWidth = new GridLength(options.TimeWidth),
