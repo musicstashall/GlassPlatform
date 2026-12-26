@@ -1438,9 +1438,11 @@ public sealed partial class MainWindow : Window
         var closers = new bool[count];
         var openerForCloser = new int[count];
         var exactHdc = new bool[count];
+        var unmatchedCloserCandidates = new int[count];
         Array.Fill(contexts, -1);
         Array.Fill(ownSessions, -1);
         Array.Fill(openerForCloser, -1);
+        Array.Fill(unmatchedCloserCandidates, -1);
 
         var sessions = new List<TraceSessionBuildContext>();
         // HDC может быть повторно использован ОС. Ключ включает тип
@@ -1599,9 +1601,11 @@ public sealed partial class MainWindow : Window
                 closers[i] = true;
                 var sessionKey = (entry.ThreadId, entry.Hdc, TraceSessionKindForApi(entry.Api));
                 TraceSessionBuildContext? matchedSession = null;
+                var candidateCount = 0;
                 if (entry.Hdc != 0 && activeByDc.TryGetValue(sessionKey, out var candidates) &&
                     candidates.Count > 0)
                 {
+                    candidateCount = candidates.Count;
                     // Match native PopSession. The closer's own depth is the
                     // strongest identity for nested openers sharing an HDC.
                     // A single depth-aware candidate is also unambiguous when
@@ -1625,6 +1629,10 @@ public sealed partial class MainWindow : Window
                     ownSessions[i] = matchedSession.Id;
                     contexts[i] = matchedSession.Parent?.Id ?? -1;
                     RemoveSession(matchedSession);
+                }
+                else
+                {
+                    unmatchedCloserCandidates[i] = candidateCount;
                 }
             }
             else
@@ -1735,6 +1743,46 @@ public sealed partial class MainWindow : Window
         }
 
         StudioLog.Info($"trace log projection sessions done sessions={sessions.Count}");
+
+        // Диагностика хвостов без пары (например, ReleaseDC в конце трассы):
+        // лог показывает, это переполнение/граница снимка (кандидатов нет),
+        // конфликт глубины (кандидаты того же потока есть), или открыватель
+        // живёт в другом потоке (кандидат того же HDC/типа в любом потоке).
+        var unmatchedClosers = new List<int>();
+        var unclosedOpeners = new List<int>();
+        for (var i = 0; i < count; ++i)
+        {
+            if (closers[i] && openerForCloser[i] < 0)
+                unmatchedClosers.Add(i);
+            else if (openers[i] && ownSessions[i] >= 0 &&
+                     sessions[ownSessions[i]].CloserIndex < 0 &&
+                     !(sessions[ownSessions[i]].Kind == TraceSessionKind.CompatDc &&
+                       sessions[ownSessions[i]].FromUxTheme))
+                unclosedOpeners.Add(i);
+        }
+        if (unmatchedClosers.Count > 0 || unclosedOpeners.Count > 0)
+        {
+            string FormatSessionExample(int index, bool unmatched)
+            {
+                var exampleEntry = raw[index];
+                var anyThreadCandidates = unmatched
+                    ? sessions.Count(candidate =>
+                        candidate.Hdc == exampleEntry.Hdc &&
+                        candidate.Kind == TraceSessionKindForApi(exampleEntry.Api))
+                    : 0;
+                return $"{exampleEntry.Api}@{index}/tid={exampleEntry.ThreadId}/hdc=0x{exampleEntry.Hdc:X}" +
+                       $"/depth={(exampleEntry.HasCallDepth ? exampleEntry.CallDepth.ToString() : -1)}" +
+                       (unmatched
+                           ? $"/candSame={unmatchedCloserCandidates[index]}/candAny={anyThreadCandidates}"
+                           : "");
+            }
+
+            StudioLog.Info(
+                $"trace log projection session anomalies unmatched={unmatchedClosers.Count} " +
+                $"unclosed={unclosedOpeners.Count} " +
+                $"unmatchedEx=[{string.Join(" ", unmatchedClosers.Take(8).Select(index => FormatSessionExample(index, true)))}] " +
+                $"unclosedEx=[{string.Join(" ", unclosedOpeners.Take(8).Select(index => FormatSessionExample(index, false)))}]");
+        }
         int DepthAt(int index) => Math.Max(0, raw[index].CallDepth);
 
         // Обратный post-order обход: родитель с глубиной d-1 всегда

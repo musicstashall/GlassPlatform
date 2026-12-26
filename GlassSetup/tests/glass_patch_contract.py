@@ -962,6 +962,7 @@ assert "suffixOr" in main_cs and "trace log projection built" in main_cs and "tr
 assert "bestExact" in main_cs and "trace log projection start" in main_cs
 assert "DispatcherQueue.GetForCurrentThread() is null" in main_cs
 assert "trace log projection sessions done" in main_cs and "trace log projection parents done" in main_cs and "trace log projection rows done" in main_cs
+assert "trace log projection session anomalies" in main_cs and "unmatchedCloserCandidates" in main_cs
 assert "OrderBy(candidate => candidate.CallDepth <= callDepth" not in main_cs
 # uxtheme buffered paint caches its DC instead of deleting it: an open
 # UxTheme CompatDC at snapshot end is cache-held, not a broken session.
