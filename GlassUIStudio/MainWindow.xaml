@@ -348,7 +348,8 @@
                     <Border Grid.Row="1" Margin="0,10,0,8" Padding="10,6" CornerRadius="6"
                             Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
                         <TextBlock x:Name="PathText" Style="{StaticResource MonoStyle}"
-                                   TextTrimming="CharacterEllipsis" />
+                                   TextWrapping="NoWrap" TextTrimming="None"
+                                   SizeChanged="PathText_SizeChanged" />
                     </Border>
                     <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="4">
                         <Grid>
@@ -358,6 +359,8 @@
                             <TreeView.ItemTemplate>
                                 <DataTemplate>
                                     <Grid MinHeight="28">
+                                    <Rectangle Fill="{ThemeResource SubtleFillColorTertiaryBrush}"
+                                               Visibility="{Binding Content.StripeVisibility}" />
                                     <Grid ColumnSpacing="6" Padding="4,2" MinHeight="0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
@@ -825,7 +828,9 @@
                                                            VerticalAlignment="Center" />
                                             </Grid>
                                         </Border>
-                                        <ItemsControl x:Name="ElementParamsList" HorizontalContentAlignment="Stretch">
+                                        <ItemsControl x:Name="ElementParamsList" HorizontalContentAlignment="Stretch"
+                                                      ContextRequested="ParamList_ContextRequested"
+                                                      PreviewKeyDown="ParamList_PreviewKeyDown">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="services:CallParamRow">
                                                     <Grid MinHeight="28" MinWidth="420">
@@ -839,12 +844,12 @@
                                                             </Grid.ColumnDefinitions>
                                                             <TextBlock Text="{x:Bind Name}" Style="{StaticResource HintStyle}"
                                                                        Grid.Column="0" Margin="8,0" VerticalAlignment="Center"
-                                                                       TextWrapping="NoWrap" />
+                                                                       TextWrapping="NoWrap" IsTextSelectionEnabled="True" />
                                                             <Border Grid.Column="1" Width="1"
                                                                     Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                                                             <TextBlock Text="{x:Bind Value}" Style="{StaticResource MonoStyle}"
                                                                        Grid.Column="2" Margin="8,0" VerticalAlignment="Center"
-                                                                       TextWrapping="NoWrap" />
+                                                                       TextWrapping="NoWrap" IsTextSelectionEnabled="True" />
                                                         </Grid>
                                                     </Grid>
                                                 </DataTemplate>
@@ -852,24 +857,6 @@
                                         </ItemsControl>
                                     </StackPanel>
                                 </ScrollViewer>
-                                <TextBlock x:Name="ElementMetaText" Style="{StaticResource HintStyle}" />
-                                <TextBlock x:Name="ElementRectText" Style="{StaticResource MonoStyle}" />
-                                <TextBlock x:Name="ElementStyleLabel" Style="{StaticResource HintStyle}" />
-                                <ItemsControl x:Name="StyleChips">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <ItemsWrapGrid Orientation="Horizontal" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                </ItemsControl>
-                                <TextBlock x:Name="ElementExStyleLabel" Style="{StaticResource HintStyle}" />
-                                <ItemsControl x:Name="ExStyleChips">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <ItemsWrapGrid Orientation="Horizontal" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                </ItemsControl>
                             </StackPanel>
                         </Border>
 
@@ -936,7 +923,9 @@
                                     </Grid>
                                 </Border>
                                 <ListView x:Name="CallParamsList" SelectionMode="None" IsItemClickEnabled="False"
-                                          BorderThickness="0" Padding="0" Background="Transparent" Visibility="Visible">
+                                          BorderThickness="0" Padding="0" Background="Transparent" Visibility="Visible"
+                                          ContextRequested="ParamList_ContextRequested"
+                                          PreviewKeyDown="ParamList_PreviewKeyDown">
                                     <ListView.ItemContainerStyle>
                                         <Style TargetType="ListViewItem">
                                             <Setter Property="Padding" Value="0" />
@@ -958,12 +947,13 @@
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Text="{x:Bind Name}" Style="{StaticResource HintStyle}"
-                                                               Grid.Column="0" Margin="8,0" VerticalAlignment="Center" />
+                                                               Grid.Column="0" Margin="8,0" VerticalAlignment="Center"
+                                                               IsTextSelectionEnabled="True" />
                                                     <Border Grid.Column="1" Width="1"
                                                             Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                                                     <TextBlock Text="{x:Bind Value}" Style="{StaticResource MonoStyle}"
                                                                Grid.Column="2" Margin="8,0" TextWrapping="Wrap"
-                                                               VerticalAlignment="Center" />
+                                                               VerticalAlignment="Center" IsTextSelectionEnabled="True" />
                                                 </Grid>
                                             </Grid>
                                         </DataTemplate>

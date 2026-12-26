@@ -61,6 +61,12 @@ public sealed partial class MainWindow : Window
     private WindowNode? _selectedNode;
     private WindowNode? _treeRoot;
     private readonly Dictionary<IntPtr, TreeViewNode> _treeNodes = [];
+    // Полосатость дерева окна: счётчик видимой проекции при построении
+    // RootNodes в AddTreeNodes (сброс — в ApplyTree).
+    private int _windowTreeStripeIndex;
+    // Полный текст строки пути над деревом окна; отображаемый вариант —
+    // с сокращением по середине под фактическую ширину панели.
+    private string _pathTextFull = "";
     // Курсор «палец» над глазом дерева (состояние для SetProtectedCursor).
     private bool _eyeHover;
     private bool _loadingInspector;
@@ -683,6 +689,7 @@ public sealed partial class MainWindow : Window
             groupBox.Indeterminate += ApiTreeGroupToggle_Click;
         }
         UpdateApiTreeEmptyState();
+        UpdateApiTreeStripes();
     }
 
     private Border CreateApiTreeSurface(UIElement content)
@@ -723,6 +730,29 @@ public sealed partial class MainWindow : Window
         ApiTreeEmptyText.Visibility = hasNodes ? Visibility.Collapsed : Visibility.Visible;
     }
 
+    private static readonly Brush ApiTreeTransparentBrush =
+        new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+
+    // Полосатость дерева API по видимому порядку строк, как у дерева трассы:
+    // чередование пересчитывается при построении и при сворачивании /
+    // разворачивании групп, чтобы скрытые строки не сдвигали чётность.
+    private void UpdateApiTreeStripes()
+    {
+        if (ApiTreePanel is null)
+            return;
+        var altBrush = Application.Current?.Resources["SubtleFillColorTertiaryBrush"] as Brush;
+        var index = 0;
+        foreach (var child in ApiTreePanel.Children)
+        {
+            if (child is not Border surface)
+                continue;
+            var visible = surface.Visibility != Visibility.Collapsed;
+            surface.Background = visible && (index++ & 1) == 1 && altBrush is not null
+                ? altBrush
+                : ApiTreeTransparentBrush;
+        }
+    }
+
     private static (Windows.UI.Color Bg, Windows.UI.Color Fg) SessionPillColors(string session) =>
         session switch
         {
@@ -744,6 +774,7 @@ public sealed partial class MainWindow : Window
         state.Chevron.Text = state.Expanded ? "▾" : "▸";
         foreach (var row in state.Rows)
             row.Visibility = state.Expanded ? Visibility.Visible : Visibility.Collapsed;
+        UpdateApiTreeStripes();
     }
 
     private static bool? GetApiGroupCheckState(IReadOnlyList<ApiTreeNode> children)
@@ -2734,7 +2765,9 @@ public sealed partial class MainWindow : Window
             TreeEmptyHintText.Text = T("Tree_EmptyHint");
             ApiTreeEmptyText.Text = T("ApiTree_EmptyHint");
             TraceEmptyText.Text = T("Trace_EmptyInstruction");
-            PathText.Text = T("Tree_PathPlaceholder");
+            // Смена языка не сбрасывает текущий путь: классы не локализуются,
+            // а плейсхолдер применится, только если путь ещё не задан.
+            RefreshPathTextTrim();
             HoverText.Text = T("Hover_None");
 
             RepaintButton.Content = T("Btn_Repaint");
@@ -2749,8 +2782,6 @@ public sealed partial class MainWindow : Window
             // BuildCallParamRows/BuildElementParamRows; switching Studio language
             // must not translate only one side of a table.
             ElementTitleText.Text = T("Element_Title");
-            ElementStyleLabel.Text = T("Element_Style");
-            ElementExStyleLabel.Text = T("Element_ExStyle");
             ManageTitleText.Text = T("Manage_Title");
             PatchTitleText.Text = T("Patch_Title");
             RoleCombo.Header = T("Inspector_WindowRole");
@@ -2891,8 +2922,8 @@ public sealed partial class MainWindow : Window
         // полное дерево строится один раз после захвата и в фоне.
         ShowAncestorChain(info);
         UpdateElementCard(info);
-        PathText.Text = BuildPathText(_treeNodes.TryGetValue(info.Hwnd, out var node) && node.Content is WindowNode wn
-            ? wn : null);
+        SetPathText(BuildPathText(_treeNodes.TryGetValue(info.Hwnd, out var node) && node.Content is WindowNode wn
+            ? wn : null));
     }
 
     private async void OnProbeLocked(WindowElement info)
@@ -3231,7 +3262,7 @@ public sealed partial class MainWindow : Window
         _treeNodes.Clear();
         WindowTreeView.RootNodes.Clear();
         UpdateWindowTreeEmptyState();
-        PathText.Text = T("Tree_PathPlaceholder");
+        SetPathText("");
         HoverText.Text = T("Hover_None");
         TargetPillText.Text = T("Top_NoTarget");
         StatusText.Text = T("Status_ProbeExited");
@@ -3264,7 +3295,8 @@ public sealed partial class MainWindow : Window
             WindowTreeView.RootNodes.Clear();
 
             var selectedWindowNode = FindNode(root, selectedHwnd);
-            AddTreeNodes(WindowTreeView.RootNodes, root, selectedWindowNode, 0, highlightBrush);
+            _windowTreeStripeIndex = 0;
+            AddTreeNodes(WindowTreeView.RootNodes, root, selectedWindowNode, 0, highlightBrush, true);
             if (selectedWindowNode is not null && _treeNodes.TryGetValue(selectedHwnd, out var selectedTreeNode))
             {
                 try
@@ -3487,13 +3519,16 @@ public sealed partial class MainWindow : Window
     }
 
     private void AddTreeNodes(IList<TreeViewNode> target, WindowNode node, WindowNode? selected, int depth,
-        Brush highlightBrush)
+        Brush highlightBrush, bool inVisibleProjection)
     {
         if (!NodeVisibleInFilter(node))
             return;
         var onPath = IsOnPath(node, selected);
         // Цветная рамка узла, как рамка окна при наведении «крестика».
         node.HighlightBrush = ReferenceEquals(node, selected) ? highlightBrush : WindowNode.NoHighlightBrush;
+        // Полосатость по видимому порядку строк, как у дерева трассы:
+        // считаются только строки, видимые при текущем раскрытии веток.
+        node.IsAltRow = inVisibleProjection && (_windowTreeStripeIndex++ & 1) == 1;
         var treeNode = new TreeViewNode
         {
             Content = node,
@@ -3505,7 +3540,8 @@ public sealed partial class MainWindow : Window
         target.Add(treeNode);
         _treeNodes[node.Hwnd] = treeNode;
         foreach (var child in node.Children)
-            AddTreeNodes(treeNode.Children, child, selected, depth + 1, highlightBrush);
+            AddTreeNodes(treeNode.Children, child, selected, depth + 1, highlightBrush,
+                inVisibleProjection && treeNode.IsExpanded);
     }
 
     // Фильтр дерева (этап 3): узел виден, если сам совпал или совпал потомок.
@@ -3587,19 +3623,22 @@ public sealed partial class MainWindow : Window
     }
 
     private void ApplyGlyphs(WindowNode node, HashSet<string> patchExact, List<string> patchPrefixes,
-        bool blockedByParent = false)
+        bool blockedByParent = false, bool parentShown = true)
     {
         node.StateKind = GlyphFor(node.ClassName, patchExact, patchPrefixes);
         node.EyeBlocked = blockedByParent;
         // Скрытый родитель: потомок показывает закрытый глаз, клик блокируется.
         node.IsHidden = blockedByParent || _probe.IsElementHidden(node.Hwnd);
-        // Маркер в соответствие с глазом: заблокированный скрытым родителем
-        // потомок показывает серый маркер, как закрытый глаз.
-        node.VisibilityKind = blockedByParent ? "hidden"
-            : !NativeMethods.IsWindow(node.Hwnd) ? "missing"
-            : NativeMethods.IsWindowVisible(node.Hwnd) ? "visible" : "hidden";
+        // Эффективная видимость в соответствие с глазом: заблокированный
+        // скрытым родителем или находящийся под скрытым предком потомок —
+        // скрыт (серый маркер, закрытый глаз), иначе по факту окна. Дальше
+        // состояние в реальном времени ведёт таймер доступности.
+        node.VisibilityKind = !NativeMethods.IsWindow(node.Hwnd) ? "missing"
+            : !parentShown || blockedByParent || !NativeMethods.IsWindowVisible(node.Hwnd) ? "hidden"
+            : "visible";
         foreach (var child in node.Children)
-            ApplyGlyphs(child, patchExact, patchPrefixes, node.IsHidden);
+            ApplyGlyphs(child, patchExact, patchPrefixes, node.IsHidden,
+                node.VisibilityKind == "visible");
     }
 
     private static string GlyphFor(string className, HashSet<string> patchExact, List<string> patchPrefixes)
@@ -3657,6 +3696,73 @@ public sealed partial class MainWindow : Window
             parts.Add(n.ClassName);
         parts.Reverse();
         return string.Join(" › ", parts);
+    }
+
+    // Строка пути над деревом окна: строго одна строка по ширине панели.
+    // Длинный путь сокращается по середине («A › B › … › X › Y»), а не по
+    // концу, как TextTrimming.CharacterEllipsis. Полный текст хранится в
+    // _pathTextFull, поэтому смена ширины панели просто пересчитывает срез.
+    private void SetPathText(string full)
+    {
+        _pathTextFull = full;
+        RefreshPathTextTrim();
+    }
+
+    private void PathText_SizeChanged(object sender, SizeChangedEventArgs e) => RefreshPathTextTrim();
+
+    private void RefreshPathTextTrim()
+    {
+        if (PathText is null)
+            return;
+        var full = string.IsNullOrEmpty(_pathTextFull) ? T("Tree_PathPlaceholder") : _pathTextFull;
+        var available = PathText.ActualWidth;
+        if (available <= 0 || MeasurePathTextWidth(full) <= available)
+        {
+            PathText.Text = full;
+            return;
+        }
+        // Ширина монотонна по числу сохраняемых символов — бинарный поиск
+        // максимального среза, влезающего в фактическую ширину панели.
+        var lo = 1;
+        var hi = full.Length;
+        var best = 1;
+        while (lo <= hi)
+        {
+            var mid = lo + (hi - lo) / 2;
+            if (MeasurePathTextWidth(MiddleTruncatePath(full, mid)) <= available)
+            {
+                best = mid;
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+        PathText.Text = MiddleTruncatePath(full, best);
+    }
+
+    private static string MiddleTruncatePath(string text, int kept)
+    {
+        if (kept >= text.Length)
+            return text;
+        var head = (kept + 1) / 2;
+        var tail = kept - head;
+        return tail > 0 ? text[..head] + "…" + text[^tail..] : text[..head] + "…";
+    }
+
+    private double MeasurePathTextWidth(string text)
+    {
+        var probe = new TextBlock
+        {
+            Text = text,
+            FontFamily = PathText.FontFamily,
+            FontSize = PathText.FontSize,
+            FontWeight = PathText.FontWeight,
+            FontStyle = PathText.FontStyle,
+        };
+        probe.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        return probe.DesiredSize.Width;
     }
 
     // Глаз узла дерева. События кнопки в шаблоне TreeViewItem в WinUI 3
@@ -3785,18 +3891,19 @@ public sealed partial class MainWindow : Window
         return null;
     }
 
-    private void SetSubtreeEyeBlocked(WindowNode node, bool blocked)
+    private void SetSubtreeEyeBlocked(WindowNode node, bool blocked, bool parentShown = true)
     {
         foreach (var child in node.Children)
         {
             child.EyeBlocked = blocked;
             child.IsHidden = blocked || _probe.IsElementHidden(child.Hwnd);
-            // Маркер следует за глазом: заблокированный — серый, разблокированный
-            // — по фактической видимости окна.
-            child.VisibilityKind = blocked ? "hidden"
-                : !NativeMethods.IsWindow(child.Hwnd) ? "missing"
-                : NativeMethods.IsWindowVisible(child.Hwnd) ? "visible" : "hidden";
-            SetSubtreeEyeBlocked(child, blocked);
+            // Маркер и глаз следуют за эффективной видимостью: заблокированный
+            // из подбора или находящийся под скрытым предком — скрыт, иначе
+            // по фактической видимости окна; дальше ведёт таймер доступности.
+            child.VisibilityKind = !NativeMethods.IsWindow(child.Hwnd) ? "missing"
+                : blocked || !parentShown || !NativeMethods.IsWindowVisible(child.Hwnd) ? "hidden"
+                : "visible";
+            SetSubtreeEyeBlocked(child, blocked, child.VisibilityKind == "visible");
         }
     }
 
@@ -3820,7 +3927,7 @@ public sealed partial class MainWindow : Window
         node.VisibilityKind = nowVisible ? "visible" : "hidden";
         // Скрытие родителя закрывает глаза всего поддерева; показ родителя
         // возвращает потомкам собственное состояние (probe-сет).
-        SetSubtreeEyeBlocked(node, !nowVisible);
+        SetSubtreeEyeBlocked(node, !nowVisible, nowVisible);
         StudioLog.Info($"eye toggled hwnd=0x{node.Hwnd.ToInt64():X} nowVisible={nowVisible}");
     }
 
@@ -3857,7 +3964,7 @@ public sealed partial class MainWindow : Window
         UpdateElementCard(info);
         if (highlight)
             _probe.SetHighlight(info.Hwnd);
-        PathText.Text = BuildPathText(node);
+        SetPathText(BuildPathText(node));
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
 
         if (DocMatchesInfo(_doc, info))
@@ -3895,6 +4002,83 @@ public sealed partial class MainWindow : Window
                string.Equals(doc.Process.Exe, info.ExeName, StringComparison.OrdinalIgnoreCase);
     }
 
+    // ── Копирование параметров таблиц ─────────────────────────────────────
+    // Выделение текста — нативное для TextBlock с IsTextSelectionEnabled:
+    // двойной клик выбирает слово, протяжка с зажатой кнопкой — диапазон.
+    // Копирование: Ctrl+C (PreviewKeyDown списка — детерминированно, в
+    // отличие от плавающего поведения встроенного копирования TextBlock)
+    // или пункт «Копировать» контекстного меню ячейки. Без выделения меню
+    // копирует полный текст ячейки.
+    private void ParamList_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.C)
+            return;
+        var ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
+        if ((ctrl & Windows.UI.Core.CoreVirtualKeyStates.Down) == 0)
+            return;
+        if (FindSelectedParamText(sender as DependencyObject) is { } textBlock)
+        {
+            CopyParamText(textBlock);
+            e.Handled = true;
+        }
+    }
+
+    private void ParamList_ContextRequested(object sender, Microsoft.UI.Xaml.Input.ContextRequestedRoutedEventArgs e)
+    {
+        if (FindParamTextBlock(e.OriginalSource as DependencyObject) is not { } textBlock)
+            return;
+        var item = new MenuFlyoutItem { Text = "Копировать", Tag = textBlock };
+        item.Click += CopyParamMenuItem_Click;
+        var flyout = new MenuFlyout();
+        flyout.Items.Add(item);
+        flyout.ShowAt(textBlock, e.GetPosition(textBlock));
+        e.Handled = true;
+    }
+
+    private void CopyParamMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem { Tag: TextBlock textBlock })
+            CopyParamText(textBlock);
+    }
+
+    private static void CopyParamText(TextBlock textBlock)
+    {
+        var text = !string.IsNullOrEmpty(textBlock.SelectedText) ? textBlock.SelectedText : textBlock.Text;
+        if (string.IsNullOrEmpty(text))
+            return;
+        var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        package.SetText(text);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+    }
+
+    private static TextBlock? FindParamTextBlock(DependencyObject? source)
+    {
+        for (var current = source; current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is TextBlock textBlock)
+                return textBlock;
+        }
+        return null;
+    }
+
+    private static TextBlock? FindSelectedParamText(DependencyObject? root)
+    {
+        if (root is null)
+            return null;
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is TextBlock textBlock && !string.IsNullOrEmpty(textBlock.SelectedText))
+                return textBlock;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return null;
+    }
+
     private static List<CallParamRow> BuildElementParamRows(WindowElement info)
     {
         var rect = info.HighlightRect;
@@ -3909,27 +4093,44 @@ public sealed partial class MainWindow : Window
             new() { Name = "Window text", Value = string.IsNullOrWhiteSpace(info.Title) ? "—" : info.Title },
             new() { Name = "Process",
                     Value = $"{info.ExeName} · {info.ProcessArch} · PID {info.ProcessId}" },
+            // Стиль и расширенный стиль — строки самой таблицы (захардкоженные
+            // английские имена), а не повторяющие их записи под таблицей.
+            new() { Name = "Style", Value = FormatStyleValue(info.Style, WsStyleBits) },
+            new() { Name = "ExStyle", Value = FormatStyleValue(ExStyleOf(info.Hwnd), WsExStyleBits) },
         };
         for (var i = 0; i < rows.Count; i++)
             rows[i].IsAltRow = i % 2 == 1;
         return rows;
     }
 
+    private static uint ExStyleOf(IntPtr hwnd)
+    {
+        try { return unchecked((uint)NativeMethods.GetWindowLong32(hwnd, NativeMethods.GWL_EXSTYLE)); }
+        catch { return 0; /* окно закрылось */ }
+    }
+
+    // Значение строки стиля: hex-маска и расшифровка известных битов одним
+    // списком через « | » — длинная строка живёт в таблице с горизонтальной
+    // прокруткой, а не чипами под ней.
+    private static string FormatStyleValue(uint style, (uint Bit, string Name)[] bits)
+    {
+        var names = new List<string>();
+        foreach (var (bit, name) in bits)
+        {
+            if ((style & bit) != 0)
+                names.Add(name);
+        }
+        var hex = "0x" + style.ToString("X8");
+        return names.Count == 0 ? hex : hex + " (" + string.Join(" | ", names) + ")";
+    }
+
     private void UpdateElementCard(WindowElement info)
     {
-        ElementMetaText.Text = F("Element_MetaFormat", info.ExeName, info.ProcessArch, info.ProcessId) +
-                               (info.IsPopup ? T("Element_PopupSuffix") : "");
-        var rect = info.HighlightRect;
-        ElementRectText.Text = F("Element_RectFormat", "0x" + info.Hwnd.ToInt64().ToString("X"),
-            rect.Left, rect.Top, rect.Width, rect.Height);
+        // Карточка — только таблица параметров, включая строки Style/ExStyle;
+        // дублирующих записей (мета, прямоугольник, чипы стилей) под ней нет.
         ElementParamsList.Items.Clear();
         foreach (var row in BuildElementParamRows(info))
             ElementParamsList.Items.Add(row);
-        FillStyleChips(StyleChips, info.Style, WsStyleBits);
-        uint exStyle = 0;
-        try { exStyle = unchecked((uint)NativeMethods.GetWindowLong32(info.Hwnd, NativeMethods.GWL_EXSTYLE)); }
-        catch { /* окно закрылось */ }
-        FillStyleChips(ExStyleChips, exStyle, WsExStyleBits);
         RefreshPlatformToggle();
         RefreshWhyNot(info);
     }
@@ -3954,32 +4155,6 @@ public sealed partial class MainWindow : Window
         (0x00200000, "WS_EX_NOREDIRECTIONBITMAP"),
     ];
 
-    private void FillStyleChips(ItemsControl panel, uint style, (uint Bit, string Name)[] bits)
-    {
-        panel.Items.Clear();
-        foreach (var (bit, name) in bits)
-        {
-            if ((style & bit) == 0)
-                continue;
-            var chip = new Border
-            {
-                Padding = new Thickness(7, 2, 7, 2),
-                Margin = new Thickness(0, 0, 6, 6),
-                CornerRadius = new CornerRadius(10),
-                Background = Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"] as Brush,
-                BorderBrush = Application.Current.Resources["CardStrokeColorDefaultBrush"] as Brush,
-                BorderThickness = new Thickness(1),
-            };
-            chip.Child = new TextBlock { Text = name, FontSize = 11 };
-            panel.Items.Add(chip);
-        }
-        if (panel.Items.Count == 0)
-        {
-            var none = new TextBlock { Text = T("Element_NoChips"), Style = (Style)RootGrid.Resources["HintStyle"] };
-            panel.Items.Add(none);
-        }
-    }
-
     private void ClearElementCard()
     {
         ElementParamsList.Items.Clear();
@@ -3988,8 +4163,6 @@ public sealed partial class MainWindow : Window
             Name = "Class name",
             Value = "No element selected",
         });
-        StyleChips.Items.Clear();
-        ExStyleChips.Items.Clear();
     }
 
     // ── «Почему не действует» ────────────────────────────────────────────────
@@ -4292,8 +4465,6 @@ public sealed partial class MainWindow : Window
     private void ResetInspector()
     {
         ClearElementCard();
-        ElementMetaText.Text = T("Inspector_SelectHint");
-        ElementRectText.Text = "";
         ApplyRuleButton.IsEnabled = false;
         SaveEnableButton.IsEnabled = _doc is not null && _doc.Rules.Count > 0;
         SaveTopButton.IsEnabled = SaveEnableButton.IsEnabled;

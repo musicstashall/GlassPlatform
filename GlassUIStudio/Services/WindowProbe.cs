@@ -83,6 +83,10 @@ public sealed class WindowNode : INotifyPropertyChanged
             _visibilityKind = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(VisibilityBrush));
+            // Глаз отражает фактическую видимость окна, а не только тумблер
+            // подбора: смена состояния перерисовывает символ и прозрачность.
+            OnPropertyChanged(nameof(EyeGlyph));
+            OnPropertyChanged(nameof(EyeOpacity));
         }
     }
 
@@ -136,8 +140,33 @@ public sealed class WindowNode : INotifyPropertyChanged
         }
     }
 
-    public string EyeGlyph => "\uE890";
-    public double EyeOpacity => _isHidden ? 0.35 : 1.0;
+    // Два символа глаза по фактической видимости окна в исследуемом
+    // процессе: отображено — открытый глаз (E890, View), скрыто или
+    // уничтожено — закрытый (E7B3, Hide). Видимость живая: таймер
+    // доступности пересчитывает VisibilityKind раз в секунду, а не только
+    // на момент захвата, поэтому окно, скрытое/показанное самой целью,
+    // меняет символ без перестройки дерева. Скрытие из подбора (_isHidden,
+    // тумблер глаза) дополнительно приглушает символ прозрачностью.
+    public string EyeGlyph => _visibilityKind == "visible" ? "\uE890" : "\uE7B3";
+    public double EyeOpacity => _isHidden ? 0.35 : _visibilityKind == "visible" ? 1.0 : 0.6;
+
+    // Полосатость строк дерева окна, как у дерева трассы: чередование по
+    // видимому порядку строк присваивается в MainWindow.AddTreeNodes.
+    private bool _isAltRow;
+    public bool IsAltRow
+    {
+        get => _isAltRow;
+        set
+        {
+            if (_isAltRow == value)
+                return;
+            _isAltRow = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(StripeVisibility));
+        }
+    }
+
+    public Visibility StripeVisibility => _isAltRow ? Visibility.Visible : Visibility.Collapsed;
 
     // Глаз заблокирован скрытым родителем: потомки скрытого элемента
     // показывают закрытый глаз, клики по ним не обрабатываются.
@@ -497,31 +526,35 @@ public static class WindowProbe
         return node;
     }
 
-    // The tree is a snapshot: closing one HWND must not rebuild it and lose
-    // the other captured elements. Mark the destroyed branch with the existing
-    // red missing marker instead.
+    // The tree structure is a snapshot: closing one HWND must not rebuild it
+    // and lose the other captured elements — destroyed branches keep the red
+    // missing marker. Visibility, unlike structure, is live: every refresh
+    // recomputes shown/hidden from IsWindowVisible (effective visibility:
+    // own WS_VISIBLE and every ancestor shown), so windows the target shows
+    // or hides itself change their eye/marker within one timer tick. HWND
+    // reuse is covered the same way — a recreated window leaves "missing".
     public static void RefreshWindowTreeAvailability(WindowNode? root, bool forceUnavailable = false)
     {
         if (root is null)
             return;
-        RefreshWindowTreeAvailabilityCore(root, forceUnavailable);
+        RefreshWindowTreeAvailabilityCore(root, forceUnavailable, !forceUnavailable);
     }
 
-    private static void RefreshWindowTreeAvailabilityCore(WindowNode node, bool ancestorUnavailable)
+    private static void RefreshWindowTreeAvailabilityCore(WindowNode node, bool ancestorUnavailable, bool ancestorShown)
     {
         var exists = !ancestorUnavailable && NativeMethods.IsWindow(node.Hwnd);
+        var shown = false;
         if (!exists)
         {
             node.VisibilityKind = "missing";
         }
-        else if (node.VisibilityKind == "missing")
+        else
         {
-            // HWND values can be reused; do not leave a stale red marker after
-            // a new window has appeared at the same handle.
-            node.VisibilityKind = NativeMethods.IsWindowVisible(node.Hwnd) ? "visible" : "hidden";
+            shown = ancestorShown && NativeMethods.IsWindowVisible(node.Hwnd);
+            node.VisibilityKind = shown ? "visible" : "hidden";
         }
         foreach (var child in node.Children)
-            RefreshWindowTreeAvailabilityCore(child, !exists);
+            RefreshWindowTreeAvailabilityCore(child, !exists, shown);
     }
 
     public static void MarkWindowTreeUnavailable(WindowNode? root)

@@ -688,6 +688,28 @@ assert "InterlockedCompareExchange(&g_installed, 0, 0) != 0 ||" in _agent_src  #
 assert "Shared::Log::GlassLogClient::Instance().Stop()" in exports_cpp  # ProbeUnload stops log worker before free
 assert "GlassCore_IsApiProbeActive" in exports_cpp
 assert "GlassCore_IsApiProbeActive" in (root / "GlassCompat/src/GlassCompat.cpp").read_text(encoding="utf-8")
+
+# Панель «Окно» и карточки студии: глаз по фактической (живой) видимости окна,
+# строка пути с сокращением по середине, полосатые деревья окна/API, карточка
+# — только таблица с Style/ExStyle строками и горизонтальной прокруткой,
+# копирование параметров (выделение, Ctrl+C, меню «Копировать»).
+_window_probe_src = (root / "GlassUIStudio/Services/WindowProbe.cs").read_text(encoding="utf-8")
+assert "\\uE7B3" in _window_probe_src  # закрытый глаз скрытого окна
+assert 'EyeGlyph => _visibilityKind == "visible"' in _window_probe_src
+assert "ancestorShown && NativeMethods.IsWindowVisible(node.Hwnd)" in _window_probe_src  # живая эффективная видимость
+assert "public bool IsAltRow" in _window_probe_src  # полосатость дерева окна
+assert "StripeVisibility" in main_xaml
+assert "UpdateApiTreeStripes" in main_cs  # полосатость дерева API по видимым строкам
+assert "MiddleTruncatePath" in main_cs and "SetPathText" in main_cs
+assert 'SizeChanged="PathText_SizeChanged"' in main_xaml
+assert 'Name = "Style"' in main_cs and 'Name = "ExStyle"' in main_cs  # строки таблицы, не чипы под ней
+for _removed in ("ElementMetaText", "ElementRectText", "ElementStyleLabel",
+                 "ElementExStyleLabel", "StyleChips", "ExStyleChips", "FillStyleChips"):
+    assert _removed not in main_xaml and _removed not in main_cs, _removed
+assert 'HorizontalScrollBarVisibility="Auto"' in main_xaml  # таблица элемента прокручивается по горизонтали
+assert main_xaml.count('IsTextSelectionEnabled="True"') == 4  # имя/значение в обеих таблицах
+assert "ParamList_ContextRequested" in main_cs and "ParamList_PreviewKeyDown" in main_cs
+assert "Копировать" in main_cs
 assert "BOOL WINAPI GlassCore_ProbeSetApiFilter" in exports_cpp
 for export_name in ("GlassCore_ProbeOnlyInit", "GlassCore_ProbeSetApiFilter",
                     "GlassCore_ProbeStop", "GlassCore_ProbeUnload"):
