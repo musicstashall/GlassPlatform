@@ -1,0 +1,76 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+
+namespace GlassUIStudio.Services;
+
+// Штатный экспорт полученной трассы в JSON (пункт «Экспортировать в файл»
+// контекстного меню списка трассы). Формат:
+//  - заголовок с форматом/версией и метаданными цели;
+//  - Entries — проанализированные записи кольца (Tick64-порядок, caller
+//    уже разрешён в имя модуля), все поля TraceRawEntry как в снимке;
+//  - Threads[].Rows — строки проекции в отображаемом порядке со ссылками
+//    RawIndex на Entries и признаками сессий/аномалий.
+// Автоматической диагностики на пути захвата здесь нет: файл пишется
+// только по явной команде пользователя.
+public static class TraceJsonExporter
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public sealed record RowExport(
+        int Number,
+        int RawIndex,
+        string Api,
+        string DisplayApi,
+        string Module,
+        string Time,
+        int Level,
+        string SessionKind,
+        bool IsCloser,
+        bool IsUnmatchedCloser,
+        bool IsUnclosed,
+        bool IsBufferedCacheDc,
+        string AnomalyText);
+
+    public sealed record ThreadExport(uint ThreadId, IReadOnlyList<RowExport> Rows);
+
+    public static string Serialize(
+        IReadOnlyList<TraceRawEntry> entries,
+        IReadOnlyList<TraceThreadLogViewModel> threads,
+        uint targetPid,
+        long targetHwnd,
+        string targetClass)
+    {
+        var payload = new
+        {
+            Format = "GlassPlatform.Trace",
+            Version = 1,
+            ExportedUtc = DateTime.UtcNow,
+            StudioPid = Environment.ProcessId,
+            TargetPid = targetPid,
+            TargetHwnd = targetHwnd,
+            TargetClass = targetClass,
+            Entries = entries,
+            Threads = threads.Select(thread => new ThreadExport(
+                thread.ThreadId,
+                thread.Rows.Select(row => new RowExport(
+                    row.Number,
+                    row.Node.RawIndex,
+                    row.Node.Entry.Api,
+                    row.ApiText,
+                    row.Module,
+                    row.TimeText,
+                    row.Level,
+                    row.SessionKind.ToString(),
+                    row.Node.IsCloser,
+                    row.Node.IsUnmatchedCloser,
+                    row.Node.IsUnclosed,
+                    row.Node.IsBufferedCacheDc,
+                    row.AnomalyText)).ToList())).ToList(),
+        };
+        return JsonSerializer.Serialize(payload, JsonOptions) + "\n";
+    }
+}

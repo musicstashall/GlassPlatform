@@ -935,6 +935,7 @@
                                             <ComboBoxItem Content="Default" />
                                             <ComboBoxItem Content="Hover" />
                                             <ComboBoxItem Content="Scroll" />
+                                            <ComboBoxItem Content="Select" />
                                         </ComboBox>
                                         <Button x:Name="TraceButton" Grid.Row="0" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" Margin="8,0,0,6" MinWidth="150" />
                                     </Grid>

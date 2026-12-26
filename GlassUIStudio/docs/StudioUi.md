@@ -219,7 +219,10 @@ switch between the UI thread (`trace requested/branch`,
 
 Trace stimulus modes (card combo):
 `Default` repaints the target; `Hover` posts synthetic `WM_MOUSEMOVE`
-into the element; `Scroll` saves the scroll position, posts
+into the element; `Select` (for text input fields — on other controls
+the caller takes responsibility) posts a fast synthetic down/drag/up a
+few pixels wide inside the field to place the caret and select about
+one character; `Scroll` saves the scroll position, posts
 `WM_MOUSEWHEEL` (plus `SB_LINEDOWN` to the scroll owner) and restores
 the saved position after the snapshot (`SB_THUMBPOSITION`), then
 posts a virtual move-out/`WM_MOUSELEAVE` and repaints the frame
@@ -234,7 +237,7 @@ platform is running, when the probe path is not used. While aiming,
 mouse moves reach the target normally (swallowing `WM_MOUSEMOVE` in
 the hook froze the target cursor); instead, at lock the element under
 the cursor is returned to its default state (move-out + `WM_MOUSELEAVE`,
-`BST_HOT` verified), so trace preparation starts clean. For every trace mode (Default, Hover, Scroll) the lock releases
+`BST_HOT` verified), so trace preparation starts clean. For every trace mode (Default, Hover, Scroll, Select) the lock releases
 capture and moves the physical cursor out of the element: synthetic
 move-out does not clear `BST_HOT` while the physical cursor still
 stands over the element (the control re-hovers on the next real
@@ -318,8 +321,9 @@ Probe path, foreground (all before `trace result`):
    then `installed (probe detours + sessions)` (target process).
 6. `probe stage=attach ... elapsedMs=`.
 7. `probe stage=stimulus-hover-settle ...` (Hover only, before the
-   stimulus), then `probe stage=stimulus-hover hit=...` or
-   `probe stage=stimulus-scroll saved=...` — Hover/Scroll modes only;
+   stimulus), then `probe stage=stimulus-hover hit=...`,
+   `probe stage=stimulus-select hit=...` or
+   `probe stage=stimulus-scroll saved=...` — Hover/Select/Scroll modes only;
    Default mode repaints instead and logs nothing here.
 8. `probe stage=snapshot ... entries=N` after the adaptive window.
 9. `probe trace read pid=... raw=N dbg=[...]`.
@@ -348,7 +352,12 @@ background write, and was finally cancelled entirely: the stage lines
 above carry the same diagnostic value without file IO on the trace
 path. If ring-level forensics are needed again, restore that pattern
 — asynchronous write only, never blocking the capture — not the
-original synchronous form.
+original synchronous form. User-invoked export is separate: the trace
+list context menu item "Export to file" opens a save dialog and writes
+the current analyzed trace as JSON through `TraceJsonExporter` (a
+`GlassPlatform.Trace` v1 header, the analyzed `Entries`, and
+`Threads[].Rows` projection rows referencing them by `RawIndex`). It
+never runs automatically on the capture path.
 
 Deviation hints: no `stage=inject` — stuck in injection or module-base
 search; `stage=attach` far above the previous capture — use the native

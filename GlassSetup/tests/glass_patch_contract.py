@@ -926,6 +926,11 @@ assert 'BorderThickness="3" CornerRadius="6"' in xaml
 assert 'Background="Transparent" IsHitTestVisible="False"' in xaml
 assert "Snapshot JSON diagnostics were removed" in (root / "GlassUIStudio/docs/StudioUi.md").read_text(encoding="utf-8")
 assert "TraceStimulusMode" in trace_client and "SendHover" in (root / "GlassUIStudio/Services/TraceStimulus.cs").read_text(encoding="utf-8")
+_stimulus_text = (root / "GlassUIStudio/Services/TraceStimulus.cs").read_text(encoding="utf-8")
+assert "Select = 3" in _stimulus_text and "SendSelect" in _stimulus_text and "WM_LBUTTONDOWN" in _stimulus_text and "RestoreSelect" in _stimulus_text
+assert 'Content="Select"' in main_xaml
+assert "TraceJsonExporter" in main_cs and "Экспортировать в файл" in main_cs and "FileSavePicker" in main_cs
+assert "GlassPlatform.Trace" in (root / "GlassUIStudio/Services/TraceJsonExporter.cs").read_text(encoding="utf-8")
 assert "TraceStimulusCombo" in main_xaml and "TraceStimulusCombo" in main_cs
 assert "Btn_Repaint" not in main_cs and "HighlightButton" not in main_xaml and "Repaint_Click" not in main_cs
 assert "TraceStimulusRow_SizeChanged" in main_cs and "TraceStimulusRow" in main_xaml

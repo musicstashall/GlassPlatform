@@ -47,8 +47,14 @@ public sealed partial class MainWindow : Window
     // Сессионная трасса поколение сбрасывает в -1.
     private long _activeProbeGeneration = -1;
 
-    // Выбранный путь трассировки (Default/Hover/Scroll) из карточки зонда.
+    // Выбранный путь трассировки (Default/Hover/Scroll/Select) из карточки зонда.
     private TraceStimulusMode _traceStimulusMode = TraceStimulusMode.Default;
+    // Последняя применённая трасса для «Экспортировать в файл»: raw-набор
+    // хранится отдельно от проекции, цель — по info на момент захвата.
+    private IReadOnlyList<TraceRawEntry> _currentTraceRaw = [];
+    private uint _currentTraceTargetPid;
+    private long _currentTraceTargetHwnd;
+    private string _currentTraceTargetClass = "";
     private PatchSessionClient? _sessionPreview;
     private bool _previewSucceeded;
     private string _treeFilter = "";
@@ -2077,6 +2083,7 @@ public sealed partial class MainWindow : Window
         SetTraceAnalysisProgress(92);
         var applyWatch = System.Diagnostics.Stopwatch.StartNew();
         ApplyTraceLogProjection(projection);
+        _currentTraceRaw = raw;
         StudioLog.Info($"trace log applied ms={applyWatch.ElapsedMilliseconds}");
     }
 
@@ -3234,14 +3241,50 @@ public sealed partial class MainWindow : Window
         var rowItem = new MenuFlyoutItem { Text = "Копировать строку" };
         rowItem.Click += (_, _) => CopyTextToClipboard(
             $"{row.Number.ToString(CultureInfo.InvariantCulture)}\t{row.TimeText}\t{row.Module}\t{row.ApiText}");
+        var exportItem = new MenuFlyoutItem { Text = "Экспортировать в файл" };
+        exportItem.Click += async (_, _) => await ExportTraceToFileAsync();
         var flyout = new MenuFlyout();
         flyout.Items.Add(cellItem);
         flyout.Items.Add(rowItem);
+        flyout.Items.Add(exportItem);
         if (e.TryGetPosition(item, out var showPosition))
             flyout.ShowAt(item, showPosition);
         else
             flyout.ShowAt(item);
         e.Handled = true;
+    }
+
+    // Штатный экспорт текущей трассы в JSON через диалог сохранения:
+    // формат собирает TraceJsonExporter из сохранённого raw-набора и
+    // строк проекции; запись — только по команде пользователя.
+    private async Task ExportTraceToFileAsync()
+    {
+        if (!HasTraceSnapshot() || _currentTraceRaw.Count == 0)
+            return;
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileSavePicker
+            {
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
+                DefaultFileExtension = ".json",
+                SuggestedFileName = $"glass-trace-{_currentTraceTargetPid}-{DateTime.Now:yyyyMMdd-HHmmss}.json",
+            };
+            picker.FileTypeChoices.Add("JSON trace", new List<string> { ".json" });
+            WinRT.Interop.InitializeWithWindow.Initialize(
+                picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSaveFileAsync();
+            if (file is null)
+                return;
+            var json = TraceJsonExporter.Serialize(
+                _currentTraceRaw, TraceThreads,
+                _currentTraceTargetPid, _currentTraceTargetHwnd, _currentTraceTargetClass);
+            await Task.Run(() => File.WriteAllText(file.Path, json, new System.Text.UTF8Encoding(false)));
+            StudioLog.Info($"trace exported path=\"{file.Path}\" entries={_currentTraceRaw.Count}");
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn($"trace export failed: {ex.Message}");
+        }
     }
 
     private static TraceLogRowViewModel? FindTraceLogRow(DependencyObject? node)
@@ -3414,6 +3457,7 @@ public sealed partial class MainWindow : Window
             scroll.ViewChanged -= TraceLogScroll_ViewChanged;
         _traceLogScrollOwners.Clear();
         TraceThreads.Clear();
+        _currentTraceRaw = [];
         UpdateTraceUiState();
     }
 
@@ -7140,6 +7184,9 @@ public sealed partial class MainWindow : Window
 
             // RefreshTraceLog builds the plain projection on a worker and only
             // then applies it to XAML on this UI continuation.
+            _currentTraceTargetPid = info.ProcessId;
+            _currentTraceTargetHwnd = info.Hwnd.ToInt64();
+            _currentTraceTargetClass = info.ClassName;
             SetTraceAnalysisProgress(78);
             await RefreshTraceLog(raw);
             SetTraceAnalysisProgress(96);
@@ -7359,6 +7406,10 @@ public sealed partial class MainWindow : Window
                     TraceStimulus.MoveHoverWithin(info.Hwnd, hoverHit);
                     StudioLog.Info($"session trace stimulus=hover hit=0x{hoverHit.ToInt64():X}");
                     break;
+                case TraceStimulusMode.Select:
+                    hoverHit = TraceStimulus.SendSelect(info.Hwnd);
+                    StudioLog.Info($"session trace stimulus=select hit=0x{hoverHit.ToInt64():X}");
+                    break;
                 case TraceStimulusMode.Scroll:
                     scrollSave = TraceStimulus.SendScroll(info.Hwnd);
                     StudioLog.Info($"session trace stimulus=scroll saved={(scrollSave is null ? "none" : $"owner=0x{scrollSave.Owner.ToInt64():X} vert={scrollSave.VertPos} horz={scrollSave.HorzPos}")}");
@@ -7407,6 +7458,8 @@ public sealed partial class MainWindow : Window
             // не попадают.
             if (stimulus == TraceStimulusMode.Hover && hoverHit != IntPtr.Zero)
                 await Task.Run(() => TraceStimulus.RestoreHover(hoverHit));
+            else if (stimulus == TraceStimulusMode.Select && hoverHit != IntPtr.Zero)
+                await Task.Run(() => TraceStimulus.RestoreSelect(hoverHit));
             else if (stimulus == TraceStimulusMode.Scroll && scrollSave is not null)
                 await Task.Run(() => TraceStimulus.RestoreScroll(scrollSave));
             progress?.Report(0.40);

@@ -108,17 +108,13 @@ truncated and `PatchSessionClient` logs
 `session trace ring overflow`; an unmatched closer in that case must not be
 interpreted as a native or managed session-pairing failure.
 
-For temporary raw-order and session diagnosis, every stable snapshot is also
-written as JSON to `%LOCALAPPDATA%\GlassPlatform\Logs\TraceSnapshots`. The file
-contains the capture UTC time, capture uptime (`CaptureTick64`), target PID, and
-the complete `TraceSnapshot`: `Entries`, `DebugValues`, `Head`, and `Total`. The
-entry array retains logical
-ring order and every `TraceRawEntry` field before module resolution and Tick64
-sorting. Export is best-effort; an I/O or serialization failure only writes a
-Studio warning and does not fail the trace. Each stable capture, including a
-recapture, gets a separate file. This diagnostic JSON export is separate from
-LogViewer's Windows process-minidump command and is intended to be removed
-after the raw-order investigation.
+There is no automatic snapshot JSON export on the capture path. The
+user-invoked "Export to file" item in the trace list context menu opens
+a save dialog and writes the current analyzed trace as JSON through
+`TraceJsonExporter`: a `GlassPlatform.Trace` v1 header (export time,
+studio/target pid, target hwnd/class), the analyzed `Entries` in
+snapshot order, and the `Threads[].Rows` projection rows referencing
+them by `RawIndex`.
 
 The initial snapshot is taken **before** the stop command, as required. After
 the stop, callers compare `Head`/`Total` with the current cursors and recapture

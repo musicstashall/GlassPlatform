@@ -8,6 +8,7 @@ public enum TraceStimulusMode
     Default = 0,
     Hover = 1,
     Scroll = 2,
+    Select = 3,
 }
 
 // Синтетические стимулы отрисовки (ховер/скролл) для записи трассы без
@@ -24,6 +25,9 @@ public static class TraceStimulus
     private const uint WM_VSCROLL = 0x0115;
     private const uint WM_MOUSELEAVE = 0x02A3;
     private const uint WM_MOUSEWHEEL = 0x020A;
+    private const uint WM_LBUTTONDOWN = 0x0201;
+    private const uint WM_LBUTTONUP = 0x0202;
+    private const int MK_LBUTTON = 0x0001;
     private const uint BM_GETSTATE = 0x00F2;
     private const int BST_HOT = 0x0200;
     private const int SB_HORZ = 0;
@@ -64,16 +68,11 @@ public static class TraceStimulus
         return false;
     }
 
-    // Центр клиентской области цели в экранных координатах и окно под этой
+    // Точка клиентской области в экранных координатах и окно под этой
     // точкой (если оно — цель или её потомок; иначе сама цель).
     private static (IntPtr Hit, NativeMethods.POINT ClientPoint, NativeMethods.POINT ScreenPoint)
-        StimulusTarget(IntPtr hwnd)
+        StimulusTargetAt(IntPtr hwnd, NativeMethods.POINT client)
     {
-        var client = new NativeMethods.POINT();
-        if (hwnd == IntPtr.Zero || !NativeMethods.GetClientRect(hwnd, out var rect))
-            return (hwnd, client, client);
-        client.X = rect.Left + rect.Width / 2;
-        client.Y = rect.Top + rect.Height / 2;
         var screen = client;
         NativeMethods.ClientToScreen(hwnd, ref screen);
         var hit = NativeMethods.WindowFromPoint(screen);
@@ -82,6 +81,18 @@ public static class TraceStimulus
         var hitClient = screen;
         NativeMethods.ScreenToClient(hit, ref hitClient);
         return (hit, hitClient, screen);
+    }
+
+    // Центр клиентской области цели и окно под этой точкой.
+    private static (IntPtr Hit, NativeMethods.POINT ClientPoint, NativeMethods.POINT ScreenPoint)
+        StimulusTarget(IntPtr hwnd)
+    {
+        var client = new NativeMethods.POINT();
+        if (hwnd == IntPtr.Zero || !NativeMethods.GetClientRect(hwnd, out var rect))
+            return (hwnd, client, client);
+        client.X = rect.Left + rect.Width / 2;
+        client.Y = rect.Top + rect.Height / 2;
+        return StimulusTargetAt(hwnd, client);
     }
 
     // Ждать, пока счётчик кольца не меняется quietMs (и, если заданы,
@@ -163,6 +174,47 @@ public static class TraceStimulus
         NativeMethods.ClientToScreen(hwnd, ref point);
         NativeMethods.ScreenToClient(hit, ref point);
         NativeMethods.PostMessageW(hit, WM_MOUSEMOVE, IntPtr.Zero, PackPoint(point.X, point.Y));
+    }
+
+    // Select: поставить каретку в поле ввода и выделить несколько пикселей
+    // (примерно один символ) синтетическим drag'ом. Режим рассчитан на
+    // текстовые поля; на контролах другого типа ответственность за
+    // результат несёт пользователь. Сообщения шлются без задержек:
+    // очередь окна сохраняет порядок, drag успевает отрисоваться.
+    // Возвращает окно, которому слали сообщения (для RestoreSelect).
+    public static IntPtr SendSelect(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !NativeMethods.GetClientRect(hwnd, out var rect) ||
+            rect.Width <= 0 || rect.Height <= 0)
+            return hwnd;
+        var start = new NativeMethods.POINT
+        {
+            X = rect.Left + Math.Min(8, Math.Max(1, rect.Width / 4)),
+            Y = rect.Top + rect.Height / 2,
+        };
+        var (hit, client, _) = StimulusTargetAt(hwnd, start);
+        const int dragPixels = 10;
+        NativeMethods.PostMessageW(hit, WM_MOUSEMOVE, IntPtr.Zero, PackPoint(client.X, client.Y));
+        NativeMethods.PostMessageW(hit, WM_LBUTTONDOWN, new IntPtr(MK_LBUTTON), PackPoint(client.X, client.Y));
+        for (var step = 2; step <= dragPixels; step += 2)
+        {
+            NativeMethods.PostMessageW(hit, WM_MOUSEMOVE, new IntPtr(MK_LBUTTON),
+                PackPoint(client.X + step, client.Y));
+        }
+        var endX = client.X + dragPixels;
+        NativeMethods.PostMessageW(hit, WM_LBUTTONUP, IntPtr.Zero, PackPoint(endX, client.Y));
+        NativeMethods.PostMessageW(hit, WM_MOUSEMOVE, IntPtr.Zero, PackPoint(endX, client.Y));
+        return hit;
+    }
+
+    // Увести «курсор» из поля после Select (выделение/каретка остаются
+    // как есть: это результат стимула, а не hover-состояние кнопки).
+    public static void RestoreSelect(IntPtr hit)
+    {
+        if (hit == IntPtr.Zero || !NativeMethods.IsWindow(hit))
+            return;
+        NativeMethods.PostMessageW(hit, WM_MOUSEMOVE, IntPtr.Zero, PackPoint(-8, -8));
+        NativeMethods.PostMessageW(hit, WM_MOUSELEAVE, IntPtr.Zero, IntPtr.Zero);
     }
 
     // Увести «курсор» из элемента и сбросить HOT кнопкам: move за пределы +

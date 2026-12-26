@@ -980,6 +980,10 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                     TraceStimulus.MoveHoverWithin(hwnd, hoverHit);
                     StudioLog.Info($"probe stage=stimulus-hover pid={pid} hit=0x{hoverHit.ToInt64():X}");
                     break;
+                case TraceStimulusMode.Select:
+                    hoverHit = TraceStimulus.SendSelect(hwnd);
+                    StudioLog.Info($"probe stage=stimulus-select pid={pid} hit=0x{hoverHit.ToInt64():X}");
+                    break;
                 case TraceStimulusMode.Scroll:
                     scrollSave = TraceStimulus.SendScroll(hwnd);
                     StudioLog.Info($"probe stage=stimulus-scroll pid={pid} saved={(scrollSave is null ? "none" : $"owner=0x{scrollSave.Owner.ToInt64():X} vert={scrollSave.VertPos} horz={scrollSave.HorzPos}")}");
@@ -1152,6 +1156,9 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                 {
                     case TraceStimulusMode.Hover when hoverHit != IntPtr.Zero:
                         TraceStimulus.RestoreHover(hoverHit);
+                        break;
+                    case TraceStimulusMode.Select when hoverHit != IntPtr.Zero:
+                        TraceStimulus.RestoreSelect(hoverHit);
                         break;
                     case TraceStimulusMode.Scroll when scrollSave is not null:
                         TraceStimulus.RestoreScroll(scrollSave);
