@@ -159,9 +159,12 @@ header viewport width: dragging a separator to (or past) the right edge
 keeps widening the column, and the excess goes into the horizontal scroll
 range of the list (the header follows via the synced header scroll viewer). During a drag the already-realized rows and headers move visually in
 real time (collected once per drag); the view-model widths of all threads
-are committed on release. Row fills cover `max(content width, tree viewport
-width)` and follow viewport resizes, so the fill edge never clips at the
-sides when the Studio columns change width.
+are committed on release. The content minimum width follows the trace
+list's available width: while the widest row fits the viewport there is
+no horizontal scrolling; a wider row stretches the content to the
+maximum row width (the tree's horizontal bar is `Auto`). Row fills and
+the header follow the same width and viewport resizes, so the fill edge
+never clips at the sides.
 Every horizontally scrolling surface — trace tree, window tree, element
 table, API params card — carries 18 px bottom padding inside its scrollable
 content so the horizontal scrollbar never covers the last row.

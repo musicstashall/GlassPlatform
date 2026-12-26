@@ -733,7 +733,8 @@ assert "e.KeyModifiers" not in main_cs and "IsVirtualKeyDown" in main_cs
 assert "FindAncestor<TreeViewItem>(source)" in main_cs
 assert "SplitTraceLogApiText" in main_cs and "ApiTextBody" in main_xaml
 assert "ConfigureTraceLogHorizontalScroll" in main_cs
-assert "ScrollBarVisibility.Visible" in main_cs
+assert "TraceLogMinimumContentWidth" not in main_cs and "ScrollBarVisibility.Auto" in main_cs
+assert "ScrollBarVisibility.Auto" in main_cs
 assert "presenter.Margin" in main_cs and "ItemsPresenter" in main_cs
 assert 'Width="{x:Bind Row.FillWidth, Mode=OneWay}"' in main_xaml
 assert "FitPathToWidth" in main_cs and "public double FillWidth" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")

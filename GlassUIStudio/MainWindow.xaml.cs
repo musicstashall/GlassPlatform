@@ -964,7 +964,6 @@ public sealed partial class MainWindow : Window
     private double _logNumberWidth = 44;
     private double _logTimeWidth = 92;
     private double _logModuleWidth = 132;
-    private const double TraceLogMinimumContentWidth = 720;
     private const double TraceLogApiMinimumWidth = 260;
     private const double TraceLogApiCharacterWidth = 8;
     private const int TraceLogApiMaxEstimateChars = 110;
@@ -1276,34 +1275,26 @@ public sealed partial class MainWindow : Window
             Math.Min(row.ApiText.Length, TraceLogApiMaxEstimateChars) * TraceLogApiCharacterWidth);
         var anomalyWidth = string.IsNullOrEmpty(row.AnomalyText)
             ? 0 : 4 + row.AnomalyText.Length * TraceLogAnomalyCharacterWidth;
-        return Math.Max(TraceLogMinimumContentWidth,
-            fixedWidth + row.IndentWidth + 24 + apiWidth + anomalyWidth + 8);
+        return fixedWidth + row.IndentWidth + 24 + apiWidth + anomalyWidth + 8;
     }
 
+    // Минимум ширины содержимого — доступная ширина списка трассы
+    // (ViewportWidth): пока самая широкая строка не превышает вьюпорт,
+    // ширина равна вьюпорту и горизонтальной прокрутки нет; широкая
+    // строка растягивает содержимое до максимума по строкам. Заливка
+    // строк и заголовок следуют за той же шириной без обрезки по бокам.
     private static void UpdateTraceContentWidth(TraceThreadLogViewModel thread)
     {
-        var contentWidth = TraceLogMinimumContentWidth;
+        var contentWidth = thread.ViewportWidth;
         foreach (var row in thread.Rows)
         {
-            var rowWidth = TraceLogRowContentWidth(row);
+            var rowWidth = Math.Max(thread.ViewportWidth, TraceLogRowContentWidth(row));
             row.ContentWidth = rowWidth;
             contentWidth = Math.Max(contentWidth, rowWidth);
         }
-        var fillWidth = Math.Max(contentWidth, thread.ViewportWidth);
         foreach (var row in thread.Rows)
-            row.FillWidth = fillWidth;
+            row.FillWidth = contentWidth;
         thread.ContentWidth = contentWidth;
-    }
-
-    // Заливка потока = max(ширина содержимого, ширина вьюпорта): при
-    // расширении колонки студии фон дотягивается до правого края, при
-    // сужении — следует за прокручиваемой областью, а не центрируется
-    // и не обрезается по бокам.
-    private static void UpdateTraceFillWidth(TraceThreadLogViewModel thread)
-    {
-        var fillWidth = Math.Max(thread.ContentWidth, thread.ViewportWidth);
-        foreach (var row in thread.Rows)
-            row.FillWidth = fillWidth;
     }
 
     private void UpdateTraceContentWidths()
@@ -2126,7 +2117,8 @@ public sealed partial class MainWindow : Window
     {
         if (FindDescendant<ScrollViewer>(tree) is { } scroll)
         {
-            scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Visible;
+            // Auto: полоса появляется только когда строка шире вьюпорта.
+            scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
             scroll.HorizontalScrollMode = ScrollMode.Enabled;
         }
         // Нижний отступ внутри прокручиваемой области: Padding самого
@@ -2157,7 +2149,7 @@ public sealed partial class MainWindow : Window
         if (Math.Abs(thread.ViewportWidth - e.NewSize.Width) <= 0.5)
             return;
         thread.ViewportWidth = e.NewSize.Width;
-        UpdateTraceFillWidth(thread);
+        UpdateTraceContentWidth(thread);
     }
 
     private void TraceLogTree_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs e)

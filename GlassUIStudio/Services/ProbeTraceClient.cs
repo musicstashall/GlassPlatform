@@ -208,13 +208,13 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     // Единая ширина заливок строки: ширина всего потока (thread.ContentWidth),
     // чтобы правый край фона сессий был прямой линией через всю
     // прокручиваемую область, а не лесенкой по ширинам отдельных строк.
-    private double _fillWidth = 720;
+    private double _fillWidth;
     public double FillWidth
     {
         get => _fillWidth;
         set { if (_fillWidth != value) { _fillWidth = value; OnPropertyChanged(); } }
     }
-    private double _contentWidth = 720;
+    private double _contentWidth;
     public double ContentWidth
     {
         get => _contentWidth;
@@ -359,7 +359,7 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
     public List<TraceLogNode> Roots { get; } = [];
     public ObservableCollection<TraceLogRowViewModel> RootRows { get; } = [];
     public ObservableCollection<TraceLogRowViewModel> Rows { get; } = [];
-    private double _contentWidth = 720;
+    private double _contentWidth;
     public double ContentWidth
     {
         get => _contentWidth;
