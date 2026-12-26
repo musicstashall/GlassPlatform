@@ -146,6 +146,7 @@ public sealed partial class MainWindow : Window
         _probe.Faulted += OnProbeFaulted;
         _probe.ArchMismatchChanged += OnProbeArchMismatch;
         _probe.MoveCursorAwayOnLock = _traceStimulusMode == TraceStimulusMode.Hover;
+        StudioLog.Info($"trace stimulus initial mode={_traceStimulusMode} cursorAwayOnLock={_probe.MoveCursorAwayOnLock}");
         _traceClient.MouseMoveBlockChanged = blocked => _probe.SetMouseMoveBlocked(blocked);
         Closed += (_, _) =>
         {

@@ -525,6 +525,8 @@ public sealed class ProbeService : IDisposable
         y = Math.Clamp(y, top, top + Math.Max(0, height - 1));
         if (NativeMethods.SetCursorPos(x, y))
             StudioLog.Info($"lock cursor moved away -> ({x},{y}) rect=[{rect.Left},{rect.Top} {rect.Width}x{rect.Height}]");
+        else
+            StudioLog.Warn($"lock cursor move away failed err={Marshal.GetLastWin32Error()} -> ({x},{y})");
     }
 
     private void LockAt(NativeMethods.POINT pt)
@@ -548,6 +550,7 @@ public sealed class ProbeService : IDisposable
         // hover-режиме сначала отпускаем capture и физически уводим
         // курсор за пределы элемента, затем шлём синтетический restore.
         NativeMethods.ReleaseCapture();
+        StudioLog.Info($"lock cursor-away armed={MoveCursorAwayOnLock}");
         if (MoveCursorAwayOnLock)
             MoveCursorAway(info.HighlightRect);
         var hoverHit = NativeMethods.WindowFromPoint(pt);

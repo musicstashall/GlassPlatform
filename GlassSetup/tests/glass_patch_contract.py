@@ -942,6 +942,7 @@ assert "WaitForQuietAsync" in main_cs and "HoverMinimumMs" in main_cs
 assert "MoveCursorAwayOnLock" in probe_service and "SetMouseMoveBlocked" in probe_service
 assert "SetCursorPos" in native_cs and "MoveCursorAway" in probe_service
 assert "MouseMoveBlockChanged" in trace_client and "MouseMoveBlockChanged" in main_cs
+assert "lock cursor-away armed=" in probe_service and "trace stimulus initial mode=" in main_cs
 assert "Task.Run(() => session!.CaptureTraceSnapshot())" in main_cs
 assert "Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot))" in main_cs
 assert "await RefreshTraceLog(raw)" in main_cs
