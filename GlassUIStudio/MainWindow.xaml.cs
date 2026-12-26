@@ -1924,7 +1924,7 @@ public sealed partial class MainWindow : Window
     {
         if (FindDescendant<ScrollViewer>(tree) is { } scroll)
         {
-            scroll.HorizontalScrollBarVisibility = Visibility.Visible;
+            scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Visible;
             scroll.HorizontalScrollMode = ScrollMode.Enabled;
         }
     }

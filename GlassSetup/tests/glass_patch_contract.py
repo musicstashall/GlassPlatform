@@ -733,6 +733,7 @@ assert "e.KeyModifiers" not in main_cs and "IsVirtualKeyDown" in main_cs
 assert "FindAncestor<TreeViewItem>(source)" in main_cs
 assert "SplitTraceLogApiText" in main_cs and "ApiTextBody" in main_xaml
 assert "ConfigureTraceLogHorizontalScroll" in main_cs
+assert "ScrollBarVisibility.Visible" in main_cs
 assert "class CallParamRow : INotifyPropertyChanged" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 # «Параметры API» — сигнатурные имена по выбранному API, а не generic
 # Part/State из слотов записи: DrawTextW показывает format, ExtTextOut —
