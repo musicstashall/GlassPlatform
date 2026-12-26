@@ -1311,22 +1311,25 @@ public sealed partial class MainWindow : Window
     // (ViewportWidth с вертикальной полосой): пока самая широкая строка
     // не превышает её,
     // ширина равна вьюпорту и горизонтальной прокрутки нет; широкая
-    // строка растягивает содержимое до максимума по строкам. Заливка
-    // строки — вся прокручиваемая ширина (содержимое + правый отступ
-    // presenter), чтобы фон доходил до правого края списка; заголовок
-    // следует за шириной содержимого без обрезки по бокам.
+    // строка растягивает содержимое до максимума по строкам. Запас под
+    // вертикальную полосу (RightPaddingWidth) добавлен один раз — к
+    // естественной ширине строк: так текст у правого края прокрутки
+    // останавливается перед полосой, а диапазон прокрутки не растёт,
+    // пока строки помещаются во вьюпорт. Заливка строки — ширина всего
+    // содержимого, поэтому фон доходит до правого края списка.
     private static void UpdateTraceContentWidth(TraceThreadLogViewModel thread)
     {
+        var requiredWidth = thread.ViewportWidth + thread.RightPaddingWidth;
         var contentWidth = thread.ViewportWidth;
         foreach (var row in thread.Rows)
         {
-            var rowWidth = Math.Max(thread.ViewportWidth, TraceLogRowContentWidth(row));
+            var rowWidth = Math.Max(requiredWidth,
+                TraceLogRowContentWidth(row) + thread.RightPaddingWidth);
             row.ContentWidth = rowWidth;
             contentWidth = Math.Max(contentWidth, rowWidth);
         }
-        var fillWidth = contentWidth + thread.RightPaddingWidth;
         foreach (var row in thread.Rows)
-            row.FillWidth = fillWidth;
+            row.FillWidth = contentWidth;
         thread.ContentWidth = contentWidth;
     }
 
@@ -2154,16 +2157,16 @@ public sealed partial class MainWindow : Window
             scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
             scroll.HorizontalScrollMode = ScrollMode.Enabled;
         }
-        // Нижний и правый отступы внутри прокручиваемой области: Padding
-        // самого TreeView в прокручиваемую область не включается, и полосы
-        // прокрутки перекрывали нижнюю строку и правый край даже в конце
-        // прокрутки. Правый отступ обновится в RefreshTraceThreadWidth,
-        // когда полоса получит фактическую ширину.
-        var barWidth = TraceTreeVerticalBarWidth(tree);
+        // Нижний отступ внутри прокручиваемой области: Padding самого
+        // TreeView в прокручиваемую область не включается, и полоса
+        // прокрутки перекрывала нижнюю строку даже в конце списка.
+        // Правый запас под вертикальную полосу — не отступ presenter
+        // (он добавлял бы диапазон прокрутки), а часть требуемой ширины
+        // строк (TraceTreeRightPadding); обновится в RefreshTraceThreadWidth.
         if (TraceThreadForTree(tree) is { } thread)
-            thread.RightPaddingWidth = barWidth;
+            thread.RightPaddingWidth = TraceTreeRightPadding(tree);
         if (FindDescendant<ItemsPresenter>(tree) is { } presenter)
-            presenter.Margin = new Thickness(0, 0, barWidth, 20);
+            presenter.Margin = new Thickness(0, 0, 0, 20);
         // Контейнеры могли быть реализованы до включения горизонтальной
         // прокрутки (Loaded приходит после первого прохода раскладки):
         // перемеряем дерево в новой конфигурации.
@@ -2192,14 +2195,31 @@ public sealed partial class MainWindow : Window
         return 0;
     }
 
-    // Требуемая ширина списка трассы: вьюпорт внутреннего ScrollViewer
-    // плюс ширина его вертикальной полосы прокрутки.
+    // Запас под вертикальную полосу — только в оверлейном режиме, когда
+    // полоса плавает поверх вьюпорта и не уменьшает его: полоса видна, а
+    // вьюпорт равен полной ширине контрола. В обычном режиме полоса уже
+    // вне вьюпорта, запас не нужен и не должен добавляться к ширине.
+    private static double TraceTreeRightPadding(TreeView tree)
+    {
+        var barWidth = TraceTreeVerticalBarWidth(tree);
+        if (barWidth <= 0)
+            return 0;
+        var scroll = FindDescendant<ScrollViewer>(tree);
+        return scroll is not null && tree.ActualWidth > 0 &&
+               scroll.ViewportWidth >= tree.ActualWidth - 0.5
+            ? barWidth
+            : 0;
+    }
+
+    // Базовая требуемая ширина поверхности строки: вьюпорт без запаса
+    // под вертикальную полосу (запас добавляется один раз — к ширине
+    // самой широкой строки в UpdateTraceContentWidth).
     private static double TraceTreeViewportWidth(TreeView tree)
     {
         var viewport = FindDescendant<ScrollViewer>(tree)?.ViewportWidth ?? 0;
         if (viewport <= 0)
             return tree.ActualWidth;
-        return viewport + TraceTreeVerticalBarWidth(tree);
+        return viewport - TraceTreeRightPadding(tree);
     }
 
     private void RefreshTraceThreadWidth(TreeView tree, TraceThreadLogViewModel thread)
@@ -2207,11 +2227,10 @@ public sealed partial class MainWindow : Window
         var viewport = TraceTreeViewportWidth(tree);
         if (viewport > 0)
             thread.ViewportWidth = viewport;
-        var barWidth = TraceTreeVerticalBarWidth(tree);
-        thread.RightPaddingWidth = barWidth;
+        thread.RightPaddingWidth = TraceTreeRightPadding(tree);
         UpdateTraceContentWidth(thread);
         if (FindDescendant<ItemsPresenter>(tree) is { } presenter)
-            presenter.Margin = new Thickness(0, 0, barWidth, 20);
+            presenter.Margin = new Thickness(0, 0, 0, 20);
     }
 
     // Ширину содержимого выставляем после загрузки окна и расстановки всех
@@ -2245,10 +2264,13 @@ public sealed partial class MainWindow : Window
         if (sender is not TreeView tree || TraceThreadForTree(tree) is not { } thread)
             return;
         var viewportWidth = TraceTreeViewportWidth(tree);
+        var rightPadding = TraceTreeRightPadding(tree);
         if (viewportWidth <= 0 ||
-            Math.Abs(thread.ViewportWidth - viewportWidth) <= 0.5)
+            (Math.Abs(thread.ViewportWidth - viewportWidth) <= 0.5 &&
+             Math.Abs(thread.RightPaddingWidth - rightPadding) <= 0.5))
             return;
         thread.ViewportWidth = viewportWidth;
+        thread.RightPaddingWidth = rightPadding;
         UpdateTraceContentWidth(thread);
     }
 

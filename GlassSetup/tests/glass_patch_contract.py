@@ -741,7 +741,7 @@ assert "TraceApiCharWidth" in main_cs and "TraceLogApiMinimumWidth" not in main_
 assert "presenter.Margin" in main_cs and "ItemsPresenter" in main_cs
 assert 'Width="{x:Bind Row.FillWidth, Mode=OneWay}"' in main_xaml
 assert "FitPathToWidth" in main_cs and "public double FillWidth" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
-assert "RightPaddingWidth" in main_cs and "contentWidth + thread.RightPaddingWidth" in main_cs
+assert "RightPaddingWidth" in main_cs and "TraceLogRowContentWidth(row) + thread.RightPaddingWidth" in main_cs and "TraceTreeRightPadding" in main_cs
 assert 'Canvas.ZIndex="1"' in main_xaml
 assert "AcrylicInAppFillColorDefaultBrush" in main_xaml and "TraceSearchBarShadow" in main_xaml
 assert "TraceSearchOptionsButton" in main_xaml and "TraceSearchMatchCaseItem" in main_xaml and "TraceSearchWrapItem" in main_xaml

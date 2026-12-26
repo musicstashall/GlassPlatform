@@ -166,14 +166,14 @@ maximum row width (the tree's horizontal bar is `Auto`), measured
 with the API text's real monospace advance (capped at 110 chars) so
 the widest row does not overstate its needed width. The
 available width is the tree scroll viewer's viewport measured after
-window load and splitter placement, plus the vertical scrollbar's
-width, so the required width accounts for the full list width; the
-items presenter also carries that width as right padding inside its
-scrollable content, so the right edge never sits under the vertical
-bar at maximum scroll. Row fills cover the full scrollable width
-(content width plus that right padding), so the background always
-reaches the right edge of the list; the header follows the content
-width and viewport resizes without clipping.
+window load and splitter placement. In overlay-bar mode the vertical
+bar's width is reserved exactly once — inside the widest row's
+required width — so text stops before the bar at maximum scroll
+without adding scroll range while rows fit; in reserved-bar mode the
+viewport already excludes the bar. Row fills cover the full content
+width, so the background always reaches the right edge of the list;
+the header follows the content width and viewport resizes without
+clipping.
 Every horizontally scrolling surface — trace tree, window tree, element
 table, API params card — carries 18 px bottom padding inside its scrollable
 content so the horizontal scrollbar never covers the last row.

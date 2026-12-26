@@ -205,9 +205,9 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public string ApiPrefix { get; set; } = "";
     public string ApiTextBody { get; set; } = "";
     public string ApiSuffix { get; set; } = "";
-    // Ширина заливок строки: вся прокручиваемая ширина потока
-    // (thread.ContentWidth + правый отступ presenter), чтобы фон доходил
-    // до правого края списка на любой горизонтальной прокрутке.
+    // Ширина заливок строки: ширина всего содержимого потока
+    // (thread.ContentWidth, уже с запасом под вертикальную полосу),
+    // чтобы фон доходил до правого края списка на любой прокрутке.
     private double _fillWidth;
     public double FillWidth
     {
@@ -369,9 +369,9 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
     // SizeChanged дерева): заливки строк не уже её, иначе при широкой
     // колонке студии фон обрывается справа, а не следует за шириной.
     public double ViewportWidth { get; set; }
-    // Правый отступ presenter внутри прокручиваемой области (= ширина
-    // вертикальной полосы): заливки строк шире содержимого на него и
-    // доходят до правого края прокручиваемой области.
+    // Запас под вертикальную полосу в оверлейном режиме (= её ширина):
+    // включается один раз в требуемую ширину строк, чтобы текст у
+    // правого края прокрутки останавливался перед полосой.
     private double _rightPaddingWidth;
     public double RightPaddingWidth
     {
