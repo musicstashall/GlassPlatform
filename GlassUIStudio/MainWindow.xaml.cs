@@ -78,6 +78,10 @@ public sealed partial class MainWindow : Window
     private string _whyAction = "";
     private string _whyExe = "";
     private DispatcherTimer? _platformTimer;
+    private DispatcherTimer? _captureAvailabilityTimer;
+    private WindowElement? _capturedElement;
+    private int _captureRequestSerial;
+    private bool _captureAvailabilityReady;
     private bool _syncingPlatformToggle;
     private bool _platformBusy;
     private bool _traceAnalysisRunning;
@@ -128,6 +132,7 @@ public sealed partial class MainWindow : Window
             // применит его при рескане в следующий запуск цели молча.
             if (_doc is not null && PatchStore.HasTemp(_doc.Id))
                 PatchStore.DiscardTemp(_doc.Id, out _);
+            StopCaptureAvailabilityMonitoring();
             _sessionPreview?.Dispose();
             _sessionPreview = null;
             _probe.Dispose();
@@ -1735,7 +1740,12 @@ public sealed partial class MainWindow : Window
             NumberWidth = new GridLength(options.NumberWidth),
             TimeWidth = new GridLength(options.TimeWidth),
             ModuleWidth = new GridLength(options.ModuleWidth),
-            Guides = guides,
+            // The closer's own parent column is represented by the expander
+            // slot. Keep only the opener's ancestor guides here; the row
+            // template draws the immediate-parent elbow in that slot.
+            Guides = node.IsCloser
+                ? guides.Take(Math.Max(0, ancestors.Count - 1)).ToList()
+                : guides,
         };
         node.ViewRow = row;
         thread.Rows.Add(row);
@@ -1945,7 +1955,7 @@ public sealed partial class MainWindow : Window
         CallCard.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
         CallParamsList.Visibility = Visibility.Visible;
         if (hasSnapshot && row is not null)
-            CallParamsList.ItemsSource = BuildCallParamRows(row.Raw, row.TimeAnchor);
+            CallParamsList.ItemsSource = BuildCallParamRows(row.Raw);
         else
             CallParamsList.ItemsSource = Array.Empty<CallParamRow>();
     }
@@ -2488,7 +2498,7 @@ public sealed partial class MainWindow : Window
         // Application.Current.Resources: стили живут в Grid.Resources
         // корня окна, lookup оттуда возвращает null и ронял студию).
         var panel = new StackPanel { Spacing = 2 };
-        foreach (var param in BuildCallParamRows(entry, logRow.TimeAnchor))
+        foreach (var param in BuildCallParamRows(entry))
         {
             var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 2, 0, 2) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -2524,28 +2534,27 @@ public sealed partial class MainWindow : Window
         await dialog.ShowAsync();
     }
 
-    // Параметры записи кольца: API, время, HWND, HDC, rect, цвет,
-    // part/state и return. Нулевые поля (кроме return) пропускаются;
-    // caller, caller offset и сессия в эту таблицу не выводятся.
-    private static List<CallParamRow> BuildCallParamRows(TraceRawEntry entry, TraceLogTimeAnchor anchor)
+    // Параметры записи кольца: HWND, HDC, rect, цвет, part/state и return.
+    // API и время уже показаны в строке лога, поэтому в эту таблицу не
+    // добавляем дублирующие служебные строки. Нулевые поля пропускаются
+    // (кроме return); caller, caller offset и сессия не выводятся.
+    // Table captions are deliberately hardcoded English, independent of the
+    // Studio language selected by the user.
+    private static List<CallParamRow> BuildCallParamRows(TraceRawEntry entry)
     {
-        var rows = new List<CallParamRow>
-        {
-            new() { Name = T("Call_Param_Api"), Value = entry.Api },
-            new() { Name = T("Call_Param_Time"), Value = FormatTraceLogTime(entry.Tick64, anchor) },
-        };
+        var rows = new List<CallParamRow>();
         if (entry.Hwnd != 0)
-            rows.Add(new() { Name = T("Call_Param_Hwnd"), Value = $"0x{entry.Hwnd:X}" });
+            rows.Add(new() { Name = "HWND", Value = $"0x{entry.Hwnd:X}" });
         if (entry.Hdc != 0)
-            rows.Add(new() { Name = T("Call_Param_Hdc"), Value = $"0x{entry.Hdc:X}" });
+            rows.Add(new() { Name = "HDC", Value = $"0x{entry.Hdc:X}" });
         if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
-            rows.Add(new() { Name = T("Call_Param_Rect"),
+            rows.Add(new() { Name = "Rect",
                              Value = $"({entry.Left}, {entry.Top}, {entry.Right}, {entry.Bottom})" });
         if (entry.Color != 0)
-            rows.Add(new() { Name = T("Call_Param_Color"), Value = $"0x{entry.Color:X}" });
+            rows.Add(new() { Name = "Color", Value = $"0x{entry.Color:X}" });
         if (entry.Part != 0 || entry.State != 0)
-            rows.Add(new() { Name = T("Call_Param_PartState"), Value = $"{entry.Part}, {entry.State}" });
-        rows.Add(new() { Name = T("Call_Param_Return"), Value = $"0x{entry.ReturnValue:X}" });
+            rows.Add(new() { Name = "Part / State", Value = $"{entry.Part}, {entry.State}" });
+        rows.Add(new() { Name = "return", Value = $"0x{entry.ReturnValue:X}" });
         for (var i = 0; i < rows.Count; i++)
             rows[i].IsAltRow = i % 2 == 1;
         return rows;
@@ -2624,18 +2633,10 @@ public sealed partial class MainWindow : Window
             RefreshTraceLogHeaders();
             RefreshTraceLogLanguage();
             CallTitleText.Text = T("Call_Card_Title");
-            CallParamNameHeader.Text = T("Call_Column_Parameter");
-            CallParamValueHeader.Text = T("Call_Column_Value");
-            // Имена параметров таблицы «Параметры API» берутся из
-            // BuildCallParamRows при выборе строки (T(...) на лету).
+            // Table headers and row captions are hardcoded English in XAML and
+            // BuildCallParamRows/BuildElementParamRows; switching Studio language
+            // must not translate only one side of a table.
             ElementTitleText.Text = T("Element_Title");
-            ElementClassLabel.Text = T("Element_Class");
-            ElementHwndLabel.Text = T("Element_Hwnd");
-            ElementSizeLabel.Text = T("Element_Size");
-            ElementPosLabel.Text = T("Element_Pos");
-            ElementScreenLabel.Text = T("Element_Screen");
-            ElementTextLabel.Text = T("Element_Text");
-            ElementProcessLabel.Text = T("Element_Process");
             ElementStyleLabel.Text = T("Element_Style");
             ElementExStyleLabel.Text = T("Element_ExStyle");
             ManageTitleText.Text = T("Manage_Title");
@@ -2745,6 +2746,10 @@ public sealed partial class MainWindow : Window
 
     private void OnProbeStateChanged(ProbeService.ProbeState state)
     {
+        // Hovering a new target replaces the captured snapshot with a live
+        // ancestor chain, so the old process must no longer drive this tree.
+        if (state == ProbeService.ProbeState.Aim || state == ProbeService.ProbeState.Interact)
+            StopCaptureAvailabilityMonitoring();
         _probeState = state;
         StudioLog.Info("probe state -> " + state);
         UpdateProbeStateUi();
@@ -2789,6 +2794,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            StopCaptureAvailabilityMonitoring();
             App.LogCrash("MainWindow.OnProbeLocked", ex);
             StudioLog.Error("probe lock handling failed: " + ex);
         }
@@ -2796,6 +2802,8 @@ public sealed partial class MainWindow : Window
 
     private async Task OnProbeLockedCore(WindowElement info)
     {
+        StartCaptureAvailabilityMonitoring(info);
+        var captureRequest = _captureRequestSerial;
         HoverText.Text = F("Locked_Format", info.DisplayName, info.ExeName, info.ProcessArch);
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
         // Лог предыдущей цели не должен переживать захват новой: при
@@ -2825,12 +2833,18 @@ public sealed partial class MainWindow : Window
         {
             StudioLog.Warn("background tree build failed: " + ex.Message);
         }
+        if (captureRequest != _captureRequestSerial || !ReferenceEquals(_capturedElement, info))
+            return;
         if (root is not null)
         {
             _treeRoot = root;
             ComputeNodeGlyphs(root);
             ApplyTree(root, selected, WindowNode.SelectedHighlightBrush);
         }
+        _captureAvailabilityReady = true;
+        RefreshCapturedTargetAvailability();
+        if (_capturedElement is null)
+            return;
         SelectNodeForEditing(info, _treeNodes.TryGetValue(info.Hwnd, out var tn) ? tn.Content as WindowNode : null);
         StatusText.Text = F("Status_LockedFormat", info.DisplayName);
         StudioLog.Info($"tree built: root={(_treeRoot?.ClassName ?? "")} nodes={(_treeRoot is null ? 0 : CountNodes(_treeRoot))}");
@@ -2843,12 +2857,16 @@ public sealed partial class MainWindow : Window
 
     private void OnProbeCancelled()
     {
+        // ProbeService keeps the selected snapshot after Cancel; availability
+        // monitoring must continue while that snapshot is still displayed.
         StatusText.Text = T("Status_ProbeExited");
         StudioLog.Info("probe session ended");
     }
 
     private void OnProbeFaulted(string message)
     {
+        // Keep checking the last captured target: a probe fault can be the
+        // first visible sign that its process or window has disappeared.
         StatusText.Text = F("Status_ProbeErrorFormat", message);
     }
 
@@ -3036,10 +3054,85 @@ public sealed partial class MainWindow : Window
             _probe.CancelProbe();
     }
 
+    // ── Captured target availability ─────────────────────────────────────────
+    private void StartCaptureAvailabilityMonitoring(WindowElement info)
+    {
+        StopCaptureAvailabilityMonitoring();
+        _capturedElement = info;
+        _captureAvailabilityReady = false;
+        _captureAvailabilityTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _captureAvailabilityTimer.Tick += OnCaptureAvailabilityTick;
+        _captureAvailabilityTimer.Start();
+    }
+
+    private void StopCaptureAvailabilityMonitoring()
+    {
+        // Invalidate an in-flight BuildTree continuation as well as the timer.
+        _captureRequestSerial++;
+        _captureAvailabilityReady = false;
+        if (_captureAvailabilityTimer is not null)
+        {
+            _captureAvailabilityTimer.Stop();
+            _captureAvailabilityTimer.Tick -= OnCaptureAvailabilityTick;
+            _captureAvailabilityTimer = null;
+        }
+        _capturedElement = null;
+    }
+
+    private void OnCaptureAvailabilityTick(object? sender, object? e) =>
+        RefreshCapturedTargetAvailability();
+
+    private void RefreshCapturedTargetAvailability()
+    {
+        if (!_captureAvailabilityReady || _capturedElement is not { } info)
+            return;
+        var availability = WindowProbe.GetCapturedProcessAvailability(info);
+        if (availability == CapturedProcessAvailability.NotFound)
+        {
+            ClearCapturedTarget();
+            return;
+        }
+
+        var root = _treeRoot;
+        if (root is null)
+            return;
+        if (availability == CapturedProcessAvailability.Exited ||
+            !NativeMethods.IsWindow(root.Hwnd))
+        {
+            // An exited target keeps its snapshot visible with every node red.
+            // A missing root makes the whole captured hierarchy unavailable.
+            WindowProbe.MarkWindowTreeUnavailable(root);
+        }
+        else
+        {
+            // Check every captured HWND, not only the root/selected element.
+            WindowProbe.RefreshWindowTreeAvailability(root);
+        }
+    }
+
+    private void ClearCapturedTarget()
+    {
+        StopCaptureAvailabilityMonitoring();
+        _treeRoot = null;
+        _selectedNode = null;
+        _selected = null;
+        _treeNodes.Clear();
+        WindowTreeView.RootNodes.Clear();
+        UpdateWindowTreeEmptyState();
+        PathText.Text = T("Tree_PathPlaceholder");
+        HoverText.Text = T("Hover_None");
+        TargetPillText.Text = T("Top_NoTarget");
+        StatusText.Text = T("Status_ProbeExited");
+        _probe.SetHighlight(IntPtr.Zero);
+        ResetInspector();
+        StudioLog.Info("captured process not found; window tree cleared");
+    }
+
     // ── Window tree ──────────────────────────────────────────────────────────
     // Ховер прицела: только цепочка предков до корня (дёшево, на каждое движение).
     private void ShowAncestorChain(WindowElement info)
     {
+        StopCaptureAvailabilityMonitoring();
         var chainRoot = WindowProbe.BuildAncestorChain(info.Hwnd);
         _treeRoot = chainRoot;
         ComputeNodeGlyphs(chainRoot);
@@ -3690,6 +3783,26 @@ public sealed partial class MainWindow : Window
                string.Equals(doc.Process.Exe, info.ExeName, StringComparison.OrdinalIgnoreCase);
     }
 
+    private static List<CallParamRow> BuildElementParamRows(WindowElement info)
+    {
+        var rect = info.HighlightRect;
+        var rows = new List<CallParamRow>
+        {
+            new() { Name = "Class name", Value = info.ClassName },
+            new() { Name = "HWND", Value = "0x" + info.Hwnd.ToInt64().ToString("X") },
+            new() { Name = "Size", Value = $"{info.Rect.Width} × {info.Rect.Height}" },
+            new() { Name = "Position", Value = $"{info.Rect.Left}, {info.Rect.Top}" },
+            new() { Name = "Screen coordinates",
+                    Value = $"{rect.Left}, {rect.Top}, {rect.Right}, {rect.Bottom}" },
+            new() { Name = "Window text", Value = string.IsNullOrWhiteSpace(info.Title) ? "—" : info.Title },
+            new() { Name = "Process",
+                    Value = $"{info.ExeName} · {info.ProcessArch} · PID {info.ProcessId}" },
+        };
+        for (var i = 0; i < rows.Count; i++)
+            rows[i].IsAltRow = i % 2 == 1;
+        return rows;
+    }
+
     private void UpdateElementCard(WindowElement info)
     {
         ElementMetaText.Text = F("Element_MetaFormat", info.ExeName, info.ProcessArch, info.ProcessId) +
@@ -3697,13 +3810,9 @@ public sealed partial class MainWindow : Window
         var rect = info.HighlightRect;
         ElementRectText.Text = F("Element_RectFormat", "0x" + info.Hwnd.ToInt64().ToString("X"),
             rect.Left, rect.Top, rect.Width, rect.Height);
-        ElementClassText.Text = info.ClassName;
-        ElementHwndText.Text = "0x" + info.Hwnd.ToInt64().ToString("X");
-        ElementSizeText.Text = $"{info.Rect.Width} × {info.Rect.Height}";
-        ElementPosText.Text = $"{info.Rect.Left}, {info.Rect.Top}";
-        ElementScreenText.Text = $"{rect.Left}, {rect.Top}, {rect.Right}, {rect.Bottom}";
-        ElementTextValueText.Text = string.IsNullOrWhiteSpace(info.Title) ? "—" : info.Title;
-        ElementProcessText.Text = $"{info.ExeName} · {info.ProcessArch} · PID {info.ProcessId}";
+        ElementParamsList.Items.Clear();
+        foreach (var row in BuildElementParamRows(info))
+            ElementParamsList.Items.Add(row);
         FillStyleChips(StyleChips, info.Style, WsStyleBits);
         uint exStyle = 0;
         try { exStyle = unchecked((uint)NativeMethods.GetWindowLong32(info.Hwnd, NativeMethods.GWL_EXSTYLE)); }
@@ -3761,13 +3870,12 @@ public sealed partial class MainWindow : Window
 
     private void ClearElementCard()
     {
-        ElementClassText.Text = T("Inspector_NoElement");
-        ElementHwndText.Text = "";
-        ElementSizeText.Text = "";
-        ElementPosText.Text = "";
-        ElementScreenText.Text = "";
-        ElementTextValueText.Text = "";
-        ElementProcessText.Text = "";
+        ElementParamsList.Items.Clear();
+        ElementParamsList.Items.Add(new CallParamRow
+        {
+            Name = "Class name",
+            Value = "No element selected",
+        });
         StyleChips.Items.Clear();
         ExStyleChips.Items.Clear();
     }
@@ -4072,7 +4180,6 @@ public sealed partial class MainWindow : Window
     private void ResetInspector()
     {
         ClearElementCard();
-        ElementClassText.Text = T("Inspector_NoElement");
         ElementMetaText.Text = T("Inspector_SelectHint");
         ElementRectText.Text = "";
         ApplyRuleButton.IsEnabled = false;

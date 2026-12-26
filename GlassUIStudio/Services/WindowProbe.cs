@@ -25,6 +25,17 @@ public sealed class WindowElement
     public string DisplayName => ClassName;
 }
 
+public enum CapturedProcessAvailability
+{
+    Alive,
+    // The process object still exists, but the target has exited/crashed.
+    Exited,
+    // The captured process is no longer present (or its PID was reused).
+    NotFound,
+    // The OS could not answer; keep the last known tree rather than guessing.
+    Unknown,
+}
+
 public sealed class WindowNode : INotifyPropertyChanged
 {
     public IntPtr Hwnd { get; set; }
@@ -261,6 +272,62 @@ public static class WindowProbe
     public static bool HasChildWindows(IntPtr hwnd) =>
         hwnd != IntPtr.Zero && NativeMethods.GetWindow(hwnd, NativeMethods.GW_CHILD) != IntPtr.Zero;
 
+    public static CapturedProcessAvailability GetCapturedProcessAvailability(WindowElement? info)
+    {
+        if (info is null || info.ProcessId == 0)
+            return CapturedProcessAvailability.NotFound;
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(checked((int)info.ProcessId));
+            // A PID can be reused by another executable. In that case the
+            // captured process is gone even though GetProcessById succeeded.
+            if (!IsSameCapturedProcess(process, info))
+                return CapturedProcessAvailability.NotFound;
+            if (process.HasExited)
+                return CapturedProcessAvailability.Exited;
+            return CapturedProcessAvailability.Alive;
+        }
+        catch (ArgumentException)
+        {
+            return CapturedProcessAvailability.NotFound;
+        }
+        catch (InvalidOperationException)
+        {
+            return CapturedProcessAvailability.NotFound;
+        }
+        catch (OverflowException)
+        {
+            return CapturedProcessAvailability.NotFound;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // Access denied is not evidence that the target exited.
+            return CapturedProcessAvailability.Unknown;
+        }
+        catch
+        {
+            return CapturedProcessAvailability.Unknown;
+        }
+    }
+
+    private static bool IsSameCapturedProcess(System.Diagnostics.Process process, WindowElement info)
+    {
+        if (string.IsNullOrWhiteSpace(info.ExeName))
+            return true;
+        try
+        {
+            var expected = Path.GetFileNameWithoutExtension(info.ExeName) ?? "";
+            var actual = process.ProcessName ?? "";
+            return expected.Length == 0 || actual.Length == 0 ||
+                   string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            // If the identity cannot be queried, do not destroy a valid snapshot.
+            return true;
+        }
+    }
+
     public static string ProcessExeOf(uint pid)
     {
         var handle = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
@@ -428,6 +495,42 @@ public static class WindowProbe
             }
         }
         return node;
+    }
+
+    // The tree is a snapshot: closing one HWND must not rebuild it and lose
+    // the other captured elements. Mark the destroyed branch with the existing
+    // red missing marker instead.
+    public static void RefreshWindowTreeAvailability(WindowNode? root, bool forceUnavailable = false)
+    {
+        if (root is null)
+            return;
+        RefreshWindowTreeAvailabilityCore(root, forceUnavailable);
+    }
+
+    private static void RefreshWindowTreeAvailabilityCore(WindowNode node, bool ancestorUnavailable)
+    {
+        var exists = !ancestorUnavailable && NativeMethods.IsWindow(node.Hwnd);
+        if (!exists)
+        {
+            node.VisibilityKind = "missing";
+        }
+        else if (node.VisibilityKind == "missing")
+        {
+            // HWND values can be reused; do not leave a stale red marker after
+            // a new window has appeared at the same handle.
+            node.VisibilityKind = NativeMethods.IsWindowVisible(node.Hwnd) ? "visible" : "hidden";
+        }
+        foreach (var child in node.Children)
+            RefreshWindowTreeAvailabilityCore(child, !exists);
+    }
+
+    public static void MarkWindowTreeUnavailable(WindowNode? root)
+    {
+        if (root is null)
+            return;
+        root.VisibilityKind = "missing";
+        foreach (var child in root.Children)
+            MarkWindowTreeUnavailable(child);
     }
 
     private static IEnumerable<IntPtr> DirectChildren(IntPtr hwnd)

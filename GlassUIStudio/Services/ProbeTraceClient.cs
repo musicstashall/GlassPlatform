@@ -120,10 +120,14 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
         set { if (_contentWidth != value) { _contentWidth = value; OnPropertyChanged(); } }
     }
     public int Level { get; set; }
-    // One guide column per API-tree level; the expander has its own slot.
+    // A closer is the last child of its opener. Align its API text with the
+    // opener instead of adding one more child indentation level. Unmatched
+    // root closers must not produce a negative indentation.
+    public int IndentLevel => Node.IsCloser ? Math.Max(0, Level - 1) : Level;
+    // One guide column per visible API-tree level; the expander has its own slot.
     // 24 px makes deep API nesting visible without changing the header columns.
     public const double IndentStep = 24;
-    public double IndentWidth => Level * IndentStep;
+    public double IndentWidth => IndentLevel * IndentStep;
     public GridLength IndentGridLength => new GridLength(IndentWidth);
     // Stripe parity describes the visible projection, not the raw capture
     // number. Number remains RawIndex + 1 and is never used for striping.
@@ -139,7 +143,10 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public bool IsExpanded => Node.Expanded;
     public bool ShowExpander => Node.HasChildren;
     public string ExpanderGlyph => Node.Expanded ? "▾" : "▸";
-    // Нижний сегмент собственной вертикали родителя. Он соединяет expander
+    // The closer's immediate-parent guide moves into the common expander slot
+    // when its indentation is reduced. Root unmatched closers have no parent.
+    public bool ShowCloserParentGuide => Node.IsCloser && Level > 0;
+    // Нижний сегмент собственной вертикали родителя. Он соединяется expander
     // с первым ребёнком и поэтому необходим и на вложенных (Level > 0) узлах.
     public bool ShowParentStart => Node.HasChildren && Node.Expanded;
     public bool IsAnomalous => Node.IsAnomalous;

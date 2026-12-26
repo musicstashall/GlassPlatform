@@ -718,6 +718,16 @@
                                                                 <!-- Keep this slot for leaves so API text never changes column. -->
                                                                 <Border Grid.Column="1" Width="24" HorizontalAlignment="Left">
                                                                     <Grid Width="24" Height="28" HorizontalAlignment="Left">
+                                                                        <!-- A closer uses this slot for its immediate-parent
+                                                                             elbow so its API text can align with the opener. -->
+                                                                        <Border Width="1" Height="14" HorizontalAlignment="Center"
+                                                                                VerticalAlignment="Top"
+                                                                                Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+                                                                                Visibility="{x:Bind Row.ShowCloserParentGuide, Mode=OneWay}" />
+                                                                        <Border Height="1" Width="12" HorizontalAlignment="Right"
+                                                                                VerticalAlignment="Center"
+                                                                                Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+                                                                                Visibility="{x:Bind Row.ShowCloserParentGuide, Mode=OneWay}" />
                                                                         <Border Width="1" Height="14" HorizontalAlignment="Center"
                                                                                 VerticalAlignment="Bottom"
                                                                                 Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
@@ -791,35 +801,57 @@
                         <Border Style="{StaticResource CardStyle}">
                             <StackPanel Spacing="8">
                                 <TextBlock x:Name="ElementTitleText" Style="{StaticResource SectionTitleStyle}" />
-                                <Grid ColumnSpacing="12" RowSpacing="4">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="ElementClassLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="0" />
-                                    <TextBlock x:Name="ElementClassText" Style="{StaticResource BodyStrongTextBlockStyle}" Grid.Column="1" TextWrapping="Wrap" Grid.Row="0" />
-                                    <TextBlock x:Name="ElementHwndLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="1" />
-                                    <TextBlock x:Name="ElementHwndText" Style="{StaticResource MonoStyle}" Grid.Column="1" Grid.Row="1" />
-                                    <TextBlock x:Name="ElementSizeLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="2" />
-                                    <TextBlock x:Name="ElementSizeText" Style="{StaticResource MonoStyle}" Grid.Column="1" Grid.Row="2" />
-                                    <TextBlock x:Name="ElementPosLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="3" />
-                                    <TextBlock x:Name="ElementPosText" Style="{StaticResource MonoStyle}" Grid.Column="1" Grid.Row="3" />
-                                    <TextBlock x:Name="ElementScreenLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="4" />
-                                    <TextBlock x:Name="ElementScreenText" Style="{StaticResource MonoStyle}" Grid.Column="1" Grid.Row="4" />
-                                    <TextBlock x:Name="ElementTextLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="5" />
-                                    <TextBlock x:Name="ElementTextValueText" Style="{StaticResource BodyTextBlockStyle}" Grid.Column="1" TextWrapping="Wrap" Grid.Row="5" />
-                                    <TextBlock x:Name="ElementProcessLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="6" />
-                                    <TextBlock x:Name="ElementProcessText" Style="{StaticResource BodyTextBlockStyle}" Grid.Column="1" TextWrapping="Wrap" Grid.Row="6" />
-                                </Grid>
+                                <ScrollViewer x:Name="ElementParamsScroll"
+                                              HorizontalScrollBarVisibility="Auto"
+                                              HorizontalScrollMode="Enabled"
+                                              VerticalScrollBarVisibility="Disabled"
+                                              VerticalScrollMode="Disabled">
+                                    <StackPanel MinWidth="420">
+                                        <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                CornerRadius="4,4,0,0">
+                                            <Grid x:Name="ElementParamsHeader" MinHeight="28">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="180" />
+                                                    <ColumnDefinition Width="1" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="Parameter" Grid.Column="0" Margin="8,0"
+                                                           Style="{StaticResource HintStyle}" FontWeight="SemiBold"
+                                                           VerticalAlignment="Center" />
+                                                <Border Grid.Column="1" Width="1"
+                                                        Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                                <TextBlock Text="Value" Grid.Column="2" Margin="8,0"
+                                                           Style="{StaticResource HintStyle}" FontWeight="SemiBold"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Border>
+                                        <ItemsControl x:Name="ElementParamsList" HorizontalContentAlignment="Stretch">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="services:CallParamRow">
+                                                    <Grid MinHeight="28" MinWidth="420">
+                                                        <Rectangle Fill="{ThemeResource SubtleFillColorTertiaryBrush}"
+                                                                   Visibility="{x:Bind IsAltRow, Mode=OneWay}" />
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="180" />
+                                                                <ColumnDefinition Width="1" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Text="{x:Bind Name}" Style="{StaticResource HintStyle}"
+                                                                       Grid.Column="0" Margin="8,0" VerticalAlignment="Center"
+                                                                       TextWrapping="NoWrap" />
+                                                            <Border Grid.Column="1" Width="1"
+                                                                    Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                                            <TextBlock Text="{x:Bind Value}" Style="{StaticResource MonoStyle}"
+                                                                       Grid.Column="2" Margin="8,0" VerticalAlignment="Center"
+                                                                       TextWrapping="NoWrap" />
+                                                        </Grid>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </ScrollViewer>
                                 <TextBlock x:Name="ElementMetaText" Style="{StaticResource HintStyle}" />
                                 <TextBlock x:Name="ElementRectText" Style="{StaticResource MonoStyle}" />
                                 <TextBlock x:Name="ElementStyleLabel" Style="{StaticResource HintStyle}" />
@@ -893,12 +925,12 @@
                                             <ColumnDefinition Width="1" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="CallParamNameHeader" Grid.Column="0" Margin="8,0"
+                                        <TextBlock x:Name="CallParamNameHeader" Text="Parameter" Grid.Column="0" Margin="8,0"
                                                    Style="{StaticResource HintStyle}" FontWeight="SemiBold"
                                                    VerticalAlignment="Center" />
                                         <Border Grid.Column="1" Width="1"
                                                 Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-                                        <TextBlock x:Name="CallParamValueHeader" Grid.Column="2" Margin="8,0"
+                                        <TextBlock x:Name="CallParamValueHeader" Text="Value" Grid.Column="2" Margin="8,0"
                                                    Style="{StaticResource HintStyle}" FontWeight="SemiBold"
                                                    VerticalAlignment="Center" />
                                     </Grid>

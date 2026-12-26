@@ -809,8 +809,12 @@ assert "Environment.TickCount64" in trace_client
 assert "DateTime.UtcNow.Subtract(TimeSpan.FromMilliseconds(tick64))" not in main_cs
 assert "anchor.ToUtc(tick64)" in main_cs
 assert "FormatTraceLogTime(node.Entry.Tick64, options.TimeAnchor)" in main_cs
-assert "BuildCallParamRows(row.Raw, row.TimeAnchor)" in main_cs
-assert "BuildCallParamRows(entry, logRow.TimeAnchor)" in main_cs
+assert "BuildCallParamRows(row.Raw)" in main_cs
+assert "BuildCallParamRows(entry)" in main_cs
+_call_params = main_cs[main_cs.index("private static List<CallParamRow> BuildCallParamRows"):]
+_call_params = _call_params[:_call_params.index("private async Task ShowHookEditDialogAsync")]
+assert "Call_Param_Api" not in _call_params and "Call_Param_Time" not in _call_params
+assert 'Name = "HWND"' in _call_params and 'Name = "return"' in _call_params
 assert "_sessionPreview.ReadTrace()" not in main_cs and "previewSession.ReadTrace()" not in main_cs
 # The busy shroud has a spinner, determinate progress bar, and localized text.
 assert "TraceAnalysisOverlay" in xaml and "TraceAnalysisProgressRing" in xaml
@@ -904,8 +908,12 @@ assert 'x:Bind ShowVertical' in _trace_row_xaml
 # The TreeView owns expansion; the row model only supplies indentation and
 # guide geometry. Closers are children of their opener, not hidden siblings.
 assert "public const double IndentStep = 24;" in trace_client
-assert "public double IndentWidth => Level * IndentStep;" in trace_client
+assert "public int IndentLevel => Node.IsCloser ? Math.Max(0, Level - 1) : Level;" in trace_client
+assert "public double IndentWidth => IndentLevel * IndentStep;" in trace_client
 assert "public GridLength IndentGridLength => new GridLength(IndentWidth);" in trace_client
+# A closer shares its opener's API column; its own parent guide stays in the
+# expander slot instead of adding another indentation level.
+assert "guides.Take(Math.Max(0, ancestors.Count - 1)).ToList()" in main_cs
 assert "public bool ShowExpander => Node.HasChildren;" in trace_client
 assert "public bool ShowParentStart => Node.HasChildren && Node.Expanded;" in trace_client
 assert "public bool ShowVertical { get; set; }" in trace_client
@@ -930,9 +938,11 @@ assert "session = threadSessions[0];" in main_cs
 # PaintTrace rows without detour depth must not pop the ApiProbe post-order
 # stack when both producers are present in the same ring.
 assert "if (!raw[i].HasCallDepth)" in main_cs
-# The last child (including EndPaint) has an elbow without a bottom segment;
+# Ordinary last children have an elbow without a bottom segment. Closers keep
+# that elbow in the expander slot while their API text aligns with the opener;
 # raw capture numbers remain attached to nodes after tree flattening.
 assert "ShowBottomVertical = immediateParent && !isLast" in main_cs
+assert "public bool ShowCloserParentGuide => Node.IsCloser && Level > 0;" in trace_client
 assert "ShowBottomVertical = immediateParent && continues" not in main_cs
 assert "row.Number = row.Node.RawIndex + 1" in main_cs
 # Raw capture numbers and stripe parity are independent: collapsing a branch
