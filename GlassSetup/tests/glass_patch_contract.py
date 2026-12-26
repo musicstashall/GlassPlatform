@@ -51,7 +51,6 @@ assert "doc.arch" not in registry and "doc.arch" not in patch_hooks
 assert 'MatchesStudioArch' in probe and 'MatchesStudioArch' in window_probe and 'PatchPaths.Arch' in window_probe
 trace_client = (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 session_client = (root / "GlassUIStudio/Services/PatchSessionClient.cs").read_text(encoding="utf-8")
-trace_diagnostics = (root / "GlassUIStudio/Services/TraceSnapshotDiagnostics.cs").read_text(encoding="utf-8")
 assert 'architecture mismatch' in trace_client
 # Этап 5: старый агент GlassUIStudio.Probe.dll удалён без фолбэка (D7).
 assert not (root / "GlassUIStudio.Probe").exists()
@@ -813,7 +812,6 @@ assert "WaitForStableRingCounters" in trace_client and "CurrentTraceGeneration" 
 assert "collectionMinimumMs" in trace_client and "collectionQuietMs" in trace_client
 assert "FindModuleBaseOnce" in trace_client and "ExportRvaCache" in trace_client
 assert "InstallAll updateThreadsMs" in _probe_src and "UninstallAll updateThreadsMs" in _probe_src
-assert "GLASS_TRACE_SNAPSHOTS" in (root / "GlassUIStudio/Services/TraceSnapshotDiagnostics.cs").read_text(encoding="utf-8")
 
 # --- Этап 3: окно студии (2 колонки, библиотека в меню) + Probe drag ---
 xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
@@ -876,7 +874,6 @@ assert "RefreshTraceLog(raw)" in main_cs and "BuildTraceList" not in main_cs
 # grouping, and the plain call-tree projection run on worker threads.
 assert "CaptureTraceSnapshot" in session_client and "AnalyzeTraceSnapshot" in session_client
 assert "CaptureTraceSnapshotCore" in session_client and "snapshot.Head == snapshot.Total" in session_client
-assert "TraceSnapshotDiagnostics.TryWrite(_pid, snapshot);" in session_client
 assert "list.RemoveAt(index);" in main_cs
 assert "for (var i = list.Count - 1; i >= index; --i)" not in main_cs
 assert "Match native PopSession" in main_cs
@@ -925,12 +922,7 @@ assert "TraceSessionKind.CompatDc => new SolidColorBrush(Windows.UI.Color.FromAr
 assert "Row.HighlightBrush, Mode=OneWay" in xaml
 assert 'BorderThickness="3" CornerRadius="6"' in xaml
 assert 'Background="Transparent" IsHitTestVisible="False"' in xaml
-assert "Environment.SpecialFolder.LocalApplicationData" in trace_diagnostics
-assert '"GlassPlatform", "Logs", "TraceSnapshots"' in trace_diagnostics
-assert "Snapshot = snapshot" in trace_diagnostics and "JsonSerializer.Serialize(payload, JsonOptions)" in trace_diagnostics
-assert "CaptureTick64 = timeAnchor.TickCount64" in trace_diagnostics
-assert "Entries.Select" not in trace_diagnostics and "OrderBy" not in trace_diagnostics
-assert "catch (Exception ex)" in trace_diagnostics and "StudioLog.Warn" in trace_diagnostics
+assert "Snapshot JSON diagnostics were removed" in (root / "GlassUIStudio/docs/StudioUi.md").read_text(encoding="utf-8")
 assert "Task.Run(() => session!.CaptureTraceSnapshot())" in main_cs
 assert "Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot))" in main_cs
 assert "await RefreshTraceLog(raw)" in main_cs

@@ -371,7 +371,6 @@ public sealed class PatchSessionClient : IDisposable
                     StudioLog.Warn($"session trace ring overflow pid={_pid}: total={snapshot.Total} " +
                                    $"capacity={TraceCapacity}; oldest records were overwritten");
                 }
-                TraceSnapshotDiagnostics.TryWrite(_pid, snapshot);
                 return snapshot;
             }
             Thread.Sleep(1);

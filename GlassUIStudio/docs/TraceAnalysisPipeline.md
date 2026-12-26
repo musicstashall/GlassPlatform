@@ -273,7 +273,7 @@ before UI application.
 - Portable session-pairing and shared-anchor regression model — passed; this is
   a model check, not a Windows runtime test.
 - Tree-sitter C# parsing for `MainWindow.xaml.cs`, `ProbeTraceClient.cs`,
-  `PatchSessionClient.cs`, and `TraceSnapshotDiagnostics.cs` — passed.
+  `PatchSessionClient.cs` — passed.
 - XAML and RESW XML parsing — passed.
 - `git diff --check` — passed.
 - `python3 contributing/check_documentation.py` — passed with 0 findings;
@@ -309,8 +309,9 @@ and the busy overlay throughout the complete operation.
 - `GlassUIStudio/MainWindow.xaml.cs` — capture orchestration, worker projection,
   UI application, progress, and AutoPreview integration.
 - `GlassUIStudio/Services/PatchSessionClient.cs` — snapshot and analysis APIs.
-- `GlassUIStudio/Services/TraceSnapshotDiagnostics.cs` — temporary best-effort
-  raw JSON export for order/session diagnosis.
+- Snapshot JSON diagnostics (`TraceSnapshotDiagnostics`, removed) — the
+  temporary raw JSON export was cancelled entirely; the pattern is
+  documented in `StudioUi.md` ("Trace log order") for possible restoration.
 - `GlassUIStudio/Services/ProbeTraceClient.cs` — snapshot/analysis records,
   the shared trace time anchor, and the probe-only worker pipeline.
 - `GlassCore/src/Hooks/ApiProbe.cpp` and `GlassCore/src/Hooks/PaintTrace.cpp` —

@@ -919,6 +919,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             {
                 return new TraceResult(false, $"probe api filter failed: {filterErr}", []);
             }
+            StudioLog.Info($"probe stage=filter pid={pid} elapsedMs={stageTimer.ElapsedMilliseconds}");
 
             if (!CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeOnlyInit", out var initOk, out var initErr))
                 return new TraceResult(false, initErr ?? "GlassCore_ProbeOnlyInit call failed", []);
@@ -949,7 +950,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             // медленный paint цели просто сдвигает первую запись,
             // условие тишины считается от неё.
             progress?.Report(0.35);
-            const int collectionMinimumMs = 900;
+            const int collectionMinimumMs = 500;
             const int collectionQuietMs = 250;
             var hardDeadline = Environment.TickCount64 + Math.Max(collectionMinimumMs, durationMs);
             var collectionStart = Environment.TickCount64;

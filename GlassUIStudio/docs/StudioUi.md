@@ -194,7 +194,7 @@ snapshot, the cleanup publishes a corrected analysis (`TraceCorrected`,
 generation-guarded) and the UI rebuilds the same trace from the
 corrected snapshot. Early errors and cancellation keep the synchronous
 cleanup in `TraceCore`'s finally. The collection window is adaptive:
-at least 900 ms, then it ends after 250 ms without new ring records
+at least 500 ms, then it ends after 250 ms without new ring records
 once recording has started, with the requested duration as a hard cap
 for late or continuous painting — a single repaint no longer costs the
 full window. A GlassCore image that was not present in the target
@@ -217,12 +217,13 @@ Probe path, foreground (all before `trace result`):
 2. `probe stage=inject ... elapsedMs=` — injection done, module base known.
 3. `probe stage=prevstop ...` — only when GlassCore.dll was already
    present before injection (reused image); absent on a fresh image.
-4. Native `InstallAll updateThreadsMs=... attachesMs=... commitMs=...`,
+4. `probe stage=filter ... elapsedMs=` — API filter written to the target.
+5. Native `InstallAll updateThreadsMs=... attachesMs=... commitMs=...`,
    then `installed (probe detours + sessions)` (target process).
-5. `probe stage=attach ... elapsedMs=`.
-6. `probe stage=snapshot ... entries=N` after the adaptive window.
-7. `probe trace read pid=... raw=N dbg=[...]`.
-8. `trace log projection: raw=N ...`, then `trace result: events=...`
+6. `probe stage=attach ... elapsedMs=`.
+7. `probe stage=snapshot ... entries=N` after the adaptive window.
+8. `probe trace read pid=... raw=N dbg=[...]`.
+9. `trace log projection: raw=N ...`, then `trace result: events=...`
    (UI) — the trace is visible at this point.
 
 Background (may appear after `trace result`; the next capture waits
@@ -237,10 +238,17 @@ for the gate these steps hold):
 - `probe stage=cleanup-done ... cleanupMs=...` — last; the capture
   gate is released right after this line.
 
-`trace snapshot exported path=...` (JSON diagnostics under
-%LocalAppData%\GlassPlatform\Logs\TraceSnapshots) is asynchronous
-and unordered relative to the lines above; set `GLASS_TRACE_SNAPSHOTS=0`
-to disable it entirely. It must never delay `probe stage=snapshot`.
+Snapshot JSON diagnostics were removed. `TraceSnapshotDiagnostics`
+used to serialize the captured ring (indented JSON payload
+{CapturedUtc, CaptureTick64, TargetPid, Snapshot}) to
+%LocalAppData%\GlassPlatform\Logs\TraceSnapshots\GlassUIStudio-trace-studio<PID>-target<PID>-<timestamp>-<seq>.json,
+called from `CaptureTraceSnapshot` after the stability check. It first
+ran synchronously on the capture path, then as a fire-and-forget
+background write, and was finally cancelled entirely: the stage lines
+above carry the same diagnostic value without file IO on the trace
+path. If ring-level forensics are needed again, restore that pattern
+— asynchronous write only, never blocking the capture — not the
+original synchronous form.
 
 Deviation hints: no `stage=inject` — stuck in injection or module-base
 search; `stage=attach` far above the previous capture — use the native
