@@ -1299,6 +1299,13 @@ public sealed partial class MainWindow : Window
     {
         if (_traceApiCharWidth is { } cached)
             return cached;
+        // Вне UI-потока TextBlock не создаём: на воркере проекции каждая
+        // попытка — COM-активация не на том потоке, повторяется на
+        // каждую строку (кэш при этом не заполняется) и на больших
+        // трассах съедает всё время воркера. Реальный замер — только
+        // на UI-потоке при первом вызове оттуда.
+        if (Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread() is null)
+            return TraceLogApiCharacterWidth;
         try
         {
             var block = new TextBlock
@@ -1727,6 +1734,7 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        StudioLog.Info($"trace log projection sessions done sessions={sessions.Count}");
         int DepthAt(int index) => Math.Max(0, raw[index].CallDepth);
 
         // Обратный post-order обход: родитель с глубиной d-1 всегда
@@ -1933,6 +1941,7 @@ public sealed partial class MainWindow : Window
             parents[i] = parent;
         }
 
+        StudioLog.Info("trace log projection parents done");
         var nodes = new TraceLogNode[count];
         for (var i = 0; i < count; ++i)
         {
@@ -1990,6 +1999,7 @@ public sealed partial class MainWindow : Window
                 rootsByThread[raw[i].ThreadId].Add(nodes[i]);
         }
 
+        StudioLog.Info("trace log projection nodes done");
         foreach (var pair in rootsByThread.OrderBy(p => p.Key))
         {
             var thread = new TraceThreadLogViewModel
@@ -2000,6 +2010,7 @@ public sealed partial class MainWindow : Window
             thread.Roots.AddRange(pair.Value);
             projection.Add(thread);
             BuildTraceLogRows(thread, options);
+            StudioLog.Info($"trace log projection rows done thread={pair.Key} rows={thread.Rows.Count} maxLevel={(thread.Rows.Count == 0 ? 0 : thread.Rows.Max(row => row.Level))}");
         }
         return projection;
     }
