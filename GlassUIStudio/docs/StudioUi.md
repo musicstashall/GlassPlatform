@@ -190,7 +190,8 @@ horizontally.
 
 The trace list shows call variables — RECT pointers and brush handles
 rather than dereferenced contents (scalar-coordinate APIs keep inline
-numbers); dereferenced values live in the card expansion. Named indices
+numbers); dereferenced values live in the card expansion. COLORREF arguments
+print in hex (`0xE9070F`). Named indices
 follow API Monitor: the list shows the name
 (`COLOR_WINDOWTEXT`, `NULL_PEN`, `OPAQUE`), the card shows the name with
 the numeric index in parentheses (`COLOR_WINDOWTEXT (8)`). Color
@@ -205,8 +206,12 @@ looked up among creation calls recorded earlier in the same thread
 (`CreateSolidBrush`, `GetSysColorBrush`, `GetStockObject`,
 `CreateCompatibleBitmap`, `CreateRectRgn`, `CreateCompatibleDC`,
 `CreatePen`, `CreateFontW`), and
-the expansion shows the object type plus the creation call's own
-parameters. When the creation call is not in the captured ring (object
+the expansion shows a flat property breakdown of the object
+(brush/pen style and color with swatch, font height/weight/face,
+bitmap size) derived from that creation entry — no provenance chain.
+The `CreateSolidBrush` call's own `crColor` row is a leaf (hex value
+with swatch, no expansion); the brush breakdown lives at the consuming
+calls (`FillRect` `hbr`, `SelectObject` `hObject`). When the creation call is not in the captured ring (object
 created before the trace or outside a paint session), `SelectObject`
 falls back to a probe-side snapshot of the object contents taken at
 selection time (brush/pen style and color, font height/weight/face

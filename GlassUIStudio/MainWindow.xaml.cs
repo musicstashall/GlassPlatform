@@ -3598,7 +3598,8 @@ public sealed partial class MainWindow : Window
         else if (name == "FillRect" && entry.ObjectHandle != 0)
             parts.Add(FormatTraceHandle(unchecked((long)entry.ObjectHandle)));
         else if (entry.Color != 0 || name is "SetBkColor" or "SetTextColor" or "SetDCBrushColor")
-            parts.Add(entry.Color.ToString(CultureInfo.InvariantCulture));
+            // COLORREF — в hex-представлении, как принято.
+            parts.Add($"0x{entry.Color:X}");
         if ((entry.Part != 0 || entry.State != 0) && name is not ("BitBlt" or "PatBlt" or "StretchBlt" or "BeginPaint"))
         {
             // Индексы с именованными значениями показываем именем, как API Monitor.
@@ -3839,6 +3840,18 @@ public sealed partial class MainWindow : Window
                     : $"{ropName} ({unchecked((uint)rop)})"
             });
         }
+        uint? StockBrushColorOf(int part) => part switch
+        {
+            0 => 0xFFFFFFu, // WHITE_BRUSH
+            1 => 0xC0C0C0u, // LTGRAY_BRUSH
+            2 => 0x808080u, // GRAY_BRUSH
+            3 => 0x404040u, // DKGRAY_BRUSH
+            4 => 0x000000u, // BLACK_BRUSH
+            6 => 0xFFFFFFu, // WHITE_PEN
+            7 => 0x000000u, // BLACK_PEN
+            _ => (uint?)null
+        };
+
         void Handle(string paramName, long value)
         {
             if (value != 0)
@@ -3886,28 +3899,97 @@ public sealed partial class MainWindow : Window
                 Name = paramName,
                 Value = value
             };
-            var creationParams = new List<CallParamRow>();
-            // Разворот объекта по карте хэндлов потока: запись создания
-            // того же объекта (ключ — младшие 32 бита хэндла).
+            // Разбор объекта — плоский список его свойств (стиль, цвет
+            // с образцом, размеры), а не цепочка происхождения: источник
+            // свойств — запись создания по карте хэндлов потока
+            // (ключ — младшие 32 бита хэндла), при её отсутствии —
+            // снапшот пробы SelectObject.
+            var brokenDown = false;
             if (expand && objectMap is not null &&
                 objectMap.TryGetValue(mapKey, out var created))
-            {
-                var createdApi = created.Raw.Api;
-                var bangIndex = createdApi.IndexOf('!');
-                if (bangIndex >= 0)
-                    createdApi = createdApi[(bangIndex + 1)..];
-                if (ObjectTypeNameForCreation(createdApi, created.Raw) is { } objectType)
-                    row.Children.Add(new() { Name = "type", Value = objectType });
-                row.Children.Add(new() { Name = "createdBy", Value = $"{createdApi} (#{created.Number})" });
-                foreach (var createdParam in BuildCallParamRows(created.Raw))
-                    creationParams.Add(createdParam);
-                row.Children.AddRange(creationParams);
-            }
-            // Карта создания молчит (объект создан до трассы или вне
-            // paint-сессии): показываем снапшот содержимого из пробы.
-            if (expand && snapshot && creationParams.Count == 0)
+                brokenDown = ObjectBreakdownRows(row, created);
+            if (expand && snapshot && !brokenDown)
                 SnapshotParamRows(row);
+            if (expand && !brokenDown && row.Children.Count == 0 && paramName == "hbr" && entry.Color != 0)
+            {
+                // Кисть FillRect создана вне трассы: известен только цвет
+                // (SolidBrushColor отдаёт его лишь для BS_SOLID).
+                row.Children.Add(new() { Name = "type", Value = "OBJ_BRUSH (2)" });
+                row.Children.Add(new() { Name = "style", Value = "BS_SOLID (0)" });
+                row.Children.Add(new() { Name = "color", Value = $"0x{unchecked((uint)entry.Color):X}", ColorRef = unchecked((uint)entry.Color) });
+            }
             rows.Add(row);
+        }
+
+        bool ObjectBreakdownRows(CallParamRow row, TraceLogRowViewModel created)
+        {
+            var raw = created.Raw;
+            var createdApi = raw.Api;
+            var bangIndex = createdApi.IndexOf('!');
+            if (bangIndex >= 0)
+                createdApi = createdApi[(bangIndex + 1)..];
+            switch (createdApi)
+            {
+                case "CreateSolidBrush":
+                    row.Children.Add(new() { Name = "type", Value = "OBJ_BRUSH (2)" });
+                    row.Children.Add(new() { Name = "style", Value = "BS_SOLID (0)" });
+                    row.Children.Add(new() { Name = "color", Value = $"0x{unchecked((uint)raw.Color):X}", ColorRef = unchecked((uint)raw.Color) });
+                    return true;
+                case "GetSysColorBrush":
+                    row.Children.Add(new() { Name = "type", Value = "OBJ_BRUSH (2)" });
+                    row.Children.Add(new() { Name = "nIndex", Value = ColorIndexName(raw.Part) is { } colorIndex ? $"{colorIndex} ({raw.Part})" : raw.Part.ToString(CultureInfo.InvariantCulture) });
+                    return true;
+                case "GetStockObject":
+                {
+                    var any = false;
+                    if (StockObjectTypeName(raw.Part) is { } stockTypeName)
+                    {
+                        row.Children.Add(new() { Name = "type", Value = stockTypeName });
+                        any = true;
+                    }
+                    if (raw.Part is 6 or 7 or 8)
+                    {
+                        row.Children.Add(new() { Name = "style", Value = raw.Part == 8 ? "PS_NULL (5)" : "PS_SOLID (0)" });
+                        any = true;
+                    }
+                    if (StockBrushColorOf(raw.Part) is { } stockBrushColor)
+                    {
+                        row.Children.Add(new() { Name = "color", Value = $"0x{stockBrushColor:X}", ColorRef = stockBrushColor });
+                        any = true;
+                    }
+                    return any;
+                }
+                case "CreatePen":
+                    row.Children.Add(new() { Name = "type", Value = "OBJ_PEN (1)" });
+                    row.Children.Add(new() { Name = "style", Value = PenStyleName(raw.Part) is { } penStyle ? $"{penStyle} ({raw.Part})" : raw.Part.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(new() { Name = "width", Value = raw.State.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(new() { Name = "color", Value = $"0x{unchecked((uint)raw.Color):X}", ColorRef = unchecked((uint)raw.Color) });
+                    return true;
+                case "CreateFontW":
+                    row.Children.Add(new() { Name = "type", Value = "OBJ_FONT (6)" });
+                    row.Children.Add(new() { Name = "height", Value = raw.Part.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(new() { Name = "weight", Value = raw.State.ToString(CultureInfo.InvariantCulture) });
+                    if (!string.IsNullOrEmpty(raw.Text))
+                        row.Children.Add(new() { Name = "faceName", Value = EscapeTraceText(raw.Text) });
+                    return true;
+                case "CreateCompatibleBitmap":
+                    row.Children.Add(new() { Name = "type", Value = "OBJ_BITMAP (7)" });
+                    row.Children.Add(new() { Name = "width", Value = (raw.Right - raw.Left).ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(new() { Name = "height", Value = (raw.Bottom - raw.Top).ToString(CultureInfo.InvariantCulture) });
+                    return true;
+                case "CreateRectRgn":
+                    row.Children.Add(new() { Name = "type", Value = "OBJ_REGION (8)" });
+                    row.Children.Add(new() { Name = "left", Value = raw.Left.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(new() { Name = "top", Value = raw.Top.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(new() { Name = "right", Value = raw.Right.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(new() { Name = "bottom", Value = raw.Bottom.ToString(CultureInfo.InvariantCulture) });
+                    return true;
+                case "CreateCompatibleDC":
+                    row.Children.Add(new() { Name = "type", Value = "OBJ_MEMDC (11)" });
+                    return true;
+                default:
+                    return false;
+            }
         }
         void SnapshotParamRows(CallParamRow row)
         {
@@ -4241,18 +4323,15 @@ public sealed partial class MainWindow : Window
                 Dec("dwAlpha", entry.Color);
                 break;
             case "CreateSolidBrush":
-                // crColor показывается всегда, включая чёрный 0.
+                // crColor — всегда (включая чёрный 0), листом без разворота:
+                // разбор объекта-кисти — у потребляющих API (FillRect,
+                // SelectObject), там свои свойства объекта.
                 {
                     rows.Add(new()
                     {
                         Name = "crColor",
                         Value = $"0x{unchecked((uint)entry.Color):X}",
-                        ColorRef = unchecked((uint)entry.Color),
-                        Children =
-                        {
-                            new() { Name = "type", Value = "OBJ_BRUSH (2)" },
-                            new() { Name = "style", Value = "BS_SOLID (0)" },
-                        }
+                        ColorRef = unchecked((uint)entry.Color)
                     });
                 }
                 break;
@@ -4327,18 +4406,9 @@ public sealed partial class MainWindow : Window
                 row.Children.Add(new() { Name = "index", Value = entry.Part.ToString(CultureInfo.InvariantCulture) });
                 if (StockObjectTypeName(entry.Part) is { } stockType)
                     row.Children.Add(new() { Name = "type", Value = stockType });
-                // Стоковые солидные кисти имеют фиксированный цвет:
+                // Стоковые солидные кисти/перья имеют фиксированный цвет:
                 // показываем его параметром color с образцом.
-                var stockColor = entry.Part switch
-                {
-                    0 => 0xFFFFFFu, // WHITE_BRUSH
-                    1 => 0xC0C0C0u, // LTGRAY_BRUSH
-                    2 => 0x808080u, // GRAY_BRUSH
-                    3 => 0x404040u, // DKGRAY_BRUSH
-                    4 => 0x000000u, // BLACK_BRUSH
-                    _ => (uint?)null
-                };
-                if (stockColor is { } brushColor)
+                if (StockBrushColorOf(entry.Part) is { } brushColor)
                     row.Children.Add(new()
                     {
                         Name = "color",
