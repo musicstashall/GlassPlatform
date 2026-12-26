@@ -2162,8 +2162,8 @@ public sealed partial class MainWindow : Window
         if (native is null)
             return;
         // Предков раскрываем штатным SetTraceNodeExpanded (обновляет полосы
-        // и сохраняет якорь прокрутки), затем выбираем строку; BringIntoView —
-        // после раскладки раскрытых ветвей.
+        // и сохраняет якорь прокрутки), затем выбираем строку и после
+        // раскладки раскрытых ветвей доводим её прокруткой.
         var ancestors = new List<TraceLogRowViewModel>();
         for (var parent = native.Parent; parent is not null; parent = parent.Parent)
             if (parent.Content is TraceLogRowViewModel parentRow)
@@ -2175,7 +2175,12 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(() =>
         {
             tree.UpdateLayout();
-            (tree.ContainerFromNode(native) as FrameworkElement)?.BringIntoView();
+            // WASDK 2.1: у UIElement нет BringIntoView — доводим строку
+            // прокруткой внутреннего ScrollViewer к её смещению в контенте.
+            if (tree.ContainerFromNode(native) is FrameworkElement container &&
+                FindDescendant<ScrollViewer>(tree) is { } scroll &&
+                TraceLogContentOffset(container, scroll) is { } offset)
+                scroll.ChangeView(null, Math.Max(0, offset - 4), null, true);
         });
     }
 
