@@ -236,8 +236,10 @@ before UI application.
 - Do not treat the native top-session GetDC/CompatDC flag as the primary session
   identity. It can describe a stale deeper session after that DC was closed;
   exact HDC ownership and same-session API ancestry are the projection evidence.
-- The previous `Engine::IsActive()` guard is not proof that the native unload
-  crash is fixed. Native unload/crash validation is a separate required task.
+- The previous `Engine::IsActive()` guard alone was not proof that the native
+  unload crash is fixed; the consolidated two-stage stop/quiescence/log-worker
+  gates above are the fix candidates. Native unload/crash validation on
+  Windows remains a separate required task.
 - Do not retry the rejected partial-pin fallback through repeated
   `ProbeUnload`/`FreeLibraryAndExitThread`: it can remove the pin and leave a
   stale module handle.

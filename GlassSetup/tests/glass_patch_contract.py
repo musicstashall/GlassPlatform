@@ -673,6 +673,21 @@ assert "BOOL WINAPI GlassCore_ProbeStop" in exports_cpp
 assert "GlassCore::PaintTrace::IsActive()" in exports_cpp
 assert "GlassCore::ApiProbe::IsActive()" in exports_cpp
 assert "bool IsActive() noexcept" in (root / "GlassCore/Include/Hooks/PaintTrace.h").read_text(encoding="utf-8")
+# Две ступени выгрузки GlassCore — одна последовательность для платформенного
+# стопа и probe-only зонда: остановка (детуры сняты, тишина детуров, воркер
+# лога остановлен) только потом освобождение образа. Краш выгрузки зонда
+# без LogViewer: detach без пред-detach ожидания и без устойчивой тишины,
+# Engine::Shutdown без остановки зонда, ProbeUnload без гейта воркера лога.
+_engine_src = (root / "GlassCore/src/Core/Engine.cpp").read_text(encoding="utf-8")
+_shutdown_body = _engine_src[_engine_src.index("void Shutdown()"):_engine_src.index("void Tick()")]
+assert _shutdown_body.index("GlassCore::ApiProbe::Stop()") < _shutdown_body.index("GlassCore::PaintTrace::DetachAll()")
+assert _engine_src.count("GlassCore::ApiProbe::Stop()") >= 3  # Initialize, Shutdown, HostExitShutdown
+assert "WaitForDetourQuiescence(1000, 0)" in _agent_src  # pre-detach drain (master ComboLBox)
+assert "WaitForDetourQuiescence(2000, 20)" in _agent_src  # sustained post-detach quiescence
+assert "InterlockedCompareExchange(&g_installed, 0, 0) != 0 ||" in _agent_src  # IsActive: installed || inDetour
+assert "Shared::Log::GlassLogClient::Instance().Stop()" in exports_cpp  # ProbeUnload stops log worker before free
+assert "GlassCore_IsApiProbeActive" in exports_cpp
+assert "GlassCore_IsApiProbeActive" in (root / "GlassCompat/src/GlassCompat.cpp").read_text(encoding="utf-8")
 assert "BOOL WINAPI GlassCore_ProbeSetApiFilter" in exports_cpp
 for export_name in ("GlassCore_ProbeOnlyInit", "GlassCore_ProbeSetApiFilter",
                     "GlassCore_ProbeStop", "GlassCore_ProbeUnload"):

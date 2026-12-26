@@ -1636,12 +1636,41 @@ namespace GlassCore::ApiProbe
         return false;
     }
 
-        void WaitForDetourQuiescence(DWORD timeoutMs) noexcept
+        // Ждать тишины детуров: g_inDetour == 0 непрерывно в течение
+        // sustainedZeroMs (0 — достаточно одного наблюдения нуля).
+        // Удержание нуля нужно после DetourTransactionCommit: поток,
+        // замороженный коммитом на входе детура (ещё до DetourGuard),
+        // после resume успевает войти в детур и завершиться внутри окна —
+        // однократная проверка нуля эту гонку пропускает, и поток
+        // продолжит исполнение уже в выгруженном образе (краш при
+        // выгрузке зонда без LogViewer: процедуры быстрые, окно не
+        // перекрыто замедлением). Возвращает false по исчерпании бюджета.
+        [[nodiscard]] bool WaitForDetourQuiescence(DWORD timeoutMs, DWORD sustainedZeroMs) noexcept
         {
             const ULONGLONG deadline = GetTickCount64() + timeoutMs;
-            while (InterlockedCompareExchange(&g_inDetour, 0, 0) != 0 &&
-                   GetTickCount64() < deadline)
-                Sleep(2);
+            bool inZeroRun = false;
+            ULONGLONG zeroSince = 0;
+            for (;;)
+            {
+                if (InterlockedCompareExchange(&g_inDetour, 0, 0) != 0)
+                {
+                    inZeroRun = false;
+                }
+                else
+                {
+                    const ULONGLONG now = GetTickCount64();
+                    if (!inZeroRun)
+                    {
+                        inZeroRun = true;
+                        zeroSince = now;
+                    }
+                    if (now - zeroSince >= sustainedZeroMs)
+                        return true;
+                }
+                if (GetTickCount64() >= deadline)
+                    return false;
+                Sleep(1);
+            }
         }
     } // namespace
 
@@ -1703,6 +1732,15 @@ namespace GlassCore::ApiProbe
             g_view->traceEnabled = 0;
         if (wasInstalled)
         {
+            // Фаза остановки до detach-транзакции (master ComboLBox::Shutdown:
+            // g_shutdown -> дождаться ухода активных сессий -> detach): дать
+            // уже исполняющимся детурам завершиться до коммита. Коммит всё
+            // равно замораживает потоки, поэтому исчерпание бюджета не
+            // отменяет detach — защищает пост-detach ожидание ниже; а вот
+            // начинать транзакцию посреди активной записи в кольцо не надо
+            // (транзакция снятия посреди paint'а вешала цели на PaintTrace).
+            if (!WaitForDetourQuiescence(1000, 0))
+                DebugLog(DBG_WARNING, L"[GlassCore][ApiProbe] active detours did not drain before detach; detaching anyway");
             // UninstallAll гейтит detach тем же фильтром, что и install:
             // detach не-установленного детура роняет всю транзакцию.
             if (!UninstallAll())
@@ -1718,8 +1756,12 @@ namespace GlassCore::ApiProbe
         // A thread that entered a detour before commit can still execute its
         // code. Wait again even when a previous stop already detached hooks:
         // a drain timeout must remain retryable before unmapping or unloading.
-        WaitForDetourQuiescence(2000);
-        if (InterlockedCompareExchange(&g_inDetour, 0, 0) != 0)
+        // Zero must hold briefly (sustained): a thread frozen by the detach
+        // commit at detour entry — before DetourGuard increments — resumes,
+        // enters the detour and runs to completion inside this window;
+        // a single zero observation would let ProbeUnload free the image
+        // under it (the stable crash on probe unload without LogViewer).
+        if (!WaitForDetourQuiescence(2000, 20))
         {
             DebugLog(DBG_WARNING, L"[GlassCore][ApiProbe] detour drain timeout; probe remains loaded");
             return false;
@@ -1742,6 +1784,10 @@ namespace GlassCore::ApiProbe
 
     bool IsActive() noexcept
     {
-        return InterlockedCompareExchange(&g_installed, 0, 0) != 0;
+        // Как PaintTrace::IsActive: установленный детур или ещё исполняющийся
+        // вызов детура — образ в этом состоянии выгружать нельзя. Гейты
+        // выгрузки (ProbeUnload, GlassCompat) полагаются на обе половины.
+        return InterlockedCompareExchange(&g_installed, 0, 0) != 0 ||
+               InterlockedCompareExchange(&g_inDetour, 0, 0) != 0;
     }
 }
