@@ -790,6 +790,11 @@ assert "TabViewSelectionChangedEventArgs" not in main_cs
 assert "FindTraceLogHeader(border) is not { } header" in main_cs
 assert "FindTraceLogHeader(sender as DependencyObject)" not in main_cs
 assert "public Brush HighlightBrush" in trace_client
+# One translucent session fill per kind: Paint blue, GetDC/GetDCEx
+# magenta-rose, CompatDC amber. The three fills must stay distinct.
+assert "TraceSessionKind.Paint => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 45, 110, 190))" in trace_client
+assert "TraceSessionKind.GetDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 190, 70, 150))" in trace_client
+assert "TraceSessionKind.CompatDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 190, 150, 40))" in trace_client
 assert "Row.HighlightBrush, Mode=OneWay" in xaml
 assert 'BorderThickness="3" CornerRadius="6"' in xaml
 assert 'Background="Transparent" IsHitTestVisible="False"' in xaml

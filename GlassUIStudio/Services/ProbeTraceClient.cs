@@ -158,10 +158,14 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
         set { if (_anomalyText != value) { _anomalyText = value; OnPropertyChanged(); } }
     }
     public TraceSessionKind SessionKind { get; set; }
+    // One translucent fill per session kind: Paint (BeginPaint) blue,
+    // GetDC/GetDCEx magenta-rose, CompatDC amber. Green is deliberately not
+    // used, and the magenta-rose hue differs from the violet selected-row
+    // border below so a session fill cannot be mistaken for selection.
     public SolidColorBrush RowBackground => SessionKind switch
     {
         TraceSessionKind.Paint => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 45, 110, 190)),
-        TraceSessionKind.GetDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 45, 110, 190)),
+        TraceSessionKind.GetDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 190, 70, 150)),
         TraceSessionKind.CompatDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 190, 150, 40)),
         _ => new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
     };

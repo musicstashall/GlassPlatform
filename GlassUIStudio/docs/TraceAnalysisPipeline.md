@@ -37,6 +37,9 @@ The following invariants are part of the procedure, not optional optimizations:
   `WindowNode.SelectedHighlightBrush`. It is an overlay, not a replacement for
   stripe parity or session background colors. Selecting another row, changing
   tabs, unloading a tree, or replacing a capture clears the old highlight.
+- Session row fills are one translucent color per kind: Paint (`BeginPaint`)
+  blue, GetDC (`GetDC`/`GetDCEx`) magenta-rose, CompatDC amber. Green is
+  deliberately not used for any session kind.
 - The existing `TreeView` parent/child order and `RawIndex + 1` row numbers are
   presentation invariants for this work; no flat-list conversion, sibling sort,
   post-order presentation redesign, managed raw-order rewrite, or visible-row
