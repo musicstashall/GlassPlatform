@@ -193,7 +193,14 @@ probe. If the post-stop cursor check finds the ring changed after the
 snapshot, the cleanup publishes a corrected analysis (`TraceCorrected`,
 generation-guarded) and the UI rebuilds the same trace from the
 corrected snapshot. Early errors and cancellation keep the synchronous
-cleanup in `TraceCore`'s finally. Stage timings (`probe stage=...` in
+cleanup in `TraceCore`'s finally. The collection window is adaptive:
+at least 900 ms, then it ends after 250 ms without new ring records
+once recording has started, with the requested duration as a hard cap
+for late or continuous painting — a single repaint no longer costs the
+full window. A GlassCore image that was not present in the target
+before injection is fresh (probe-only DllMain installs nothing), so the
+previous-probe stop round-trip is skipped on that path and the module
+base is only polled for freshly injected images. Stage timings (`probe stage=...` in
 the log) split inject/attach/snapshot/background-cleanup durations.
 
 ## Text in trace entries

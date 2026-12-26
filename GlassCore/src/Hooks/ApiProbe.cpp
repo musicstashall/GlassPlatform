@@ -1671,12 +1671,14 @@ namespace GlassCore::ApiProbe
         {
             if (DetourTransactionBegin() != NO_ERROR)
                 return false;
+            const ULONGLONG installT0 = GetTickCount64();
             if (!UpdateAllThreads())
             {
                 DetourTransactionAbort();
                 CloseUpdatedThreadHandles();
                 return false;
             }
+            const ULONGLONG installT1 = GetTickCount64();
             bool ok = true;
             ok = AttachOne(g_origBeginPaint, Probe_BeginPaint) && ok;
             ok = AttachOne(g_origEndPaint, Probe_EndPaint) && ok;
@@ -1756,12 +1758,17 @@ namespace GlassCore::ApiProbe
                 if (ApiEnabled(GlassPatchTraceSetSystemVisualStyle)) ok = AttachOne(g_origSetSystemVisualStyle, Probe_SetSystemVisualStyle) && ok;
             if (g_origDuiPaintBackground)
                 if (ApiEnabled(GlassPatchTracePaintBackground)) ok = AttachOne(g_origDuiPaintBackground, Probe_DuiPaintBackground) && ok;
+            const ULONGLONG installT2 = GetTickCount64();
             if (!ok || DetourTransactionCommit() != NO_ERROR)
             {
                 DetourTransactionAbort();
                 CloseUpdatedThreadHandles();
                 return false;
             }
+            const ULONGLONG installT3 = GetTickCount64();
+            DebugLog(DBG_IMPORTANT,
+                L"[GlassCore][ApiProbe] InstallAll updateThreadsMs=%llu attachesMs=%llu commitMs=%llu",
+                installT1 - installT0, installT2 - installT1, installT3 - installT2);
             CloseUpdatedThreadHandles();
             return true;
         }
@@ -1770,12 +1777,14 @@ namespace GlassCore::ApiProbe
         {
             if (DetourTransactionBegin() != NO_ERROR)
                 return false;
+            const ULONGLONG uninstallT0 = GetTickCount64();
             if (!UpdateAllThreads())
             {
                 DetourTransactionAbort();
                 CloseUpdatedThreadHandles();
                 return false;
             }
+            const ULONGLONG uninstallT1 = GetTickCount64();
             bool ok = true;
             ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBeginPaint), reinterpret_cast<PVOID>(Probe_BeginPaint)) == NO_ERROR && ok;
             ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origEndPaint), reinterpret_cast<PVOID>(Probe_EndPaint)) == NO_ERROR && ok;
@@ -1855,6 +1864,7 @@ namespace GlassCore::ApiProbe
                 if (ApiEnabled(GlassPatchTraceSetSystemVisualStyle)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetSystemVisualStyle), reinterpret_cast<PVOID>(Probe_SetSystemVisualStyle)) == NO_ERROR && ok;
             if (g_origDuiPaintBackground)
                 if (ApiEnabled(GlassPatchTracePaintBackground)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDuiPaintBackground), reinterpret_cast<PVOID>(Probe_DuiPaintBackground)) == NO_ERROR && ok;
+            const ULONGLONG uninstallT2 = GetTickCount64();
             const bool committed = ok && DetourTransactionCommit() == NO_ERROR;
             if (!committed)
             {
@@ -1862,6 +1872,10 @@ namespace GlassCore::ApiProbe
                 CloseUpdatedThreadHandles();
                 return false;
             }
+            const ULONGLONG uninstallT3 = GetTickCount64();
+            DebugLog(DBG_IMPORTANT,
+                L"[GlassCore][ApiProbe] UninstallAll updateThreadsMs=%llu detachesMs=%llu commitMs=%llu",
+                uninstallT1 - uninstallT0, uninstallT2 - uninstallT1, uninstallT3 - uninstallT2);
             CloseUpdatedThreadHandles();
             return true;
         }

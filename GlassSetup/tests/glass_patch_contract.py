@@ -810,6 +810,9 @@ assert "RunSessionTraceAsync" in main_cs and "Trace_StatusSessionEmpty" in main_
 assert "CleanupDetached" in trace_client and "CleanupProbeAfterSnapshot" in trace_client
 assert "TraceCorrected" in trace_client and "_activeProbeGeneration" in main_cs
 assert "WaitForStableRingCounters" in trace_client and "CurrentTraceGeneration" in trace_client
+assert "collectionMinimumMs" in trace_client and "collectionQuietMs" in trace_client
+assert "FindModuleBaseOnce" in trace_client and "ExportRvaCache" in trace_client
+assert "InstallAll updateThreadsMs" in _probe_src and "UninstallAll updateThreadsMs" in _probe_src
 
 # --- Этап 3: окно студии (2 колонки, библиотека в меню) + Probe drag ---
 xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")

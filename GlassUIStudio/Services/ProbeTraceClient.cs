@@ -881,22 +881,36 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             if (marker == IntPtr.Zero)
                 return new TraceResult(false, $"CreateFileMapping(ProbeOnly,{pid}) failed: {Marshal.GetLastWin32Error()}", []);
 
+            // Свежий образ GlassCore (модуля в цели ещё нет) не может нести
+            // установленный зонд: probe-only DllMain детуры не ставит.
+            // Переиспользуемый образ (остался после прошлого захвата)
+            // останавливаем ниже как раньше; его базу при этом знаем сразу
+            // и не опрашиваем снимки модулей после инжекта.
+            var preExistingBase = FindModuleBaseOnce(pid, "GlassCore.dll");
             var injectError = InjectDll(pid, corePath);
             if (injectError is not null)
                 return new TraceResult(false, injectError, []);
             moduleLoaded = true;
 
-            remoteBase = WaitForModuleBase(pid, "GlassCore.dll", 5000);
+            remoteBase = preExistingBase != IntPtr.Zero
+                ? preExistingBase
+                : WaitForModuleBase(pid, "GlassCore.dll", 5000);
             if (remoteBase == IntPtr.Zero)
                 return new TraceResult(false, "GlassCore.dll did not load in target", []);
             StudioLog.Info($"probe stage=inject pid={pid} elapsedMs={stageTimer.ElapsedMilliseconds}");
 
             // A previous probe may still be installed on a reused GlassCore
             // image. Stop it before changing the filter; Start is idempotent
-            // and would otherwise keep the old detour set.
-            var previousStopError = StopProbe();
-            if (previousStopError is not null)
-                return new TraceResult(false, $"could not reset previous probe: {previousStopError}", []);
+            // and would otherwise keep the old detour set. A freshly injected
+            // image has nothing installed, so the remote stop round-trip
+            // (export scan + remote thread + drain) is skipped entirely.
+            if (preExistingBase != IntPtr.Zero)
+            {
+                var previousStopError = StopProbe();
+                if (previousStopError is not null)
+                    return new TraceResult(false, $"could not reset previous probe: {previousStopError}", []);
+                StudioLog.Info($"probe stage=prevstop pid={pid} elapsedMs={stageTimer.ElapsedMilliseconds}");
+            }
 
             // The filter is mandatory whenever the caller supplied one. A
             // failure must never fall back to tracing all detours.
@@ -924,14 +938,38 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             if (root != IntPtr.Zero && root != hwnd)
                 WindowProbe.Repaint(root);
 
-            // Keep collecting for the whole duration so interaction-dependent
-            // painting is not cut off after the first repaint.
+            // Адаптивное окно сбора: перерисовка обычно завершается за
+            // сотни миллисекунд, и ждать весь duration впустую — секунды
+            // на каждый захват. Собираем минимум collectionMinimumMs;
+            // после этого завершаем, когда записи перестали появляться
+            // (тишина collectionQuietMs) и хоть что-то уже записалось.
+            // durationMs остаётся жёстким потолком для целей, которые
+            // рисуют поздно или непрерывно: анимация не даёт тишины и
+            // дождётся потолка. Repaint асинхронна (без UPDATENOW) —
+            // медленный paint цели просто сдвигает первую запись,
+            // условие тишины считается от неё.
             progress?.Report(0.35);
-            var deadline = Environment.TickCount64 + Math.Max(900, durationMs);
-            while (Environment.TickCount64 < deadline)
+            const int collectionMinimumMs = 900;
+            const int collectionQuietMs = 250;
+            var hardDeadline = Environment.TickCount64 + Math.Max(collectionMinimumMs, durationMs);
+            var collectionStart = Environment.TickCount64;
+            var recordedCount = session.TraceCountRaw;
+            var lastRecordChange = collectionStart;
+            while (Environment.TickCount64 < hardDeadline)
             {
                 ct.ThrowIfCancellationRequested();
                 Thread.Sleep(50);
+                var now = Environment.TickCount64;
+                var count = session.TraceCountRaw;
+                if (count != recordedCount)
+                {
+                    recordedCount = count;
+                    lastRecordChange = now;
+                }
+                if (now - collectionStart >= collectionMinimumMs &&
+                    recordedCount > 0 &&
+                    now - lastRecordChange >= collectionQuietMs)
+                    break;
             }
 
             // Сначала снапшот и анализ: построение трассы в UI не ждёт
@@ -1170,36 +1208,43 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         return false;
     }
 
+    // Один проход Toolhelp-снимка модулей: база модуля или Zero.
+    private static IntPtr FindModuleBaseOnce(uint pid, string moduleName)
+    {
+        var snapshot = NativeMethods.CreateToolhelp32Snapshot(
+            NativeMethods.TH32CS_SNAPMODULE | NativeMethods.TH32CS_SNAPMODULE32, pid);
+        if (snapshot == IntPtr.Zero || snapshot.ToInt64() == -1)
+            return IntPtr.Zero;
+        try
+        {
+            var me = new NativeMethods.MODULEENTRY32W
+            {
+                dwSize = (uint)Marshal.SizeOf<NativeMethods.MODULEENTRY32W>(),
+            };
+            if (!NativeMethods.Module32FirstW(snapshot, ref me))
+                return IntPtr.Zero;
+            do
+            {
+                if (string.Equals(me.szModule, moduleName, StringComparison.OrdinalIgnoreCase))
+                    return me.hModule;
+            } while (NativeMethods.Module32NextW(snapshot, ref me));
+            return IntPtr.Zero;
+        }
+        finally
+        {
+            CloseHandle(snapshot);
+        }
+    }
+
     private static IntPtr WaitForModuleBase(uint pid, string moduleName, int timeoutMs)
     {
         var deadline = Environment.TickCount64 + timeoutMs;
         while (Environment.TickCount64 < deadline)
         {
-            var snapshot = NativeMethods.CreateToolhelp32Snapshot(
-                NativeMethods.TH32CS_SNAPMODULE | NativeMethods.TH32CS_SNAPMODULE32, pid);
-            if (snapshot != IntPtr.Zero)
-            {
-                try
-                {
-                    var me = new NativeMethods.MODULEENTRY32W
-                    {
-                        dwSize = (uint)Marshal.SizeOf<NativeMethods.MODULEENTRY32W>(),
-                    };
-                    if (NativeMethods.Module32FirstW(snapshot, ref me))
-                    {
-                        do
-                        {
-                            if (string.Equals(me.szModule, moduleName, StringComparison.OrdinalIgnoreCase))
-                                return me.hModule;
-                        } while (NativeMethods.Module32NextW(snapshot, ref me));
-                    }
-                }
-                finally
-                {
-                    CloseHandle(snapshot);
-                }
-            }
-            Thread.Sleep(100);
+            var found = FindModuleBaseOnce(pid, moduleName);
+            if (found != IntPtr.Zero)
+                return found;
+            Thread.Sleep(20);
         }
         return IntPtr.Zero;
     }
@@ -1351,8 +1396,38 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
     }
 
-    // RVA экспорта по имени из PE-заголовков файла (без загрузки DLL).
+    // Кэш RVA: PE-файл GlassCore.dll перечитывался с диска на каждый
+    // удалённый вызов (prev-stop, фильтр, init, стоп, выгрузка). Ключ
+    // включает штамп и размер файла: пересобранная DLL кэш инвалидирует.
+    private static readonly Dictionary<string, IntPtr?> ExportRvaCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object ExportRvaCacheLock = new();
+
     private static IntPtr? ExportRvaFromFile(string path, string exportName)
+    {
+        try
+        {
+            var stamp = new FileInfo(path);
+            var cacheKey = $"{path}|{stamp.LastWriteTimeUtc.Ticks}|{stamp.Length}|{exportName}";
+            lock (ExportRvaCacheLock)
+            {
+                if (ExportRvaCache.TryGetValue(cacheKey, out var cached))
+                    return cached;
+            }
+            var resolved = ExportRvaFromFileUncached(path, exportName);
+            lock (ExportRvaCacheLock)
+            {
+                ExportRvaCache[cacheKey] = resolved;
+            }
+            return resolved;
+        }
+        catch
+        {
+            return ExportRvaFromFileUncached(path, exportName);
+        }
+    }
+
+    // RVA экспорта по имени из PE-заголовков файла (без загрузки DLL).
+    private static IntPtr? ExportRvaFromFileUncached(string path, string exportName)
     {
         try
         {
