@@ -65,8 +65,8 @@ public sealed partial class MainWindow : Window
     {
         if (dim)
         {
-            fill.Fill = RootGrid.TryFindResource("AcrylicInAppFillColorDefaultBrush") as Brush
-                ?? RootGrid.TryFindResource("LayerFillColorDefaultBrush") as Brush;
+            fill.Fill = ResolveThemeBrush("AcrylicInAppFillColorDefaultBrush")
+                ?? ResolveThemeBrush("LayerFillColorDefaultBrush");
             fill.Opacity = 0.58;
             return;
         }
@@ -82,6 +82,50 @@ public sealed partial class MainWindow : Window
         };
         fill.Opacity = 1.0;
     }
+
+    // WinUI 3 не даёт TryFindResource на элементе: тема-кисть резолвится
+    // обходом ThemeDictionaries по фактической теме корня — как
+    // AppThemeVisualResolver.ResolveThemeResourceBrush в GlassSettings.
+    private Brush? ResolveThemeBrush(string key)
+    {
+        var dark = RootGrid.ActualTheme == ElementTheme.Dark ||
+                   (RootGrid.ActualTheme == ElementTheme.Default &&
+                    Application.Current?.RequestedTheme == ApplicationTheme.Dark);
+        return FindThemeBrush(Application.Current?.Resources, key, dark)
+            ?? FindThemeBrush(RootGrid.Resources, key, dark);
+    }
+
+    private static Brush? FindThemeBrush(ResourceDictionary? resources, string key, bool dark)
+    {
+        if (resources is null)
+            return null;
+        var themeKeys = dark
+            ? new object[] { "Dark", ElementTheme.Dark, "Default" }
+            : new object[] { "Light", ElementTheme.Light, "Default" };
+        foreach (var themeKey in themeKeys)
+        {
+            if (resources.ThemeDictionaries.TryGetValue(themeKey, out var dictObj) &&
+                dictObj is ResourceDictionary theme &&
+                theme.TryGetValue(key, out var value) &&
+                CoerceBrush(value) is { } themed)
+                return themed;
+        }
+        if (resources.TryGetValue(key, out var raw) && CoerceBrush(raw) is { } direct)
+            return direct;
+        foreach (var merged in resources.MergedDictionaries)
+        {
+            if (FindThemeBrush(merged, key, dark) is { } found)
+                return found;
+        }
+        return null;
+    }
+
+    private static Brush? CoerceBrush(object? value) => value switch
+    {
+        Brush brush => brush,
+        Color color => new SolidColorBrush(color),
+        _ => null,
+    };
 
     private void Settings_Click(object sender, RoutedEventArgs e) => ShowSettingsDialog();
 
