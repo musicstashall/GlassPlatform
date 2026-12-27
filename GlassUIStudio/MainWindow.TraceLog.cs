@@ -1147,8 +1147,10 @@ public sealed partial class MainWindow : Window
     // уступить следующему сбору (StopStudioActivationRetry в RunTraceAsync).
     private DispatcherTimer? _studioActivationRetryTimer;
     private int _studioActivationRetryCount;
+    private int _studioActivationHoldTicks;
     private string _studioActivationRetryReason = "";
     private const int StudioActivationMaxRetries = 30;
+    private const int StudioActivationHoldTicks = 5;
 
     private void ActivateStudioWindow(string reason)
     {
@@ -1156,8 +1158,8 @@ public sealed partial class MainWindow : Window
             return;
         if (TryActivateStudioWindow())
         {
-            StopStudioActivationRetry();
             StudioLog.Info($"studio window activated ({reason}) ok=True");
+            StartStudioActivationHold();
             return;
         }
         StartStudioActivationRetry(reason);
@@ -1189,6 +1191,14 @@ public sealed partial class MainWindow : Window
         }
         if (hwnd == IntPtr.Zero || NativeMethods.GetForegroundWindow() == hwnd)
             return hwnd != IntPtr.Zero;
+        if (NativeMethods.IsIconic(hwnd))
+        {
+            // Свёрнутое окно SetForegroundWindow «активирует» невидимо: окно
+            // становится foreground, оставаясь минимизированным (мигает
+            // кнопка на панели задач) — пользователь активации не видит.
+            NativeMethods.ShowWindow(hwnd, NativeMethods.SW_RESTORE);
+            StudioLog.Info("studio window restored from minimized before activation");
+        }
         try
         {
             Activate();
@@ -1203,28 +1213,53 @@ public sealed partial class MainWindow : Window
     {
         _studioActivationRetryReason = reason;
         _studioActivationRetryCount = 0;
+        _studioActivationHoldTicks = 0;
+        EnsureStudioActivationTimer().Start();
+    }
+
+    // Удержание после успешной активации (~1 с): если фоновая очистка
+    // зонда/стимула тут же уводит foreground обратно целевому окну,
+    // студия переактивируется на следующем тике, а не остаётся под ним.
+    private void StartStudioActivationHold()
+    {
+        _studioActivationHoldTicks = StudioActivationHoldTicks;
+        EnsureStudioActivationTimer().Start();
+    }
+
+    private DispatcherTimer EnsureStudioActivationTimer()
+    {
         if (_studioActivationRetryTimer is null)
         {
             _studioActivationRetryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
             _studioActivationRetryTimer.Tick += OnStudioActivationRetryTick;
         }
-        _studioActivationRetryTimer.Start();
+        return _studioActivationRetryTimer;
     }
 
     private void StopStudioActivationRetry()
     {
         _studioActivationRetryTimer?.Stop();
         _studioActivationRetryCount = 0;
+        _studioActivationHoldTicks = 0;
     }
 
     private void OnStudioActivationRetryTick(object? sender, object? e)
     {
+        if (_studioActivationHoldTicks > 0)
+        {
+            _studioActivationHoldTicks--;
+            if (!IsStudioForeground())
+                TryActivateStudioWindow();
+            if (_studioActivationHoldTicks <= 0)
+                StopStudioActivationRetry();
+            return;
+        }
         _studioActivationRetryCount++;
         if (TryActivateStudioWindow())
         {
             var count = _studioActivationRetryCount;
-            StopStudioActivationRetry();
             StudioLog.Info($"studio window activated ({_studioActivationRetryReason}, retry {count}) ok=True");
+            StartStudioActivationHold();
             return;
         }
         if (_studioActivationRetryCount >= StudioActivationMaxRetries)
