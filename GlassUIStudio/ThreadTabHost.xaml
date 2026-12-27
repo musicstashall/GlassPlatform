@@ -6,18 +6,102 @@
     xmlns:local="using:GlassUIStudio">
     <UserControl.Resources>
         <local:ThreadTabSelectionBrushConverter x:Key="ThreadTabSelectionBrushConverter" />
-        <!-- ВРЕМЕННАЯ ДИАГНОСТИКА краша MeasureOverride: пустой шаблон потока
-             (DiagMeasureToggles.HideTemplate). УДАЛИТЬ после локализации. -->
-        <DataTemplate x:Key="TraceThreadEmptyTemplate" x:DataType="services:TraceThreadLogViewModel">
-            <Grid />
-        </DataTemplate>
+        <!-- Стиль контейнеров дерева обязан жить в этом же файле: шаблон потока
+             ссылается на него StaticResource, а поиск ресурса из шаблона идёт по
+             словарям этого файла и приложения, но не MainWindow.xaml. Пока стиль
+             лежал в MainWindow.xaml, применение шаблона падало с E_FAIL на первом
+             измерении презентера. -->
+        <!-- Trace log uses explicit visual levels instead of the stock
+             TreeViewItem indentation and chevron columns. This keeps the
+             improvised LogHeaderGrid and every resizable column aligned. -->
+        <Style x:Key="TraceLogTreeItemStyle" TargetType="TreeViewItem">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TreeViewItem">
+                        <Grid x:Name="ContentPresenterGrid"
+                              Background="{TemplateBinding Background}"
+                              BorderBrush="{TemplateBinding BorderBrush}"
+                              BorderThickness="{TemplateBinding BorderThickness}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource TreeViewItemBackgroundPointerOver}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource TreeViewItemBackgroundPressed}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Selected">
+                                        <VisualState.Setters>
+                                            <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource TreeViewItemBackgroundSelected}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled" />
+                                    <VisualState x:Name="PointerOverSelected">
+                                        <VisualState.Setters>
+                                            <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource TreeViewItemBackgroundSelectedPointerOver}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="PressedSelected">
+                                        <VisualState.Setters>
+                                            <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource TreeViewItemBackgroundSelectedPressed}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="SelectedDisabled" />
+                                </VisualStateGroup>
+                                <VisualStateGroup x:Name="TreeViewMultiSelectStates">
+                                    <VisualState x:Name="TreeViewMultiSelectDisabled" />
+                                    <VisualState x:Name="TreeViewMultiSelectEnabledUnselected" />
+                                    <VisualState x:Name="TreeViewMultiSelectEnabledSelected" />
+                                </VisualStateGroup>
+                                <VisualStateGroup x:Name="DragStates">
+                                    <VisualState x:Name="NotDragging" />
+                                    <VisualState x:Name="MultipleDraggingPrimary" />
+                                    <VisualState x:Name="Dragging" />
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <ContentPresenter x:Name="ContentPresenter"
+                                              Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              ContentTransitions="{TemplateBinding ContentTransitions}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            <!-- TreeViewItem looks these parts up by name. Keep
+                                 invisible parts for its native keyboard/selection logic;
+                                 the visible expander is the button in the row template. -->
+                            <CheckBox x:Name="MultiSelectCheckBox" Visibility="Collapsed"
+                                      IsTabStop="False" AutomationProperties.AccessibilityView="Raw" />
+                            <Grid x:Name="ExpandCollapseChevron" Visibility="Collapsed"
+                                  Width="0" Height="0" IsHitTestVisible="False">
+                                <TextBlock x:Name="CollapsedGlyph" />
+                                <TextBlock x:Name="ExpandedGlyph" />
+                            </Grid>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <DataTemplate x:Key="TraceThreadContentTemplate" x:DataType="services:TraceThreadLogViewModel">
 <Grid>
                                             <Grid.RowDefinitions>
                                                 <RowDefinition Height="Auto" />
                                                 <RowDefinition Height="*" />
                                             </Grid.RowDefinitions>
-                                            <ScrollViewer Grid.Row="0" Tag="LogHeaderScroll" Visibility="{x:Bind DiagTreeHeaderVisibility}"
+                                            <ScrollViewer Grid.Row="0" Tag="LogHeaderScroll"
                                                           HorizontalScrollBarVisibility="Hidden"
                                                           VerticalScrollBarVisibility="Disabled"
                                                           HorizontalScrollMode="Enabled"
@@ -55,7 +139,7 @@
                                                     </Grid>
                                                 </Border>
                                             </ScrollViewer>
-                                            <TreeView Grid.Row="1" Visibility="{x:Bind DiagTreeVisibility}"
+                                            <TreeView Grid.Row="1"
                                                   ScrollViewer.HorizontalScrollBarVisibility="Auto"
                                                   ScrollViewer.HorizontalScrollMode="Enabled"
                                                   Tag="{x:Bind}"

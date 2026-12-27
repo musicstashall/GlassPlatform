@@ -39,121 +39,6 @@ public sealed partial class ThreadTabHost : UserControl
     public ThreadTabHost()
     {
         InitializeComponent();
-        // ВРЕМЕННАЯ ДИАГНОСТИКА краша MeasureOverride (E_FAIL внутри
-        // содержимого хоста): переключатели — DiagMeasureToggles.cs,
-        // изоляция половин содержимого по одному прогону за пересборку.
-        // УДАЛИТЬ после локализации виновного элемента.
-        var hideHeaders = DiagMeasureToggles.HideHeaders;
-        var hideHost = DiagMeasureToggles.HideHost;
-        var hideTree = DiagMeasureToggles.HideTree;
-        var hideTreeHeader = DiagMeasureToggles.HideTreeHeader;
-        var hideTemplate = DiagMeasureToggles.HideTemplate;
-        if (hideHeaders)
-            HeaderRepeater.Visibility = Visibility.Collapsed;
-        if (hideHost)
-            HostPanel.Visibility = Visibility.Collapsed;
-        if (hideHeaders || hideHost || hideTree || hideTreeHeader || hideTemplate)
-        {
-            StudioLog.Info($"diag measure toggles headers={hideHeaders} host={hideHost} tree={hideTree} treeHeader={hideTreeHeader} template={hideTemplate}");
-        }
-    }
-
-    // ВРЕМЕННАЯ ДИАГНОСТИКА краша MeasureOverride: при
-    // DiagMeasureToggles.ProbeMeasure ловим E_FAIL базового измерения
-    // хоста и пошагово перемеряем поддерево с записью в журнал, какой
-    // именно элемент отказывает. УДАЛИТЬ после локализации.
-    protected override Size MeasureOverride(Size availableSize)
-    {
-        if (!DiagMeasureToggles.ProbeMeasure)
-            return base.MeasureOverride(availableSize);
-        try
-        {
-            return base.MeasureOverride(availableSize);
-        }
-        catch (System.Runtime.InteropServices.COMException ex)
-            when (ex.HResult == unchecked((int)0x80004005))
-        {
-            StudioLog.Error($"diag probe: host measure failed available={availableSize.Width}x{availableSize.Height}");
-            DiagProbeMeasureChildren(availableSize);
-            throw;
-        }
-    }
-
-    private static void DiagProbeMeasure(UIElement? element, Size size, string label)
-    {
-        if (element is null)
-        {
-            StudioLog.Error($"diag probe {label}: missing");
-            return;
-        }
-        StudioLog.Error($"diag probe {label}: begin {element.GetType().FullName} size={size.Width}x{size.Height} vis={element.Visibility}");
-        try
-        {
-            element.Measure(size);
-            StudioLog.Error($"diag probe {label}: ok desired={element.DesiredSize.Width}x{element.DesiredSize.Height}");
-        }
-        catch (Exception ex)
-        {
-            StudioLog.Error($"diag probe {label}: FAIL hr=0x{ex.HResult:X8} {ex.GetType().Name}: {ex.Message}");
-        }
-    }
-
-    private void DiagProbeMeasureChildren(Size availableSize)
-    {
-        var inf = double.PositiveInfinity;
-        try
-        {
-            StudioLog.Error($"diag probe: content={Content?.GetType().FullName}");
-            DiagProbeMeasure(HeaderRepeater, new Size(availableSize.Width, inf), "headers");
-            DiagProbeMeasure(HostPanel, availableSize, "hostpanel");
-            ContentPresenter? presenter = null;
-            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(HostPanel); i++)
-            {
-                if (VisualTreeHelper.GetChild(HostPanel, i) is ContentPresenter candidate && candidate.Visibility == Visibility.Visible)
-                {
-                    presenter = candidate;
-                    break;
-                }
-            }
-            if (presenter is null)
-            {
-                StudioLog.Error("diag probe: no visible presenter");
-                return;
-            }
-            var templateRoot = VisualTreeHelper.GetChildrenCount(presenter) > 0
-                ? VisualTreeHelper.GetChild(presenter, 0) as UIElement
-                : null;
-            DiagProbeMeasure(templateRoot, availableSize, "templateRoot");
-            var tree = FindDescendant<TreeView>(presenter);
-            DiagProbeMeasure(tree, availableSize, "tree");
-            if (tree is not null)
-            {
-                DiagProbeMeasure(FindDescendant<ScrollViewer>(tree), availableSize, "treeScroll");
-                var item = FindDescendants<TreeViewItem>(tree).FirstOrDefault();
-                DiagProbeMeasure(item, new Size(availableSize.Width, inf), "treeItem");
-            }
-            ScrollViewer? headerScroll = null;
-            foreach (var scroll in FindDescendants<ScrollViewer>(presenter))
-            {
-                if (scroll.Tag is "LogHeaderScroll")
-                {
-                    headerScroll = scroll;
-                    break;
-                }
-            }
-            DiagProbeMeasure(headerScroll, new Size(availableSize.Width, inf), "headerScroll");
-            if (headerScroll is not null && VisualTreeHelper.GetChildrenCount(headerScroll) > 0)
-            {
-                var border = VisualTreeHelper.GetChild(headerScroll, 0) as UIElement;
-                DiagProbeMeasure(border, new Size(inf, inf), "headerBorder");
-                if (border is not null && VisualTreeHelper.GetChildrenCount(border) > 0)
-                    DiagProbeMeasure(VisualTreeHelper.GetChild(border, 0) as UIElement, new Size(inf, inf), "headerGrid");
-            }
-        }
-        catch (Exception ex)
-        {
-            StudioLog.Error($"diag probe: aborted {ex.GetType().Name}: {ex.Message}");
-        }
     }
 
     public IList<TraceThreadLogViewModel>? ItemsSource
@@ -296,8 +181,7 @@ public sealed partial class ThreadTabHost : UserControl
         var presenter = new ContentPresenter
         {
             Content = thread,
-            // ВРЕМЕННАЯ ДИАГНОСТИКА: пустой шаблон места полного (см. DiagMeasureToggles).
-            ContentTemplate = (DataTemplate)Resources[DiagMeasureToggles.HideTemplate ? "TraceThreadEmptyTemplate" : "TraceThreadContentTemplate"],
+            ContentTemplate = (DataTemplate)Resources["TraceThreadContentTemplate"],
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
         };

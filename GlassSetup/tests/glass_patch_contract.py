@@ -744,7 +744,7 @@ assert "TraceLogMinimumContentWidth" not in main_cs and "ScrollBarVisibility.Aut
 assert "ScrollBarVisibility.Auto" in main_cs
 assert "TraceTreeViewportWidth" in main_cs and "EnqueueTraceThreadWidthRefresh" in main_cs
 assert "EnqueueTraceTreeRebuild" in main_cs and "_traceTreeRebuildQueued" in main_cs
-assert "DiagTreeVisibility" in tab_host_xaml and "DiagTreeHeaderVisibility" in tab_host_xaml and "TraceThreadEmptyTemplate" in tab_host_xaml
+assert "x:Key=\"TraceLogTreeItemStyle\"" in tab_host_xaml and "x:Key=\"TraceLogTreeItemStyle\"" not in main_xaml
 assert "TraceTreeVerticalBarWidth" in main_cs
 assert "TraceApiCharWidth" in main_cs and "TraceLogApiMinimumWidth" not in main_cs
 assert "presenter.Margin" in main_cs and "ItemsPresenter" in main_cs
@@ -1076,7 +1076,6 @@ assert "TraceThreadTabView" in xaml and "ThreadTabHost" in xaml
 _tab_host_cs = (root / "GlassUIStudio/ThreadTabHost.xaml.cs").read_text(encoding="utf-8")
 assert "TraceThreadContentTemplate" in _tab_host_cs and "ContentPresenter" in _tab_host_cs
 assert "using Windows.Foundation;" in _tab_host_cs
-assert "DiagProbeMeasure" in _tab_host_cs and "ProbeMeasure" in (root / "GlassUIStudio/DiagMeasureToggles.cs").read_text(encoding="utf-8")
 assert "HeaderRepeater" in _tab_host_cs and "HeaderList" not in _tab_host_cs
 assert "TraceLogExpanderClick" in _tab_host_cs and "TraceLogExpander_Click" in tab_host_xaml
 assert "IsSelectedTab" in _tab_host_cs and "ThreadTabSelectionBrushConverter" in _tab_host_cs
