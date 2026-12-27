@@ -2,7 +2,6 @@ using GlassUIStudio.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 
 namespace GlassUIStudio;
 
@@ -31,13 +30,10 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            SystemBackdrop = StudioBackdrop.Normalize(mode) switch
-            {
-                StudioBackdropMode.Acrylic => new DesktopAcrylicBackdrop(),
-                StudioBackdropMode.Mica => new MicaBackdrop(),
-                StudioBackdropMode.MicaAlt => new MicaBackdrop { Kind = MicaKind.BaseAlt },
-                _ => null,
-            };
+            var normalized = StudioBackdrop.Normalize(mode);
+            SystemBackdrop = normalized == StudioBackdropMode.System
+                ? null
+                : new StudioWindowBackdrop(normalized, RootGrid);
         }
         catch (Exception ex)
         {
