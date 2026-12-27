@@ -340,8 +340,16 @@ public sealed partial class MainWindow : Window
             if (tabView.SelectedItem is TraceThreadLogViewModel selectedThread)
                 return selectedThread;
         }
-        if (GetActiveTraceLogTree() is { } tree)
-            return TraceThreadForTree(tree);
+        // Фолбэк по последнему выбранному дереву — напрямую по полю:
+        // GetActiveTraceLogTree() сам зовёт GetActiveTraceThread(), и при
+        // отсутствии активной вкладки (SelectedIndex=-1, например после
+        // закрытия последней вкладки потока) это была взаимная рекурсия
+        // до переполнения стека. Владельца валидируем по TraceThreads:
+        // презентер закрытого потока уже убран из хоста.
+        if (_selectedTraceLogTree is { } tree &&
+            TraceThreadForTree(tree) is { } owner &&
+            TraceThreads.Contains(owner))
+            return owner;
         return _selectedTraceLogRow?.Owner;
     }
 
