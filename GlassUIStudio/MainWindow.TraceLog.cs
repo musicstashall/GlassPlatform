@@ -1194,16 +1194,17 @@ public sealed partial class MainWindow : Window
             return hwnd != IntPtr.Zero;
         MoveStudioWindowToCurrentDesktop(hwnd);
         var foreground = NativeMethods.GetForegroundWindow();
-        if (foreground != IntPtr.Zero && foreground != hwnd && IsTopmostWindow(foreground))
+        if (foreground != IntPtr.Zero && foreground != hwnd && !_studioTopmostForActivation)
         {
-            // Foreground-окно в topmost-банде: обычная активация ставит студию
-            // в foreground, но поверх topmost-окна она не поднимается —
-            // пользователь видит её «позади». Входим в банду только на время
-            // этой активации (выход — ReleaseStudioTopmost при отводе фокуса).
+            // Входим в topmost-банду безусловно: проверка exstyle foreground-
+            // окна ненадёжна (окно может стоять в банде без бита WS_EX_TOPMOST,
+            // а в логах активация при этом «успешна», но студия визуально
+            // остаётся позади). Банду держим, пока студия foreground;
+            // выход — ReleaseStudioTopmost при отводе фокуса пользователем.
             NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
                 NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE);
             _studioTopmostForActivation = true;
-            StudioLog.Info($"studio window raised to topmost band over foreground 0x{foreground.ToInt64():X}");
+            StudioLog.Info($"studio window raised to topmost band over foreground 0x{foreground.ToInt64():X} topmostExStyle={IsTopmostWindow(foreground)}");
         }
         if (NativeMethods.IsIconic(hwnd))
         {
