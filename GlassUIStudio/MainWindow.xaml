@@ -555,16 +555,6 @@
                     </StackPanel>
                 </ScrollViewer>
             </Border>
-
-            <!-- Ghost-превью перетаскивания сплиттеров: движение превью по Canvas
-                 не требует layout рабочей области; реальные ширины/высоты
-                 применяются один раз при отпускании (как полное применение
-                 ширин колонок лога), отрисовка трассы при этом не страдает. -->
-            <Canvas Grid.ColumnSpan="5" Canvas.ZIndex="50" IsHitTestVisible="False">
-                <Border x:Name="SplitterPreview" Width="3" Height="3" CornerRadius="1.5"
-                        Visibility="Collapsed"
-                        Background="{ThemeResource AccentFillColorDefaultBrush}" />
-            </Canvas>
         </Grid>
 
         <!-- Status bar -->

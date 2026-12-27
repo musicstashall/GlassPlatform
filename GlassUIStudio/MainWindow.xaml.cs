@@ -49,12 +49,10 @@ public sealed partial class MainWindow : Window
     private int _dragStartRight;
     private double _dragStartCenterTop;
     private double _dragStartLeftTop;
-    // Размеры сплиттера под курсором во время перетаскивания: во время
-    // drag применяются только к ghost-превью, в сетку — на отпускании.
-    private int _dragPendingLeft;
-    private int _dragPendingRight;
-    private double _dragPendingCenterTop;
-    private double _dragPendingLeftTop;
+    // Последняя позиция указателя при перетаскивании сплиттера: размер
+    // применяется в реальном времени, но не чаще раза за кадр.
+    private Windows.Foundation.Point _dragLastPos;
+    private bool _splitterFramePending;
 
     private WindowElement? _selected;
     private WindowNode? _selectedNode;
@@ -66,6 +64,10 @@ public sealed partial class MainWindow : Window
     // Полный текст строки пути над деревом окна; отображаемый вариант —
     // с сокращением по середине под фактическую ширину панели.
     private string _pathTextFull = "";
+    // Кэш замеров ширин текста строки пути: шрифт строки фиксирован,
+    // а во время drag’а левого сплиттера одна строка пути меряется
+    // десятками раз за событие (бинарный поиск сокращений).
+    private readonly Dictionary<string, double> _pathTextWidthCache = [];
     // Курсор «палец» над глазом дерева (состояние для SetProtectedCursor).
     private bool _eyeHover;
     private ProbeService.ProbeState _probeState = ProbeService.ProbeState.Idle;
