@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
+using Windows.UI.Core;
 
 namespace GlassUIStudio;
 
@@ -196,14 +197,14 @@ public sealed partial class SettingsWindow : Window
     private static uint CurrentModifiers()
     {
         uint modifiers = 0;
-        if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) == VirtualKeyStates.Down)
+        if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) == CoreVirtualKeyStates.Down)
             modifiers |= StudioHotkey.ModControl;
-        if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu) == VirtualKeyStates.Down)
+        if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu) == CoreVirtualKeyStates.Down)
             modifiers |= StudioHotkey.ModAlt;
-        if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) == VirtualKeyStates.Down)
+        if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) == CoreVirtualKeyStates.Down)
             modifiers |= StudioHotkey.ModShift;
-        if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.LeftWindows) == VirtualKeyStates.Down ||
-            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.RightWindows) == VirtualKeyStates.Down)
+        if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.LeftWindows) == CoreVirtualKeyStates.Down ||
+            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.RightWindows) == CoreVirtualKeyStates.Down)
             modifiers |= StudioHotkey.ModWin;
         return modifiers;
     }
