@@ -253,6 +253,9 @@ public sealed partial class MainWindow : Window
             // идемпотентен).
             var platformPresent = PlatformLauncher.HasControlWindow(info.ProcessId);
             StudioLog.Info($"trace branch={(platformPresent ? "session" : "probe")} pid={info.ProcessId}");
+            // Ретрай активации от прошлого сбора не должен перебивать
+            // foreground цели на время этого сбора.
+            StopStudioActivationRetry();
             ActivateTargetWindowBeforeTrace(info);
             if (platformPresent)
             {

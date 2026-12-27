@@ -1139,7 +1139,44 @@ public sealed partial class MainWindow : Window
     // Окно студии в foreground: WinUI Activate() + нативная активация
     // с обходом foreground-lock. Вызывается сразу после сбора трассы
     // (курсор зонда освобождён) и перед разбором готового снапшота.
+    // Foreground-lock: после освобождения курсора целевое окно ещё пару
+    // секунд удерживает foreground (таймаут блокировки после последнего
+    // ввода в него), и разовые попытки активации в этот момент не проходят.
+    // Поэтому неудавшаяся попытка повторяется каждые 200 мс (до ~6 с),
+    // пока студия не встанет в foreground, — но не дольше: ретрай обязан
+    // уступить следующему сбору (StopStudioActivationRetry в RunTraceAsync).
+    private DispatcherTimer? _studioActivationRetryTimer;
+    private int _studioActivationRetryCount;
+    private string _studioActivationRetryReason = "";
+    private const int StudioActivationMaxRetries = 30;
+
     private void ActivateStudioWindow(string reason)
+    {
+        if (IsStudioForeground())
+            return;
+        if (TryActivateStudioWindow())
+        {
+            StopStudioActivationRetry();
+            StudioLog.Info($"studio window activated ({reason}) ok=True");
+            return;
+        }
+        StartStudioActivationRetry(reason);
+    }
+
+    private bool IsStudioForeground()
+    {
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            return hwnd != IntPtr.Zero && NativeMethods.GetForegroundWindow() == hwnd;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private bool TryActivateStudioWindow()
     {
         IntPtr hwnd;
         try
@@ -1148,10 +1185,10 @@ public sealed partial class MainWindow : Window
         }
         catch
         {
-            return;
+            return false;
         }
         if (hwnd == IntPtr.Zero || NativeMethods.GetForegroundWindow() == hwnd)
-            return;
+            return hwnd != IntPtr.Zero;
         try
         {
             Activate();
@@ -1159,8 +1196,43 @@ public sealed partial class MainWindow : Window
         catch
         {
         }
-        var activated = NativeMethods.TryActivateWindow(hwnd);
-        StudioLog.Info($"studio window activated ({reason}) ok={activated}");
+        return NativeMethods.TryActivateWindow(hwnd);
+    }
+
+    private void StartStudioActivationRetry(string reason)
+    {
+        _studioActivationRetryReason = reason;
+        _studioActivationRetryCount = 0;
+        if (_studioActivationRetryTimer is null)
+        {
+            _studioActivationRetryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            _studioActivationRetryTimer.Tick += OnStudioActivationRetryTick;
+        }
+        _studioActivationRetryTimer.Start();
+    }
+
+    private void StopStudioActivationRetry()
+    {
+        _studioActivationRetryTimer?.Stop();
+        _studioActivationRetryCount = 0;
+    }
+
+    private void OnStudioActivationRetryTick(object? sender, object? e)
+    {
+        _studioActivationRetryCount++;
+        if (TryActivateStudioWindow())
+        {
+            var count = _studioActivationRetryCount;
+            StopStudioActivationRetry();
+            StudioLog.Info($"studio window activated ({_studioActivationRetryReason}, retry {count}) ok=True");
+            return;
+        }
+        if (_studioActivationRetryCount >= StudioActivationMaxRetries)
+        {
+            var count = _studioActivationRetryCount;
+            StopStudioActivationRetry();
+            StudioLog.Warn($"studio window activation failed ({_studioActivationRetryReason}) after {count} retries");
+        }
     }
 
     // Опция «Активировать окно перед трассировкой»: верхнеуровневое
