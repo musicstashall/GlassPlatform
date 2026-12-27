@@ -150,6 +150,7 @@ public sealed partial class MainWindow : Window
         TraceThreadTabView.TraceTreeNodeSelectionChanged += TraceLogTree_SelectionChanged;
         TraceThreadTabView.TraceTreeContextRequested += (s, a) => TraceList_ContextRequested(s, (ContextRequestedEventArgs)a);
         TraceThreadTabView.TraceTreeDoubleTapped += (s, a) => TraceLogTree_DoubleTapped(s, (DoubleTappedRoutedEventArgs)a);
+        TraceThreadTabView.TraceLogExpanderClick += TraceLogExpander_Click;
         TraceThreadTabView.TraceTreeExpanding += TraceLogTree_Expanding;
         TraceThreadTabView.TraceTreeCollapsed += TraceLogTree_Collapsed;
         TraceThreadTabView.LogColumnHeaderPointerPressed += (s, a) => LogColumnHeader_PointerPressed(s, (PointerRoutedEventArgs)a);

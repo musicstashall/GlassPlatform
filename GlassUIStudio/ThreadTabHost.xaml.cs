@@ -84,6 +84,12 @@ public sealed partial class ThreadTabHost : UserControl
     public event TypedEventHandler<TreeView, TreeViewExpandingEventArgs>? TraceTreeExpanding;
     public event TypedEventHandler<TreeView, TreeViewCollapsedEventArgs>? TraceTreeCollapsed;
 
+    // Клик раскрытия узла строки в шаблоне TreeView (обработчик — MainWindow).
+    public event RoutedEventHandler? TraceLogExpanderClick;
+
+    private void TraceLogExpander_Click(object sender, RoutedEventArgs e)
+        => TraceLogExpanderClick?.Invoke(sender, e);
+
     // Проброс событий заголовков колонок (Border Tag=number/time/module).
     public event RoutedEventHandler? LogColumnHeaderPointerPressed;
     public event RoutedEventHandler? LogColumnHeaderPointerMoved;
