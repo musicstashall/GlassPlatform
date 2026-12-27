@@ -2012,6 +2012,17 @@ namespace GlassCore::ApiProbe
             }
         }
 
+        // Быстрый путь никогда не ставившегося зонда: детуров нет,
+        // вида нет — ждать тишины некого (20 мс sustained-окна на старте
+        // каждого процесса платформы — чистая потеря времени).
+        if (!wasInstalled && !g_view && !g_mapping &&
+            InterlockedCompareExchange(&g_inDetour, 0, 0) == 0)
+        {
+            g_filter = ProbeApiFilter{};
+            g_activeFilter = ProbeApiFilter{};
+            return true;
+        }
+
         // A thread that entered a detour before commit can still execute its
         // code. Wait again even when a previous stop already detached hooks:
         // a drain timeout must remain retryable before unmapping or unloading.

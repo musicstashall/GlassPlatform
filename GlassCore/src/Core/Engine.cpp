@@ -130,11 +130,21 @@ namespace GlassCore::Engine
         // Зонд при незапущенной платформе (этап 5): полная инициализация
         // сначала снимает ApiProbe — детуры зонда и продуктовые не сосуществуют.
         // If a detour cannot be removed, do not install the product hooks on
-        // top of a partially stopped probe.
-        if (!GlassCore::ApiProbe::Stop())
+        // top of a partially stopped probe. Гейт IsActive: в обычном процессе
+        // платформы (LogViewer и др.) зонд не запускался — Stop() там лишний
+        // вызов с drain-ожиданиями на старте каждого процесса; в master его
+        // в Initialize не было вовсе.
+        if (GlassCore::ApiProbe::IsActive())
         {
-            g_initInProgress.store(false, std::memory_order_release);
-            return false;
+            const ULONGLONG stopStart = GetTickCount64();
+            const bool stopped = GlassCore::ApiProbe::Stop();
+            DebugLog(DBG_IMPORTANT, L"[GlassCore][Engine] ApiProbe stop at init ok=%d ms=%llu\n",
+                stopped ? 1 : 0, GetTickCount64() - stopStart);
+            if (!stopped)
+            {
+                g_initInProgress.store(false, std::memory_order_release);
+                return false;
+            }
         }
 
         g_module = module;
@@ -278,7 +288,10 @@ namespace GlassCore::Engine
     {
         // Ступень 1 выгрузки зонда — первой, как в Shutdown: платформенный
         // стоп в master останавливал пробу внутри ComboLBox::Shutdown.
-        (void)GlassCore::ApiProbe::Stop();
+        // Только если зонд реально активен: в probe-less процессах Stop()
+        // добавлял drain-ожидания к каждому завершению (регрессия LogViewer).
+        if (GlassCore::ApiProbe::IsActive())
+            (void)GlassCore::ApiProbe::Stop();
 
         if (!g_initialized.exchange(false))
             return;
@@ -299,7 +312,7 @@ namespace GlassCore::Engine
         // GlassCompat освобождает образ только при неактивном зонде
         // (гейт GlassCore_IsApiProbeActive), а зонд обязан остановиться здесь,
         // как проба останавливалась в master внутри ComboLBox::Shutdown.
-        if (!GlassCore::ApiProbe::Stop())
+        if (GlassCore::ApiProbe::IsActive() && !GlassCore::ApiProbe::Stop())
             DebugLog(DBG_WARNING, L"[GlassCore][Engine] ApiProbe stop incomplete at shutdown; probe image must stay loaded\n");
 
         if (!g_initialized.exchange(false))
