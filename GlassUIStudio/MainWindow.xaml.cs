@@ -62,7 +62,6 @@ public sealed partial class MainWindow : Window
     private string _pathTextFull = "";
     // Курсор «палец» над глазом дерева (состояние для SetProtectedCursor).
     private bool _eyeHover;
-    private bool _loaded;
     private ProbeService.ProbeState _probeState = ProbeService.ProbeState.Idle;
     private WindowElement? _archMismatchInfo;
     private DispatcherTimer? _platformTimer;
@@ -174,7 +173,6 @@ public sealed partial class MainWindow : Window
                 _traceClient.Dispose();
         };
 
-        _loaded = true;
         ApplyLanguage(resetStatus: true);
         StudioLog.Info($"MainWindow initialized (lang={StudioResources.CurrentLanguageTag}, " +
                        $"resources='{StudioResources.Get("App_Title")}')");

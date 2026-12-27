@@ -1541,7 +1541,7 @@ public sealed partial class MainWindow : Window
         EnqueueTraceTreeRebuild(tree, thread);
     }
 
-    private void TraceLogTree_SizeChanged(object sender, SizeChangedEventArgs e)
+    private void TraceLogTree_SizeChanged(object? sender, SizeChangedEventArgs e)
     {
         if (sender is not TreeView tree || TraceThreadForTree(tree) is not { } thread)
             return;
