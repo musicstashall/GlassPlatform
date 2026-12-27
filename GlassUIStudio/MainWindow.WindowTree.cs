@@ -94,6 +94,13 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    // Перетаскивание сплиттеров: во время движения двигается только
+    // ghost-превью на Canvas (layout рабочей области не трогаем), реальные
+    // ширины/высоты применяются один раз на отпускании — тот же паттерн,
+    // что у разделителей колонок лога (визуал сразу, полное применение на
+    // отпускании). Прямое присваивание Width/Height на каждое PointerMoved
+    // вызывало полный layout с переизмерением дерева трассы на каждое
+    // событие, и сплиттеры перемещались с трудом.
     private void Splitter_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         if (sender is not Border { Tag: string kind })
@@ -110,6 +117,11 @@ public sealed partial class MainWindow : Window
             ? CenterGrid.RowDefinitions[0].ActualHeight : 240;
         _dragStartLeftTop = LeftGrid.RowDefinitions[0].ActualHeight > 0
             ? LeftGrid.RowDefinitions[0].ActualHeight : 240;
+        _dragPendingLeft = _dragStartLeft;
+        _dragPendingRight = _dragStartRight;
+        _dragPendingCenterTop = _dragStartCenterTop;
+        _dragPendingLeftTop = _dragStartLeftTop;
+        ShowSplitterPreview(kind);
         (sender as UIElement)?.CapturePointer(e.Pointer);
         SetSplitterCursor(sender as UIElement, kind);
         e.Handled = true;
@@ -122,44 +134,122 @@ public sealed partial class MainWindow : Window
         var pos = e.GetCurrentPoint(RootGrid).Position;
         var dx = pos.X - _dragStart.X;
         var dy = pos.Y - _dragStart.Y;
+        // Только превью: сетка и дерево трассы в layout не уходят.
         switch (_dragSplitter)
         {
             case "left":
-                _leftWidth = (int)Math.Clamp(_dragStartLeft + dx, 220, 480);
-                WorkspaceGrid.ColumnDefinitions[0].Width = new GridLength(_leftWidth);
+                _dragPendingLeft = (int)Math.Clamp(_dragStartLeft + dx, 220, 480);
+                Canvas.SetLeft(SplitterPreview, _dragPendingLeft + 2);
                 break;
             case "right":
-                _rightWidth = (int)Math.Clamp(_dragStartRight - dx, 240, 520);
-                WorkspaceGrid.ColumnDefinitions[4].Width = new GridLength(_rightWidth);
-                WorkspaceGrid.ColumnDefinitions[4].MinWidth = Math.Min(_rightWidth, 300);
+                _dragPendingRight = (int)Math.Clamp(_dragStartRight - dx, 240, 520);
+                Canvas.SetLeft(SplitterPreview, WorkspaceGrid.ActualWidth - _dragPendingRight - 5);
                 break;
             case "center":
                 var max = Math.Max(120, CenterGrid.ActualHeight - 140);
-                CenterGrid.RowDefinitions[0].Height =
-                    new GridLength(Math.Clamp(_dragStartCenterTop + dy, 120, max));
+                _dragPendingCenterTop = Math.Clamp(_dragStartCenterTop + dy, 120, max);
+                Canvas.SetTop(SplitterPreview, _dragPendingCenterTop + 2);
                 break;
             case "leftTop":
                 var leftMax = Math.Max(120, LeftGrid.ActualHeight - 140);
-                LeftGrid.RowDefinitions[0].Height =
-                    new GridLength(Math.Clamp(_dragStartLeftTop + dy, 120, leftMax));
+                _dragPendingLeftTop = Math.Clamp(_dragStartLeftTop + dy, 120, leftMax);
+                Canvas.SetTop(SplitterPreview, _dragPendingLeftTop + 2);
                 break;
         }
         e.Handled = true;
     }
 
-    private void Splitter_PointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    private void Splitter_PointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) =>
+        EndSplitterDrag(sender, e, apply: true);
+
+    private void Splitter_PointerCanceled(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) =>
+        EndSplitterDrag(sender, e, apply: false);
+
+    private void EndSplitterDrag(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, bool apply)
     {
         if (_dragSplitter is null)
             return;
+        var kind = _dragSplitter;
         _dragSplitter = null;
-        (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
+        try
+        {
+            (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
+        }
+        catch
+        {
+        }
         SetSplitterCursor(sender as UIElement, null);
-        var centerTop = CenterGrid.RowDefinitions[0].Height.IsAbsolute
-            ? (int)CenterGrid.RowDefinitions[0].Height.Value : 0;
-        var leftTop = LeftGrid.RowDefinitions[0].Height.IsAbsolute
-            ? (int)LeftGrid.RowDefinitions[0].Height.Value : 0;
-        StudioLayout.Save(_leftWidth, _rightWidth, centerTop, leftTop);
+        SplitterPreview.Visibility = Visibility.Collapsed;
+        if (apply)
+        {
+            // Единственный layout за весь drag: финальные размеры в сетку
+            // и сохранение раскладки.
+            switch (kind)
+            {
+                case "left":
+                    _leftWidth = _dragPendingLeft;
+                    WorkspaceGrid.ColumnDefinitions[0].Width = new GridLength(_leftWidth);
+                    break;
+                case "right":
+                    _rightWidth = _dragPendingRight;
+                    WorkspaceGrid.ColumnDefinitions[4].Width = new GridLength(_rightWidth);
+                    WorkspaceGrid.ColumnDefinitions[4].MinWidth = Math.Min(_rightWidth, 300);
+                    break;
+                case "center":
+                    CenterGrid.RowDefinitions[0].Height = new GridLength(_dragPendingCenterTop);
+                    break;
+                case "leftTop":
+                    LeftGrid.RowDefinitions[0].Height = new GridLength(_dragPendingLeftTop);
+                    break;
+            }
+            var centerTop = CenterGrid.RowDefinitions[0].Height.IsAbsolute
+                ? (int)CenterGrid.RowDefinitions[0].Height.Value : 0;
+            var leftTop = LeftGrid.RowDefinitions[0].Height.IsAbsolute
+                ? (int)LeftGrid.RowDefinitions[0].Height.Value : 0;
+            StudioLayout.Save(_leftWidth, _rightWidth, centerTop, leftTop);
+        }
         e.Handled = true;
+    }
+
+    // Начальное положение и размер ghost-превью по текущему сплиттеру;
+    // координаты — в системе WorkspaceGrid (Canvas натянут на всю сетку).
+    private void ShowSplitterPreview(string kind)
+    {
+        try
+        {
+            var leftWidth = WorkspaceGrid.ColumnDefinitions[0].ActualWidth;
+            switch (kind)
+            {
+                case "left":
+                    SplitterPreview.Width = 3;
+                    SplitterPreview.Height = WorkspaceGrid.ActualHeight;
+                    Canvas.SetLeft(SplitterPreview, leftWidth + 2);
+                    Canvas.SetTop(SplitterPreview, 0);
+                    break;
+                case "right":
+                    SplitterPreview.Width = 3;
+                    SplitterPreview.Height = WorkspaceGrid.ActualHeight;
+                    Canvas.SetLeft(SplitterPreview, WorkspaceGrid.ActualWidth - _dragPendingRight - 5);
+                    Canvas.SetTop(SplitterPreview, 0);
+                    break;
+                case "center":
+                    SplitterPreview.Width = CenterGrid.ActualWidth;
+                    SplitterPreview.Height = 3;
+                    Canvas.SetLeft(SplitterPreview, leftWidth + 7);
+                    Canvas.SetTop(SplitterPreview, _dragPendingCenterTop + 2);
+                    break;
+                case "leftTop":
+                    SplitterPreview.Width = LeftGrid.ActualWidth;
+                    SplitterPreview.Height = 3;
+                    Canvas.SetLeft(SplitterPreview, 0);
+                    Canvas.SetTop(SplitterPreview, _dragPendingLeftTop + 2);
+                    break;
+            }
+            SplitterPreview.Visibility = Visibility.Visible;
+        }
+        catch
+        {
+        }
     }
 
     private void Splitter_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)

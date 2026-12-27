@@ -49,6 +49,12 @@ public sealed partial class MainWindow : Window
     private int _dragStartRight;
     private double _dragStartCenterTop;
     private double _dragStartLeftTop;
+    // Размеры сплиттера под курсором во время перетаскивания: во время
+    // drag применяются только к ghost-превью, в сетку — на отпускании.
+    private int _dragPendingLeft;
+    private int _dragPendingRight;
+    private double _dragPendingCenterTop;
+    private double _dragPendingLeftTop;
 
     private WindowElement? _selected;
     private WindowNode? _selectedNode;
@@ -199,7 +205,6 @@ public sealed partial class MainWindow : Window
             new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTreeViewPointerMoved), true);
         WindowTreeView.AddHandler(UIElement.PointerExitedEvent,
             new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTreeViewPointerExited), true);
-        UpdateProbeStateUi();
         // Шапка: ToggleButton платформы актуален без перезапуска студии —
         // внешняя остановка (Планировщик/LogViewer) видна в течение 2 с.
         _platformTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -373,8 +378,8 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    // Подсказка комбинации в заголовке и статус зонда: зависят от
-    // назначенной горячей клавиши и фактической регистрации.
+    // Подсказка комбинации в заголовке: зависит от назначенной
+    // горячей клавиши и фактической регистрации.
     private void RefreshHotkeyTexts()
     {
         if (!DispatcherQueue.HasThreadAccess)
@@ -386,7 +391,6 @@ public sealed partial class MainWindow : Window
             ? T("Settings_HotkeyNone")
             : StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk);
         ShortcutHintText.Text = F("Top_ShortcutHint", combo);
-        UpdateProbeStateUi();
         SettingsPanel.SetProbeHotkeyRegistered(_probe.HotkeyRegistered);
     }
 

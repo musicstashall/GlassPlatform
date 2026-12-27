@@ -5,6 +5,7 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <data name="App_Title" xml:space="preserve"><value>GlassUI Studio</value></data>
+  <data name="App_Subtitle" xml:space="preserve"><value>WinAPI tracing · window tree · patch builder</value></data>
   <data name="Top_NoTarget" xml:space="preserve"><value>No target</value></data>
   <data name="Top_ShortcutHint" xml:space="preserve"><value>{0} — Aim/Interact · Esc — cancel</value></data>
   <data name="Settings_Title" xml:space="preserve"><value>Settings</value></data>
@@ -74,11 +75,6 @@
   <data name="Trace_ServiceSuffix" xml:space="preserve"><value> · service call</value></data>
   <data name="Trace_HandledSuffix" xml:space="preserve"><value> · handled by platform</value></data>
   <data name="Trace_NoCallerSuffix" xml:space="preserve"><value> · caller unknown — row cannot be used in a rule</value></data>
-  <data name="Probe_ReadyHotkey" xml:space="preserve"><value>Probe: ready · HUD or {0}</value></data>
-  <data name="Probe_ReadyHudOnly" xml:space="preserve"><value>Probe: ready · HUD only</value></data>
-  <data name="Probe_StateAim" xml:space="preserve"><value>Probe: Aim — LMB locks, RMB opens a menu</value></data>
-  <data name="Probe_StateInteract" xml:space="preserve"><value>Probe: Interact — normal cursor, clicks go to target</value></data>
-  <data name="Probe_StateLocked" xml:space="preserve"><value>Probe: locked — Esc exits</value></data>
   <data name="Status_Ready" xml:space="preserve"><value>Ready. Arm Probe (HUD or Ctrl+Alt+Shift+P): the cursor becomes the reticle. Right-click opens a target menu, move over a control, left-click locks it, Esc cancels.</value></data>
   <data name="Status_Aim" xml:space="preserve"><value>Aim: reticle cursor. Right-click opens the target menu; hover a control and left-click to lock. Ctrl+Alt+Shift+P switches to Interact (normal cursor, clicks go to target). Esc cancels.</value></data>
   <data name="Status_Interact" xml:space="preserve"><value>Interact: normal cursor, clicks go to the target. Open a ComboBox/list/menu, then click the round HUD grip or press Ctrl+Alt+Shift+P to return to Aim. Esc cancels Probe.</value></data>

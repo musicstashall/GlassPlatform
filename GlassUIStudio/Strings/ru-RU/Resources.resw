@@ -5,6 +5,7 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <data name="App_Title" xml:space="preserve"><value>GlassUI Studio</value></data>
+  <data name="App_Subtitle" xml:space="preserve"><value>Трассировка WinAPI · дерево окон · конструктор патчей</value></data>
   <data name="Top_NoTarget" xml:space="preserve"><value>Цель не выбрана</value></data>
   <data name="Top_ShortcutHint" xml:space="preserve"><value>{0} — Наведение/Взаимодействие · Esc — отмена</value></data>
   <data name="Settings_Title" xml:space="preserve"><value>Настройки</value></data>
@@ -74,11 +75,6 @@
   <data name="Trace_ServiceSuffix" xml:space="preserve"><value> · служебный вызов</value></data>
   <data name="Trace_HandledSuffix" xml:space="preserve"><value> · обработан платформой</value></data>
   <data name="Trace_NoCallerSuffix" xml:space="preserve"><value> · вызыватель не определён — строку нельзя выбрать в правило</value></data>
-  <data name="Probe_ReadyHotkey" xml:space="preserve"><value>Probe: готов · HUD или {0}</value></data>
-  <data name="Probe_ReadyHudOnly" xml:space="preserve"><value>Probe: готов · только HUD</value></data>
-  <data name="Probe_StateAim" xml:space="preserve"><value>Probe: Наведение — ЛКМ фиксирует, ПКМ открывает меню</value></data>
-  <data name="Probe_StateInteract" xml:space="preserve"><value>Probe: Взаимодействие — обычный курсор, клики идут цели</value></data>
-  <data name="Probe_StateLocked" xml:space="preserve"><value>Probe: зафиксировано — Esc выходит</value></data>
   <data name="Status_Ready" xml:space="preserve"><value>Готово. Включи Probe (HUD или Ctrl+Alt+Shift+P): курсор станет прицелом. ПКМ открывает меню цели, наведи на контрол и зафиксируй ЛКМ; Esc отменяет.</value></data>
   <data name="Status_Aim" xml:space="preserve"><value>Наведение: курсор-прицел. ПКМ открывает меню цели; наведи на контрол и зафиксируй ЛКМ. Ctrl+Alt+Shift+P переключает на «Взаимодействие» (обычный курсор, клики идут цели). Esc отменяет.</value></data>
   <data name="Status_Interact" xml:space="preserve"><value>Взаимодействие: обычный курсор, клики идут цели. Открой ComboBox/список/меню, затем нажми круглую HUD-ручку или Ctrl+Alt+Shift+P для возврата в «Наведение». Esc отменяет Probe.</value></data>

@@ -20,6 +20,13 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
+            <!-- Подзаголовок студии под названием: статичная подпись
+                 представления, а не технический статус зонда. -->
+            <Style x:Key="StudioSubtitleStyle" BasedOn="{StaticResource BodyTextBlockStyle}" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="TextWrapping" Value="NoWrap" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            </Style>
             <!-- GlassSettings uses the body text style and the secondary
                  foreground brush for empty collections. Keep the same visual
                  language in all three Studio list areas. -->
@@ -78,7 +85,7 @@
                     </Border>
                     <StackPanel VerticalAlignment="Center" Spacing="1">
                         <TextBlock x:Name="AppTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <TextBlock x:Name="ProbeStateText" Style="{StaticResource HintStyle}" />
+                        <TextBlock x:Name="StudioSubtitleText" Style="{StaticResource StudioSubtitleStyle}" />
                     </StackPanel>
                     <Border Margin="12,0,0,0" Padding="10,4" CornerRadius="12" VerticalAlignment="Center"
                             Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
@@ -149,7 +156,7 @@
 
                 <Border x:Name="SplitterLeftTop" Grid.Row="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"
                         Tag="leftTop" PointerPressed="Splitter_PointerPressed" PointerMoved="Splitter_PointerMoved"
-                        PointerReleased="Splitter_PointerReleased" PointerEntered="Splitter_PointerEntered"
+                        PointerReleased="Splitter_PointerReleased" PointerCanceled="Splitter_PointerCanceled" PointerEntered="Splitter_PointerEntered"
                         PointerExited="Splitter_PointerExited">
                     <Border Width="44" Height="3" CornerRadius="1.5" HorizontalAlignment="Center" VerticalAlignment="Center"
                             Background="#9AA8B8" />
@@ -236,7 +243,7 @@
 
             <Border x:Name="SplitterLeft" Grid.Column="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"
                     Tag="left" PointerPressed="Splitter_PointerPressed" PointerMoved="Splitter_PointerMoved"
-                    PointerReleased="Splitter_PointerReleased" PointerEntered="Splitter_PointerEntered"
+                    PointerReleased="Splitter_PointerReleased" PointerCanceled="Splitter_PointerCanceled" PointerEntered="Splitter_PointerEntered"
                     PointerExited="Splitter_PointerExited">
                 <Border Width="3" Height="44" CornerRadius="1.5" HorizontalAlignment="Center" VerticalAlignment="Center"
                         Background="#9AA8B8" />
@@ -250,13 +257,13 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <Border x:Name="TraceCard" Grid.Row="0" Style="{StaticResource CardStyle}">
+                <Border x:Name="TraceCard" Grid.Row="0" Margin="0,0,0,10" Style="{StaticResource CardStyle}">
                     <TextBlock x:Name="DrawingHooksTitleText" Style="{StaticResource SectionTitleStyle}" />
                 </Border>
 
                 <Border x:Name="SplitterCenter" Grid.Row="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"
                         Tag="center" PointerPressed="Splitter_PointerPressed" PointerMoved="Splitter_PointerMoved"
-                        PointerReleased="Splitter_PointerReleased" PointerEntered="Splitter_PointerEntered"
+                        PointerReleased="Splitter_PointerReleased" PointerCanceled="Splitter_PointerCanceled" PointerEntered="Splitter_PointerEntered"
                         PointerExited="Splitter_PointerExited">
                     <Border Width="44" Height="3" CornerRadius="1.5" HorizontalAlignment="Center" VerticalAlignment="Center"
                             Background="#9AA8B8" />
@@ -324,7 +331,7 @@
 
             <Border x:Name="SplitterRight" Grid.Column="3" Background="{ThemeResource DividerStrokeColorDefaultBrush}"
                     Tag="right" PointerPressed="Splitter_PointerPressed" PointerMoved="Splitter_PointerMoved"
-                    PointerReleased="Splitter_PointerReleased" PointerEntered="Splitter_PointerEntered"
+                    PointerReleased="Splitter_PointerReleased" PointerCanceled="Splitter_PointerCanceled" PointerEntered="Splitter_PointerEntered"
                     PointerExited="Splitter_PointerExited">
                 <Border Width="3" Height="44" CornerRadius="1.5" HorizontalAlignment="Center" VerticalAlignment="Center"
                         Background="#9AA8B8" />
@@ -548,6 +555,16 @@
                     </StackPanel>
                 </ScrollViewer>
             </Border>
+
+            <!-- Ghost-превью перетаскивания сплиттеров: движение превью по Canvas
+                 не требует layout рабочей области; реальные ширины/высоты
+                 применяются один раз при отпускании (как полное применение
+                 ширин колонок лога), отрисовка трассы при этом не страдает. -->
+            <Canvas Grid.ColumnSpan="5" Canvas.ZIndex="50" IsHitTestVisible="False">
+                <Border x:Name="SplitterPreview" Width="3" Height="3" CornerRadius="1.5"
+                        Visibility="Collapsed"
+                        Background="{ThemeResource AccentFillColorDefaultBrush}" />
+            </Canvas>
         </Grid>
 
         <!-- Status bar -->

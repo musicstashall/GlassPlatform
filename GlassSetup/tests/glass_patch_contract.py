@@ -134,7 +134,6 @@ used_keys |= set(re.findall(r'StudioResources\.(?:Get|Format)\("([A-Za-z0-9_]+)"
 used_keys |= {"Role_" + r for r in ["Control"]}
 used_keys |= {"PatchState_Enabled", "PatchState_Disabled", "PatchState_Cached", "PatchState_NotDownloaded",
               "Scope_AllProcesses", "Scope_ThisProcess",
-              "Probe_ReadyHotkey", "Probe_ReadyHudOnly",
               "Btn_Probe"}
 used_keys = {k for k in used_keys if not k.endswith("_")}
 missing_en = sorted(k for k in used_keys if k not in res_en)

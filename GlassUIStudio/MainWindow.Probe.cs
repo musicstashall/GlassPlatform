@@ -26,6 +26,7 @@ public sealed partial class MainWindow : Window
         try
         {
             AppTitleText.Text = T("App_Title");
+            StudioSubtitleText.Text = T("App_Subtitle");
             RefreshHotkeyTexts();
             SettingsButtonText.Text = T("Settings_Title");
             SettingsDialogTitleText.Text = T("Settings_Title");
@@ -85,7 +86,6 @@ public sealed partial class MainWindow : Window
 
 
             TargetPillText.Text = T("Top_NoTarget");
-            UpdateProbeStateUi();
             RefreshPlatformToggle();
         }
         finally
@@ -103,27 +103,6 @@ public sealed partial class MainWindow : Window
     }
 
     // ── Probe events ─────────────────────────────────────────────────────────
-    private void UpdateProbeStateUi()
-    {
-        switch (_probeState)
-        {
-            case ProbeService.ProbeState.Idle:
-                ProbeStateText.Text = _hotkeyVk != 0 && _probe.HotkeyRegistered
-                    ? F("Probe_ReadyHotkey", StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk))
-                    : T("Probe_ReadyHudOnly");
-                break;
-            case ProbeService.ProbeState.Aim:
-                ProbeStateText.Text = T("Probe_StateAim");
-                break;
-            case ProbeService.ProbeState.Interact:
-                ProbeStateText.Text = T("Probe_StateInteract");
-                break;
-            case ProbeService.ProbeState.Locked:
-                ProbeStateText.Text = T("Probe_StateLocked");
-                break;
-        }
-    }
-
     private void OnProbeStateChanged(ProbeService.ProbeState state)
     {
         // Hovering a new target replaces the captured snapshot with a live
@@ -132,7 +111,6 @@ public sealed partial class MainWindow : Window
             StopCaptureAvailabilityMonitoring();
         _probeState = state;
         StudioLog.Info("probe state -> " + state);
-        UpdateProbeStateUi();
         switch (state)
         {
             case ProbeService.ProbeState.Aim:
