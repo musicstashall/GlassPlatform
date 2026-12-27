@@ -191,10 +191,12 @@ public sealed partial class MainWindow : Window
     }
 
     // Зонд получил трассу (снапшот снят, разбор не начался): студия
-    // активируется сразу, а не в RefreshTraceLog перед деревом.
+    // выводится в foreground на фоновом потоке, параллельно с
+    // разморозкой мыши в ProbeTraceClient, — без маршалинга в
+    // UI-поток, который в этот момент занят продолжением работы.
     private void OnProbeTraceSnapshotReady()
     {
-        DispatcherQueue.TryEnqueue(() => ActivateStudioWindowBeforeAnalysis());
+        ActivateStudioWindowBeforeAnalysis();
     }
 
     // Фоновая остановка зонда могла найти в кольце запись, дописанную
@@ -253,9 +255,6 @@ public sealed partial class MainWindow : Window
             // идемпотентен).
             var platformPresent = PlatformLauncher.HasControlWindow(info.ProcessId);
             StudioLog.Info($"trace branch={(platformPresent ? "session" : "probe")} pid={info.ProcessId}");
-            // Ретрай активации от прошлого сбора не должен перебивать
-            // foreground цели на время этого сбора.
-            StopStudioActivationRetry();
             ActivateTargetWindowBeforeTrace(info);
             if (platformPresent)
             {

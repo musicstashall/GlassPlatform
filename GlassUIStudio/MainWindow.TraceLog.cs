@@ -1136,217 +1136,73 @@ public sealed partial class MainWindow : Window
 
     private void ActivateStudioWindowBeforeAnalysis() => ActivateStudioWindow("before trace analysis");
 
-    // Окно студии в foreground: WinUI Activate() + нативная активация
-    // с обходом foreground-lock. Вызывается сразу после сбора трассы
-    // (курсор зонда освобождён) и перед разбором готового снапшота.
-    // Foreground-lock: после освобождения курсора целевое окно ещё пару
-    // секунд удерживает foreground (таймаут блокировки после последнего
-    // ввода в него), и разовые попытки активации в этот момент не проходят.
-    // Поэтому неудавшаяся попытка повторяется каждые 200 мс (до ~6 с),
-    // пока студия не встанет в foreground, — но не дольше: ретрай обязан
-    // уступить следующему сбору (StopStudioActivationRetry в RunTraceAsync).
-    private DispatcherTimer? _studioActivationRetryTimer;
-    private int _studioActivationRetryCount;
-    private int _studioActivationHoldTicks;
-    private bool _studioTopmostForActivation;
-    private string _studioActivationRetryReason = "";
-    private const int StudioActivationMaxRetries = 30;
-    private const int StudioActivationHoldTicks = 5;
+    // Окно студии — в foreground штатными средствами, на фоновом потоке.
+    // Активация вызывается сразу после снапшота трассы, параллельно с
+    // разморозкой мыши (см. ProbeTraceClient.TraceCore), а UI-поток в этот
+    // момент занят продолжением работы, поэтому никакой зависимости от
+    // него: ни маршалинга в DispatcherQueue, ни WinUI Activate() (препятствия
+    // на пути активации), ни topmost-банды. Только стандартная
+    // последовательность: restore свёрнутого окна, затем
+    // NativeMethods.TryActivateWindow (BringWindowToTop + AttachThreadInput
+    // + SetForegroundWindow, при foreground-lock — синтетический Alt).
+    // Один проход без ретраев и таймеров: вызов вне занятого UI-потока
+    // проходит сразу, после чего UI продолжает свою работу.
+    private IntPtr _studioHwnd;
+    private int _studioActivationRunning;
 
     private void ActivateStudioWindow(string reason)
     {
-        if (IsStudioForeground())
-            return;
-        if (TryActivateStudioWindow())
-        {
-            StudioLog.Info($"studio window activated ({reason}) ok=True");
-            StartStudioActivationHold();
-            return;
-        }
-        StartStudioActivationRetry(reason);
-    }
-
-    private bool IsStudioForeground()
-    {
-        try
-        {
-            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            return hwnd != IntPtr.Zero && NativeMethods.GetForegroundWindow() == hwnd;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private bool TryActivateStudioWindow()
-    {
-        IntPtr hwnd;
-        try
-        {
-            hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        }
-        catch
-        {
-            return false;
-        }
+        var hwnd = ResolveStudioHwnd();
         if (hwnd == IntPtr.Zero || NativeMethods.GetForegroundWindow() == hwnd)
-            return hwnd != IntPtr.Zero;
-        MoveStudioWindowToCurrentDesktop(hwnd);
-        var foreground = NativeMethods.GetForegroundWindow();
-        if (foreground != IntPtr.Zero && foreground != hwnd && !_studioTopmostForActivation)
-        {
-            // Входим в topmost-банду безусловно: проверка exstyle foreground-
-            // окна ненадёжна (окно может стоять в банде без бита WS_EX_TOPMOST,
-            // а в логах активация при этом «успешна», но студия визуально
-            // остаётся позади). Банду держим, пока студия foreground;
-            // выход — ReleaseStudioTopmost при отводе фокуса пользователем.
-            NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
-                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE);
-            _studioTopmostForActivation = true;
-            StudioLog.Info($"studio window raised to topmost band over foreground 0x{foreground.ToInt64():X} topmostExStyle={IsTopmostWindow(foreground)}");
-        }
-        if (NativeMethods.IsIconic(hwnd))
-        {
-            // Свёрнутое окно SetForegroundWindow «активирует» невидимо: окно
-            // становится foreground, оставаясь минимизированным (мигает
-            // кнопка на панели задач) — пользователь активации не видит.
-            NativeMethods.ShowWindow(hwnd, NativeMethods.SW_RESTORE);
-            StudioLog.Info("studio window restored from minimized before activation");
-        }
-        try
-        {
-            Activate();
-        }
-        catch
-        {
-        }
-        return NativeMethods.TryActivateWindow(hwnd);
+            return;
+        if (Interlocked.Exchange(ref _studioActivationRunning, 1) != 0)
+            return;
+        _ = Task.Run(() => ActivateStudioWindowCore(hwnd, reason));
     }
 
-    // Окно студии может жить на другом виртуальном рабочем столе, чем цель:
-    // активация тогда проходит на чужом столе (ok=True в логе), а на
-    // текущем столе пользователь видит целевое окно впереди — студия
-    // «остаётся позади». Переносим окно на стол foreground перед активацией.
-    private void MoveStudioWindowToCurrentDesktop(IntPtr hwnd)
+    private void ActivateStudioWindowCore(IntPtr hwnd, string reason)
     {
         try
         {
+            if (NativeMethods.IsIconic(hwnd))
+            {
+                // Свёрнутое окно SetForegroundWindow «активирует» невидимо:
+                // окно становится foreground, оставаясь минимизированным.
+                NativeMethods.ShowWindow(hwnd, NativeMethods.SW_RESTORE);
+                StudioLog.Info("studio window restored from minimized before activation");
+            }
+            var activated = NativeMethods.TryActivateWindow(hwnd);
             var foreground = NativeMethods.GetForegroundWindow();
-            if (foreground == IntPtr.Zero || foreground == hwnd)
-                return;
-            var studioMonitor = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
-            var foregroundMonitor = NativeMethods.MonitorFromWindow(foreground, NativeMethods.MONITOR_DEFAULTTONEAREST);
-            if (studioMonitor != foregroundMonitor)
-                StudioLog.Info($"studio window on different monitor than foreground (studio=0x{studioMonitor.ToInt64():X} foreground=0x{foregroundMonitor.ToInt64():X})");
-            var manager = VirtualDesktopManager.Create();
-            if (manager is null || manager.IsWindowOnCurrentVirtualDesktop(hwnd))
-                return;
-            var desktopId = manager.GetWindowDesktopId(foreground);
-            manager.MoveWindowToDesktop(hwnd, desktopId);
-            StudioLog.Info($"studio window moved to foreground virtual desktop {desktopId} before activation");
+            StudioLog.Info($"studio window activated ({reason}) ok={activated} " +
+                           $"foreground=0x{foreground.ToInt64():X} studio=0x{hwnd.ToInt64():X}");
+            if (!activated)
+                StudioLog.Warn($"studio window activation not accepted ({reason}) foreground=0x{foreground.ToInt64():X}");
         }
         catch (Exception ex)
         {
-            StudioLog.Warn("move studio window to current desktop failed: " + ex.Message);
+            StudioLog.Warn("studio window activation failed: " + ex.Message);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _studioActivationRunning, 0);
         }
     }
 
-    private static bool IsTopmostWindow(IntPtr hwnd) =>
-        (NativeMethods.GetWindowLong32(hwnd, NativeMethods.GWL_EXSTYLE) & NativeMethods.WS_EX_TOPMOST) != 0;
-
-    private void ReleaseStudioTopmost()
+    // HWND кэшируется на UI-потоке при старте: активация идёт с рабочего
+    // потока зонда, а WinRT-интероп окна оттуда вызывать нельзя.
+    private IntPtr ResolveStudioHwnd()
     {
-        if (!_studioTopmostForActivation)
-            return;
-        _studioTopmostForActivation = false;
+        if (_studioHwnd != IntPtr.Zero)
+            return _studioHwnd;
         try
         {
-            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            if (hwnd != IntPtr.Zero)
-            {
-                // NOACTIVATE: снятие банды не должно уводить foreground у окна,
-                // на которое пользователь только что переключился.
-                NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_NOTOPMOST, 0, 0, 0, 0,
-                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
-                StudioLog.Info("studio window left topmost band");
-            }
+            if (DispatcherQueue.HasThreadAccess)
+                _studioHwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         }
         catch
         {
         }
-    }
-
-    private void StartStudioActivationRetry(string reason)
-    {
-        _studioActivationRetryReason = reason;
-        _studioActivationRetryCount = 0;
-        _studioActivationHoldTicks = 0;
-        EnsureStudioActivationTimer().Start();
-    }
-
-    // Удержание после успешной активации (~1 с): если фоновая очистка
-    // зонда/стимула тут же уводит foreground обратно целевому окну,
-    // студия переактивируется на следующем тике, а не остаётся под ним.
-    private void StartStudioActivationHold()
-    {
-        _studioActivationHoldTicks = StudioActivationHoldTicks;
-        EnsureStudioActivationTimer().Start();
-    }
-
-    private DispatcherTimer EnsureStudioActivationTimer()
-    {
-        if (_studioActivationRetryTimer is null)
-        {
-            _studioActivationRetryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-            _studioActivationRetryTimer.Tick += OnStudioActivationRetryTick;
-        }
-        return _studioActivationRetryTimer;
-    }
-
-    private void StopStudioActivationRetry()
-    {
-        _studioActivationRetryTimer?.Stop();
-        _studioActivationRetryCount = 0;
-        _studioActivationHoldTicks = 0;
-        ReleaseStudioTopmost();
-    }
-
-    private void OnStudioActivationRetryTick(object? sender, object? e)
-    {
-        if (_studioActivationHoldTicks > 0)
-        {
-            _studioActivationHoldTicks--;
-            if (!IsStudioForeground())
-                TryActivateStudioWindow();
-            if (_studioActivationHoldTicks <= 0 &&
-                (!_studioTopmostForActivation || !IsStudioForeground()))
-                StopStudioActivationRetry();
-            return;
-        }
-        if (_studioTopmostForActivation)
-        {
-            // Удержание истекло, студия всё ещё в topmost-банде и foreground:
-            // держим только наблюдение и выходим из банды, когда
-            // пользователь сам переключает фокус на другое окно.
-            if (!IsStudioForeground())
-                StopStudioActivationRetry();
-            return;
-        }
-        _studioActivationRetryCount++;
-        if (TryActivateStudioWindow())
-        {
-            var count = _studioActivationRetryCount;
-            StudioLog.Info($"studio window activated ({_studioActivationRetryReason}, retry {count}) ok=True");
-            StartStudioActivationHold();
-            return;
-        }
-        if (_studioActivationRetryCount >= StudioActivationMaxRetries)
-        {
-            var count = _studioActivationRetryCount;
-            StopStudioActivationRetry();
-            StudioLog.Warn($"studio window activation failed ({_studioActivationRetryReason}) after {count} retries");
-        }
+        return _studioHwnd;
     }
 
     // Опция «Активировать окно перед трассировкой»: верхнеуровневое

@@ -765,8 +765,8 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
     // Блокировка физического движения мыши на время активации зонда и
     // сбора при любом режиме (ProbeService LL-хук): ставит
-    // ProbeTraceClient в начале TraceCore, снимает сразу после конца
-    // окна сбора, до снапшота/анализа.
+    // ProbeTraceClient в начале TraceCore, снимает после снапшота
+    // трассы — параллельно с активацией окна студии и до разбора.
     public Action<bool>? MouseMoveBlockChanged { get; set; }
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -788,8 +788,10 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     public event Action<long, TraceAnalysisResult>? TraceCorrected;
 
     // Поднимается на рабочем потоке сразу, как зонд отдал трассу
-    // (снапшот кольца снят), но разбор ещё не начался: студия
-    // активирует своё окно в этот момент, а не при построении дерева.
+    // (снапшот кольца снят), но разбор ещё не начался: параллельно с
+    // разморозкой мыши подписчик выводит окно студии в foreground
+    // штатными средствами с фонового потока — UI-поток в этот момент
+    // занят продолжением работы и активацию не блокирует.
     public event Action? TraceSnapshotReady;
 
     // Нужна ли выгрузка зонда при закрытии студии: последний зонд ещё
@@ -1067,15 +1069,19 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             // после StopProbe сверяет курсоры ещё раз и при расхождении
             // публикует исправленный анализ (TraceCorrected).
             session.SetTraceEnabled(false);
+            WaitForStableRingCounters(session);
+            var snapshot = session.CaptureTraceSnapshot();
+            // Трасса получена. Дальше — параллельно и до разбора/UI-работы:
+            // вывод окна студии в foreground (подписчик TraceSnapshotReady
+            // активирует его на фоновом потоке) и разморозка мыши
+            // (PostMessage в overlay-поток зонда). UI-поток ходом не
+            // блокируется: он продолжит работу после этого места.
+            TraceSnapshotReady?.Invoke();
             if (mouseBlocked)
             {
                 MouseMoveBlockChanged?.Invoke(false);
                 mouseBlocked = false;
             }
-            WaitForStableRingCounters(session);
-            var snapshot = session.CaptureTraceSnapshot();
-            // Трасса у зонда: студия активируется сразу, до разбора.
-            TraceSnapshotReady?.Invoke();
             progress?.Report(0.40);
             StudioLog.Info($"probe stage=snapshot pid={pid} elapsedMs={stageTimer.ElapsedMilliseconds} " +
                            $"entries={snapshot.Entries.Count}");

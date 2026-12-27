@@ -143,6 +143,15 @@ public sealed partial class MainWindow : Window
         RefreshHookBlockedState();
         Title = "GlassUI Studio";
         InitializeStudioWindow();
+        // HWND студии кэшируем здесь: активация после трассы идёт с
+        // рабочего потока зонда, куда WinRT-интероп окна не ходит.
+        try
+        {
+            _studioHwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        }
+        catch
+        {
+        }
 
         BuildApiTree();
 
