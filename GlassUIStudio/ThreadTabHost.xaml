@@ -6,13 +6,18 @@
     xmlns:local="using:GlassUIStudio">
     <UserControl.Resources>
         <local:ThreadTabSelectionBrushConverter x:Key="ThreadTabSelectionBrushConverter" />
+        <!-- ВРЕМЕННАЯ ДИАГНОСТИКА краша MeasureOverride: пустой шаблон потока
+             (DiagMeasureToggles.HideTemplate). УДАЛИТЬ после локализации. -->
+        <DataTemplate x:Key="TraceThreadEmptyTemplate" x:DataType="services:TraceThreadLogViewModel">
+            <Grid />
+        </DataTemplate>
         <DataTemplate x:Key="TraceThreadContentTemplate" x:DataType="services:TraceThreadLogViewModel">
 <Grid>
                                             <Grid.RowDefinitions>
                                                 <RowDefinition Height="Auto" />
                                                 <RowDefinition Height="*" />
                                             </Grid.RowDefinitions>
-                                            <ScrollViewer Grid.Row="0" Tag="LogHeaderScroll"
+                                            <ScrollViewer Grid.Row="0" Tag="LogHeaderScroll" Visibility="{x:Bind DiagTreeHeaderVisibility}"
                                                           HorizontalScrollBarVisibility="Hidden"
                                                           VerticalScrollBarVisibility="Disabled"
                                                           HorizontalScrollMode="Enabled"
@@ -50,7 +55,7 @@
                                                     </Grid>
                                                 </Border>
                                             </ScrollViewer>
-                                            <TreeView Grid.Row="1"
+                                            <TreeView Grid.Row="1" Visibility="{x:Bind DiagTreeVisibility}"
                                                   ScrollViewer.HorizontalScrollBarVisibility="Auto"
                                                   ScrollViewer.HorizontalScrollMode="Enabled"
                                                   Tag="{x:Bind}"

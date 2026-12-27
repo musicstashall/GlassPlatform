@@ -47,13 +47,14 @@ public sealed partial class ThreadTabHost : UserControl
         var hideHost = DiagMeasureToggles.HideHost;
         var hideTree = DiagMeasureToggles.HideTree;
         var hideTreeHeader = DiagMeasureToggles.HideTreeHeader;
+        var hideTemplate = DiagMeasureToggles.HideTemplate;
         if (hideHeaders)
             HeaderRepeater.Visibility = Visibility.Collapsed;
         if (hideHost)
             HostPanel.Visibility = Visibility.Collapsed;
-        if (hideHeaders || hideHost || hideTree || hideTreeHeader)
+        if (hideHeaders || hideHost || hideTree || hideTreeHeader || hideTemplate)
         {
-            StudioLog.Info($"diag measure toggles headers={hideHeaders} host={hideHost} tree={hideTree} treeHeader={hideTreeHeader}");
+            StudioLog.Info($"diag measure toggles headers={hideHeaders} host={hideHost} tree={hideTree} treeHeader={hideTreeHeader} template={hideTemplate}");
         }
     }
 
@@ -197,7 +198,8 @@ public sealed partial class ThreadTabHost : UserControl
         var presenter = new ContentPresenter
         {
             Content = thread,
-            ContentTemplate = (DataTemplate)Resources["TraceThreadContentTemplate"],
+            // ВРЕМЕННАЯ ДИАГНОСТИКА: пустой шаблон места полного (см. DiagMeasureToggles).
+            ContentTemplate = (DataTemplate)Resources[DiagMeasureToggles.HideTemplate ? "TraceThreadEmptyTemplate" : "TraceThreadContentTemplate"],
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
         };
@@ -252,25 +254,10 @@ public sealed partial class ThreadTabHost : UserControl
     private void WirePresenterContent(ContentPresenter presenter)
     {
         var wired = false;
-        if (FindDescendant<TreeView>(presenter) is { } tree)
+        if (FindDescendant<TreeView>(presenter) is { } tree && _wiredTrees.Add(tree))
         {
-            // ВРЕМЕННАЯ ДИАГНОСТИКА (см. конструктор): изоляция дерева.
-            if (DiagMeasureToggles.HideTree)
-                tree.Visibility = Visibility.Collapsed;
-            if (_wiredTrees.Add(tree))
-            {
-                WireTree(tree);
-                wired = true;
-            }
-        }
-        // ВРЕМЕННАЯ ДИАГНОСТИКА (см. конструктор): изоляция шапки колонок.
-        if (DiagMeasureToggles.HideTreeHeader)
-        {
-            foreach (var scroll in FindDescendants<ScrollViewer>(presenter))
-            {
-                if (scroll.Tag is "LogHeaderScroll")
-                    scroll.Visibility = Visibility.Collapsed;
-            }
+            WireTree(tree);
+            wired = true;
         }
         foreach (var border in FindDescendants<Border>(presenter))
         {

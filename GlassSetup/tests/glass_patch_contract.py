@@ -744,6 +744,7 @@ assert "TraceLogMinimumContentWidth" not in main_cs and "ScrollBarVisibility.Aut
 assert "ScrollBarVisibility.Auto" in main_cs
 assert "TraceTreeViewportWidth" in main_cs and "EnqueueTraceThreadWidthRefresh" in main_cs
 assert "EnqueueTraceTreeRebuild" in main_cs and "_traceTreeRebuildQueued" in main_cs
+assert "DiagTreeVisibility" in tab_host_xaml and "DiagTreeHeaderVisibility" in tab_host_xaml and "TraceThreadEmptyTemplate" in tab_host_xaml
 assert "TraceTreeVerticalBarWidth" in main_cs
 assert "TraceApiCharWidth" in main_cs and "TraceLogApiMinimumWidth" not in main_cs
 assert "presenter.Margin" in main_cs and "ItemsPresenter" in main_cs

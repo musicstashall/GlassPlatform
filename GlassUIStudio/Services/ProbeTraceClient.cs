@@ -393,6 +393,17 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
         set { if (_rightPaddingWidth != value) { _rightPaddingWidth = value; OnPropertyChanged(); } }
     }
 
+    // ВРЕМЕННАЯ ДИАГНОСТИКА краша MeasureOverride: видимость дерева и шапки
+    // шаблона потока из констант DiagMeasureToggles. Биндинг в шаблоне
+    // применяется с первого измерения (в отличие от выставления после
+    // реализации), поэтому изоляция срабатывает в первом же проходе.
+    // УДАЛИТЬ после локализации.
+    public Visibility DiagTreeVisibility =>
+        DiagMeasureToggles.HideTree ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility DiagTreeHeaderVisibility =>
+        DiagMeasureToggles.HideTreeHeader ? Visibility.Collapsed : Visibility.Visible;
+
     public event PropertyChangedEventHandler? PropertyChanged;
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

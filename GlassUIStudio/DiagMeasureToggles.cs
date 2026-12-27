@@ -20,4 +20,8 @@ internal static class DiagMeasureToggles
 
     /// true — скрыть шапку колонок внутри шаблона потока.
     public const bool HideTreeHeader = false;
+
+    /// true — заменить шаблон потока пустым (Grid без содержимого):
+    /// изоляция самого шаблона от презентера/панели хоста.
+    public const bool HideTemplate = false;
 }
