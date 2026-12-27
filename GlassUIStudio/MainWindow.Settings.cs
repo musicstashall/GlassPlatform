@@ -31,7 +31,7 @@ public sealed partial class MainWindow : Window
         SettingsPanel.RefreshFromRegistry();
         SettingsPanel.SetProbeHotkeyRegistered(_probe.HotkeyRegistered);
         SettingsDialogHost.Visibility = Visibility.Visible;
-        SettingsDialogCloseButton.Focus(FocusState.Programmatic);
+        SettingsDialogPrimaryButton.Focus(FocusState.Programmatic);
     }
 
     private void HideSettingsDialog()
@@ -43,6 +43,9 @@ public sealed partial class MainWindow : Window
     }
 
     private void SettingsDialogClose_Click(object sender, RoutedEventArgs e) => HideSettingsDialog();
+
+    // Primary футера: настройки применяются сразу, кнопка только закрывает диалог.
+    private void SettingsDialogPrimary_Click(object sender, RoutedEventArgs e) => HideSettingsDialog();
 
     // Клик по шторе закрывает диалог; клик по самой панели — нет
     // (панель поверх шторы и ловит свои нажатия раньше).

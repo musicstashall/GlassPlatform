@@ -29,6 +29,7 @@ public sealed partial class MainWindow : Window
             RefreshHotkeyTexts();
             SettingsButtonText.Text = T("Settings_Title");
             SettingsDialogTitleText.Text = T("Settings_Title");
+            SettingsDialogPrimaryButton.Content = T("Settings_Close");
             SettingsPanel.RefreshLocalizedContent();
 
             TreeTitleText.Text = T("Tree_Title");

@@ -590,22 +590,56 @@
               Canvas.ZIndex="102" Visibility="Collapsed">
             <Rectangle x:Name="SettingsDialogScrim" Fill="{ThemeResource LayerFillColorDefaultBrush}"
                        Opacity="0.55" PointerPressed="SettingsScrim_PointerPressed" />
+            <!-- Хром hosted-диалога по GlassSettings (docs/GlassSettings-hosted-dialog.md,
+                 BuildHostedDialogChrome): surface без бокового паддинга (только верх из
+                 ContentDialogPadding), шапка и тело — с inset 24px, разделитель футера
+                 во всю ширину без боковых отступов, полоса кнопок 48+12, кнопки 88px. -->
             <Border HorizontalAlignment="Center" VerticalAlignment="Center"
                     MinWidth="580" MaxWidth="660" MaxHeight="720"
                     Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}" BorderThickness="1"
-                    CornerRadius="{ThemeResource OverlayCornerRadius}" Padding="20">
-                <ScrollViewer>
-                    <StackPanel Spacing="12">
-                        <Grid>
-                            <TextBlock x:Name="SettingsDialogTitleText" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
-                            <Button x:Name="SettingsDialogCloseButton" HorizontalAlignment="Right" Padding="8,4" Click="SettingsDialogClose_Click">
-                                <FontIcon Glyph="&#xE8BB;" FontSize="12" />
-                            </Button>
+                    CornerRadius="{ThemeResource OverlayCornerRadius}" Padding="0,24,0,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid Grid.Row="0" Margin="24,0,24,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="SettingsDialogTitleText" Style="{StaticResource SubtitleTextBlockStyle}"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button x:Name="SettingsDialogCloseButton" Grid.Column="1"
+                                MinWidth="32" MinHeight="32" Margin="8,0,0,0"
+                                HorizontalAlignment="Right" VerticalAlignment="Top"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Click="SettingsDialogClose_Click">
+                            <FontIcon Glyph="&#xE711;" FontSize="10" />
+                        </Button>
+                    </Grid>
+                    <ScrollViewer Grid.Row="1" Margin="0,8,0,0"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto">
+                        <local:StudioSettingsPanel x:Name="SettingsPanel"
+                                                 Margin="24,0,24,0" HorizontalAlignment="Stretch" />
+                    </ScrollViewer>
+                    <StackPanel Grid.Row="2" Spacing="0">
+                        <Border Height="1" Margin="0,8,0,0"
+                                Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        <Grid Height="60" Margin="24,0,24,0">
+                            <Grid Height="36" VerticalAlignment="Center" HorizontalAlignment="Stretch">
+                                <Button x:Name="SettingsDialogPrimaryButton"
+                                        Width="88" MinWidth="88" MinHeight="32"
+                                        HorizontalAlignment="Right" VerticalAlignment="Center"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        Click="SettingsDialogPrimary_Click" />
+                            </Grid>
                         </Grid>
-                        <local:StudioSettingsPanel x:Name="SettingsPanel" />
                     </StackPanel>
-                </ScrollViewer>
+                </Grid>
             </Border>
         </Grid>
     </Grid>

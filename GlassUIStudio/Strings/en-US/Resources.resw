@@ -145,4 +145,5 @@
   <data name="Settings_ThemeDescription" xml:space="preserve"><value>Main studio window theme; applied immediately.</value></data>
   <data name="Settings_LanguageDescription" xml:space="preserve"><value>Studio UI language; applied immediately and remembered.</value></data>
   <data name="Settings_HotkeyPrompt" xml:space="preserve"><value>Press a key chord…</value></data>
+  <data name="Settings_Close" xml:space="preserve"><value>Close</value></data>
 </root>

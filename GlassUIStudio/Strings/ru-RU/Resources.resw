@@ -145,4 +145,5 @@
   <data name="Settings_ThemeDescription" xml:space="preserve"><value>Тема главного окна студии; применяется сразу.</value></data>
   <data name="Settings_LanguageDescription" xml:space="preserve"><value>Язык интерфейса студии; применяется сразу, выбор запоминается.</value></data>
   <data name="Settings_HotkeyPrompt" xml:space="preserve"><value>Нажмите комбинацию…</value></data>
+  <data name="Settings_Close" xml:space="preserve"><value>Закрыть</value></data>
 </root>
