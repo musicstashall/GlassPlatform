@@ -361,6 +361,15 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
         get => _header;
         set { if (_header != value) { _header = value; OnPropertyChanged(); } }
     }
+
+    // Выбранная вкладка в ThreadTabHost: подсветка заголовка биндится
+    // на это свойство (конвертер ThreadTabSelectionBrushConverter).
+    private bool _isSelectedTab;
+    public bool IsSelectedTab
+    {
+        get => _isSelectedTab;
+        set { if (_isSelectedTab != value) { _isSelectedTab = value; OnPropertyChanged(); } }
+    }
     public List<TraceLogNode> Roots { get; } = [];
     public ObservableCollection<TraceLogRowViewModel> RootRows { get; } = [];
     public ObservableCollection<TraceLogRowViewModel> Rows { get; } = [];

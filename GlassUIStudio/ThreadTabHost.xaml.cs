@@ -1,6 +1,8 @@
 using System.Collections.Specialized;
 using Windows.Foundation;
 using GlassUIStudio.Services;
+using Microsoft.UI;
+using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -33,7 +35,6 @@ public sealed partial class ThreadTabHost : UserControl
     private readonly HashSet<TreeView> _wiredTrees = [];
     private readonly HashSet<ContentPresenter> _layoutRetryPresenters = [];
     private readonly HashSet<Border> _wiredHeaderBorders = [];
-    private bool _syncingHeaderSelection;
 
     public ThreadTabHost()
     {
@@ -48,7 +49,7 @@ public sealed partial class ThreadTabHost : UserControl
             if (_items is INotifyCollectionChanged oldCollection)
                 oldCollection.CollectionChanged -= Items_CollectionChanged;
             _items = value;
-            HeaderList.ItemsSource = value;
+            HeaderRepeater.ItemsSource = value;
             if (_items is INotifyCollectionChanged newCollection)
                 newCollection.CollectionChanged += Items_CollectionChanged;
             RebuildPresenters();
@@ -64,10 +65,6 @@ public sealed partial class ThreadTabHost : UserControl
     public object? SelectedItem => _selectedIndex >= 0 && _items is not null && _selectedIndex < _items.Count
         ? _items[_selectedIndex]
         : null;
-
-    /// <summary>Контейнер заголовка по индексу — штатный API ListView
-    /// (WinUI-Gallery, ListViewPage: (ListViewItem)ContainerFromIndex(i)).</summary>
-    public object? ContainerFromIndex(int index) => HeaderList.ContainerFromIndex(index);
 
     public event SelectionChangedEventHandler? SelectionChanged;
     public event EventHandler<ThreadTabCloseRequestedEventArgs>? TabCloseRequested;
@@ -97,13 +94,14 @@ public sealed partial class ThreadTabHost : UserControl
     public event RoutedEventHandler? LogColumnHeaderPointerEntered;
     public event RoutedEventHandler? LogColumnHeaderPointerExited;
 
-    // Выбор заголовка — штатная модель выбора ListView: клик по вкладке
-    // меняет HeaderList.SelectedIndex, хост переносит его в свой индекс.
-    private void HeaderList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void Header_Tapped(object sender, TappedRoutedEventArgs e)
     {
-        if (_syncingHeaderSelection || HeaderList.SelectedIndex < 0)
-            return;
-        SelectedIndex = HeaderList.SelectedIndex;
+        if (sender is Border { Tag: TraceThreadLogViewModel thread } && _items is not null)
+        {
+            var index = _items.IndexOf(thread);
+            if (index >= 0)
+                SelectedIndex = index;
+        }
     }
 
     private void Close_Click(object sender, RoutedEventArgs e)
@@ -216,21 +214,13 @@ public sealed partial class ThreadTabHost : UserControl
     {
         if (_items is null)
             return;
-        foreach (var pair in _presenters)
+        for (var i = 0; i < _items.Count; i++)
         {
-            var index = _items.IndexOf(pair.Key);
-            pair.Value.Visibility = index == _selectedIndex ? Visibility.Visible : Visibility.Collapsed;
-        }
-        // Синхронизация заголовков — через SelectedIndex самого ListView
-        // (подсветка выбранной вкладки — штатная визуализация ListViewItem).
-        _syncingHeaderSelection = true;
-        try
-        {
-            HeaderList.SelectedIndex = _selectedIndex;
-        }
-        finally
-        {
-            _syncingHeaderSelection = false;
+            var thread = _items[i];
+            // Подсветка заголовка — биндинг IsSelectedTab в шаблоне.
+            thread.IsSelectedTab = i == _selectedIndex;
+            if (_presenters.TryGetValue(thread, out var presenter))
+                presenter.Visibility = i == _selectedIndex ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 
@@ -329,4 +319,22 @@ public sealed partial class ThreadTabHost : UserControl
         }
         return result;
     }
+}
+
+/// <summary>Подсветка выбранной вкладки потока в шаблоне заголовка:
+/// true — полупрозрачная заливка темы, false — прозрачная.</summary>
+public sealed class ThreadTabSelectionBrushConverter : IValueConverter
+{
+    private static readonly Brush TransparentBrush = new SolidColorBrush(Colors.Transparent);
+
+    public object Convert(object value, Type targetType, object parameter, string language)
+    {
+        if (value is true &&
+            Application.Current?.Resources["SubtleFillColorSecondaryBrush"] is Brush brush)
+            return brush;
+        return TransparentBrush;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language)
+        => throw new NotSupportedException();
 }
