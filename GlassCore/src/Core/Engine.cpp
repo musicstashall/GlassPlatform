@@ -64,11 +64,21 @@ namespace GlassCore::Engine
     static std::atomic<bool> g_initFailed{ false };
     // Последний успешно начатый шаг Initialize (для диагностики AV / soft-abort).
     static std::atomic<unsigned> g_initStep{ 0 };
+    static std::atomic<ULONGLONG> g_initStartTick{ 0 };
     static std::atomic<HMODULE> g_module{ nullptr };
 
     static void LogInitStep(unsigned step) noexcept
     {
         g_initStep.store(step, std::memory_order_release);
+        // Пофазовый тайминг старта (OutputDebugString виден в отладчике
+        // даже в LogViewer-процессе, где pipe-лог подавлен): последняя
+        // напечатанная фаза перед паузой — виновник медленного старта.
+        const ULONGLONG startTick = g_initStartTick.load(std::memory_order_relaxed);
+        if (startTick != 0)
+        {
+            DebugLog(DBG_IMPORTANT, L"[GlassCore][Engine] init step=%u ms=%llu\n",
+                step, GetTickCount64() - startTick);
+        }
     }
 
     [[nodiscard]] bool IsReady() noexcept
@@ -128,6 +138,7 @@ namespace GlassCore::Engine
         }
 
         const ULONGLONG initStartTick = GetTickCount64();
+        g_initStartTick.store(initStartTick, std::memory_order_relaxed);
 
         // Зонд при незапущенной платформе (этап 5): полная инициализация
         // сначала снимает ApiProbe — детуры зонда и продуктовые не сосуществуют.

@@ -16,6 +16,7 @@ namespace GlassCore::Hooks
 
     bool Install()
     {
+        const ULONGLONG installStartTick = GetTickCount64();
         DebugLog(L"[GlassCore][Hooks] Hooks::Install\n");
 
         (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
@@ -33,7 +34,8 @@ namespace GlassCore::Hooks
             Shared::InjectProcessMap::DiagHooks,
             true);
 
-        DebugLog(L"[GlassCore][Hooks] Hooks::Install done\n");
+        DebugLog(L"[GlassCore][Hooks] Hooks::Install done ms=%llu\n",
+            GetTickCount64() - installStartTick);
         return true;
     }
 
