@@ -104,7 +104,17 @@ public sealed partial class MainWindow : Window
         // Toggled срабатывает ещё внутри InitializeComponent (парсер ставит
         // IsOn из XAML), когда поле NumberBox ещё не создано — guard.
         if (ActivateWindowDwellBox is not null)
+        {
             ActivateWindowDwellBox.IsEnabled = _activateWindowBeforeTrace;
+            // Деактивация NumberBox прячет его значение: при повторном
+            // включении восстанавливаем отображение из поля опции.
+            if (_activateWindowBeforeTrace)
+            {
+                _syncingActivateWindow = true;
+                ActivateWindowDwellBox.Value = _activateWindowDwellMs;
+                _syncingActivateWindow = false;
+            }
+        }
         StudioActivateWindow.Save(_activateWindowBeforeTrace, _activateWindowDwellMs);
         if (_probe is not null)
             _probe.ActivateWindowOnDwell = _activateWindowBeforeTrace;

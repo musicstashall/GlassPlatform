@@ -604,7 +604,7 @@
                                         </Grid.RowDefinitions>
                                         <TextBlock x:Name="TraceStimulusLabelText" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" />
                                         <ComboBox x:Name="TraceStimulusCombo" Grid.Row="0" Grid.Column="1" MinWidth="120"
-                                                  HorizontalAlignment="Stretch"
+                                                  HorizontalAlignment="Right"
                                                   SelectionChanged="TraceStimulus_SelectionChanged">
                                             <ComboBoxItem Content="Default" />
                                             <ComboBoxItem Content="Hover" />
@@ -612,7 +612,19 @@
                                             <ComboBoxItem Content="Select" />
                                         </ComboBox>
                                     </Grid>
-                                    <TextBlock x:Name="TraceStimulusHint" Style="{StaticResource HintStyle}" TextWrapping="Wrap" />
+                                    <Border Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource AccentTextFillColorPrimaryBrush}" BorderThickness="1"
+                                            CornerRadius="4" Padding="8,6">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon Glyph="&#xE946;" FontSize="13" VerticalAlignment="Top" Margin="0,2,0,0"
+                                                      Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                            <TextBlock x:Name="TraceStimulusHint" Grid.Column="1" Style="{StaticResource HintStyle}" TextWrapping="Wrap" />
+                                        </Grid>
+                                    </Border>
                                     <ToggleSwitch x:Name="AutoProbeToggle" IsOn="True" Toggled="AutoProbe_Toggled" />
                                     <ToggleSwitch x:Name="UnloadProbeToggle" IsOn="True" Toggled="UnloadProbe_Toggled" />
                                     <ToggleSwitch x:Name="ActivateWindowToggle" IsOn="True" Toggled="ActivateWindow_Toggled" />
@@ -626,6 +638,7 @@
                                                    SmallChange="100" LargeChange="500" SpinButtonPlacementMode="Compact"
                                                    ValueChanged="ActivateWindowDwell_ValueChanged" />
                                     </Grid>
+                                    <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="0,2,0,0" />
                                     <Button x:Name="TraceButton" HorizontalAlignment="Right" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" MinWidth="150" />
                                 </StackPanel>
                                 <StackPanel x:Name="HookBlockedPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" Visibility="Collapsed">
