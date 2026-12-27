@@ -858,9 +858,20 @@ public sealed partial class MainWindow : Window
         // раскладки. Принудительный вложенный проход оттуда ломал нативное
         // измерение (E_FAIL из MeasureOverride хоста вкладок). ChangeView
         // без этого работает: шапка раскладывается обычным ближайшим тиком.
-        var horizontalOffset = Math.Max(0, scroll.HorizontalOffset);
-        if (Math.Abs(header.HorizontalOffset - horizontalOffset) > 0.5)
-            header.ChangeView(horizontalOffset, null, null, disableAnimation: true);
+        // ChangeView тоже не синхронно: метод зовётся из ViewChanged во
+        // время манипуляции скроллом дерева; синхронное движение второго
+        // скроллера оттуда — реентрантность нативной прокрутки. Ставим на
+        // Low-приоритет и читаем смещение к моменту исполнения (актуальное).
+        DispatcherQueue.TryEnqueue(
+            Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+            () =>
+            {
+                if (!scroll.IsLoaded || !header.IsLoaded)
+                    return;
+                var horizontalOffset = Math.Max(0, scroll.HorizontalOffset);
+                if (Math.Abs(header.HorizontalOffset - horizontalOffset) > 0.5)
+                    header.ChangeView(horizontalOffset, null, null, disableAnimation: true);
+            });
     }
 
     private void TraceLogScroll_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)

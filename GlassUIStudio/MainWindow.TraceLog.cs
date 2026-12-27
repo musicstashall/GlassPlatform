@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<TreeView, (TraceLogRowViewModel Row, bool Expanded)> _traceLogAnimationTargets = [];
     private readonly Dictionary<TreeView, long> _traceLogTreeVersions = [];
     private readonly HashSet<TreeView> _traceTreeRebuildQueued = [];
+    private readonly HashSet<TreeView> _traceWidthRefreshQueued = [];
     private readonly Dictionary<ScrollViewer, TreeView> _traceLogScrollOwners = [];
     private TraceLogRowViewModel? _selectedTraceLogRow;
     private readonly List<TraceLogRowViewModel> _traceSearchMatches = [];
@@ -1487,14 +1488,19 @@ public sealed partial class MainWindow : Window
     // отложенный проход (Low) выполняется после раскладки.
     private void EnqueueTraceThreadWidthRefresh(TreeView tree)
     {
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        if (!_traceWidthRefreshQueued.Add(tree))
+            return;
+        var enqueued = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
+            _traceWidthRefreshQueued.Remove(tree);
             if (TraceThreadForTree(tree) is { } liveThread)
             {
                 RefreshTraceThreadWidth(tree, liveThread);
                 RefreshTraceLogHeaders();
             }
         });
+        if (!enqueued)
+            _traceWidthRefreshQueued.Remove(tree);
     }
 
     // Пересборку дерева из Loaded/DataContextChanged нельзя делать синхронно:
@@ -1546,7 +1552,11 @@ public sealed partial class MainWindow : Window
             return;
         thread.ViewportWidth = viewportWidth;
         thread.RightPaddingWidth = rightPadding;
-        UpdateTraceContentWidth(thread);
+        // Ширины строк синхронно не пересчитываем: SizeChanged приходит во
+        // время прохода раскладки, а обновление MinWidth реализованных
+        // контейнеров оттуда — мутация раскладки посреди её же прохода.
+        // Отложенный пересчёт уже есть: EnqueueTraceThreadWidthRefresh (Low).
+        EnqueueTraceThreadWidthRefresh(tree);
     }
 
     private void TraceLogTree_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs e)
