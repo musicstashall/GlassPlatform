@@ -853,7 +853,11 @@ public sealed partial class MainWindow : Window
         var header = FindTraceLogHeaderScroll(tree);
         if (scroll is null || header is null)
             return;
-        header.UpdateLayout();
+        // Никакого синхронного UpdateLayout: метод зовётся из ViewChanged
+        // скролла дерева и из конца RebuildTraceTree, то есть вокруг прохода
+        // раскладки. Принудительный вложенный проход оттуда ломал нативное
+        // измерение (E_FAIL из MeasureOverride хоста вкладок). ChangeView
+        // без этого работает: шапка раскладывается обычным ближайшим тиком.
         var horizontalOffset = Math.Max(0, scroll.HorizontalOffset);
         if (Math.Abs(header.HorizontalOffset - horizontalOffset) > 0.5)
             header.ChangeView(horizontalOffset, null, null, disableAnimation: true);
