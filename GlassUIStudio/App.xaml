@@ -11,9 +11,22 @@
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="TraceApiTextBrush" Color="#C2410C" />
+                    <!-- Полупрозрачные поверхности — дословный порт GlassSettings/App.xaml:
+                         материал окна (backdrop) виден сквозь карточки и слои. -->
+                    <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="#26FFFFFF" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#3DFFFFFF" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush" Color="#2EF6F6F6" />
+                    <SolidColorBrush x:Key="LayerFillColorAltBrush" Color="#4DFFFFFF" />
+                    <SolidColorBrush x:Key="LayerOnAcrylicFillColorDefaultBrush" Color="#1AFFFFFF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="TraceApiTextBrush" Color="#FF9E57" />
+                    <!-- Тёмная тема: ровно штатные значения WinUI (как в GlassSettings). -->
+                    <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="#4C3A3A3A" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#0DFFFFFF" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush" Color="#08FFFFFF" />
+                    <SolidColorBrush x:Key="LayerFillColorAltBrush" Color="#0DFFFFFF" />
+                    <SolidColorBrush x:Key="LayerOnAcrylicFillColorDefaultBrush" Color="#09FFFFFF" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <ResourceDictionary.MergedDictionaries>
