@@ -262,6 +262,12 @@ public static class NativeMethods
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hwnd);
 
+    private const byte VK_MENU = 0x12;
+    private const uint KEYEVENTF_KEYUP = 0x0002;
+
+    [DllImport("user32.dll")]
+    public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
     [DllImport("user32.dll")]
     public static extern bool BringWindowToTop(IntPtr hwnd);
 
@@ -288,6 +294,15 @@ public static class NativeMethods
         if (foregroundThread != 0 && foregroundThread != ownThread)
             attached = AttachThreadInput(ownThread, foregroundThread, true);
         var activated = SetForegroundWindow(hwnd);
+        if (!activated || GetForegroundWindow() != hwnd)
+        {
+            // Foreground-lock не снялся attach-ом (поток foreground — чужой
+            // процесс, зонд держит хоткей у себя: последнего input у студии нет).
+            // Синтетический Alt — классический сброс блокировки foreground.
+            keybd_event(VK_MENU, 0, 0, UIntPtr.Zero);
+            activated = SetForegroundWindow(hwnd);
+            keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        }
         if (attached)
             AttachThreadInput(ownThread, foregroundThread, false);
         return activated || GetForegroundWindow() == hwnd;

@@ -1134,7 +1134,12 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"trace log applied ms={applyWatch.ElapsedMilliseconds}");
     }
 
-    private void ActivateStudioWindowBeforeAnalysis()
+    private void ActivateStudioWindowBeforeAnalysis() => ActivateStudioWindow("before trace analysis");
+
+    // Окно студии в foreground: WinUI Activate() + нативная активация
+    // с обходом foreground-lock. Вызывается сразу после сбора трассы
+    // (курсор зонда освобождён) и перед разбором готового снапшота.
+    private void ActivateStudioWindow(string reason)
     {
         IntPtr hwnd;
         try
@@ -1147,8 +1152,15 @@ public sealed partial class MainWindow : Window
         }
         if (hwnd == IntPtr.Zero || NativeMethods.GetForegroundWindow() == hwnd)
             return;
+        try
+        {
+            Activate();
+        }
+        catch
+        {
+        }
         var activated = NativeMethods.TryActivateWindow(hwnd);
-        StudioLog.Info($"studio window activated before trace analysis ok={activated}");
+        StudioLog.Info($"studio window activated ({reason}) ok={activated}");
     }
 
     // Опция «Активировать окно перед трассировкой»: верхнеуровневое

@@ -283,6 +283,10 @@ public sealed partial class MainWindow : Window
                 _activeProbeGeneration = _traceClient.CurrentTraceGeneration;
             }
 
+            // Сбор завершён, курсор зонда освобождён (мышь разблокирована
+            // внутри ProbeTraceClient): студия в foreground сразу, не
+            // дожидаясь проекции в RefreshTraceLog.
+            ActivateStudioWindow("after trace collection");
             // RefreshTraceLog builds the plain projection on a worker and only
             // then applies it to XAML on this UI continuation.
             _currentTraceTargetPid = info.ProcessId;
@@ -304,6 +308,9 @@ public sealed partial class MainWindow : Window
         finally
         {
             HideTraceAnalysisOverlay();
+            // Курсор освобождён и при неудачном сборе: студия возвращается
+            // в foreground (на успешном пути выше — no-op, уже активна).
+            ActivateStudioWindow("after trace collection");
             TraceButton.IsEnabled = !_autoProbe;
             _traceAnalysisRunning = false;
         }
