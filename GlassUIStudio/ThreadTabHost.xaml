@@ -4,6 +4,11 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:services="using:GlassUIStudio.Services">
     <UserControl.Resources>
+        <Style x:Key="TraceThreadTabItemStyle" TargetType="ListViewItem">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Margin" Value="0,0,4,0" />
+        </Style>
         <DataTemplate x:Key="TraceThreadContentTemplate" x:DataType="services:TraceThreadLogViewModel">
 <Grid>
                                             <Grid.RowDefinitions>
@@ -220,21 +225,25 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <ItemsRepeater x:Name="HeaderRepeater" Grid.Row="0">
-            <ItemsRepeater.Layout>
-                <StackLayout Orientation="Horizontal" Spacing="4" />
-            </ItemsRepeater.Layout>
-            <ItemsRepeater.ItemTemplate>
+        <ListView x:Name="HeaderList" Grid.Row="0" SelectionMode="Single"
+                  SelectionChanged="HeaderList_SelectionChanged"
+                  ItemContainerStyle="{StaticResource TraceThreadTabItemStyle}">
+            <ListView.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <StackPanel Orientation="Horizontal" />
+                </ItemsPanelTemplate>
+            </ListView.ItemsPanel>
+            <ListView.ItemTemplate>
                 <DataTemplate x:DataType="services:TraceThreadLogViewModel">
-                    <Border Tag="{x:Bind}" Padding="10,4" CornerRadius="4,4,0,0" Background="Transparent" Tapped="Header_Tapped">
+                    <Border Padding="10,4">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <TextBlock Text="{x:Bind Header, Mode=OneWay}" VerticalAlignment="Center" />
                             <Button Tag="{x:Bind}" Content="✕" Padding="4,0" MinWidth="16" Background="Transparent" BorderThickness="0" Click="Close_Click" />
                         </StackPanel>
                     </Border>
                 </DataTemplate>
-            </ItemsRepeater.ItemTemplate>
-        </ItemsRepeater>
+            </ListView.ItemTemplate>
+        </ListView>
         <Grid x:Name="HostPanel" Grid.Row="1" />
     </Grid>
 </UserControl>

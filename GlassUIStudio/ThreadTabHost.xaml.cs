@@ -1,7 +1,6 @@
 using System.Collections.Specialized;
 using Windows.Foundation;
 using GlassUIStudio.Services;
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -34,15 +33,11 @@ public sealed partial class ThreadTabHost : UserControl
     private readonly HashSet<TreeView> _wiredTrees = [];
     private readonly HashSet<ContentPresenter> _layoutRetryPresenters = [];
     private readonly HashSet<Border> _wiredHeaderBorders = [];
-    private Brush? _selectedHeaderBrush;
-    private static readonly Brush TransparentHeaderBrush = new SolidColorBrush(Colors.Transparent);
+    private bool _syncingHeaderSelection;
 
     public ThreadTabHost()
     {
         InitializeComponent();
-        HeaderRepeater.Loaded += (_, _) => UpdateHeaderVisuals();
-        if (Application.Current?.Resources["SubtleFillColorSecondaryBrush"] is Brush brush)
-            _selectedHeaderBrush = brush;
     }
 
     public IList<TraceThreadLogViewModel>? ItemsSource
@@ -53,7 +48,7 @@ public sealed partial class ThreadTabHost : UserControl
             if (_items is INotifyCollectionChanged oldCollection)
                 oldCollection.CollectionChanged -= Items_CollectionChanged;
             _items = value;
-            HeaderRepeater.ItemsSource = value;
+            HeaderList.ItemsSource = value;
             if (_items is INotifyCollectionChanged newCollection)
                 newCollection.CollectionChanged += Items_CollectionChanged;
             RebuildPresenters();
@@ -70,21 +65,9 @@ public sealed partial class ThreadTabHost : UserControl
         ? _items[_selectedIndex]
         : null;
 
-    /// <summary>Заголовок потока по индексу. ItemsRepeater не имеет
-    /// ContainerFromIndex — ищем Border заголовка в визуальном дереве
-    /// репитера по Tag (сам VM потока).</summary>
-    public object? ContainerFromIndex(int index)
-    {
-        if (_items is null || index < 0 || index >= _items.Count)
-            return null;
-        var thread = _items[index];
-        foreach (var border in FindDescendants<Border>(HeaderRepeater))
-        {
-            if (ReferenceEquals(border.Tag, thread))
-                return border;
-        }
-        return null;
-    }
+    /// <summary>Контейнер заголовка по индексу — штатный API ListView
+    /// (WinUI-Gallery, ListViewPage: (ListViewItem)ContainerFromIndex(i)).</summary>
+    public object? ContainerFromIndex(int index) => HeaderList.ContainerFromIndex(index);
 
     public event SelectionChangedEventHandler? SelectionChanged;
     public event EventHandler<ThreadTabCloseRequestedEventArgs>? TabCloseRequested;
@@ -108,14 +91,13 @@ public sealed partial class ThreadTabHost : UserControl
     public event RoutedEventHandler? LogColumnHeaderPointerEntered;
     public event RoutedEventHandler? LogColumnHeaderPointerExited;
 
-    private void Header_Tapped(object sender, TappedRoutedEventArgs e)
+    // Выбор заголовка — штатная модель выбора ListView: клик по вкладке
+    // меняет HeaderList.SelectedIndex, хост переносит его в свой индекс.
+    private void HeaderList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (sender is Border { Tag: TraceThreadLogViewModel thread } && _items is not null)
-        {
-            var index = _items.IndexOf(thread);
-            if (index >= 0)
-                SelectedIndex = index;
-        }
+        if (_syncingHeaderSelection || HeaderList.SelectedIndex < 0)
+            return;
+        SelectedIndex = HeaderList.SelectedIndex;
     }
 
     private void Close_Click(object sender, RoutedEventArgs e)
@@ -233,19 +215,16 @@ public sealed partial class ThreadTabHost : UserControl
             var index = _items.IndexOf(pair.Key);
             pair.Value.Visibility = index == _selectedIndex ? Visibility.Visible : Visibility.Collapsed;
         }
-        UpdateHeaderVisuals();
-    }
-
-    private void UpdateHeaderVisuals()
-    {
-        if (_items is null)
-            return;
-        var selectedThread = SelectedItem as TraceThreadLogViewModel;
-        var selectedBrush = _selectedHeaderBrush ?? TransparentHeaderBrush;
-        foreach (var border in FindDescendants<Border>(HeaderRepeater))
+        // Синхронизация заголовков — через SelectedIndex самого ListView
+        // (подсветка выбранной вкладки — штатная визуализация ListViewItem).
+        _syncingHeaderSelection = true;
+        try
         {
-            if (border.Tag is TraceThreadLogViewModel thread)
-                border.Background = ReferenceEquals(thread, selectedThread) ? selectedBrush : TransparentHeaderBrush;
+            HeaderList.SelectedIndex = _selectedIndex;
+        }
+        finally
+        {
+            _syncingHeaderSelection = false;
         }
     }
 
