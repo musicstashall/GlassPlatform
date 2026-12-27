@@ -146,4 +146,11 @@
   <data name="Settings_LanguageDescription" xml:space="preserve"><value>Studio UI language; applied immediately and remembered.</value></data>
   <data name="Settings_HotkeyPrompt" xml:space="preserve"><value>Press a key chord…</value></data>
   <data name="Settings_Close" xml:space="preserve"><value>Close</value></data>
+  <data name="Settings_BackdropHeader" xml:space="preserve"><value>Background behind window</value></data>
+  <data name="Settings_BackdropDescription" xml:space="preserve"><value>Window material. "System" means no effect — the regular app background</value></data>
+  <data name="Settings_BackdropTypeLabel" xml:space="preserve"><value>Effect type</value></data>
+  <data name="Settings_BackdropSystem" xml:space="preserve"><value>System</value></data>
+  <data name="Settings_BackdropAcrylic" xml:space="preserve"><value>Acrylic</value></data>
+  <data name="Settings_BackdropMica" xml:space="preserve"><value>Mica</value></data>
+  <data name="Settings_BackdropMicaAlt" xml:space="preserve"><value>Mica Alt</value></data>
 </root>

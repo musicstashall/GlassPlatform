@@ -2,6 +2,7 @@ using GlassUIStudio.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 
 namespace GlassUIStudio;
 
@@ -14,6 +15,7 @@ public sealed partial class MainWindow : Window
     private void WireSettingsPanel()
     {
         SettingsPanel.ThemeChanged += theme => RootGrid.RequestedTheme = theme;
+        SettingsPanel.BackdropChanged += ApplyStudioBackdrop;
         SettingsPanel.LanguageChanged += () => ApplyLanguage(resetStatus: true);
         SettingsPanel.HotkeyChanged += (modifiers, vk) =>
         {
@@ -22,6 +24,25 @@ public sealed partial class MainWindow : Window
             _probe.SetHotkey(modifiers, vk);
             RefreshHotkeyTexts();
         };
+    }
+
+    // Backdrop окна студии: System — без эффекта (обычный фон), далее акрил/mica.
+    private void ApplyStudioBackdrop(StudioBackdropMode mode)
+    {
+        try
+        {
+            SystemBackdrop = StudioBackdrop.Normalize(mode) switch
+            {
+                StudioBackdropMode.Acrylic => new DesktopAcrylicBackdrop(),
+                StudioBackdropMode.Mica => new MicaBackdrop(),
+                StudioBackdropMode.MicaAlt => new MicaBackdrop { Kind = MicaKind.BaseAlt },
+                _ => null,
+            };
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio backdrop apply failed: " + ex.Message);
+        }
     }
 
     private void Settings_Click(object sender, RoutedEventArgs e) => ShowSettingsDialog();

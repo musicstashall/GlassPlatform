@@ -146,4 +146,11 @@
   <data name="Settings_LanguageDescription" xml:space="preserve"><value>Язык интерфейса студии; применяется сразу, выбор запоминается.</value></data>
   <data name="Settings_HotkeyPrompt" xml:space="preserve"><value>Нажмите комбинацию…</value></data>
   <data name="Settings_Close" xml:space="preserve"><value>Закрыть</value></data>
+  <data name="Settings_BackdropHeader" xml:space="preserve"><value>Фон за окном</value></data>
+  <data name="Settings_BackdropDescription" xml:space="preserve"><value>Материал окна. «Системный» — без эффекта, обычный фон приложения</value></data>
+  <data name="Settings_BackdropTypeLabel" xml:space="preserve"><value>Тип эффекта</value></data>
+  <data name="Settings_BackdropSystem" xml:space="preserve"><value>Системный</value></data>
+  <data name="Settings_BackdropAcrylic" xml:space="preserve"><value>Acrylic</value></data>
+  <data name="Settings_BackdropMica" xml:space="preserve"><value>Mica</value></data>
+  <data name="Settings_BackdropMicaAlt" xml:space="preserve"><value>Mica Alt</value></data>
 </root>

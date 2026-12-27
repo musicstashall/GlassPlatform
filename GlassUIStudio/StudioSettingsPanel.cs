@@ -14,6 +14,7 @@ namespace GlassUIStudio;
 public sealed partial class StudioSettingsPanel : UserControl
 {
     public event Action<ElementTheme>? ThemeChanged;
+    public event Action<StudioBackdropMode>? BackdropChanged;
     public event Action? LanguageChanged;
     public event Action<uint, uint>? HotkeyChanged;
 
@@ -58,6 +59,8 @@ public sealed partial class StudioSettingsPanel : UserControl
     private void ApplyLocalizedStrings()
     {
         ApplySettingsCardHeader(ThemeCard, "Settings_Theme", "Settings_ThemeDescription");
+        ApplySettingsCardHeader(BackdropCard, "Settings_BackdropHeader", "Settings_BackdropDescription");
+        BackdropCombo.Header = G("Settings_BackdropTypeLabel");
         ApplySettingsCardHeader(HotkeyCard, "Settings_Hotkeys", "Settings_HotkeyProbe");
         HotkeyProbeResetButton.Content = G("Settings_HotkeyReset");
         HotkeyProbeBox.PromptText = G("Settings_HotkeyPrompt");
@@ -95,6 +98,15 @@ public sealed partial class StudioSettingsPanel : UserControl
         AddThemeItem(1, G("Settings_ThemeLight"));
         AddThemeItem(2, G("Settings_ThemeDark"));
 
+        BackdropCombo.Items.Clear();
+        AddBackdropItem(StudioBackdropMode.Acrylic, G("Settings_BackdropAcrylic"));
+        if (StudioBackdrop.IsWindows11OrGreater())
+        {
+            AddBackdropItem(StudioBackdropMode.Mica, G("Settings_BackdropMica"));
+            AddBackdropItem(StudioBackdropMode.MicaAlt, G("Settings_BackdropMicaAlt"));
+        }
+        AddBackdropItem(StudioBackdropMode.System, G("Settings_BackdropSystem"));
+
         LanguageCombo.ItemsSource = StudioResources.Languages;
         LanguageCombo.DisplayMemberPath = "DisplayName";
     }
@@ -107,6 +119,7 @@ public sealed partial class StudioSettingsPanel : UserControl
             StudioHotkey.Load(out _hotkeyModifiers, out _hotkeyVk);
             HotkeyProbeBox.SetCombination(_hotkeyModifiers, _hotkeyVk);
             SelectTheme(StudioTheme.Load());
+            SelectBackdrop(StudioBackdrop.Load());
             SelectCurrentLanguage();
             RefreshHotkeyStatus();
         }
@@ -129,6 +142,15 @@ public sealed partial class StudioSettingsPanel : UserControl
         };
         ThemeChanged?.Invoke(theme);
         StudioLog.Info($"settings theme changed mode={mode}");
+    }
+
+    private void BackdropCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || BackdropCombo.SelectedItem is not ComboBoxItem { Tag: StudioBackdropMode mode })
+            return;
+        StudioBackdrop.Save(mode);
+        BackdropChanged?.Invoke(mode);
+        StudioLog.Info($"settings backdrop changed mode={mode}");
     }
 
     private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -196,4 +218,26 @@ public sealed partial class StudioSettingsPanel : UserControl
 
     private void AddThemeItem(int mode, string label) =>
         ThemeCombo.Items.Add(new ComboBoxItem { Content = label, Tag = mode });
+
+    private void SelectBackdrop(StudioBackdropMode mode)
+    {
+        ComboBoxItem? fallback = null;
+        foreach (var item in BackdropCombo.Items)
+        {
+            if (item is not ComboBoxItem { Tag: StudioBackdropMode tag } comboItem)
+                continue;
+            if (tag == mode)
+            {
+                BackdropCombo.SelectedItem = comboItem;
+                return;
+            }
+            if (tag == StudioBackdropMode.System)
+                fallback = comboItem;
+        }
+        if (fallback is not null)
+            BackdropCombo.SelectedItem = fallback;
+    }
+
+    private void AddBackdropItem(StudioBackdropMode mode, string label) =>
+        BackdropCombo.Items.Add(new ComboBoxItem { Content = label, Tag = mode });
 }

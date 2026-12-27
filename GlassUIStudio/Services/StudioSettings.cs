@@ -22,6 +22,7 @@ public static class StudioRegistry
     // Отсутствует — все включены (как по умолчанию).
     public const string ProbeApisMaskValue = "ProbeApisMask";
     public const string ThemeValue = "StudioTheme";
+    public const string WindowBackdropValue = "WindowBackdrop";
     public const string ProbeHotkeyModifiersValue = "ProbeHotkeyModifiers";
     public const string ProbeHotkeyVkValue = "ProbeHotkeyVk";
 }
@@ -398,6 +399,59 @@ public static class StudioTheme
             StudioLog.Warn("studio theme save failed: " + ex.Message);
         }
     }
+}
+
+/// <summary>Backdrop окна студии (реестр WindowBackdrop) — зеркало
+/// AppWindowBackdropMode из GlassSettings без Blur: SWCA-движка в студии нет.
+/// Mica/MicaAlt существуют только с Windows 11 и на Windows 10 деградируют
+/// до Acrylic — как NormalizeForCurrentOs в GlassSettings.</summary>
+public enum StudioBackdropMode : uint
+{
+    System = 0,
+    Acrylic = 1,
+    Mica = 2,
+    MicaAlt = 3,
+}
+
+public static class StudioBackdrop
+{
+    public static bool IsWindows11OrGreater() =>
+        Environment.OSVersion.Version.Build >= 22000;
+
+    public static StudioBackdropMode Load()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            var mode = key?.GetValue(StudioRegistry.WindowBackdropValue) is int v && v >= 0 && v <= 3
+                ? (StudioBackdropMode)(uint)v
+                : StudioBackdropMode.System;
+            return Normalize(mode);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio backdrop load failed: " + ex.Message);
+            return StudioBackdropMode.System;
+        }
+    }
+
+    public static void Save(StudioBackdropMode mode)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.WindowBackdropValue, unchecked((int)mode), RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio backdrop save failed: " + ex.Message);
+        }
+    }
+
+    public static StudioBackdropMode Normalize(StudioBackdropMode mode) =>
+        !IsWindows11OrGreater() && mode is StudioBackdropMode.Mica or StudioBackdropMode.MicaAlt
+            ? StudioBackdropMode.Acrylic
+            : mode;
 }
 
 /// <summary>Горячая клавиша зонда (смена фаз прицеливания): модификаторы

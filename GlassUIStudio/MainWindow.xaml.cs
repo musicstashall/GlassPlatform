@@ -103,6 +103,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         WireSettingsPanel();
         ApplyStudioTheme(StudioTheme.Load());
+        ApplyStudioBackdrop(StudioBackdrop.Load());
         RestoreLayout();
         _autoProbe = StudioAutoProbe.Load();
         AutoProbeToggle.IsOn = _autoProbe;
