@@ -10,6 +10,13 @@
             <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
+        <!-- Зеркало GlassSettingsCompactToggleSwitchStyle. -->
+        <Style x:Key="CompactToggleSwitchStyle" TargetType="ToggleSwitch">
+            <Setter Property="Header" Value="" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
     </UserControl.Resources>
     <!--
         Панель настроек студии по образцу GlassSettings.Controls.AppSettingsPanel:
@@ -35,6 +42,14 @@
                     MinWidth="280"
                     HorizontalAlignment="Left"
                     SelectionChanged="BackdropCombo_SelectionChanged" />
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard x:Name="BusyOverlayCard" Header="" Description="">
+                <ToggleSwitch
+                    x:Name="BusyOverlaySwitch"
+                    Style="{StaticResource CompactToggleSwitchStyle}"
+                    OnContent=""
+                    OffContent=""
+                    Toggled="BusyOverlaySwitch_Toggled" />
             </toolkit:SettingsCard>
             <toolkit:SettingsCard x:Name="HotkeyCard" Header="" Description="">
                 <StackPanel Orientation="Horizontal" Spacing="8">

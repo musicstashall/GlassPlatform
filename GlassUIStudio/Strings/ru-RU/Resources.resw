@@ -153,4 +153,8 @@
   <data name="Settings_BackdropAcrylic" xml:space="preserve"><value>Acrylic</value></data>
   <data name="Settings_BackdropMica" xml:space="preserve"><value>Mica</value></data>
   <data name="Settings_BackdropMicaAlt" xml:space="preserve"><value>Mica Alt</value></data>
+  <data name="Settings_BusyOverlayHeader" xml:space="preserve"><value>Штора блокировки</value></data>
+  <data name="Settings_BusyOverlayDescription" xml:space="preserve"><value>Вид окна, когда оно недоступно, например под диалогом</value></data>
+  <data name="Settings_BusyOverlayModeAcrylic" xml:space="preserve"><value>Acrylic</value></data>
+  <data name="Settings_BusyOverlayModeDim" xml:space="preserve"><value>Затенение</value></data>
 </root>

@@ -23,6 +23,7 @@ public static class StudioRegistry
     public const string ProbeApisMaskValue = "ProbeApisMask";
     public const string ThemeValue = "StudioTheme";
     public const string WindowBackdropValue = "WindowBackdrop";
+    public const string WindowBusyOverlayModeValue = "WindowBusyOverlayMode";
     public const string ProbeHotkeyModifiersValue = "ProbeHotkeyModifiers";
     public const string ProbeHotkeyVkValue = "ProbeHotkeyVk";
 }
@@ -452,6 +453,47 @@ public static class StudioBackdrop
         !IsWindows11OrGreater() && mode is StudioBackdropMode.Mica or StudioBackdropMode.MicaAlt
             ? StudioBackdropMode.Acrylic
             : mode;
+}
+
+/// <summary>Стиль шторки окна (реестр WindowBusyOverlayMode) — зеркало
+/// WindowBusyOverlayMode из GlassSettings: одна шторка на все поверхности.
+/// AcrylicChrome — акриловая заливка, Dim — затенение (Opacity 0.58).</summary>
+public enum StudioBusyOverlayMode : uint
+{
+    AcrylicChrome = 0,
+    Dim = 1,
+}
+
+public static class StudioBusyOverlay
+{
+    public static StudioBusyOverlayMode Load()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            return key?.GetValue(StudioRegistry.WindowBusyOverlayModeValue) is int v && v >= 0 && v <= 1
+                ? (StudioBusyOverlayMode)(uint)v
+                : StudioBusyOverlayMode.AcrylicChrome;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio busy overlay load failed: " + ex.Message);
+            return StudioBusyOverlayMode.AcrylicChrome;
+        }
+    }
+
+    public static void Save(StudioBusyOverlayMode mode)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.WindowBusyOverlayModeValue, unchecked((int)mode), RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio busy overlay save failed: " + ex.Message);
+        }
+    }
 }
 
 /// <summary>Горячая клавиша зонда (смена фаз прицеливания): модификаторы

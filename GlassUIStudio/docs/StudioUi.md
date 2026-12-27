@@ -5,6 +5,45 @@ cards. The trace capture/analysis pipeline itself is documented in
 [TraceAnalysisPipeline.md](TraceAnalysisPipeline.md); this file covers only
 what the operator sees and touches.
 
+## Card pattern (unified with GlassSettings)
+
+Every panel section is **one card field** — a single `Border` with
+`CardStyle` (`CardBackgroundFillColorDefaultBrush` +
+`CardStrokeColorDefaultBrush`, 1 px, `CornerRadius` 8). No bare section
+grids, no card-in-card nesting. This mirrors the GlassSettings card
+discipline; keep the studio visual language identical to GlassSettings
+so the two apps read as one family.
+
+Inside the card, top to bottom:
+
+1. section title (`SectionTitleStyle`);
+2. the input field (filter box) spanning the card's inner width;
+3. the content (tree/list) filling the remaining height.
+
+Auxiliary plates inside a card (the path row in «Окно») are secondary-fill
+fields (`CardBackgroundFillColorSecondaryBrush`) **within the same card**,
+never a second card. Card padding is uniform (`14,12,14,12`); spacing
+between sections comes from card `Margin` against splitters/dividers,
+not from nested section paddings. The left column follows this exactly:
+«API перехватов» and «Окно» are each a single card holding title, filter
+and tree.
+
+Surface translucency is theme-level, never per-control: the brush
+overrides in `App.xaml` (`LayerFillColorDefault`, `CardBackgroundFillColor*`,
+`LayerFillColorAlt`, `LayerOnAcrylicFillColorDefault`) are a verbatim port
+of `GlassSettings/App.xaml` — lowered alpha in Light, stock WinUI in Dark —
+so the window backdrop material shows through every card and layer.
+
+Busy curtains follow the GlassSettings `WindowBusyOverlay` rule: one
+registry mode (`WindowBusyOverlayMode`: AcrylicChrome/Dim, picked in
+settings) drives the fill of **all** shrouds (trace analysis, shutdown,
+dialog scrim) through one application point (`ApplyBusyOverlayFills`),
+mirroring `WindowBusyOverlayService.ApplyFill`. Hosted dialogs follow
+`GlassSettings/docs/GlassSettings-hosted-dialog.md` chrome (24 px header
+inset, 32×32 subtle close button, scrollable body, full-width footer
+divider, 88 px footer buttons). Settings UI uses CommunityToolkit
+`SettingsCard` exactly like `AppSettingsPanel` in GlassSettings.
+
 ## Window panel: eye states are live
 
 Each node of the window tree shows an eye whose **symbol** reflects the

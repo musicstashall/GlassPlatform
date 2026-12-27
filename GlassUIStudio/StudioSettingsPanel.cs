@@ -15,6 +15,7 @@ public sealed partial class StudioSettingsPanel : UserControl
 {
     public event Action<ElementTheme>? ThemeChanged;
     public event Action<StudioBackdropMode>? BackdropChanged;
+    public event Action<StudioBusyOverlayMode>? BusyOverlayChanged;
     public event Action? LanguageChanged;
     public event Action<uint, uint>? HotkeyChanged;
 
@@ -61,6 +62,9 @@ public sealed partial class StudioSettingsPanel : UserControl
         ApplySettingsCardHeader(ThemeCard, "Settings_Theme", "Settings_ThemeDescription");
         ApplySettingsCardHeader(BackdropCard, "Settings_BackdropHeader", "Settings_BackdropDescription");
         BackdropCombo.Header = G("Settings_BackdropTypeLabel");
+        ApplySettingsCardHeader(BusyOverlayCard, "Settings_BusyOverlayHeader", "Settings_BusyOverlayDescription");
+        BusyOverlaySwitch.OnContent = G("Settings_BusyOverlayModeAcrylic");
+        BusyOverlaySwitch.OffContent = G("Settings_BusyOverlayModeDim");
         ApplySettingsCardHeader(HotkeyCard, "Settings_Hotkeys", "Settings_HotkeyProbe");
         HotkeyProbeResetButton.Content = G("Settings_HotkeyReset");
         HotkeyProbeBox.PromptText = G("Settings_HotkeyPrompt");
@@ -120,6 +124,7 @@ public sealed partial class StudioSettingsPanel : UserControl
             HotkeyProbeBox.SetCombination(_hotkeyModifiers, _hotkeyVk);
             SelectTheme(StudioTheme.Load());
             SelectBackdrop(StudioBackdrop.Load());
+            BusyOverlaySwitch.IsOn = StudioBusyOverlay.Load() == StudioBusyOverlayMode.AcrylicChrome;
             SelectCurrentLanguage();
             RefreshHotkeyStatus();
         }
@@ -151,6 +156,18 @@ public sealed partial class StudioSettingsPanel : UserControl
         StudioBackdrop.Save(mode);
         BackdropChanged?.Invoke(mode);
         StudioLog.Info($"settings backdrop changed mode={mode}");
+    }
+
+    private void BusyOverlaySwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+            return;
+        var mode = BusyOverlaySwitch.IsOn
+            ? StudioBusyOverlayMode.AcrylicChrome
+            : StudioBusyOverlayMode.Dim;
+        StudioBusyOverlay.Save(mode);
+        BusyOverlayChanged?.Invoke(mode);
+        StudioLog.Info($"settings busy overlay changed mode={mode}");
     }
 
     private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

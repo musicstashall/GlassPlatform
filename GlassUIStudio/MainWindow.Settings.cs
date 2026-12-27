@@ -2,6 +2,9 @@ using GlassUIStudio.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.UI;
 
 namespace GlassUIStudio;
 
@@ -13,8 +16,14 @@ public sealed partial class MainWindow : Window
     // Подписка на события панели — один раз из конструктора главного окна.
     private void WireSettingsPanel()
     {
-        SettingsPanel.ThemeChanged += theme => RootGrid.RequestedTheme = theme;
+        SettingsPanel.ThemeChanged += theme =>
+        {
+            RootGrid.RequestedTheme = theme;
+            ApplyBusyOverlayFills();
+        };
         SettingsPanel.BackdropChanged += ApplyStudioBackdrop;
+        SettingsPanel.BusyOverlayChanged += _ => ApplyBusyOverlayFills();
+        RootGrid.ActualThemeChanged += (_, _) => ApplyBusyOverlayFills();
         SettingsPanel.LanguageChanged += () => ApplyLanguage(resetStatus: true);
         SettingsPanel.HotkeyChanged += (modifiers, vk) =>
         {
@@ -39,6 +48,39 @@ public sealed partial class MainWindow : Window
         {
             StudioLog.Warn("studio backdrop apply failed: " + ex.Message);
         }
+    }
+
+    // Шторки по образцу GlassSettings WindowBusyOverlayService: один режим
+    // (реестр WindowBusyOverlayMode) на все шторки студии — сбор трассы,
+    // завершение работы и штору hosted-диалога настроек.
+    private void ApplyBusyOverlayFills()
+    {
+        var dim = StudioBusyOverlay.Load() == StudioBusyOverlayMode.Dim;
+        ApplyBusyOverlayFill(TraceAnalysisShroudFill, dim);
+        ApplyBusyOverlayFill(ShutdownShroudFill, dim);
+        ApplyBusyOverlayFill(SettingsDialogScrim, dim);
+    }
+
+    private void ApplyBusyOverlayFill(Rectangle fill, bool dim)
+    {
+        if (dim)
+        {
+            fill.Fill = RootGrid.TryFindResource("AcrylicInAppFillColorDefaultBrush") as Brush
+                ?? RootGrid.TryFindResource("LayerFillColorDefaultBrush") as Brush;
+            fill.Opacity = 0.58;
+            return;
+        }
+        var dark = RootGrid.ActualTheme == ElementTheme.Dark;
+        var tint = dark
+            ? Color.FromArgb(255, 0x20, 0x20, 0x20)
+            : Color.FromArgb(255, 0xF3, 0xF3, 0xF3);
+        fill.Fill = new AcrylicBrush
+        {
+            TintColor = tint,
+            TintOpacity = 0.48,
+            FallbackColor = Color.FromArgb(0xE6, tint.R, tint.G, tint.B),
+        };
+        fill.Opacity = 1.0;
     }
 
     private void Settings_Click(object sender, RoutedEventArgs e) => ShowSettingsDialog();
