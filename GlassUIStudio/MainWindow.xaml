@@ -941,6 +941,17 @@
                                     </Grid>
                                     <ToggleSwitch x:Name="AutoProbeToggle" IsOn="True" Toggled="AutoProbe_Toggled" />
                                     <ToggleSwitch x:Name="UnloadProbeToggle" IsOn="True" Toggled="UnloadProbe_Toggled" />
+                                    <ToggleSwitch x:Name="ActivateWindowToggle" IsOn="True" Toggled="ActivateWindow_Toggled" />
+                                    <Grid x:Name="ActivateWindowDwellRow" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="120" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="ActivateWindowDwellLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                        <NumberBox x:Name="ActivateWindowDwellBox" Grid.Column="1" Minimum="0" Maximum="10000"
+                                                   SmallChange="100" LargeChange="500" SpinButtonPlacementMode="Compact"
+                                                   ValueChanged="ActivateWindowDwell_ValueChanged" />
+                                    </Grid>
                                 </StackPanel>
                                 <StackPanel x:Name="HookBlockedPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" Visibility="Collapsed">
                                     <TextBlock x:Name="HookBlockedText" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="280" />

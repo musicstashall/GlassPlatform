@@ -7,7 +7,9 @@ namespace GlassUIStudio.Services;
 // контекстного меню списка трассы). Формат:
 //  - заголовок с форматом/версией и метаданными цели;
 //  - Entries — проанализированные записи кольца (Tick64-порядок, caller
-//    уже разрешён в имя модуля), все поля TraceRawEntry как в снимке;
+//    уже разрешён в имя модуля), все поля TraceRawEntry как в снимке.
+//    Сюда попадают только записи экспортируемых потоков (обычно —
+//    активной вкладки): RawIndex строк перенумерованы под этот набор;
 //  - Threads[].Rows — строки проекции в отображаемом порядке со ссылками
 //    RawIndex на Entries и признаками сессий/аномалий.
 // Автоматической диагностики на пути захвата здесь нет: файл пишется
@@ -44,6 +46,20 @@ public static class TraceJsonExporter
         long targetHwnd,
         string targetClass)
     {
+        var exportedThreads = threads.ToList();
+        var usedRawIndexes = new HashSet<int>();
+        foreach (var thread in exportedThreads)
+            foreach (var row in thread.Rows)
+                usedRawIndexes.Add(row.Node.RawIndex);
+        var remap = new Dictionary<int, int>();
+        var exportedEntries = new List<TraceRawEntry>();
+        for (var i = 0; i < entries.Count; i++)
+        {
+            if (!usedRawIndexes.Contains(i))
+                continue;
+            remap[i] = exportedEntries.Count;
+            exportedEntries.Add(entries[i]);
+        }
         var payload = new
         {
             Format = "GlassPlatform.Trace",
@@ -53,12 +69,12 @@ public static class TraceJsonExporter
             TargetPid = targetPid,
             TargetHwnd = targetHwnd,
             TargetClass = targetClass,
-            Entries = entries,
-            Threads = threads.Select(thread => new ThreadExport(
+            Entries = exportedEntries,
+            Threads = exportedThreads.Select(thread => new ThreadExport(
                 thread.ThreadId,
                 thread.Rows.Select(row => new RowExport(
                     row.Number,
-                    row.Node.RawIndex,
+                    remap.GetValueOrDefault(row.Node.RawIndex, row.Node.RawIndex),
                     row.Node.Entry.Api,
                     row.ApiText,
                     row.Module,

@@ -76,6 +76,10 @@
   <data name="UnloadProbe_Header" xml:space="preserve"><value>Выгружать зонд после трассировки</value></data>
   <data name="UnloadProbe_On" xml:space="preserve"><value>Выгружать</value></data>
   <data name="UnloadProbe_Off" xml:space="preserve"><value>Оставлять загруженным</value></data>
+  <data name="ActivateWindow_Header" xml:space="preserve"><value>Активировать окно перед трассировкой</value></data>
+  <data name="ActivateWindow_On" xml:space="preserve"><value>При наведении и перед сбором</value></data>
+  <data name="ActivateWindow_Off" xml:space="preserve"><value>Выкл.</value></data>
+  <data name="ActivateWindow_Dwell" xml:space="preserve"><value>Пауза HUD-курсора над окном, мс</value></data>
   <data name="Trace_StatusRunning" xml:space="preserve"><value>Трассировка цели…</value></data>
   <data name="Trace_AnalysisRunning" xml:space="preserve"><value>Выполняется анализ...</value></data>
   <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Собрано групп вызовов: {0} — в логе вызовов ниже. Конструктор патчей не заполняется автоматически.</value></data>

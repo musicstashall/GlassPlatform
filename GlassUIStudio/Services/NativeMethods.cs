@@ -259,6 +259,40 @@ public static class NativeMethods
     public static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool BringWindowToTop(IntPtr hwnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    // Активировать окно (foreground) надёжно для несфокусированного
+    // процесса: AttachThreadInput к потоку текущего foreground-окна
+    // снимает ограничение SetForegroundWindow. True — окно уже было
+    // активным или стало активным после вызова.
+    public static bool TryActivateWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+            return false;
+        var foreground = GetForegroundWindow();
+        if (foreground == hwnd)
+            return true;
+        BringWindowToTop(hwnd);
+        var attached = false;
+        var foregroundThread = foreground != IntPtr.Zero
+            ? GetWindowThreadProcessId(foreground, out _)
+            : 0;
+        var ownThread = GetCurrentThreadId();
+        if (foregroundThread != 0 && foregroundThread != ownThread)
+            attached = AttachThreadInput(ownThread, foregroundThread, true);
+        var activated = SetForegroundWindow(hwnd);
+        if (attached)
+            AttachThreadInput(ownThread, foregroundThread, false);
+        return activated || GetForegroundWindow() == hwnd;
+    }
+
+    [DllImport("user32.dll")]
     public static extern IntPtr SetCapture(IntPtr hWnd);
 
     [DllImport("user32.dll")]

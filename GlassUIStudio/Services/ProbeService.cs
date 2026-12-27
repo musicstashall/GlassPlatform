@@ -56,6 +56,12 @@ public sealed class ProbeService : IDisposable
     private WindowElement? _hover;
     private WindowElement? _locked;
     private IntPtr _lastHoverHwnd;
+    // Dwell-активация исследуемого окна: корневое окно текущего
+    // элемента, момент непрерывного нахождения над ним и флаг,
+    // что активация уже выполнена для этого эпизода.
+    private IntPtr _dwellRootHwnd;
+    private long _dwellSinceTick64;
+    private bool _dwellActivated;
     private IntPtr _staticHwnd;
     // Подсветка выбранного элемента живёт, пока исследуемое окно в фокусе:
     // при первой потере фокуса гаснет до выбора узла в дереве.
@@ -131,9 +137,18 @@ public sealed class ProbeService : IDisposable
         NativeMethods.PostMessageW(_hidden, WM_PROBE_SET_RECT, IntPtr.Zero, IntPtr.Zero);
     }
 
-    // LockAt при любом типе трассировки физически уводит курсор от цели:
-    // синтетический restore не снимает HOT, пока курсор стоит над элементом.
+    // LockAt физически уводит курсор от цели только в авто-режиме
+    // студии (авто-трассировка при захвате): синтетический restore не
+    // снимает HOT, пока курсор стоит над элементом. В ручном режиме
+    // курсор при захвате не трогаем.
     public bool MoveCursorAwayOnLock { get; set; }
+
+    // Опция «Активировать окно перед трассировкой»: HUD-курсор,
+    // удерживаемый над исследуемым (верхнеуровневым) окном дольше
+    // ActivateWindowDwellMs, активирует это окно. Выставляется
+    // студией из тумблера и параметра карточки зонда.
+    public bool ActivateWindowOnDwell { get; set; }
+    public int ActivateWindowDwellMs { get; set; } = 1000;
 
     // Блокировка физического движения мыши на время активации зонда и
     // сбора (любой режим): ставится в начале трассы, снимается после окна
@@ -506,9 +521,12 @@ public sealed class ProbeService : IDisposable
         PostToUi(() => StateChanged?.Invoke(ProbeState.Aim));
     }
 
-    // Увести физический курсор за пределы элемента (ближайшая грань
-    // наружу, в пределах виртуального экрана): реальное событие ухода
-    // возвращает элемент в дефолтное состояние надёжнее синтетики.
+    // Увести физический курсор за пределы элемента в ближайшую точку
+    // наружу от текущей позиции курсора (не в фиксированный левый
+    // верхний угол): кандидаты — точки у каждой грани rect с отступом
+    // margin, выбирается ближайшая к текущему курсору, укладывающаяся
+    // в виртуальный экран. Реальное событие ухода возвращает элемент
+    // в дефолтное состояние надёжнее синтетики.
     private void MoveCursorAway(NativeMethods.RECT rect)
     {
         const int margin = 12;
@@ -516,16 +534,54 @@ public sealed class ProbeService : IDisposable
         var top = NativeMethods.GetSystemMetrics(77); // SM_YVIRTUALSCREEN
         var width = NativeMethods.GetSystemMetrics(78); // SM_CXVIRTUALSCREEN
         var height = NativeMethods.GetSystemMetrics(79); // SM_CYVIRTUALSCREEN
-        var x = rect.Left - margin;
-        if (x < left)
-            x = rect.Right + margin;
-        var y = rect.Top - margin;
-        if (y < top)
-            y = rect.Bottom + margin;
-        x = Math.Clamp(x, left, left + Math.Max(0, width - 1));
-        y = Math.Clamp(y, top, top + Math.Max(0, height - 1));
+        var maxX = left + Math.Max(0, width - 1);
+        var maxY = top + Math.Max(0, height - 1);
+        NativeMethods.GetCursorPos(out var cursor);
+        var clampedY = Math.Clamp(cursor.Y, rect.Top, Math.Max(rect.Top, rect.Bottom - 1));
+        var clampedX = Math.Clamp(cursor.X, rect.Left, Math.Max(rect.Left, rect.Right - 1));
+        var candidates = new[]
+        {
+            (X: rect.Left - margin, Y: clampedY),
+            (X: rect.Right + margin, Y: clampedY),
+            (X: clampedX, Y: rect.Top - margin),
+            (X: clampedX, Y: rect.Bottom + margin),
+        };
+        var x = clampedX;
+        var y = clampedY;
+        var bestDistance = long.MaxValue;
+        var nearestX = candidates[0].X;
+        var nearestY = candidates[0].Y;
+        var nearestDistance = long.MaxValue;
+        foreach (var candidate in candidates)
+        {
+            var distance = (long)(candidate.X - cursor.X) * (candidate.X - cursor.X)
+                + (long)(candidate.Y - cursor.Y) * (candidate.Y - cursor.Y);
+            if (distance < nearestDistance)
+            {
+                nearestDistance = distance;
+                nearestX = candidate.X;
+                nearestY = candidate.Y;
+            }
+            var inside = candidate.X >= left && candidate.X <= maxX
+                && candidate.Y >= top && candidate.Y <= maxY;
+            if (inside && distance < bestDistance)
+            {
+                bestDistance = distance;
+                x = candidate.X;
+                y = candidate.Y;
+            }
+        }
+        if (bestDistance == long.MaxValue)
+        {
+            // Элемент перекрывает весь виртуальный экран: ближайшая
+            // точка всё равно вне его — клампим в экран.
+            x = nearestX;
+            y = nearestY;
+        }
+        x = Math.Clamp(x, left, maxX);
+        y = Math.Clamp(y, top, maxY);
         if (NativeMethods.SetCursorPos(x, y))
-            StudioLog.Info($"lock cursor moved away -> ({x},{y}) rect=[{rect.Left},{rect.Top} {rect.Width}x{rect.Height}]");
+            StudioLog.Info($"lock cursor moved away -> nearest ({x},{y}) from ({cursor.X},{cursor.Y}) rect=[{rect.Left},{rect.Top} {rect.Width}x{rect.Height}]");
         else
             StudioLog.Warn($"lock cursor move away failed err={Marshal.GetLastWin32Error()} -> ({x},{y})");
     }
@@ -552,7 +608,8 @@ public sealed class ProbeService : IDisposable
         // курсор за пределы элемента, затем шлём синтетический restore.
         NativeMethods.ReleaseCapture();
         StudioLog.Info($"lock cursor-away armed={MoveCursorAwayOnLock}");
-        MoveCursorAway(info.HighlightRect);
+        if (MoveCursorAwayOnLock)
+            MoveCursorAway(info.HighlightRect);
         var hoverHit = NativeMethods.WindowFromPoint(pt);
         TraceStimulus.RestoreHover(hoverHit != IntPtr.Zero ? hoverHit : info.Hwnd);
         // Захват завершён: режим захвата отключается сразу — хуки снимаются,
@@ -685,6 +742,8 @@ public sealed class ProbeService : IDisposable
         {
             // Bitness mismatch: explicit warning and "forbidden" cursor, no highlight.
             var mismatchInfo = WindowProbe.Describe(candidate);
+            _dwellRootHwnd = IntPtr.Zero;
+            _dwellActivated = false;
             ApplyForbiddenCursor();
             if (_hover is not null)
             {
@@ -723,8 +782,12 @@ public sealed class ProbeService : IDisposable
                 HideFrame();
                 PostToUi(() => HoverChanged?.Invoke(null));
             }
+            _dwellRootHwnd = IntPtr.Zero;
+            _dwellActivated = false;
             return;
         }
+
+        UpdateDwellActivation(hwnd);
 
         // HWND-only analysis: moving inside the same menu/control does not change
         // the highlighted element.
@@ -740,6 +803,38 @@ public sealed class ProbeService : IDisposable
                        $"{info.HighlightRect.Width}x{info.HighlightRect.Height}]");
         RenderFrame(info.HighlightRect, FrameKind.Hover, info.Hwnd);
         PostToUi(() => HoverChanged?.Invoke(info));
+    }
+
+    // Непрерывное нахождение HUD-курсора над одним верхнеуровневым
+    // окном дольше ActivateWindowDwellMs активирует это окно (один
+    // раз за эпизод наведения). Вызывается из PollArmed на каждом
+    // тике при валидном кандидате.
+    private void UpdateDwellActivation(IntPtr hwnd)
+    {
+        if (!ActivateWindowOnDwell)
+        {
+            _dwellRootHwnd = IntPtr.Zero;
+            _dwellActivated = false;
+            return;
+        }
+        var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
+        if (root == IntPtr.Zero)
+            root = hwnd;
+        var now = Environment.TickCount64;
+        if (root != _dwellRootHwnd)
+        {
+            _dwellRootHwnd = root;
+            _dwellSinceTick64 = now;
+            _dwellActivated = false;
+            return;
+        }
+        if (_dwellActivated || now - _dwellSinceTick64 < Math.Max(0, ActivateWindowDwellMs))
+            return;
+        _dwellActivated = true;
+        if (root == NativeMethods.GetForegroundWindow())
+            return;
+        var activated = NativeMethods.TryActivateWindow(root);
+        StudioLog.Info($"dwell activated window root=0x{root.ToInt64():X} ok={activated} dwellMs={now - _dwellSinceTick64}");
     }
 
     private void ClearMismatch()

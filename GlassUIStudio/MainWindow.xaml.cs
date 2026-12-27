@@ -112,6 +112,12 @@ public sealed partial class MainWindow : Window
     // «Выгружать зонд после трассировки» (по умолчанию вкл.): после
     // ProbeStop снять GlassCore.dll из процесса, если платформа не запущена.
     private bool _unloadProbeAfterTrace = true;
+    // «Активировать окно перед трассировкой» (по умолчанию вкл.):
+    // исследуемое окно активируется по dwell HUD-курсора при
+    // прицеливании и перед сбором трассы (авто и вручную).
+    private bool _activateWindowBeforeTrace = true;
+    private int _activateWindowDwellMs = 1000;
+    private bool _syncingActivateWindow;
     private bool _platformRunningShown;
     private static readonly bool StudioElevated = ProcessStateQuery.IsCurrentProcessElevated();
 
@@ -124,6 +130,13 @@ public sealed partial class MainWindow : Window
         _unloadProbeAfterTrace = StudioProbeUnload.Load();
         UnloadProbeToggle.IsOn = _unloadProbeAfterTrace;
         _traceClient.UnloadAfterTrace = _unloadProbeAfterTrace;
+        _activateWindowBeforeTrace = StudioActivateWindow.LoadEnabled();
+        _activateWindowDwellMs = StudioActivateWindow.LoadDwellMs();
+        _syncingActivateWindow = true;
+        ActivateWindowToggle.IsOn = _activateWindowBeforeTrace;
+        ActivateWindowDwellBox.Value = _activateWindowDwellMs;
+        ActivateWindowDwellBox.IsEnabled = _activateWindowBeforeTrace;
+        _syncingActivateWindow = false;
         _traceClient.TraceCorrected += OnProbeTraceCorrected;
         TraceStimulusCombo.SelectedIndex = (int)_traceStimulusMode;
         TraceButton.IsEnabled = !_autoProbe;
@@ -151,7 +164,9 @@ public sealed partial class MainWindow : Window
         _probe.Cancelled += OnProbeCancelled;
         _probe.Faulted += OnProbeFaulted;
         _probe.ArchMismatchChanged += OnProbeArchMismatch;
-        _probe.MoveCursorAwayOnLock = true;
+        _probe.MoveCursorAwayOnLock = _autoProbe;
+        _probe.ActivateWindowOnDwell = _activateWindowBeforeTrace;
+        _probe.ActivateWindowDwellMs = _activateWindowDwellMs;
         StudioLog.Info($"trace stimulus initial mode={_traceStimulusMode} cursorAwayOnLock={_probe.MoveCursorAwayOnLock}");
         _traceClient.MouseMoveBlockChanged = blocked => _probe.SetMouseMoveBlocked(blocked);
         Closed += (_, _) =>
@@ -2069,8 +2084,13 @@ public sealed partial class MainWindow : Window
         return projection;
     }
 
-    private async Task RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw)
+    private async Task RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw, bool activateStudioBeforeAnalysis = false)
     {
+        // Разбор зондовой трассы стартует с активной студией: пользователь
+        // только что работал в исследуемом окне, и проекция должна
+        // открыться перед глазами, а не под чужим окном.
+        if (activateStudioBeforeAnalysis)
+            ActivateStudioWindowBeforeAnalysis();
         // Capture the layout values and one wall-clock/uptime anchor on the UI
         // thread, then build the complete plain projection away from UI.
         _traceLogTimeAnchor = TraceLogTimeAnchor.Capture();
@@ -2085,6 +2105,40 @@ public sealed partial class MainWindow : Window
         ApplyTraceLogProjection(projection);
         _currentTraceRaw = raw;
         StudioLog.Info($"trace log applied ms={applyWatch.ElapsedMilliseconds}");
+    }
+
+    private void ActivateStudioWindowBeforeAnalysis()
+    {
+        IntPtr hwnd;
+        try
+        {
+            hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        }
+        catch
+        {
+            return;
+        }
+        if (hwnd == IntPtr.Zero || NativeMethods.GetForegroundWindow() == hwnd)
+            return;
+        var activated = NativeMethods.TryActivateWindow(hwnd);
+        StudioLog.Info($"studio window activated before trace analysis ok={activated}");
+    }
+
+    // Опция «Активировать окно перед трассировкой»: верхнеуровневое
+    // окно цели — в foreground до инжекта/снапшота и стимула, чтобы
+    // перерисовка активации не попала в трассу, а окно не было
+    // перекрыто/неактивно в момент стимула.
+    private void ActivateTargetWindowBeforeTrace(WindowElement info)
+    {
+        if (!_activateWindowBeforeTrace)
+            return;
+        var root = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
+        if (root == IntPtr.Zero)
+            root = info.Hwnd;
+        if (root == NativeMethods.GetForegroundWindow())
+            return;
+        var activated = NativeMethods.TryActivateWindow(root);
+        StudioLog.Info($"trace target window activated root=0x{root.ToInt64():X} ok={activated}");
     }
 
     private void ApplyTraceLogProjection(IReadOnlyList<TraceThreadLogViewModel> projection)
@@ -3261,6 +3315,9 @@ public sealed partial class MainWindow : Window
     {
         if (!HasTraceSnapshot() || _currentTraceRaw.Count == 0)
             return;
+        var activeThread = GetActiveTraceThread();
+        IReadOnlyList<TraceThreadLogViewModel> threadsForExport = activeThread is not null
+            ? new[] { activeThread } : TraceThreads;
         try
         {
             // Диалог сохранения — классический Win32: WinRT FileSavePicker
@@ -3276,7 +3333,7 @@ public sealed partial class MainWindow : Window
                 owner = IntPtr.Zero;
             }
             if (!NativeMethods.TryGetSaveFileName(owner, "Экспорт трассы",
-                    $"glass-trace-{_currentTraceTargetPid}-{DateTime.Now:yyyyMMdd-HHmmss}.json",
+                    $"glass-trace-{_currentTraceTargetPid}{(activeThread is null ? "" : $"-t{activeThread.ThreadId}")}-{DateTime.Now:yyyyMMdd-HHmmss}.json",
                     "JSON trace (*.json)\0*.json\0All files (*.*)\0*.*\0\0", "json",
                     out var path, out var extendedError))
             {
@@ -3285,10 +3342,10 @@ public sealed partial class MainWindow : Window
                 return;
             }
             var json = TraceJsonExporter.Serialize(
-                _currentTraceRaw, TraceThreads,
+                _currentTraceRaw, threadsForExport,
                 _currentTraceTargetPid, _currentTraceTargetHwnd, _currentTraceTargetClass);
             await Task.Run(() => File.WriteAllText(path, json, new System.Text.UTF8Encoding(false)));
-            StudioLog.Info($"trace exported path=\"{path}\" entries={_currentTraceRaw.Count}");
+            StudioLog.Info($"trace exported path=\"{path}\" entries={_currentTraceRaw.Count} thread={(activeThread is null ? "-" : activeThread.ThreadId.ToString())}");
         }
         catch (Exception ex)
         {
@@ -4975,6 +5032,10 @@ public sealed partial class MainWindow : Window
             UnloadProbeToggle.Header = T("UnloadProbe_Header");
             UnloadProbeToggle.OnContent = T("UnloadProbe_On");
             UnloadProbeToggle.OffContent = T("UnloadProbe_Off");
+            ActivateWindowToggle.Header = T("ActivateWindow_Header");
+            ActivateWindowToggle.OnContent = T("ActivateWindow_On");
+            ActivateWindowToggle.OffContent = T("ActivateWindow_Off");
+            ActivateWindowDwellLabel.Text = T("ActivateWindow_Dwell");
             PatchMenuButton.Content = T("Btn_PatchMenu");
             TreeFilterBox.PlaceholderText = T("Tree_FilterHint");
             InspectorToggleButton.Content = T("Btn_InspectorToggle");
@@ -7066,6 +7127,11 @@ public sealed partial class MainWindow : Window
     {
         _autoProbe = AutoProbeToggle.IsOn;
         StudioAutoProbe.Save(_autoProbe);
+        // Манипуляции физическим курсором при захвате цели (увод за
+        // пределы элемента) — только в авто-режиме: в ручном студия
+        // курсор не трогает, трасса собирается кнопкой.
+        if (_probe is not null)
+            _probe.MoveCursorAwayOnLock = _autoProbe;
         // При включённой авто-трассировке ручная кнопка не нужна: трасса
         // собирается автоматически при захвате цели.
         TraceButton.IsEnabled = !_autoProbe && !_traceAnalysisRunning;
@@ -7078,6 +7144,27 @@ public sealed partial class MainWindow : Window
         _traceClient.UnloadAfterTrace = _unloadProbeAfterTrace;
         StudioProbeUnload.Save(_unloadProbeAfterTrace);
         StudioLog.Info($"unload probe after trace {(_unloadProbeAfterTrace ? "on" : "off")}");
+    }
+
+    private void ActivateWindow_Toggled(object sender, RoutedEventArgs e)
+    {
+        _activateWindowBeforeTrace = ActivateWindowToggle.IsOn;
+        ActivateWindowDwellBox.IsEnabled = _activateWindowBeforeTrace;
+        StudioActivateWindow.Save(_activateWindowBeforeTrace, _activateWindowDwellMs);
+        if (_probe is not null)
+            _probe.ActivateWindowOnDwell = _activateWindowBeforeTrace;
+        StudioLog.Info($"activate window before trace {(_activateWindowBeforeTrace ? "on" : "off")} dwellMs={_activateWindowDwellMs}");
+    }
+
+    private void ActivateWindowDwell_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        if (_syncingActivateWindow || double.IsNaN(args.NewValue))
+            return;
+        _activateWindowDwellMs = (int)Math.Clamp(Math.Round(args.NewValue), 0, 10000);
+        StudioActivateWindow.Save(_activateWindowBeforeTrace, _activateWindowDwellMs);
+        if (_probe is not null)
+            _probe.ActivateWindowDwellMs = _activateWindowDwellMs;
+        StudioLog.Info($"activate window dwellMs={_activateWindowDwellMs}");
     }
 
     private bool ShowTraceAnalysisOverlay()
@@ -7116,7 +7203,7 @@ public sealed partial class MainWindow : Window
                 return;
             try
             {
-                await RefreshTraceLog(corrected.Raw);
+                await RefreshTraceLog(corrected.Raw, activateStudioBeforeAnalysis: true);
             }
             catch (Exception ex)
             {
@@ -7160,6 +7247,7 @@ public sealed partial class MainWindow : Window
             // идемпотентен).
             var platformPresent = PlatformLauncher.HasControlWindow(info.ProcessId);
             StudioLog.Info($"trace branch={(platformPresent ? "session" : "probe")} pid={info.ProcessId}");
+            ActivateTargetWindowBeforeTrace(info);
             if (platformPresent)
             {
                 var sessionResult = await RunSessionTraceAsync(info, progress, _traceStimulusMode);
@@ -7197,7 +7285,7 @@ public sealed partial class MainWindow : Window
             _currentTraceTargetHwnd = info.Hwnd.ToInt64();
             _currentTraceTargetClass = info.ClassName;
             SetTraceAnalysisProgress(78);
-            await RefreshTraceLog(raw);
+            await RefreshTraceLog(raw, activateStudioBeforeAnalysis: !platformPresent);
             SetTraceAnalysisProgress(96);
             // Конструктор патчей не заполняется автоматически: собранная
             // трасса кладётся только в нижний «Снимок трассы». Хуки в
@@ -7578,7 +7666,7 @@ public sealed partial class MainWindow : Window
             return;
         _traceStimulusMode = (TraceStimulusMode)TraceStimulusCombo.SelectedIndex;
         if (_probe is not null)
-            _probe.MoveCursorAwayOnLock = true;
+            _probe.MoveCursorAwayOnLock = _autoProbe;
         StudioLog.Info($"trace stimulus mode={_traceStimulusMode}");
     }
 

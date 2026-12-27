@@ -234,12 +234,21 @@ restoration moves virtually out and posts `WM_MOUSELEAVE`, verifying
 already disabled, so their repaints never enter the trace. The trace
 button is blocked while auto-trace on target lock is enabled (traces
 then run by themselves); the unload toggle is blocked while the
-platform is running, when the probe path is not used. While aiming,
+platform is running, when the probe path is not used. The "Activate
+window before tracing" toggle (with a dwell parameter in ms, default
+1000) activates the investigated top-level window when the HUD cursor
+stays over it for the dwell time during aiming, and again before
+every collection (auto or by button); the studio window itself is
+foregrounded before probe-trace analysis begins. While aiming,
 mouse moves reach the target normally (swallowing `WM_MOUSEMOVE` in
 the hook froze the target cursor); instead, at lock the element under
 the cursor is returned to its default state (move-out + `WM_MOUSELEAVE`,
-`BST_HOT` verified), so trace preparation starts clean. For every trace mode (Default, Hover, Scroll, Select) the lock releases
-capture and moves the physical cursor out of the element: synthetic
+`BST_HOT` verified), so trace preparation starts clean. Physical
+cursor handling at lock happens only with auto-trace on: the lock then
+releases capture and moves the physical cursor out of the element to
+the nearest point outside it (not a fixed top-left corner). With
+auto-trace off the cursor is left alone at capture — the trace runs
+later from the button. Synthetic
 move-out does not clear `BST_HOT` while the physical cursor still
 stands over the element (the control re-hovers on the next real
 move), which left a fade-out running into the next capture — and,
@@ -355,9 +364,10 @@ path. If ring-level forensics are needed again, restore that pattern
 — asynchronous write only, never blocking the capture — not the
 original synchronous form. User-invoked export is separate: the trace
 list context menu item "Export to file" opens a save dialog and writes
-the current analyzed trace as JSON through `TraceJsonExporter` (a
-`GlassPlatform.Trace` v1 header, the analyzed `Entries`, and
-`Threads[].Rows` projection rows referencing them by `RawIndex`). It
+the analyzed trace of the active thread tab as JSON through
+`TraceJsonExporter` (a `GlassPlatform.Trace` v1 header, the analyzed
+`Entries` filtered to the exported thread(s) with `RawIndex`
+renumbered, and `Threads[].Rows` projection rows referencing them). It
 never runs automatically on the capture path.
 
 Deviation hints: no `stage=inject` — stuck in injection or module-base

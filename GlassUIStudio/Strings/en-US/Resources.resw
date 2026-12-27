@@ -76,6 +76,10 @@
   <data name="UnloadProbe_Header" xml:space="preserve"><value>Unload probe after trace</value></data>
   <data name="UnloadProbe_On" xml:space="preserve"><value>Unload</value></data>
   <data name="UnloadProbe_Off" xml:space="preserve"><value>Keep loaded</value></data>
+  <data name="ActivateWindow_Header" xml:space="preserve"><value>Activate window before tracing</value></data>
+  <data name="ActivateWindow_On" xml:space="preserve"><value>On dwell and before collect</value></data>
+  <data name="ActivateWindow_Off" xml:space="preserve"><value>Off</value></data>
+  <data name="ActivateWindow_Dwell" xml:space="preserve"><value>HUD cursor dwell over window, ms</value></data>
   <data name="Trace_StatusRunning" xml:space="preserve"><value>Tracing target…</value></data>
   <data name="Trace_AnalysisRunning" xml:space="preserve"><value>Analysis in progress...</value></data>
   <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Captured {0} API call group(s) into the call log below. The patch constructor is not filled automatically.</value></data>

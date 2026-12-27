@@ -869,7 +869,7 @@ assert "AgentLog" not in probe_cpp and "CreateFile" not in probe_cpp
 # BuildTraceList was intentionally removed with automatic constructor filling;
 # the raw call log and the saved-rule projection are the remaining paths.
 assert "IsSessionHeader" in main_cs and "RebuildTraceView" in main_cs
-assert "RefreshTraceLog(raw)" in main_cs and "BuildTraceList" not in main_cs
+assert "RefreshTraceLog(raw," in main_cs and "BuildTraceList" not in main_cs
 # Trace capture is a stable memory snapshot before stop; module resolution,
 # grouping, and the plain call-tree projection run on worker threads.
 assert "CaptureTraceSnapshot" in session_client and "AnalyzeTraceSnapshot" in session_client
@@ -953,10 +953,20 @@ assert "MoveCursorAwayOnLock" in probe_service and "SetMouseMoveBlocked" in prob
 assert "SetCursorPos" in native_cs and "MoveCursorAway" in probe_service
 assert "MouseMoveBlockChanged" in trace_client and "MouseMoveBlockChanged" in main_cs
 assert "lock cursor-away armed=" in probe_service and "trace stimulus initial mode=" in main_cs
-# Cursor handling is mode-independent: LockAt always moves the physical
-# cursor away, and both trace producers block movement from activation
-# through collection (unblocked before analysis).
-assert main_cs.count("_probe.MoveCursorAwayOnLock = true;") == 2
+# Cursor handling at lock is auto-mode only: LockAt moves the physical
+# cursor away solely when auto-trace is on (MoveCursorAwayOnLock follows
+# _autoProbe in init/toggle/stimulus paths); both trace producers still
+# block movement from activation through collection (unblocked before
+# analysis).
+assert main_cs.count("_probe.MoveCursorAwayOnLock = _autoProbe;") == 3
+assert "if (MoveCursorAwayOnLock)" in probe_service
+assert "lock cursor moved away -> nearest" in probe_service
+assert "TryActivateWindow" in native_cs and "AttachThreadInput" in native_cs
+assert "ActivateWindowToggle" in main_xaml and "ActivateWindowDwellBox" in main_xaml
+assert "UpdateDwellActivation" in probe_service and "StudioActivateWindow" in main_cs
+assert "activateStudioBeforeAnalysis" in main_cs
+assert "GetActiveTraceThread()" in main_cs[main_cs.index("ExportTraceToFileAsync"):]
+assert "remap" in (root / "GlassUIStudio/Services/TraceJsonExporter.cs").read_text(encoding="utf-8")
 assert "MoveCursorAway(info.HighlightRect);" in probe_service
 assert trace_client.index("MouseMoveBlockChanged?.Invoke(true)") < trace_client.index("probe stage=inject")
 _session_block = main_cs.index("session.SetTraceTarget(info.Hwnd)")
@@ -978,7 +988,7 @@ assert "IsBufferedCacheDc" in main_cs and "Trace_LogCachedDc" in main_cs
 assert "FromUxTheme" in main_cs
 assert "Task.Run(() => session!.CaptureTraceSnapshot())" in main_cs
 assert "Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot))" in main_cs
-assert "await RefreshTraceLog(raw)" in main_cs
+assert "await RefreshTraceLog(raw," in main_cs
 assert "BuildTraceLogProjection(raw, options)" in main_cs
 assert "ApplyTraceLogProjection(projection)" in main_cs
 assert "internal sealed record TraceLogTimeAnchor" in trace_client
