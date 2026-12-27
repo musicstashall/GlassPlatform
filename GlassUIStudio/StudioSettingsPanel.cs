@@ -69,7 +69,7 @@ public sealed partial class StudioSettingsPanel : UserControl
         RefreshHotkeyStatus();
     }
 
-    private static void ApplySettingsCardHeader(SettingsCard card, string headerKey, string descriptionKey)
+    private void ApplySettingsCardHeader(SettingsCard card, string headerKey, string descriptionKey)
     {
         card.Header = CreateCardHeader(G(headerKey));
         card.Description = CreateCardDescription(G(descriptionKey));

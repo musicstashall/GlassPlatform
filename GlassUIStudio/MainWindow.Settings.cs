@@ -48,7 +48,7 @@ public sealed partial class MainWindow : Window
     // (панель поверх шторы и ловит свои нажатия раньше).
     private void SettingsScrim_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (e.OriginalSource == SettingsDialogScrim)
+        if (ReferenceEquals(e.OriginalSource, SettingsDialogScrim))
             HideSettingsDialog();
     }
 }
