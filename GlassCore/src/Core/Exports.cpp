@@ -95,6 +95,23 @@ void WINAPI GlassCore_ProbeUnload()
         GlassCore::ApiProbe::IsActive())
         return;
 
+    // В probe-only образе Engine::Shutdown не выполнялся, поэтому воркер
+    // лога останавливает владелец выгрузки — тот же гейт, что на
+    // платформенном стопе в GlassCompat (GlassCore_IsLogWorkerAlive): живой
+    // воркер исполняет код этого образа, освобождать его нельзя. Stop()
+    // необратим, поэтому он — только после финальной проверки неактивности
+    // движка выше, иначе задушил бы лог работающей платформы.
+    (void)Shared::Log::GlassLogClient::Instance().Stop();
+    if (Shared::Log::GlassLogClient::Instance().IsWorkerAlive())
+        return;
+
+    // Финальная перепроверка непосредственно перед освобождением образа:
+    // движок/PaintTrace могли стартовать, пока останавливался воркер лога.
+    if (GlassCore::Engine::IsActive() || GlassCore::PaintTrace::IsActive() ||
+        GlassCore::ApiProbe::IsActive() ||
+        Shared::Log::GlassLogClient::Instance().IsWorkerAlive())
+        return;
+
     if (HMODULE mod = GetModuleHandleW(L"GlassCore.dll"))
         FreeLibraryAndExitThread(mod, 0);
 }
@@ -128,6 +145,15 @@ BOOL WINAPI GlassCore_IsLogWorkerAlive()
 #else
     return FALSE;
 #endif
+}
+
+extern "C" __declspec(dllexport)
+BOOL WINAPI GlassCore_IsApiProbeActive()
+{
+    // Гейт выгрузки на стороне GlassCompat (платформенный стоп): пока зонд
+    // установлен или вызов его детура ещё исполняется, образ GlassCore не
+    // освобождаем — зеркало гейта GlassCore_IsLogWorkerAlive выше.
+    return GlassCore::ApiProbe::IsActive() ? TRUE : FALSE;
 }
 
 extern "C" __declspec(dllexport)

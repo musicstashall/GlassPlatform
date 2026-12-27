@@ -13,12 +13,12 @@
 // heartbeat студии обязателен не реже 1 раза в секунду при открытой сессии.
 namespace GlassShared
 {
-    inline constexpr DWORD kGlassPatchSessionVersion = 2; // v2: rect/color/theme/caller в записи трассы
+    inline constexpr DWORD kGlassPatchSessionVersion = 5; // v5: кольцо 16384 записей (было 4096); запись по-прежнему 624 байта
     inline constexpr DWORD kGlassPatchSessionJsonBufferBytes = 16384;
     // Root-window repaints can produce several thousand records in the short
-    // trace window. Provide headroom for the observed 3085-record capture so
-    // its opening BeginPaint is not overwritten after only 512 records.
-    inline constexpr DWORD kGlassPatchSessionTraceCapacity = 4096;
+    // trace window. Provide headroom for the observed 7272-record capture so
+    // its opening BeginPaint is not overwritten after only 4096 records.
+    inline constexpr DWORD kGlassPatchSessionTraceCapacity = 16384;
     // ApiProbe и PaintTrace пишут глубину вложенного детура в свободные биты
     // reserved1. bit3 — признак новой записи; bits 28..31 — глубина (0 —
     // внешний детур, 1 — вызов внутри него). Оба продьюсера пишут post-order;
@@ -140,9 +140,11 @@ namespace GlassShared
         GlassPatchTraceSetTextAlign,
         GlassPatchTraceGetDeviceCaps,
         GlassPatchTraceGdiFlush,
+        GlassPatchTraceCreatePen,
+        GlassPatchTraceCreateFontW,
     };
 
-    // Одна запись трассы (v2, этап 3): 88 байт при любой разрядности.
+    // Одна запись трассы (v4, этап 3): 624 байта при любой разрядности.
     // Вызыватель — базовый адрес модуля; имя резолвит студия по TOOLHELP-снимку
     // процесса-наблюдателя (строкой в кольце не хранится).
     struct GlassPatchSessionTraceEntry
@@ -167,6 +169,11 @@ namespace GlassShared
                          // одноименному DC и потоку; 0 — вызов без DC
         UINT64 returnValue = 0; // возвращаемое значение вызова (ApiProbe;
                                  // детуры пишут после оригинального API)
+        wchar_t text[256] = {}; // текст текстовых API (DrawText*, ExtTextOut*, ...):
+                                 // первые 255 символов + NUL; L'\0' — не текстовый вызов
+        DWORD textLength = 0; // исходное число символов текста (>255 — обрезка буфера)
+        UINT64 rectPointer = 0; // адрес аргумента RECT* вызывающего (0 — скалярные координаты/нет рекta)
+        UINT64 objectHandle = 0; // хэндл объекта-аргумента (hbr у FillRect)
     };
 
     // Индексы диагностических счётчиков записи трассы (хвост секции, этап 1):

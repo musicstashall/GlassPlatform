@@ -15,6 +15,8 @@ public static class StudioRegistry
     public const string LayoutLeftTopHeightValue = "LayoutLeftTopHeight";
     public const string AutoProbeValue = "AutoProbe";
     public const string UnloadProbeValue = "UnloadProbeAfterTrace";
+    public const string ActivateWindowBeforeTraceValue = "ActivateWindowBeforeTrace";
+    public const string ActivateWindowDwellMsValue = "ActivateWindowDwellMs";
     // Маска выбранных API зонда: один QWord, бит i — ProbeApis[i] включён.
     // Отсутствует — все включены (как по умолчанию).
     public const string ProbeApisMaskValue = "ProbeApisMask";
@@ -273,6 +275,54 @@ public static class StudioProbeUnload
         catch (Exception ex)
         {
             StudioLog.Warn("probe unload save failed: " + ex.Message);
+        }
+    }
+}
+
+/// <summary>Активация исследуемого окна перед трассировкой: тумблер
+/// (по умолчанию вкл.) и dwell-пауза HUD-курсора над окном, мс
+/// (по умолчанию 1000).</summary>
+public static class StudioActivateWindow
+{
+    public static bool LoadEnabled()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            return key?.GetValue(StudioRegistry.ActivateWindowBeforeTraceValue) is int v ? v != 0 : true;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("activate window load failed: " + ex.Message);
+            return true;
+        }
+    }
+
+    public static int LoadDwellMs()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            return key?.GetValue(StudioRegistry.ActivateWindowDwellMsValue) is int v && v >= 0 ? v : 1000;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("activate window dwell load failed: " + ex.Message);
+            return 1000;
+        }
+    }
+
+    public static void Save(bool enabled, int dwellMs)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.ActivateWindowBeforeTraceValue, enabled ? 1 : 0, RegistryValueKind.DWord);
+            key?.SetValue(StudioRegistry.ActivateWindowDwellMsValue, Math.Clamp(dwellMs, 0, 10000), RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("activate window save failed: " + ex.Message);
         }
     }
 }

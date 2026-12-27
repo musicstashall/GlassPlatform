@@ -10,7 +10,20 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
-        UnhandledException += (_, e) => LogCrash("WinUI.UnhandledException", e.Exception);
+        UnhandledException += (_, e) =>
+        {
+            LogCrash("WinUI.UnhandledException", e.Exception);
+            // Дублируем в основной журнал студии: если crash-файл не
+            // записался (тихий catch в LogCrash), след останется здесь.
+            try
+            {
+                StudioLog.Error("unhandled exception: " + e.Exception);
+            }
+            catch
+            {
+                // logging must never mask the original failure
+            }
+        };
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)

@@ -204,6 +204,13 @@ The asynchronous capture/analysis/UI-projection procedure, snapshot consistency
 rules, busy overlay, rejected approaches, and validation limits are documented
 in [TraceAnalysisPipeline.md](docs/TraceAnalysisPipeline.md).
 
+## Panel UI behavior
+
+Live eye/visibility states in the window tree, the middle-truncated path row,
+striped window/API trees, the table-only selected-element card, and parameter
+copying (selection, Ctrl+C, «Копировать» menu) are documented in
+[StudioUi.md](docs/StudioUi.md).
+
 ## Patch model
 
 ```json

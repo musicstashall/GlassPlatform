@@ -142,18 +142,24 @@ namespace GlassCore::TextGlow
             if (!hWnd || !IsWindow(hWnd))
                 return;
 
-            const bool isAtlPopupListBox = IsWindowClassHwnd(hWnd, L"ATL:LISTBOX")
+            // Одно имя класса на окно: прежняя форма через IsWindowClassHwnd
+            // делала до 9 syscalls GetClassNameW на каждый HWND обхода.
+            wchar_t cn[256]{};
+            if (GetClassNameW(hWnd, cn, static_cast<int>(std::size(cn))) <= 0)
+                return;
+
+            const bool isAtlPopupListBox = _wcsicmp(cn, L"ATL:LISTBOX") == 0
                 && (GetWindowLongW(hWnd, GWL_STYLE) & WS_CHILD) == 0;
 
-            if (IsWindowClassHwnd(hWnd, L"DropDown")
-                || IsWindowClassHwnd(hWnd, L"ViewControlClass")
-                || IsWindowClassHwnd(hWnd, L"ComboLBox")
-                || IsWindowClassHwnd(hWnd, L"ATL:ComboLBox")
-                || isAtlPopupListBox
-                || IsWindowClassHwnd(hWnd, L"ListviewPopup")
-                || IsWindowClassHwnd(hWnd, L"tooltips_class32")
-                || IsWindowClassHwnd(hWnd, L"ATL:tooltips_class32")
-                || IsWindowClassHwnd(hWnd, L"MicrosoftWindowsTooltip"))
+            if (isAtlPopupListBox
+                || _wcsicmp(cn, L"DropDown") == 0
+                || _wcsicmp(cn, L"ViewControlClass") == 0
+                || _wcsicmp(cn, L"ComboLBox") == 0
+                || _wcsicmp(cn, L"ATL:ComboLBox") == 0
+                || _wcsicmp(cn, L"ListviewPopup") == 0
+                || _wcsicmp(cn, L"tooltips_class32") == 0
+                || _wcsicmp(cn, L"ATL:tooltips_class32") == 0
+                || _wcsicmp(cn, L"MicrosoftWindowsTooltip") == 0)
             {
                 RegisterTextGlowPopupClient(hWnd, TextGlowSpreadCategory::Minimal);
             }
@@ -175,8 +181,17 @@ namespace GlassCore::TextGlow
             return TRUE;
         }
 
-        BOOL CALLBACK EnumTopLevelRebindProc(HWND hWnd, LPARAM) noexcept
+        BOOL CALLBACK EnumTopLevelRebindProc(HWND hWnd, LPARAM lParam) noexcept
         {
+            // Реестр TextGlow внутрипроцессный: окна чужих процессов здесь
+            // регистрировать бессмысленно, а обход всего рабочего стола
+            // (EnumWindows + рекурсия по детям + GetClassNameW на окно)
+            // занимал секунды UI-потока при каждом Reload настроек —
+            // в частности на WM_ACTIVATE при создании окна LogViewer.
+            DWORD pid = 0;
+            if (GetWindowThreadProcessId(hWnd, &pid) == 0 ||
+                pid != static_cast<DWORD>(lParam))
+                return TRUE;
             RebindOneWindow(hWnd);
             EnumChildWindows(hWnd, EnumChildRebindProc, 0);
             return TRUE;
@@ -507,7 +522,8 @@ namespace GlassCore::TextGlow
             std::lock_guard lock(g_glowMutex);
             PurgeRegistryClientsAboveSpreadLocked();
         }
-        EnumWindows(EnumTopLevelRebindProc, 0);
+        EnumWindows(EnumTopLevelRebindProc,
+            static_cast<LPARAM>(::GetCurrentProcessId()));
         DebugLog(DBG_IMPORTANT, L"[GlassCore][TextGlow] RebindTextGlowClientsFromMarkedWindows done");
     }
 

@@ -1496,6 +1496,20 @@ namespace
                 anyModuleKept = true;
             }
 
+            // Единая с зондом дисциплина выгрузки: Engine::Shutdown
+            // останавливает ApiProbe первой ступенью; если зонд всё ещё
+            // активен (detach/drain не удался в бюджет), образ не
+            // освобождаем — детур продолжит исполнение в снятом образе.
+            // Экспорт отсутствует (старый GlassCore) — зонда нет.
+            if (hCoreFree && IsPeerLogWorkerAlive(hCoreFree, "GlassCore_IsApiProbeActive"))
+            {
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassCompat][Core] [Shutdown] skip FreeLibrary GlassCore (api probe active)");
+                hCoreFree = nullptr;
+                anyModuleKept = true;
+            }
+
             if (hCoreFree)
             {
                 result |= UnloadResult::FreeCore_Called;
