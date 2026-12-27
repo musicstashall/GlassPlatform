@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "GlassUIStudio": {
+      "commandName": "Project",
+      "nativeDebugging": true
+    }
+  }
+}
