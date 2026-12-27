@@ -181,8 +181,12 @@
                     </Button>
                     <TextBlock x:Name="ShortcutHintText" Style="{StaticResource HintStyle}"
                                VerticalAlignment="Center" Margin="0,0,4,0" />
-                    <ComboBox x:Name="LanguageCombo" Width="112" VerticalAlignment="Center"
-                              SelectionChanged="LanguageCombo_SelectionChanged" />
+                    <Button x:Name="SettingsButton" Click="Settings_Click" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE713;" FontSize="14" VerticalAlignment="Center" />
+                            <TextBlock x:Name="SettingsButtonText" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <ToggleButton x:Name="PlatformToggleButton"
                                   Checked="PlatformToggle_Checked" Unchecked="PlatformToggle_Unchecked" />
                     <Button x:Name="SaveTopButton" Click="SaveEnable_Click" />
@@ -612,7 +616,7 @@
                                             <ComboBoxItem Content="Select" />
                                         </ComboBox>
                                     </Grid>
-                                    <Border Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                    <Border Background="{ThemeResource AccentFillColorTertiaryBrush}"
                                             BorderBrush="{ThemeResource AccentTextFillColorPrimaryBrush}" BorderThickness="1"
                                             CornerRadius="4" Padding="8,6">
                                         <Grid ColumnSpacing="8">
@@ -622,7 +626,8 @@
                                             </Grid.ColumnDefinitions>
                                             <FontIcon Glyph="&#xE946;" FontSize="13" VerticalAlignment="Top" Margin="0,2,0,0"
                                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                            <TextBlock x:Name="TraceStimulusHint" Grid.Column="1" Style="{StaticResource HintStyle}" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="TraceStimulusHint" Grid.Column="1" Style="{StaticResource HintStyle}" TextWrapping="Wrap"
+                                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                         </Grid>
                                     </Border>
                                     <ToggleSwitch x:Name="AutoProbeToggle" IsOn="True" Toggled="AutoProbe_Toggled" />

@@ -85,7 +85,6 @@ public sealed partial class MainWindow : Window
     // Курсор «палец» над глазом дерева (состояние для SetProtectedCursor).
     private bool _eyeHover;
     private bool _loadingInspector;
-    private bool _loadingLanguage;
     private bool _loaded;
     private ProbeService.ProbeState _probeState = ProbeService.ProbeState.Idle;
     private WindowElement? _archMismatchInfo;
@@ -122,6 +121,10 @@ public sealed partial class MainWindow : Window
     // внутри InitializeComponent, и Toggled-сейвы затирали сохранённые
     // значения дефолтами до их загрузки в конструкторе.
     private bool _probeOptionsReady;
+    // Горячая клавиша зонда (настраивается в окне настроек).
+    private uint _hotkeyModifiers;
+    private uint _hotkeyVk;
+    private SettingsWindow? _settingsWindow;
     // Закрытие студии с выгрузкой зонда: шторка уже показана и выгрузка
     // идёт в фоне (повторный Closing не должен стартовать вторую).
     private bool _shutdownUnloadStarted;
@@ -132,6 +135,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ApplyStudioTheme(StudioTheme.Load());
         RestoreLayout();
         _autoProbe = StudioAutoProbe.Load();
         AutoProbeToggle.IsOn = _autoProbe;
@@ -176,16 +180,12 @@ public sealed partial class MainWindow : Window
         TraceModeCombo.SelectedIndex = 0;
         BuildApiTree();
 
-        _loadingLanguage = true;
-        LanguageCombo.ItemsSource = StudioResources.Languages;
-        LanguageCombo.DisplayMemberPath = "DisplayName";
-        SelectLanguageOption(StudioResources.CurrentLanguageTag);
-        _loadingLanguage = false;
-
         // Reply-окно для WM_COPYDATA-ответов WndCompat должно жить на UI-потоке.
         ProcessStateQuery.EnsureReplyWindow();
 
-        _probe = new ProbeService(DispatcherQueue);
+        StudioHotkey.Load(out _hotkeyModifiers, out _hotkeyVk);
+        _probe = new ProbeService(DispatcherQueue, _hotkeyModifiers, _hotkeyVk);
+        _probe.HotkeyChanged += RefreshHotkeyTexts;
         _probe.StateChanged += OnProbeStateChanged;
         _probe.HoverChanged += OnProbeHoverChanged;
         _probe.Locked += OnProbeLocked;
@@ -401,29 +401,55 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // ── Localization ─────────────────────────────────────────────────────────
-    private void SelectLanguageOption(string tag)
+    // ── Localization / theme / hotkeys (окно настроек) ───────────────────────
+    private void ApplyStudioTheme(int mode)
     {
-        foreach (var option in StudioResources.Languages)
+        RootGrid.RequestedTheme = mode switch
         {
-            if (string.Equals(option.Tag, tag, StringComparison.OrdinalIgnoreCase))
-            {
-                LanguageCombo.SelectedItem = option;
-                return;
-            }
-        }
-        LanguageCombo.SelectedIndex = 0;
+            1 => ElementTheme.Light,
+            2 => ElementTheme.Dark,
+            _ => ElementTheme.Default,
+        };
     }
 
-    private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    // Подсказка комбинации в заголовке и статус зонда: зависят от
+    // назначенной горячей клавиши и фактической регистрации.
+    private void RefreshHotkeyTexts()
     {
-        if (_loadingLanguage || LanguageCombo.SelectedItem is not StudioResources.LanguageOption option)
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(RefreshHotkeyTexts);
             return;
-        if (string.Equals(option.Tag, StudioResources.CurrentLanguageTag, StringComparison.OrdinalIgnoreCase))
+        }
+        var combo = _hotkeyVk == 0
+            ? T("Settings_HotkeyNone")
+            : StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk);
+        ShortcutHintText.Text = F("Top_ShortcutHint", combo);
+        UpdateProbeStateUi();
+        _settingsWindow?.SetProbeHotkeyRegistered(_probe.HotkeyRegistered);
+    }
+
+    private void Settings_Click(object sender, RoutedEventArgs e)
+    {
+        if (_settingsWindow is not null)
+        {
+            _settingsWindow.Activate();
             return;
-        StudioResources.SetLanguage(option.Tag, persist: true);
-        StudioLog.Info("language changed to " + StudioResources.CurrentLanguageTag);
-        ApplyLanguage(resetStatus: true);
+        }
+        var window = new SettingsWindow();
+        _settingsWindow = window;
+        window.ThemeChanged += theme => RootGrid.RequestedTheme = theme;
+        window.LanguageChanged += () => ApplyLanguage(resetStatus: true);
+        window.HotkeyChanged += (modifiers, vk) =>
+        {
+            _hotkeyModifiers = modifiers;
+            _hotkeyVk = vk;
+            _probe.SetHotkey(modifiers, vk);
+            RefreshHotkeyTexts();
+        };
+        window.SetProbeHotkeyRegistered(_probe.HotkeyRegistered);
+        window.Closed += (_, _) => _settingsWindow = null;
+        window.Activate();
     }
 
     private List<RoleOption> BuildRoleOptions()

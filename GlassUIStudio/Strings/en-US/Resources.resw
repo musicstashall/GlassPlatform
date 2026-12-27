@@ -7,7 +7,20 @@
   <data name="App_Title" xml:space="preserve"><value>GlassUI Studio</value></data>
   <data name="Language_Label" xml:space="preserve"><value>Language</value></data>
   <data name="Top_NoTarget" xml:space="preserve"><value>No target</value></data>
-  <data name="Top_ShortcutHint" xml:space="preserve"><value>Ctrl+Alt+Shift+P — Aim/Interact · Esc — cancel</value></data>
+  <data name="Top_ShortcutHint" xml:space="preserve"><value>{0} — Aim/Interact · Esc — cancel</value></data>
+  <data name="Settings_Title" xml:space="preserve"><value>Settings</value></data>
+  <data name="Settings_Appearance" xml:space="preserve"><value>Appearance</value></data>
+  <data name="Settings_Theme" xml:space="preserve"><value>Theme</value></data>
+  <data name="Settings_ThemeSystem" xml:space="preserve"><value>System</value></data>
+  <data name="Settings_ThemeLight" xml:space="preserve"><value>Light</value></data>
+  <data name="Settings_ThemeDark" xml:space="preserve"><value>Dark</value></data>
+  <data name="Settings_Language" xml:space="preserve"><value>Language</value></data>
+  <data name="Settings_Hotkeys" xml:space="preserve"><value>Keyboard shortcuts</value></data>
+  <data name="Settings_HotkeyProbe" xml:space="preserve"><value>Probe: advance aim phase</value></data>
+  <data name="Settings_HotkeyCaptureHint" xml:space="preserve"><value>Press a key chord (at least one of Ctrl, Alt, Win is required); Esc cancels.</value></data>
+  <data name="Settings_HotkeyNone" xml:space="preserve"><value>Not assigned</value></data>
+  <data name="Settings_HotkeyBusyHint" xml:space="preserve"><value>The chord is taken by another app: the probe works through the HUD only.</value></data>
+  <data name="Settings_HotkeyReset" xml:space="preserve"><value>Reset</value></data>
   <data name="Verify_Title" xml:space="preserve"><value>Verification confirmation</value></data>
   <data name="Verify_AskAfterPreview" xml:space="preserve"><value>The preview was applied to the target. Confirm the result is as expected? The patch will then be marked verified.</value></data>
   <data name="Verify_AskNoPreview" xml:space="preserve"><value>This document has not had a successful preview yet. Run Auto preview or Test (temp) before accepting, or accept the patch without the verified mark.</value></data>
@@ -130,7 +143,7 @@
   <data name="Trace_ServiceSuffix" xml:space="preserve"><value> · service call</value></data>
   <data name="Trace_HandledSuffix" xml:space="preserve"><value> · handled by platform</value></data>
   <data name="Trace_NoCallerSuffix" xml:space="preserve"><value> · caller unknown — row cannot be used in a rule</value></data>
-  <data name="Probe_ReadyHotkey" xml:space="preserve"><value>Probe: ready · HUD or Ctrl+Alt+Shift+P</value></data>
+  <data name="Probe_ReadyHotkey" xml:space="preserve"><value>Probe: ready · HUD or {0}</value></data>
   <data name="Probe_ReadyHudOnly" xml:space="preserve"><value>Probe: ready · HUD only</value></data>
   <data name="Probe_StateAim" xml:space="preserve"><value>Probe: Aim — LMB locks, RMB opens a menu</value></data>
   <data name="Probe_StateInteract" xml:space="preserve"><value>Probe: Interact — normal cursor, clicks go to target</value></data>

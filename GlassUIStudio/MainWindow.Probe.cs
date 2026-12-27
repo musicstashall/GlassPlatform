@@ -24,11 +24,11 @@ public sealed partial class MainWindow : Window
     private void ApplyLanguage(bool resetStatus)
     {
         _loadingInspector = true;
-        _loadingLanguage = true;
         try
         {
             AppTitleText.Text = T("App_Title");
-            ShortcutHintText.Text = T("Top_ShortcutHint");
+            RefreshHotkeyTexts();
+            SettingsButtonText.Text = T("Settings_Title");
             SaveTopButton.Content = T("Btn_SaveEnable");
             LibraryTitleText.Text = T("Library_Title");
             LocalPivotItem.Header = T("Library_Local");
@@ -134,7 +134,6 @@ public sealed partial class MainWindow : Window
         finally
         {
             _loadingInspector = false;
-            _loadingLanguage = false;
         }
 
         if (_selected is null)
@@ -169,7 +168,9 @@ public sealed partial class MainWindow : Window
         switch (_probeState)
         {
             case ProbeService.ProbeState.Idle:
-                ProbeStateText.Text = T(_probe.HotkeyRegistered ? "Probe_ReadyHotkey" : "Probe_ReadyHudOnly");
+                ProbeStateText.Text = _hotkeyVk != 0 && _probe.HotkeyRegistered
+                    ? F("Probe_ReadyHotkey", StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk))
+                    : T("Probe_ReadyHudOnly");
                 break;
             case ProbeService.ProbeState.Aim:
                 ProbeStateText.Text = T("Probe_StateAim");

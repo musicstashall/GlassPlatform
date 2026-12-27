@@ -7,7 +7,20 @@
   <data name="App_Title" xml:space="preserve"><value>GlassUI Studio</value></data>
   <data name="Language_Label" xml:space="preserve"><value>Язык</value></data>
   <data name="Top_NoTarget" xml:space="preserve"><value>Цель не выбрана</value></data>
-  <data name="Top_ShortcutHint" xml:space="preserve"><value>Ctrl+Alt+Shift+P — Наведение/Взаимодействие · Esc — отмена</value></data>
+  <data name="Top_ShortcutHint" xml:space="preserve"><value>{0} — Наведение/Взаимодействие · Esc — отмена</value></data>
+  <data name="Settings_Title" xml:space="preserve"><value>Настройки</value></data>
+  <data name="Settings_Appearance" xml:space="preserve"><value>Внешний вид</value></data>
+  <data name="Settings_Theme" xml:space="preserve"><value>Тема</value></data>
+  <data name="Settings_ThemeSystem" xml:space="preserve"><value>Системная</value></data>
+  <data name="Settings_ThemeLight" xml:space="preserve"><value>Светлая</value></data>
+  <data name="Settings_ThemeDark" xml:space="preserve"><value>Тёмная</value></data>
+  <data name="Settings_Language" xml:space="preserve"><value>Язык</value></data>
+  <data name="Settings_Hotkeys" xml:space="preserve"><value>Горячие клавиши</value></data>
+  <data name="Settings_HotkeyProbe" xml:space="preserve"><value>Зонд: сменить фазу прицеливания</value></data>
+  <data name="Settings_HotkeyCaptureHint" xml:space="preserve"><value>Нажмите комбинацию клавиш (нужна хотя бы одна из Ctrl, Alt, Win); Esc — отмена.</value></data>
+  <data name="Settings_HotkeyNone" xml:space="preserve"><value>Не назначено</value></data>
+  <data name="Settings_HotkeyBusyHint" xml:space="preserve"><value>Сочетание занято другим приложением: зонд работает только через HUD.</value></data>
+  <data name="Settings_HotkeyReset" xml:space="preserve"><value>Сбросить</value></data>
   <data name="Verify_Title" xml:space="preserve"><value>Подтверждение проверки</value></data>
   <data name="Verify_AskAfterPreview" xml:space="preserve"><value>Предпросмотр был применён к цели. Подтверждаете, что результат соответствует ожидаемому? Тогда патч будет помечен как verified.</value></data>
   <data name="Verify_AskNoPreview" xml:space="preserve"><value>Успешного предпросмотра для этого документа ещё не было. Запустите Auto preview или Test (temp) перед принятием — либо примите патч без отметки verified.</value></data>
@@ -130,7 +143,7 @@
   <data name="Trace_ServiceSuffix" xml:space="preserve"><value> · служебный вызов</value></data>
   <data name="Trace_HandledSuffix" xml:space="preserve"><value> · обработан платформой</value></data>
   <data name="Trace_NoCallerSuffix" xml:space="preserve"><value> · вызыватель не определён — строку нельзя выбрать в правило</value></data>
-  <data name="Probe_ReadyHotkey" xml:space="preserve"><value>Probe: готов · HUD или Ctrl+Alt+Shift+P</value></data>
+  <data name="Probe_ReadyHotkey" xml:space="preserve"><value>Probe: готов · HUD или {0}</value></data>
   <data name="Probe_ReadyHudOnly" xml:space="preserve"><value>Probe: готов · только HUD</value></data>
   <data name="Probe_StateAim" xml:space="preserve"><value>Probe: Наведение — ЛКМ фиксирует, ПКМ открывает меню</value></data>
   <data name="Probe_StateInteract" xml:space="preserve"><value>Probe: Взаимодействие — обычный курсор, клики идут цели</value></data>
