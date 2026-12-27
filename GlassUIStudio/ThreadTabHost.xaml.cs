@@ -39,6 +39,26 @@ public sealed partial class ThreadTabHost : UserControl
     public ThreadTabHost()
     {
         InitializeComponent();
+        // ВРЕМЕННАЯ ДИАГНОСТИКА краша MeasureOverride (E_FAIL внутри
+        // содержимого хоста): изоляция половин содержимого переменными
+        // среды одним билдом, без пересборок между прогонами:
+        //   GLASS_DIAG_HIDE_HEADERS=1     — скрыть заголовки (ItemsRepeater);
+        //   GLASS_DIAG_HIDE_HOST=1        — скрыть панель с деревьями;
+        //   GLASS_DIAG_HIDE_TREE=1        — скрыть дерево в шаблоне потока;
+        //   GLASS_DIAG_HIDE_TREE_HEADER=1 — скрыть шапку колонок в шаблоне.
+        // УДАЛИТЬ после локализации виновного элемента.
+        var hideHeaders = Environment.GetEnvironmentVariable("GLASS_DIAG_HIDE_HEADERS") == "1";
+        var hideHost = Environment.GetEnvironmentVariable("GLASS_DIAG_HIDE_HOST") == "1";
+        var hideTree = Environment.GetEnvironmentVariable("GLASS_DIAG_HIDE_TREE") == "1";
+        var hideTreeHeader = Environment.GetEnvironmentVariable("GLASS_DIAG_HIDE_TREE_HEADER") == "1";
+        if (hideHeaders)
+            HeaderRepeater.Visibility = Visibility.Collapsed;
+        if (hideHost)
+            HostPanel.Visibility = Visibility.Collapsed;
+        if (hideHeaders || hideHost || hideTree || hideTreeHeader)
+        {
+            StudioLog.Info($"diag measure toggles headers={hideHeaders} host={hideHost} tree={hideTree} treeHeader={hideTreeHeader}");
+        }
     }
 
     public IList<TraceThreadLogViewModel>? ItemsSource
@@ -236,10 +256,25 @@ public sealed partial class ThreadTabHost : UserControl
     private void WirePresenterContent(ContentPresenter presenter)
     {
         var wired = false;
-        if (FindDescendant<TreeView>(presenter) is { } tree && _wiredTrees.Add(tree))
+        if (FindDescendant<TreeView>(presenter) is { } tree)
         {
-            WireTree(tree);
-            wired = true;
+            // ВРЕМЕННАЯ ДИАГНОСТИКА (см. конструктор): изоляция дерева.
+            if (Environment.GetEnvironmentVariable("GLASS_DIAG_HIDE_TREE") == "1")
+                tree.Visibility = Visibility.Collapsed;
+            if (_wiredTrees.Add(tree))
+            {
+                WireTree(tree);
+                wired = true;
+            }
+        }
+        // ВРЕМЕННАЯ ДИАГНОСТИКА (см. конструктор): изоляция шапки колонок.
+        if (Environment.GetEnvironmentVariable("GLASS_DIAG_HIDE_TREE_HEADER") == "1")
+        {
+            foreach (var scroll in FindDescendants<ScrollViewer>(presenter))
+            {
+                if (scroll.Tag is "LogHeaderScroll")
+                    scroll.Visibility = Visibility.Collapsed;
+            }
         }
         foreach (var border in FindDescendants<Border>(presenter))
         {
