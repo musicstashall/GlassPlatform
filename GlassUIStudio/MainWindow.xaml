@@ -124,7 +124,7 @@
 
                 <!-- Единое поле карточки (docs/StudioUi.md, Card pattern): заголовок,
                      поле фильтра и дерево — внутри одной карточки, без вложенных карточек. -->
-                <Border Grid.Row="0" Margin="12,10,12,3" Style="{StaticResource CardStyle}" Padding="14,12,14,12">
+                <Border Grid.Row="0" Margin="12,10,12,12" Style="{StaticResource CardStyle}" Padding="14,12,14,12">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -155,7 +155,7 @@
                             Background="#9AA8B8" />
                 </Border>
 
-                <Border Grid.Row="2" Margin="12,3,12,10" Style="{StaticResource CardStyle}" Padding="14,12,14,12">
+                <Border Grid.Row="2" Margin="12,12,12,10" Style="{StaticResource CardStyle}" Padding="14,12,14,12">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />

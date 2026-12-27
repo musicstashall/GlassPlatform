@@ -1192,6 +1192,7 @@ public sealed partial class MainWindow : Window
         }
         if (hwnd == IntPtr.Zero || NativeMethods.GetForegroundWindow() == hwnd)
             return hwnd != IntPtr.Zero;
+        MoveStudioWindowToCurrentDesktop(hwnd);
         var foreground = NativeMethods.GetForegroundWindow();
         if (foreground != IntPtr.Zero && foreground != hwnd && IsTopmostWindow(foreground))
         {
@@ -1220,6 +1221,34 @@ public sealed partial class MainWindow : Window
         {
         }
         return NativeMethods.TryActivateWindow(hwnd);
+    }
+
+    // Окно студии может жить на другом виртуальном рабочем столе, чем цель:
+    // активация тогда проходит на чужом столе (ok=True в логе), а на
+    // текущем столе пользователь видит целевое окно впереди — студия
+    // «остаётся позади». Переносим окно на стол foreground перед активацией.
+    private void MoveStudioWindowToCurrentDesktop(IntPtr hwnd)
+    {
+        try
+        {
+            var foreground = NativeMethods.GetForegroundWindow();
+            if (foreground == IntPtr.Zero || foreground == hwnd)
+                return;
+            var studioMonitor = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+            var foregroundMonitor = NativeMethods.MonitorFromWindow(foreground, NativeMethods.MONITOR_DEFAULTTONEAREST);
+            if (studioMonitor != foregroundMonitor)
+                StudioLog.Info($"studio window on different monitor than foreground (studio=0x{studioMonitor.ToInt64():X} foreground=0x{foregroundMonitor.ToInt64():X})");
+            var manager = VirtualDesktopManager.Create();
+            if (manager is null || manager.IsWindowOnCurrentVirtualDesktop(hwnd))
+                return;
+            var desktopId = manager.GetWindowDesktopId(foreground);
+            manager.MoveWindowToDesktop(hwnd, desktopId);
+            StudioLog.Info($"studio window moved to foreground virtual desktop {desktopId} before activation");
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("move studio window to current desktop failed: " + ex.Message);
+        }
     }
 
     private static bool IsTopmostWindow(IntPtr hwnd) =>
