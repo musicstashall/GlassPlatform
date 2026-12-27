@@ -88,97 +88,6 @@
                     </Border>
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <Button x:Name="PatchMenuButton">
-                        <Button.Flyout>
-                            <Flyout x:Name="PatchFlyout">
-            <Border Width="384" Height="560" BorderThickness="0,0,1,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
-                <Grid Padding="12,10,12,12">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-                    <TextBlock x:Name="LibraryTitleText" Style="{StaticResource SectionTitleStyle}" Margin="2,4,0,6" />
-                    <Pivot x:Name="LibraryPivot" Grid.Row="1" SelectionChanged="LibraryPivot_SelectionChanged">
-                        <PivotItem x:Name="LocalPivotItem">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="*" />
-                                </Grid.RowDefinitions>
-                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,8">
-                                    <Button x:Name="RefreshLocalButton" Click="RefreshLocal_Click" />
-                                    <TextBlock x:Name="LocalCountText" Style="{StaticResource HintStyle}"
-                                               VerticalAlignment="Center" />
-                                </StackPanel>
-                                <ListView x:Name="LocalList" Grid.Row="1" SelectionChanged="LocalList_SelectionChanged"
-                                          ItemsSource="{x:Bind LocalPatches, Mode=OneWay}">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate x:DataType="services:LocalPatchInfo">
-                                            <Grid Padding="2,6" ColumnSpacing="8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel Spacing="2">
-                                                    <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{x:Bind Application}" Style="{StaticResource HintStyle}" />
-                                                </StackPanel>
-                                                <Border Grid.Column="1" VerticalAlignment="Center" Padding="6,2" CornerRadius="8"
-                                                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
-                                                    <TextBlock Text="{x:Bind StateText}" FontSize="11" />
-                                                </Border>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
-                            </Grid>
-                        </PivotItem>
-                        <PivotItem x:Name="CatalogPivotItem">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="*" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <StackPanel Spacing="4" Margin="0,4,0,8">
-                                    <Button x:Name="RefreshCatalogButton" Click="RefreshCatalog_Click" />
-                                    <TextBlock x:Name="CatalogHintText" Style="{StaticResource HintStyle}" />
-                                    <TextBlock x:Name="CatalogStatusText" Style="{StaticResource HintStyle}" />
-                                </StackPanel>
-                                <ListView x:Name="CatalogList" Grid.Row="1" SelectionChanged="CatalogList_SelectionChanged"
-                                          ItemsSource="{x:Bind CatalogItems, Mode=OneWay}">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate x:DataType="services:PatchCatalogEntry">
-                                            <Grid Padding="2,6" ColumnSpacing="8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel Spacing="2">
-                                                    <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{x:Bind ScopeText}" Style="{StaticResource HintStyle}" />
-                                                    <TextBlock Text="{x:Bind Author}" Style="{StaticResource HintStyle}" />
-                                                </StackPanel>
-                                                <Border Grid.Column="1" VerticalAlignment="Center" Padding="6,2" CornerRadius="8"
-                                                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
-                                                    <TextBlock Text="{x:Bind StateText}" FontSize="11" />
-                                                </Border>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
-                                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
-                                    <Button x:Name="CatalogEnableButton" Click="CatalogEnable_Click" />
-                                    <Button x:Name="CatalogDisableButton" Click="CatalogDisable_Click" />
-                                </StackPanel>
-                            </Grid>
-                        </PivotItem>
-                    </Pivot>
-                </Grid>
-            </Border>
-                            </Flyout>
-                        </Button.Flyout>
-                    </Button>
                     <TextBlock x:Name="ShortcutHintText" Style="{StaticResource HintStyle}"
                                VerticalAlignment="Center" Margin="0,0,4,0" />
                     <Button x:Name="SettingsButton" Click="Settings_Click" VerticalAlignment="Center">
@@ -189,7 +98,6 @@
                     </Button>
                     <ToggleButton x:Name="PlatformToggleButton"
                                   Checked="PlatformToggle_Checked" Unchecked="PlatformToggle_Unchecked" />
-                    <Button x:Name="SaveTopButton" Click="SaveEnable_Click" />
                 </StackPanel>
             </Grid>
         </Border>
@@ -320,7 +228,6 @@
                                    Visibility="Visible" />
                         </Grid>
                     </Border>
-                    <TextBlock Grid.Row="3" x:Name="HoverText" Margin="2,8,0,0" Style="{StaticResource HintStyle}" />
                 </Grid>
             </Grid>
 
@@ -341,121 +248,7 @@
                 </Grid.RowDefinitions>
 
                 <Border x:Name="TraceCard" Grid.Row="0" Style="{StaticResource CardStyle}">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <StackPanel Spacing="8" Margin="0,0,0,8">
-                            <TextBlock x:Name="DrawingHooksTitleText" Style="{StaticResource SectionTitleStyle}" />
-                            <TextBlock x:Name="TraceStatusText" Style="{StaticResource HintStyle}" />
-                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <TextBlock x:Name="TraceFilterLabel" Style="{StaticResource HintStyle}" VerticalAlignment="Center" />
-                                <ComboBox x:Name="TraceApiFilterCombo" Width="190" SelectionChanged="TraceApiFilter_SelectionChanged" />
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                <RadioButton x:Name="TraceRoleAllRadio" GroupName="TraceRoleFilter" IsChecked="True" Checked="TraceRoleFilter_Checked" MinWidth="0" Padding="6,0" />
-                                <RadioButton x:Name="TraceRoleTextRadio" GroupName="TraceRoleFilter" Checked="TraceRoleFilter_Checked" MinWidth="0" Padding="6,0" />
-                                <RadioButton x:Name="TraceRoleBackgroundRadio" GroupName="TraceRoleFilter" Checked="TraceRoleFilter_Checked" MinWidth="0" Padding="6,0" />
-                            </StackPanel>
-                        </StackPanel>
-                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                            <ListView x:Name="TraceList" SelectionMode="None"
-                                      ItemsSource="{x:Bind TraceEvents, Mode=OneWay}">
-                                <ListView.ItemTemplate>
-                                    <DataTemplate x:DataType="services:TraceEventViewModel">
-                                        <Grid Padding="0,3">
-                                            <Border Visibility="{x:Bind HeaderVisibility}"
-                                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                                    BorderThickness="0,0,0,1" Padding="2,4">
-                                                <TextBlock Text="{x:Bind HeaderText}" FontWeight="SemiBold" FontSize="12" />
-                                            </Border>
-                                            <Grid Visibility="{x:Bind EventVisibility}"
-                                                  ColumnSpacing="8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <CheckBox IsChecked="{x:Bind Selected, Mode=TwoWay}"
-                                                          IsEnabled="{x:Bind Selectable}"
-                                                          MinWidth="0" VerticalAlignment="Top" />
-                                                <StackPanel Grid.Column="1" Spacing="2">
-                                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <Border Width="12" Height="12" CornerRadius="2" BorderThickness="1"
-                                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                                                Background="{x:Bind SwatchBrush}"
-                                                                Visibility="{x:Bind SwatchVisibility}"
-                                                                VerticalAlignment="Center" />
-                                                        <TextBlock Text="{x:Bind Api}" FontFamily="Cascadia Mono, Consolas" />
-                                                        <TextBlock Text="{x:Bind RoleText}" Style="{StaticResource HintStyle}" FontSize="10" VerticalAlignment="Center" />
-                                                    </StackPanel>
-                                                    <TextBlock Text="{x:Bind Detail}" Style="{StaticResource HintStyle}" FontSize="11" />
-                                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <ComboBox ItemsSource="{x:Bind BackgroundModes}"
-                                                                  SelectedItem="{x:Bind Mode, Mode=TwoWay}"
-                                                                  Visibility="{x:Bind ModeVisibility}"
-                                                                  Width="140" MinHeight="0" Padding="4,0" FontSize="11" />
-                                                        <CheckBox Content="alphaText"
-                                                                  IsChecked="{x:Bind AlphaText, Mode=TwoWay}"
-                                                                  Visibility="{x:Bind AlphaVisibility}"
-                                                                  MinHeight="0" Padding="4,0" FontSize="11" />
-                                                    </StackPanel>
-                                                    <StackPanel Spacing="3"
-                                                                  Visibility="{x:Bind CondEditorVisibility}">
-                                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                                            <TextBlock Text="{x:Bind CondForbidLabel}" Style="{StaticResource HintStyle}" FontSize="11" VerticalAlignment="Center" />
-                                                            <ComboBox ItemsSource="{x:Bind FlagNames}"
-                                                                      SelectedIndex="{x:Bind ForbidIndex, Mode=TwoWay}"
-                                                                      Width="180" MinHeight="0" Padding="4,0" FontSize="11" />
-                                                            <TextBlock Text="{x:Bind CondRequireLabel}" Style="{StaticResource HintStyle}" FontSize="11" VerticalAlignment="Center" />
-                                                            <ComboBox ItemsSource="{x:Bind FlagNames}"
-                                                                      SelectedIndex="{x:Bind RequireIndex, Mode=TwoWay}"
-                                                                      Width="180" MinHeight="0" Padding="4,0" FontSize="11" />
-                                                        </StackPanel>
-                                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                                            <TextBlock Text="{x:Bind CondFillLabel}" Style="{StaticResource HintStyle}" FontSize="11" VerticalAlignment="Center" />
-                                                            <ComboBox ItemsSource="{x:Bind FillNames}"
-                                                                      SelectedIndex="{x:Bind FillIndex, Mode=TwoWay}"
-                                                                      Width="120" MinHeight="0" Padding="4,0" FontSize="11" />
-                                                            <TextBlock Text="{x:Bind CondClipLabel}" Style="{StaticResource HintStyle}" FontSize="11" VerticalAlignment="Center" />
-                                                            <TextBox Text="{x:Bind ClipDxText, Mode=TwoWay}"
-                                                                     Width="44" MinHeight="0" Padding="4,0" FontSize="11" />
-                                                            <TextBox Text="{x:Bind ClipDyText, Mode=TwoWay}"
-                                                                     Width="44" MinHeight="0" Padding="4,0" FontSize="11" />
-                                                            <CheckBox Content="{x:Bind CondGlyphLabel}"
-                                                                      IsChecked="{x:Bind GlyphWindowText, Mode=TwoWay}"
-                                                                      Visibility="{x:Bind GlyphVisibility}"
-                                                                      MinHeight="0" Padding="4,0" FontSize="11" />
-                                                        </StackPanel>
-                                                        <StackPanel Orientation="Horizontal" Spacing="6"
-                                                                      Visibility="{x:Bind ThemePartVisibility}">
-                                                            <TextBlock Text="{x:Bind CondPartLabel}" Style="{StaticResource HintStyle}" FontSize="11" VerticalAlignment="Center" />
-                                                            <TextBox Text="{x:Bind ThemePartText, Mode=TwoWay}"
-                                                                     Width="44" MinHeight="0" Padding="4,0" FontSize="11" />
-                                                            <TextBlock Text="{x:Bind CondStateLabel}" Style="{StaticResource HintStyle}" FontSize="11" VerticalAlignment="Center" />
-                                                            <TextBox Text="{x:Bind ThemeStateText, Mode=TwoWay}"
-                                                                     Width="44" MinHeight="0" Padding="4,0" FontSize="11" />
-                                                        </StackPanel>
-                                                    </StackPanel>
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
-                                                    <Button Content="⚙" Click="TraceHookEdit_Click"
-                                                            Tag="{x:Bind}"
-                                                            ToolTipService.ToolTip="Edit hook" />
-                                                    <Button Content="◎" Click="TraceRect_Click"
-                                                            Tag="{x:Bind}" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </Grid>
-                                    </DataTemplate>
-                                </ListView.ItemTemplate>
-                            </ListView>
-                        </ScrollViewer>
-                        <TextBlock Grid.Row="2" x:Name="HooksPreviewText" Style="{StaticResource MonoStyle}" Margin="0,8,0,0" />
-                    </Grid>
+                    <TextBlock x:Name="DrawingHooksTitleText" Style="{StaticResource SectionTitleStyle}" />
                 </Border>
 
                 <Border x:Name="SplitterCenter" Grid.Row="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"
@@ -653,29 +446,6 @@
                             </Grid>
                         </Border>
 
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel Spacing="8">
-                                <TextBlock x:Name="ManageTitleText" Style="{StaticResource SectionTitleStyle}" />
-                                <ComboBox x:Name="TraceModeCombo" Width="132"
-                                          SelectionChanged="TraceMode_SelectionChanged" />
-                                <ComboBox x:Name="RoleCombo" HorizontalAlignment="Stretch"
-                                          SelectionChanged="InspectorField_Changed" />
-                                <ComboBox x:Name="KindCombo" HorizontalAlignment="Stretch"
-                                          DisplayMemberPath="Label" SelectionChanged="KindCombo_SelectionChanged" />
-                                <TextBox x:Name="ParentClassBox" HorizontalAlignment="Stretch"
-                                         TextChanged="InspectorText_Changed" />
-                                <TextBox x:Name="StyleMaskBox" HorizontalAlignment="Stretch"
-                                         TextChanged="InspectorText_Changed" />
-                                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                                    <StackPanel x:Name="KindTiles" Orientation="Horizontal" Spacing="6" />
-                                </ScrollViewer>
-                                <ToggleSwitch x:Name="AllProcessesToggle" Toggled="InspectorField_Changed" />
-                                <TextBlock x:Name="ScopeHintText" Style="{StaticResource HintStyle}" />
-                                <TextBlock x:Name="WhyText" Style="{StaticResource HintStyle}" Visibility="Collapsed" />
-                                <Button x:Name="WhyActionButton" HorizontalAlignment="Left" Click="WhyAction_Click" Visibility="Collapsed" />
-                            </StackPanel>
-                        </Border>
-
                         <Border x:Name="CallCard" Style="{StaticResource CardStyle}" Visibility="Collapsed">
                             <StackPanel Spacing="0">
                                 <TextBlock x:Name="CallTitleText" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,8" />
@@ -772,26 +542,6 @@
                             </StackPanel>
                         </Border>
 
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel Spacing="8">
-                                <TextBlock x:Name="PatchTitleText" Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock x:Name="PatchSummaryText" Style="{StaticResource HintStyle}" />
-                                <Button x:Name="AutoPreviewButton" HorizontalAlignment="Stretch"
-                                        Click="AutoPreview_Click" />
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button x:Name="TestTempButton" Click="TestTemp_Click" />
-                                    <Button x:Name="AcceptTempButton" Click="AcceptTemp_Click" />
-                                    <Button x:Name="DiscardTempButton" Click="DiscardTemp_Click" />
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button x:Name="ApplyRuleButton" Click="ApplyRule_Click" />
-                                    <Button x:Name="SaveEnableButton" Style="{StaticResource AccentButtonStyle}"
-                                            Click="SaveEnable_Click" />
-                                    <Button x:Name="UndoButton" Content="&#x21B6;" Click="Undo_Click" />
-                                    <Button x:Name="RedoButton" Content="&#x21B7;" Click="Redo_Click" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
                     </StackPanel>
                 </ScrollViewer>
             </Border>

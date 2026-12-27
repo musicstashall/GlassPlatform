@@ -23,22 +23,11 @@ public sealed partial class MainWindow : Window
 
     private void ApplyLanguage(bool resetStatus)
     {
-        _loadingInspector = true;
         try
         {
             AppTitleText.Text = T("App_Title");
             RefreshHotkeyTexts();
             SettingsButtonText.Text = T("Settings_Title");
-            SaveTopButton.Content = T("Btn_SaveEnable");
-            LibraryTitleText.Text = T("Library_Title");
-            LocalPivotItem.Header = T("Library_Local");
-            CatalogPivotItem.Header = T("Library_Catalog");
-            RefreshLocalButton.Content = T("Btn_Refresh");
-            RefreshCatalogButton.Content = T("Btn_RefreshCatalog");
-            CatalogEnableButton.Content = T("Btn_DownloadEnable");
-            CatalogDisableButton.Content = T("Btn_Disable");
-            CatalogHintText.Text = T("Library_CatalogHint");
-            LocalCountText.Text = F("Library_LocalCountFormat", LocalPatches.Count);
 
             TreeTitleText.Text = T("Tree_Title");
             TreeEmptyHintText.Text = T("Tree_EmptyHint");
@@ -47,7 +36,6 @@ public sealed partial class MainWindow : Window
             // Смена языка не сбрасывает текущий путь: классы не локализуются,
             // а плейсхолдер применится, только если путь ещё не задан.
             RefreshPathTextTrim();
-            HoverText.Text = T("Hover_None");
 
             ApiTreeTitleText.Text = T("ApiTree_Title");
             ApiTreeFilterBox.PlaceholderText = T("ApiTree_FilterHint");
@@ -60,17 +48,6 @@ public sealed partial class MainWindow : Window
             // BuildCallParamRows/BuildElementParamRows; switching Studio language
             // must not translate only one side of a table.
             ElementTitleText.Text = T("Element_Title");
-            ManageTitleText.Text = T("Manage_Title");
-            PatchTitleText.Text = T("Patch_Title");
-            RoleCombo.Header = T("Inspector_WindowRole");
-            KindCombo.Header = T("Inspector_ControlKind");
-            ParentClassBox.Header = T("Inspector_ParentClassHeader");
-            ParentClassBox.PlaceholderText = T("Inspector_ParentClassPlaceholder");
-            StyleMaskBox.Header = T("Inspector_StyleMaskHeader");
-            StyleMaskBox.PlaceholderText = T("Inspector_StyleMaskPlaceholder");
-            AllProcessesToggle.Header = T("Inspector_ScopeHeader");
-            AllProcessesToggle.OnContent = T("Inspector_ScopeAll");
-            AllProcessesToggle.OffContent = T("Inspector_ScopeProcess");
             AutoProbeToggle.Header = T("AutoProbe_Header");
             AutoProbeToggle.OnContent = T("AutoProbe_On");
             AutoProbeToggle.OffContent = T("AutoProbe_Off");
@@ -87,14 +64,11 @@ public sealed partial class MainWindow : Window
             ActivateWindowToggle.OnContent = T("ActivateWindow_On");
             ActivateWindowToggle.OffContent = T("ActivateWindow_Off");
             ActivateWindowDwellLabel.Text = T("ActivateWindow_Dwell");
-            PatchMenuButton.Content = T("Btn_PatchMenu");
             TreeFilterBox.PlaceholderText = T("Tree_FilterHint");
             InspectorToggleButton.Content = T("Btn_InspectorToggle");
-            UpdateScopeWords();
             DrawingHooksTitleText.Text = T("Trace_Title");
             TraceSearchHintText.Text = T("Trace_SearchHotHint");
             TraceButton.Content = T("Btn_Trace");
-            TraceFilterLabel.Text = T("Trace_FilterByApi");
             if (TraceSearchBox is not null)
             {
                 TraceSearchBox.PlaceholderText = T("Trace_SearchHint");
@@ -105,27 +79,7 @@ public sealed partial class MainWindow : Window
                 TraceSearchMatchCaseItem.Text = T("Trace_SearchMatchCase");
                 TraceSearchWrapItem.Text = T("Trace_SearchWrapAround");
             }
-            TraceRoleAllRadio.Content = T("Trace_RoleAll");
-            TraceRoleTextRadio.Content = T("Trace_RoleText");
-            TraceRoleBackgroundRadio.Content = T("Trace_RoleBackground");
-            TraceModeCombo.Header = T("Trace_Mode");
-            TraceStatusText.Text = T("Trace_StatusInitial");
-            ApplyRuleButton.Content = T("Btn_ApplyRule");
-            AutoPreviewButton.Content = T("Btn_AutoPreview");
-            SaveEnableButton.Content = T("Btn_SaveEnable");
-            TestTempButton.Content = T("Btn_TestTemp");
-            AcceptTempButton.Content = T("Btn_AcceptTemp");
-            DiscardTempButton.Content = T("Btn_DiscardTemp");
 
-            var previousRole = SelectedRole();
-            var previousKind = SelectedKind();
-            _roleOptions = BuildRoleOptions();
-            _kindOptions = BuildKindOptions();
-            RoleCombo.ItemsSource = _roleOptions;
-            KindCombo.ItemsSource = _kindOptions;
-            SelectRole(string.IsNullOrEmpty(previousRole) ? "Control" : previousRole);
-            SelectKind(string.IsNullOrEmpty(previousKind) ? "Unknown" : previousKind);
-            PopulateKindTiles();
 
             TargetPillText.Text = T("Top_NoTarget");
             UpdateProbeStateUi();
@@ -133,27 +87,10 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
-            _loadingInspector = false;
         }
 
-        if (_selected is null)
-        {
-            ResetInspector();
-        }
-        else
-        {
+        if (_selected is not null)
             UpdateElementCard(_selected);
-            if (DocMatchesInfo(_doc, _selected))
-                LoadInspector(_selected);
-            else
-            {
-                ApplyRuleButton.IsEnabled = false;
-            }
-        }
-        RefreshLocalLibrary();
-        RefreshCatalogStates();
-        UpdatePatchSummaryText();
-        UpdateTempButtons();
         UpdateArchWarning();
         UpdateApiTreeEmptyState();
         UpdateWindowTreeEmptyState();
@@ -210,10 +147,8 @@ public sealed partial class MainWindow : Window
             return;
         if (info is null)
         {
-            HoverText.Text = T("Hover_None");
             return;
         }
-        HoverText.Text = F("Hover_Format", info.DisplayName, info.ExeName, info.ProcessArch);
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
         // Этап 4: при ведении — только цепочка предков (подъём по GetParent);
         // полное дерево строится один раз после захвата и в фоне.
@@ -244,22 +179,14 @@ public sealed partial class MainWindow : Window
     {
         StartCaptureAvailabilityMonitoring(info);
         var captureRequest = _captureRequestSerial;
-        HoverText.Text = F("Locked_Format", info.DisplayName, info.ExeName, info.ProcessArch);
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
         // Лог предыдущей цели не должен переживать захват новой: при
         // выключенном «Авто зондирование» нижнее окно остаётся пустым,
         // пока не соберут трассу кнопкой.
         ClearTraceThreads();
 
-        // Keep the current edited document for this process instead of dropping
-        // unsaved rules when the user locks another element of the same app.
-        if (_doc is null || !DocMatchesInfo(_doc, info) || _doc.Rules.Count == 0)
-        {
-            _doc = PatchStore.FindForProcess(info.ExeName)
-                   ?? PatchStore.CreateForProcess(info.ExeName);
-        }
         StudioLog.Info($"lock: class={info.ClassName} exe={info.ExeName} arch={info.ProcessArch} " +
-                       $"doc={_doc.Id} rules={_doc.Rules.Count} hasChildren={WindowProbe.HasChildWindows(info.Hwnd)}");
+                       $"hasChildren={WindowProbe.HasChildWindows(info.Hwnd)}");
         // Этап 4: полное дерево — один раз после захвата и в фоне (HWND-вызовы
         // BuildTree не обязаны идти на UI-потоке); при ведении выше — только цепочка.
         var rootOwner = info.RootOwnerHwnd != IntPtr.Zero ? info.RootOwnerHwnd : info.Hwnd;
@@ -288,7 +215,6 @@ public sealed partial class MainWindow : Window
         SelectNodeForEditing(info, _treeNodes.TryGetValue(info.Hwnd, out var tn) ? tn.Content as WindowNode : null);
         StatusText.Text = F("Status_LockedFormat", info.DisplayName);
         StudioLog.Info($"tree built: root={(_treeRoot?.ClassName ?? "")} nodes={(_treeRoot is null ? 0 : CountNodes(_treeRoot))}");
-        _previewSucceeded = false;
         if (_autoProbe)
             _ = RunTraceAsync();
         else

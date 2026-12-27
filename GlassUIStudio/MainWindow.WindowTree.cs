@@ -270,11 +270,9 @@ public sealed partial class MainWindow : Window
         WindowTreeView.RootNodes.Clear();
         UpdateWindowTreeEmptyState();
         SetPathText("");
-        HoverText.Text = T("Hover_None");
         TargetPillText.Text = T("Top_NoTarget");
         StatusText.Text = T("Status_ProbeExited");
         _probe.SetHighlight(IntPtr.Zero);
-        ResetInspector();
         StudioLog.Info("captured process not found; window tree cleared");
     }
 
@@ -616,16 +614,6 @@ public sealed partial class MainWindow : Window
     {
         var exact = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var prefixes = new List<string>();
-        if (_doc is not null)
-        {
-            foreach (var rule in _doc.Rules)
-            {
-                var cls = rule.Match.Class ?? "";
-                if (cls.Length == 0)
-                    continue;
-                exact.Add(cls); // v2: только точное совпадение
-            }
-        }
         ApplyGlyphs(root, exact, prefixes);
     }
 
@@ -1083,38 +1071,5 @@ public sealed partial class MainWindow : Window
         SetPathText(BuildPathText(node));
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
 
-        if (DocMatchesInfo(_doc, info))
-        {
-            LoadInspector(info);
-            ApplyRuleButton.IsEnabled = true;
-        }
-        else
-        {
-            ApplyRuleButton.IsEnabled = false;
-            PatchSummaryText.Text = _doc is null
-                ? T("Inspector_ApplyNeedsLock")
-                : F("Inspector_LoadedOtherProcessFormat", _doc.Id);
-        }
-        SaveEnableButton.IsEnabled = _doc is not null && _doc.Rules.Count > 0;
-        SaveTopButton.IsEnabled = SaveEnableButton.IsEnabled;
-        UpdateTempButtons();
-    }
-
-    private void UpdateTempButtons()
-    {
-        var hasTemp = _doc is not null && PatchStore.HasTemp(_doc.Id) || _sessionPreview is not null;
-        TestTempButton.IsEnabled = _doc is not null && _doc.Rules.Count > 0;
-        AcceptTempButton.IsEnabled = hasTemp;
-        DiscardTempButton.IsEnabled = hasTemp;
-    }
-
-    private static bool DocMatchesInfo(GlassPatchDocument? doc, WindowElement info)
-    {
-        if (doc is null)
-            return false;
-        if (doc.Scope == "all")
-            return true;
-        return doc.Process is not null &&
-               string.Equals(doc.Process.Exe, info.ExeName, StringComparison.OrdinalIgnoreCase);
     }
 }

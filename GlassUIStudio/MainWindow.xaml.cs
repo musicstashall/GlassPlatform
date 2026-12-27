@@ -20,24 +20,7 @@ namespace GlassUIStudio;
 
 public sealed partial class MainWindow : Window
 {
-    public ObservableCollection<LocalPatchInfo> LocalPatches { get; } = [];
-    public ObservableCollection<PatchCatalogEntry> CatalogItems { get; } = [];
-    public ObservableCollection<TraceEventViewModel> TraceEvents { get; } = [];
     public ObservableCollection<TraceThreadLogViewModel> TraceThreads { get; } = [];
-
-    private sealed class KindOption
-    {
-        public string Value { get; init; } = "";
-        public string Label { get; init; } = "";
-        public override string ToString() => Label;
-    }
-
-    private sealed class RoleOption
-    {
-        public string Value { get; init; } = "";
-        public string Label { get; init; } = "";
-        public override string ToString() => Label;
-    }
 
     private readonly ProbeService _probe;
     private readonly ProbeTraceClient _traceClient = new();
@@ -55,8 +38,6 @@ public sealed partial class MainWindow : Window
     private uint _currentTraceTargetPid;
     private long _currentTraceTargetHwnd;
     private string _currentTraceTargetClass = "";
-    private PatchSessionClient? _sessionPreview;
-    private bool _previewSucceeded;
     private string _treeFilter = "";
     private bool _inspectorShownNarrow;
     // Draggable panel layout (persisted in registry, см. StudioLayout).
@@ -68,10 +49,7 @@ public sealed partial class MainWindow : Window
     private int _dragStartRight;
     private double _dragStartCenterTop;
     private double _dragStartLeftTop;
-    private List<KindOption> _kindOptions = [];
-    private List<RoleOption> _roleOptions = [];
 
-    private GlassPatchDocument? _doc;
     private WindowElement? _selected;
     private WindowNode? _selectedNode;
     private WindowNode? _treeRoot;
@@ -84,19 +62,9 @@ public sealed partial class MainWindow : Window
     private string _pathTextFull = "";
     // Курсор «палец» над глазом дерева (состояние для SetProtectedCursor).
     private bool _eyeHover;
-    private bool _loadingInspector;
     private bool _loaded;
     private ProbeService.ProbeState _probeState = ProbeService.ProbeState.Idle;
     private WindowElement? _archMismatchInfo;
-    private bool _catalogBusy;
-    private bool _catalogLoaded;
-    private bool _refreshingLists;
-    private readonly Stack<string> _undoSnapshots = new();
-    private readonly Stack<string> _redoSnapshots = new();
-    private ProcessStateInfo? _processState;
-    private int _whyQuerySerial;
-    private string _whyAction = "";
-    private string _whyExe = "";
     private DispatcherTimer? _platformTimer;
     private DispatcherTimer? _captureAvailabilityTimer;
     private WindowElement? _capturedElement;
@@ -161,7 +129,6 @@ public sealed partial class MainWindow : Window
         TraceThreadTabView.TraceTreePreviewKeyDown += (s, a) => TraceLogTree_KeyDown(s, (KeyRoutedEventArgs)a);
         TraceThreadTabView.TraceTreeNodeSelectionChanged += TraceLogTree_SelectionChanged;
         TraceThreadTabView.TraceTreeContextRequested += (s, a) => TraceList_ContextRequested(s, (ContextRequestedEventArgs)a);
-        TraceThreadTabView.TraceTreeDoubleTapped += (s, a) => TraceLogTree_DoubleTapped(s, (DoubleTappedRoutedEventArgs)a);
         TraceThreadTabView.TraceLogExpanderClick += TraceLogExpander_Click;
         TraceThreadTabView.TraceTreeExpanding += TraceLogTree_Expanding;
         TraceThreadTabView.TraceTreeCollapsed += TraceLogTree_Collapsed;
@@ -176,8 +143,6 @@ public sealed partial class MainWindow : Window
         Title = "GlassUI Studio";
         InitializeStudioWindow();
 
-        TraceModeCombo.ItemsSource = new[] { "black", "opaqueBrush" };
-        TraceModeCombo.SelectedIndex = 0;
         BuildApiTree();
 
         // Reply-окно для WM_COPYDATA-ответов WndCompat должно жить на UI-потоке.
@@ -201,13 +166,7 @@ public sealed partial class MainWindow : Window
         _traceClient.TraceSnapshotReady += OnProbeTraceSnapshotReady;
         Closed += (_, _) =>
         {
-            // Temp предпросмотра не должен переживать студию: иначе платформа
-            // применит его при рескане в следующий запуск цели молча.
-            if (_doc is not null && PatchStore.HasTemp(_doc.Id))
-                PatchStore.DiscardTemp(_doc.Id, out _);
             StopCaptureAvailabilityMonitoring();
-            _sessionPreview?.Dispose();
-            _sessionPreview = null;
             _probe.Dispose();
             // Выгрузка при закрытии уже выполнена под шторкой (см.
             // OnAppWindowClosing): повторный Dispose только задержит выход.
@@ -231,9 +190,7 @@ public sealed partial class MainWindow : Window
             new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTreeViewPointerMoved), true);
         WindowTreeView.AddHandler(UIElement.PointerExitedEvent,
             new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTreeViewPointerExited), true);
-        RefreshLocalLibrary();
         UpdateProbeStateUi();
-        UpdateTempButtons();
         // Шапка: ToggleButton платформы актуален без перезапуска студии —
         // внешняя остановка (Планировщик/LogViewer) видна в течение 2 с.
         _platformTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -251,13 +208,8 @@ public sealed partial class MainWindow : Window
         };
         _platformTimer.Start();
         RefreshPlatformToggle();
-        // Startup review: open every patch from the library for editing; temp.*
-        // files are opened the same way and wait for Accept/Discard.
-        StudioLog.Info($"startup patch scan: {LocalPatches.Count} item(s) in library");
-        if (LocalList.Items.Count > 0)
-            LocalList.SelectedIndex = 0;
-        if (!_probe.HotkeyRegistered)
-            StudioLog.Warn("global hotkey Ctrl+Alt+Shift+P was not registered; HUD only");
+        if (_hotkeyVk != 0 && !_probe.HotkeyRegistered)
+            StudioLog.Warn($"global hotkey {StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk)} was not registered; HUD only");
     }
 
     private static string T(string key) => StudioResources.Get(key);
@@ -450,91 +402,5 @@ public sealed partial class MainWindow : Window
         window.SetProbeHotkeyRegistered(_probe.HotkeyRegistered);
         window.Closed += (_, _) => _settingsWindow = null;
         window.Activate();
-    }
-
-    private List<RoleOption> BuildRoleOptions()
-    {
-        var options = new List<RoleOption>();
-        foreach (var role in GlassPatchCatalog.Roles)
-            options.Add(new RoleOption { Value = role, Label = T("Role_" + role) });
-        return options;
-    }
-
-    private List<KindOption> BuildKindOptions()
-    {
-        var options = new List<KindOption>();
-        var added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        void Add(string value, string label)
-        {
-            if (!added.Add(value))
-                return;
-            options.Add(new KindOption { Value = value, Label = label });
-        }
-
-        // Containers first so an unclassified WS_CHILD container is easy to find.
-        Add("Unknown", T("Kind_Unknown"));
-        Add("GenericContainer", T("Kind_ContainerGeneric"));
-        Add("DelphiContainer", T("Kind_ContainerDelphi"));
-        Add("WinForms_Window", T("Kind_ContainerWinForms"));
-        Add("PopupMenu", T("Kind_PopupMenu"));
-        Add("PopupTooltip", T("Kind_PopupTooltip"));
-        Add("PopupGeneric", T("Kind_PopupGeneric"));
-        foreach (var kind in GlassPatchCatalog.Kinds)
-            Add(kind, kind);
-        return options;
-    }
-
-    private void PopulateKindTiles()
-    {
-        KindTiles.Children.Clear();
-        var tiles = new (string Role, string Kind)[]
-        {
-            ("Control", "GenericContainer"), ("Control", "Button"), ("Control", "Static"),
-            ("Control", "Edit"), ("Control", "ListBox"), ("Control", "ComboBox"),
-            ("Control", "ListView"), ("Control", "TreeView"), ("Control", "TabControl"),
-            ("Control", "ToolBar"), ("Control", "ProgressBar"),
-            ("Popup", "PopupMenu"), ("Popup", "PopupTooltip"), ("Popup", "PopupGeneric"),
-            ("Ignored", "Unknown"),
-        };
-        foreach (var (role, kind) in tiles)
-        {
-            var option = _kindOptions.FirstOrDefault(o => string.Equals(o.Value, kind, StringComparison.OrdinalIgnoreCase));
-            var button = new Button
-            {
-                Content = role == "Ignored" ? T("Role_Ignored") : (option?.Label ?? kind),
-                Tag = (role, kind),
-                Padding = new Thickness(8, 4, 8, 4),
-                FontSize = 12,
-            };
-            button.Click += KindTile_Click;
-            KindTiles.Children.Add(button);
-        }
-    }
-
-    private void KindTile_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: ValueTuple<string, string> target })
-            return;
-        SelectRole(target.Item1);
-        SelectKind(target.Item2);
-        StudioLog.Info($"kind tile selected: role={target.Item1} kind={target.Item2}");
-    }
-
-    private string SelectedRole() => (RoleCombo.SelectedItem as RoleOption)?.Value ?? "";
-
-    private void SelectRole(string? role)
-    {
-        var index = _roleOptions.FindIndex(o => string.Equals(o.Value, role, StringComparison.OrdinalIgnoreCase));
-        RoleCombo.SelectedIndex = index >= 0 ? index : 0;
-    }
-
-    private string SelectedKind() => (KindCombo.SelectedItem as KindOption)?.Value ?? "";
-
-    private void SelectKind(string? kind)
-    {
-        var index = _kindOptions.FindIndex(o => string.Equals(o.Value, kind, StringComparison.OrdinalIgnoreCase));
-        if (index < 0)
-            index = _kindOptions.FindIndex(o => o.Value == "Unknown");
-        KindCombo.SelectedIndex = index >= 0 ? index : 0;
     }
 }
