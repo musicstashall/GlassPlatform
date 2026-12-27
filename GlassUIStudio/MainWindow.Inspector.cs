@@ -280,7 +280,6 @@ public sealed partial class MainWindow : Window
                         ? F("Platform_ConnectedFormat", info.ExeName)
                         : F("Platform_StartedNotConnectedFormat", info.ExeName);
                     if (connected)
-                    if (connected)
                         _ = RunTraceAsync();
                 }
                 else
@@ -302,7 +301,6 @@ public sealed partial class MainWindow : Window
                     await Task.Delay(250);
                 StatusText.Text = T("Platform_Stopped");
                 StudioLog.Info($"platform stop arch={arch} running={PlatformLauncher.IsPlatformRunning(arch)}");
-                if (info is not null)
             }
         }
         finally
@@ -313,7 +311,4 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // После захвата карточка трассы — сразу под карточкой элемента и список
-    // прокручивается в видимую область: результат захвата должен быть виден
-    // без ручного поиска по инспектору.
 }
