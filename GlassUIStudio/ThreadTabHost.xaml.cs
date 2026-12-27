@@ -1,8 +1,6 @@
 using System.Collections.Specialized;
 using Windows.Foundation;
 using GlassUIStudio.Services;
-using Microsoft.UI;
-using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -21,9 +19,11 @@ public sealed class ThreadTabCloseRequestedEventArgs : EventArgs
 /// Хост вкладок потоков трассы с ПОСТОЯННЫМ визуальным деревом: контент
 /// каждого потока создаётся один раз (ContentPresenter с шаблоном из
 /// ресурсов хоста) и никогда не выгружается при переключении — меняется
-/// только Visibility. TabView для этого не годится: он держит в дереве
-/// лишь выбранную вкладку, и возврат на вкладку заново строил нативные
-/// узлы и контейнеры по всем строкам (&gt;1 с на больших трассах).
+/// только Visibility. Контент внутри TabView так держать нельзя: он
+/// держит в дереве лишь выбранную вкладку, и возврат на вкладку заново
+/// строил нативные узлы и контейнеры по всем строкам (&gt;1 с на больших
+/// трассах). Поэтому TabView здесь — только полоса заголовков вкладок
+/// (штатный внешний вид), а контент живёт в HostPanel ниже.
 /// События деревьев и заголовков пробрасываются наружу: логика остаётся
 /// в MainWindow, хост только маршрутизирует.
 /// </summary>
@@ -34,6 +34,7 @@ public sealed partial class ThreadTabHost : UserControl
     private readonly Dictionary<TraceThreadLogViewModel, ContentPresenter> _presenters = [];
     private readonly HashSet<TreeView> _wiredTrees = [];
     private readonly HashSet<ContentPresenter> _layoutRetryPresenters = [];
+    private readonly HashSet<ContentPresenter> _wiredPresenters = [];
     private readonly HashSet<Border> _wiredHeaderBorders = [];
 
     public ThreadTabHost()
@@ -49,7 +50,7 @@ public sealed partial class ThreadTabHost : UserControl
             if (_items is INotifyCollectionChanged oldCollection)
                 oldCollection.CollectionChanged -= Items_CollectionChanged;
             _items = value;
-            HeaderRepeater.ItemsSource = value;
+            TabStrip.TabItemsSource = value;
             if (_items is INotifyCollectionChanged newCollection)
                 newCollection.CollectionChanged += Items_CollectionChanged;
             RebuildPresenters();
@@ -94,19 +95,19 @@ public sealed partial class ThreadTabHost : UserControl
     public event RoutedEventHandler? LogColumnHeaderPointerEntered;
     public event RoutedEventHandler? LogColumnHeaderPointerExited;
 
-    private void Header_Tapped(object sender, TappedRoutedEventArgs e)
+    // Полоса вкладок — настоящий TabView: выбор/закрытие приходят отсюда,
+    // контент потоков при этом не пересоздаётся (живёт в HostPanel).
+    private void TabStrip_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (sender is Border { Tag: TraceThreadLogViewModel thread } && _items is not null)
-        {
-            var index = _items.IndexOf(thread);
-            if (index >= 0)
-                SelectedIndex = index;
-        }
+        if (sender is TabView tabStrip && tabStrip.SelectedIndex != _selectedIndex)
+            SetSelectedIndex(tabStrip.SelectedIndex, raiseEvent: true);
     }
 
-    private void Close_Click(object sender, RoutedEventArgs e)
+    private void TabStrip_TabCloseRequested(object sender, TabViewTabCloseRequestedEventArgs e)
     {
-        if (sender is Button { Tag: TraceThreadLogViewModel thread })
+        var thread = e.Item as TraceThreadLogViewModel
+                     ?? e.Tab.Tag as TraceThreadLogViewModel;
+        if (thread is not null)
             TabCloseRequested?.Invoke(this, new ThreadTabCloseRequestedEventArgs(thread));
     }
 
@@ -201,6 +202,8 @@ public sealed partial class ThreadTabHost : UserControl
         var oldItem = SelectedItem;
         _selectedIndex = clamped;
         UpdateVisibility();
+        if (TabStrip.SelectedIndex != clamped)
+            TabStrip.SelectedIndex = clamped;
         if (raiseEvent)
         {
             var newItem = SelectedItem;
@@ -214,13 +217,19 @@ public sealed partial class ThreadTabHost : UserControl
     {
         if (_items is null)
             return;
+        TabStrip.Visibility = _items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         for (var i = 0; i < _items.Count; i++)
         {
             var thread = _items[i];
-            // Подсветка заголовка — биндинг IsSelectedTab в шаблоне.
-            thread.IsSelectedTab = i == _selectedIndex;
             if (_presenters.TryGetValue(thread, out var presenter))
+            {
                 presenter.Visibility = i == _selectedIndex ? Visibility.Visible : Visibility.Collapsed;
+                // Свёрнутый презентер шаблон ещё не применил: при первом
+                // показе проводим его здесь (Loaded/LayoutUpdated могут
+                // уже не сработать в нужном порядке).
+                if (i == _selectedIndex && !_wiredPresenters.Contains(presenter))
+                    WirePresenterContent(presenter);
+            }
         }
     }
 
@@ -239,6 +248,7 @@ public sealed partial class ThreadTabHost : UserControl
         if (FindDescendant<TreeView>(presenter) is { } tree && _wiredTrees.Add(tree))
         {
             WireTree(tree);
+            _wiredPresenters.Add(presenter);
             wired = true;
         }
         foreach (var border in FindDescendants<Border>(presenter))
@@ -275,6 +285,12 @@ public sealed partial class ThreadTabHost : UserControl
         tree.DoubleTapped += (s, a) => TraceTreeDoubleTapped?.Invoke(s, a);
         tree.Expanding += (s, a) => TraceTreeExpanding?.Invoke(s, a);
         tree.Collapsed += (s, a) => TraceTreeCollapsed?.Invoke(s, a);
+        // Дерево свёрнутого презентера загружается при первом показе уже
+        // после проводки на LayoutUpdated: его Loaded при этом теряется,
+        // и MainWindow никогда не строит узлы второй вкладки. Если дерево
+        // уже IsLoaded — пробрасываем Loaded вручную один раз.
+        if (tree.IsLoaded)
+            TraceTreeLoaded?.Invoke(tree, new RoutedEventArgs());
     }
 
     private void WireHeaderBorder(Border border)
@@ -319,22 +335,4 @@ public sealed partial class ThreadTabHost : UserControl
         }
         return result;
     }
-}
-
-/// <summary>Подсветка выбранной вкладки потока в шаблоне заголовка:
-/// true — полупрозрачная заливка темы, false — прозрачная.</summary>
-public sealed class ThreadTabSelectionBrushConverter : IValueConverter
-{
-    private static readonly Brush TransparentBrush = new SolidColorBrush(Colors.Transparent);
-
-    public object Convert(object value, Type targetType, object parameter, string language)
-    {
-        if (value is true &&
-            Application.Current?.Resources["SubtleFillColorSecondaryBrush"] is Brush brush)
-            return brush;
-        return TransparentBrush;
-    }
-
-    public object ConvertBack(object value, Type targetType, object parameter, string language)
-        => throw new NotSupportedException();
 }

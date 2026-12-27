@@ -1076,13 +1076,14 @@ assert "TraceThreadTabView" in xaml and "ThreadTabHost" in xaml
 _tab_host_cs = (root / "GlassUIStudio/ThreadTabHost.xaml.cs").read_text(encoding="utf-8")
 assert "TraceThreadContentTemplate" in _tab_host_cs and "ContentPresenter" in _tab_host_cs
 assert "using Windows.Foundation;" in _tab_host_cs
-assert "HeaderRepeater" in _tab_host_cs and "HeaderList" not in _tab_host_cs
+assert "TabStrip" in _tab_host_cs and "TabStrip" in tab_host_xaml and "HeaderRepeater" not in tab_host_xaml
 assert "TraceLogExpanderClick" in _tab_host_cs and "TraceLogExpander_Click" in tab_host_xaml
-assert "IsSelectedTab" in _tab_host_cs and "ThreadTabSelectionBrushConverter" in _tab_host_cs
-assert "_presenters" in _tab_host_cs and "TabViewItem" not in xaml and "TabViewItem" not in main_cs
-assert "<TabView " not in xaml
+assert "IsSelectedTab" not in _tab_host_cs and "ThreadTabSelectionBrushConverter" not in _tab_host_cs
+assert "_presenters" in _tab_host_cs and "TabViewItem" in tab_host_xaml and "TabViewItem" not in xaml and "TabViewItem" not in main_cs
+assert "<TabView " not in xaml and "<TabView " in tab_host_xaml
+assert 'IsClosable="True"' in tab_host_xaml
 assert 'TabCloseRequested="TraceThreadTabView_TabCloseRequested"' in xaml
-assert "Close_Click" in tab_host_xaml
+assert "TabStrip_TabCloseRequested" in _tab_host_cs and "TabCloseRequested=\"TabStrip_TabCloseRequested\"" in tab_host_xaml
 assert "var thread = args.Thread;" in main_cs
 assert "TraceThreads.RemoveAt(index)" in main_cs
 assert "Trace_ThreadHeaderFormat" in main_cs
