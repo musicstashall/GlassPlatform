@@ -67,7 +67,11 @@
   <data name="Trace_Mode" xml:space="preserve"><value>Background mode</value></data>
   <data name="Trace_StatusInitial" xml:space="preserve"><value>Lock an HWND: with Auto-trace on, the trace is collected automatically; otherwise press “Collect API trace”. The window is repainted and API calls are recorded in the session ring.</value></data>
   <data name="AutoProbe_Header" xml:space="preserve"><value>Auto-trace</value></data>
-  <data name="Trace_StimulusPath" xml:space="preserve"><value>Trace path</value></data>
+  <data name="Trace_StimulusPath" xml:space="preserve"><value>Trace path:</value></data>
+  <data name="Trace_StimulusHintDefault" xml:space="preserve"><value>No stimulus: the window is force-repainted and the regular frame drawing is traced. Just collect — with the button or automatically on target lock.</value></data>
+  <data name="Trace_StimulusHintHover" xml:space="preserve"><value>Simulates hovering the element: synthetic mouse messages are sent to the window while recording, tracing the redraw under the cursor — hover states and animations. The cursor is restored after collection.</value></data>
+  <data name="Trace_StimulusHintScroll" xml:space="preserve"><value>Simulates scrolling the content: synthetic scroll messages are sent to the window, tracing redraws of newly exposed areas. The original scroll position is restored after collection.</value></data>
+  <data name="Trace_StimulusHintSelect" xml:space="preserve"><value>Simulates pressing the element: a synthetic left click is sent to the window, tracing the pressed-state drawing and the click redraws.</value></data>
   <data name="HookBlocked_Text" xml:space="preserve"><value>The low-level mouse hook is prohibited by the LowLevelHooksTimeout registry value (=1): Windows cannot invoke the hook within 1 ms, so aiming is unavailable. Allow the hook to set the value to 1000.</value></data>
   <data name="HookBlocked_Allow" xml:space="preserve"><value>Allow</value></data>
   <data name="AutoProbe_On" xml:space="preserve"><value>On target lock</value></data>

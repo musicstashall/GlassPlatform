@@ -76,6 +76,8 @@ public sealed partial class MainWindow : Window
             AutoProbeToggle.OffContent = T("AutoProbe_Off");
             ProbeManageTitleText.Text = T("Probe_ManageTitle");
             TraceStimulusLabelText.Text = T("Trace_StimulusPath");
+            UpdateTraceStimulusHint();
+            UpdateTraceStimulusLayout(TraceStimulusRow.ActualWidth);
             HookBlockedText.Text = T("HookBlocked_Text");
             AllowHooksButton.Content = T("HookBlocked_Allow");
             UnloadProbeToggle.Header = T("UnloadProbe_Header");

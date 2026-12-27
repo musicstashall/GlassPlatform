@@ -593,17 +593,17 @@
                             <Grid>
                                 <StackPanel x:Name="ProbeManageContent" Spacing="8">
                                     <TextBlock x:Name="ProbeManageTitleText" Style="{StaticResource SectionTitleStyle}" />
-                                    <TextBlock x:Name="TraceStimulusLabelText" />
-                                    <Grid x:Name="TraceStimulusRow" SizeChanged="TraceStimulusRow_SizeChanged">
+                                    <Grid x:Name="TraceStimulusRow" SizeChanged="TraceStimulusRow_SizeChanged" ColumnSpacing="8" RowSpacing="4">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto" />
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
-                                        <ComboBox x:Name="TraceStimulusCombo" Grid.Row="0" Grid.Column="0" MinWidth="120"
+                                        <TextBlock x:Name="TraceStimulusLabelText" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" />
+                                        <ComboBox x:Name="TraceStimulusCombo" Grid.Row="0" Grid.Column="1" MinWidth="120"
                                                   HorizontalAlignment="Stretch"
                                                   SelectionChanged="TraceStimulus_SelectionChanged">
                                             <ComboBoxItem Content="Default" />
@@ -611,8 +611,8 @@
                                             <ComboBoxItem Content="Scroll" />
                                             <ComboBoxItem Content="Select" />
                                         </ComboBox>
-                                        <Button x:Name="TraceButton" Grid.Row="0" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" Margin="8,0,0,6" MinWidth="150" />
                                     </Grid>
+                                    <TextBlock x:Name="TraceStimulusHint" Style="{StaticResource HintStyle}" TextWrapping="Wrap" />
                                     <ToggleSwitch x:Name="AutoProbeToggle" IsOn="True" Toggled="AutoProbe_Toggled" />
                                     <ToggleSwitch x:Name="UnloadProbeToggle" IsOn="True" Toggled="UnloadProbe_Toggled" />
                                     <ToggleSwitch x:Name="ActivateWindowToggle" IsOn="True" Toggled="ActivateWindow_Toggled" />
@@ -626,6 +626,7 @@
                                                    SmallChange="100" LargeChange="500" SpinButtonPlacementMode="Compact"
                                                    ValueChanged="ActivateWindowDwell_ValueChanged" />
                                     </Grid>
+                                    <Button x:Name="TraceButton" HorizontalAlignment="Right" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" MinWidth="150" />
                                 </StackPanel>
                                 <StackPanel x:Name="HookBlockedPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" Visibility="Collapsed">
                                     <TextBlock x:Name="HookBlockedText" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="280" />

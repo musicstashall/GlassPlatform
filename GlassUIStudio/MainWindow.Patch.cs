@@ -65,34 +65,49 @@ public sealed partial class MainWindow : Window
 
     private bool _traceStimulusWide = true;
 
-    // Комбобокс пути и кнопка трассы — в одной строке, пока хватает ширины
-    // (минимумы контролов + отступ); уже — в две строки во всю ширину.
+    // Подпись «Путь трассировки» и комбобокс — в одной строке напротив
+    // друг друга, пока хватает ширины (подпись + отступ + минимум
+    // комбобокса); уже — комбобокс уходит на вторую строку во всю
+    // ширину карточки. Кнопка трассы живёт внизу карточки отдельно.
     private void TraceStimulusRow_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        var wide = e.NewSize.Width >= TraceStimulusCombo.MinWidth + TraceButton.MinWidth + 8;
+        UpdateTraceStimulusLayout(e.NewSize.Width);
+    }
+
+    private void UpdateTraceStimulusLayout(double availableWidth)
+    {
+        if (availableWidth <= 0)
+            return;
+        var wide = availableWidth >= TraceStimulusLabelText.ActualWidth + 8 + TraceStimulusCombo.MinWidth;
         if (wide == _traceStimulusWide)
             return;
         _traceStimulusWide = wide;
         if (wide)
         {
             Grid.SetRow(TraceStimulusCombo, 0);
-            Grid.SetColumn(TraceStimulusCombo, 0);
+            Grid.SetColumn(TraceStimulusCombo, 1);
             Grid.SetColumnSpan(TraceStimulusCombo, 1);
-            Grid.SetRow(TraceButton, 0);
-            Grid.SetColumn(TraceButton, 1);
-            Grid.SetColumnSpan(TraceButton, 1);
-            TraceButton.Margin = new Thickness(8, 0, 0, 6);
         }
         else
         {
-            Grid.SetRow(TraceStimulusCombo, 0);
+            Grid.SetRow(TraceStimulusCombo, 1);
             Grid.SetColumn(TraceStimulusCombo, 0);
             Grid.SetColumnSpan(TraceStimulusCombo, 2);
-            Grid.SetRow(TraceButton, 1);
-            Grid.SetColumn(TraceButton, 0);
-            Grid.SetColumnSpan(TraceButton, 2);
-            TraceButton.Margin = new Thickness(0, 6, 0, 6);
         }
+    }
+
+    // Подсказка под комбобоксом: что анализируется в выбранном режиме
+    // и как с ним работать. Обновляется при выборе режима и при смене
+    // языка (ApplyLanguage).
+    private void UpdateTraceStimulusHint()
+    {
+        TraceStimulusHint.Text = T(_traceStimulusMode switch
+        {
+            TraceStimulusMode.Hover => "Trace_StimulusHintHover",
+            TraceStimulusMode.Scroll => "Trace_StimulusHintScroll",
+            TraceStimulusMode.Select => "Trace_StimulusHintSelect",
+            _ => "Trace_StimulusHintDefault",
+        });
     }
 
     private void TraceStimulus_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -100,6 +115,7 @@ public sealed partial class MainWindow : Window
         if (TraceStimulusCombo.SelectedIndex < 0)
             return;
         _traceStimulusMode = (TraceStimulusMode)TraceStimulusCombo.SelectedIndex;
+        UpdateTraceStimulusHint();
         if (_probe is not null)
             _probe.MoveCursorAwayOnLock = _autoProbe;
         StudioLog.Info($"trace stimulus mode={_traceStimulusMode}");
