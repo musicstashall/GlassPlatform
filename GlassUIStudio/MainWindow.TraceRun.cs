@@ -117,22 +117,58 @@ public sealed partial class MainWindow : Window
     {
         if (_traceAnalysisOverlayDepth++ > 0)
             return false;
-        TraceAnalysisProgressText.Text = T("Trace_AnalysisRunning");
-        TraceAnalysisProgressBar.Value = 0;
-        TraceAnalysisProgressRing.IsActive = true;
-        TraceAnalysisOverlay.Visibility = Visibility.Visible;
-        return true;
+        try
+        {
+            TraceAnalysisProgressText.Text = T("Trace_AnalysisRunning");
+            TraceAnalysisProgressBar.Value = 0;
+            TraceAnalysisProgressRing.IsActive = true;
+            TraceAnalysisOverlay.Visibility = Visibility.Visible;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            // Оверлей — косметика поверх трассы: его сбой не должен её валить.
+            StudioLog.Warn("trace analysis overlay show failed: " + ex.Message);
+            return false;
+        }
     }
 
-    private void SetTraceAnalysisProgress(double value) =>
-        TraceAnalysisProgressBar.Value = Math.Clamp(value, 0, 100);
+    // Индикатор прогресса не должен валить трассу: COMException 0x8000FFFF
+    // (E_UNEXPECTED) из RangeBase.set_Value при отключённом/не с того потока
+    // вызове убивал сбор в RunTraceAsync (crash-лог 2026-12-26). Маршалим
+    // на UI-поток, guard'им null и глотаем исключения с предупреждением.
+    private void SetTraceAnalysisProgress(double value)
+    {
+        if (TraceAnalysisProgressBar is null)
+            return;
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(() => SetTraceAnalysisProgress(value));
+            return;
+        }
+        try
+        {
+            TraceAnalysisProgressBar.Value = Math.Clamp(value, 0, 100);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("trace progress update failed: " + ex.Message);
+        }
+    }
 
     private void HideTraceAnalysisOverlay()
     {
         if (_traceAnalysisOverlayDepth == 0 || --_traceAnalysisOverlayDepth > 0)
             return;
-        TraceAnalysisProgressRing.IsActive = false;
-        TraceAnalysisOverlay.Visibility = Visibility.Collapsed;
+        try
+        {
+            TraceAnalysisProgressRing.IsActive = false;
+            TraceAnalysisOverlay.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("trace analysis overlay hide failed: " + ex.Message);
+        }
     }
 
     // Фоновая остановка зонда могла найти в кольце запись, дописанную

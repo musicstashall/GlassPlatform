@@ -973,6 +973,7 @@ assert "TryActivateWindow" in native_cs and "AttachThreadInput" in native_cs
 assert "ActivateWindowToggle" in main_xaml and "ActivateWindowDwellBox" in main_xaml
 assert "UpdateDwellActivation" in probe_service and "StudioActivateWindow" in main_cs
 assert "activateStudioBeforeAnalysis" in main_cs
+assert "HasThreadAccess" in main_cs and "trace progress update failed" in main_cs
 assert "GetActiveTraceThread()" in main_cs[main_cs.index("ExportTraceToFileAsync"):]
 assert "remap" in (root / "GlassUIStudio/Services/TraceJsonExporter.cs").read_text(encoding="utf-8")
 assert "MoveCursorAway(info.HighlightRect);" in probe_service
