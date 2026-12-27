@@ -1076,6 +1076,7 @@ assert "TraceThreadTabView" in xaml and "ThreadTabHost" in xaml
 _tab_host_cs = (root / "GlassUIStudio/ThreadTabHost.xaml.cs").read_text(encoding="utf-8")
 assert "TraceThreadContentTemplate" in _tab_host_cs and "ContentPresenter" in _tab_host_cs
 assert "using Windows.Foundation;" in _tab_host_cs
+assert "DiagProbeMeasure" in _tab_host_cs and "ProbeMeasure" in (root / "GlassUIStudio/DiagMeasureToggles.cs").read_text(encoding="utf-8")
 assert "HeaderRepeater" in _tab_host_cs and "HeaderList" not in _tab_host_cs
 assert "TraceLogExpanderClick" in _tab_host_cs and "TraceLogExpander_Click" in tab_host_xaml
 assert "IsSelectedTab" in _tab_host_cs and "ThreadTabSelectionBrushConverter" in _tab_host_cs

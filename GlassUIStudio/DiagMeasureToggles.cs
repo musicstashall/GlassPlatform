@@ -24,4 +24,8 @@ internal static class DiagMeasureToggles
     /// true — заменить шаблон потока пустым (Grid без содержимого):
     /// изоляция самого шаблона от презентера/панели хоста.
     public const bool HideTemplate = false;
+
+    /// true — пошаговая диагностика измерения внутри хоста: при E_FAIL
+    /// перемеряет детей по одному и пишет в журнал, какой элемент отказывает.
+    public const bool ProbeMeasure = false;
 }
