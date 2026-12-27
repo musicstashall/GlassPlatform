@@ -409,16 +409,16 @@
                                             <ComboBoxItem Content="Select" />
                                         </ComboBox>
                                     </Grid>
-                                    <Border Background="{ThemeResource AccentFillColorTertiaryBrush}"
-                                            BorderBrush="{ThemeResource AccentTextFillColorPrimaryBrush}" BorderThickness="1"
+                                    <Border x:Name="TraceStimulusHintPlate" Background="#207A8699"
+                                            BorderBrush="#607A8699" BorderThickness="1"
                                             CornerRadius="4" Padding="8,6">
                                         <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <FontIcon Glyph="&#xE946;" FontSize="13" VerticalAlignment="Top" Margin="0,2,0,0"
-                                                      Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                            <FontIcon x:Name="TraceStimulusHintIcon" Glyph="&#xE946;" FontSize="13" VerticalAlignment="Top" Margin="0,2,0,0"
+                                                      Foreground="#DC7A8699" />
                                             <TextBlock x:Name="TraceStimulusHint" Grid.Column="1" Style="{StaticResource HintStyle}" TextWrapping="Wrap"
                                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                         </Grid>
@@ -582,6 +582,31 @@
                 <TextBlock x:Name="ShutdownProgressText" Style="{StaticResource HintStyle}"
                            TextAlignment="Center" TextWrapping="Wrap" />
             </StackPanel>
+        </Grid>
+
+        <!-- Hosted-диалог настроек по образцу GlassSettings (HostedDialogHost):
+             штора + панель в текущем окне, а не отдельное окно. -->
+        <Grid x:Name="SettingsDialogHost" Grid.Row="0" Grid.RowSpan="4"
+              Canvas.ZIndex="102" Visibility="Collapsed">
+            <Rectangle x:Name="SettingsDialogScrim" Fill="{ThemeResource LayerFillColorDefaultBrush}"
+                       Opacity="0.55" PointerPressed="SettingsScrim_PointerPressed" />
+            <Border HorizontalAlignment="Center" VerticalAlignment="Center"
+                    MinWidth="580" MaxWidth="660" MaxHeight="720"
+                    Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}" BorderThickness="1"
+                    CornerRadius="{ThemeResource OverlayCornerRadius}" Padding="20">
+                <ScrollViewer>
+                    <StackPanel Spacing="12">
+                        <Grid>
+                            <TextBlock x:Name="SettingsDialogTitleText" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
+                            <Button x:Name="SettingsDialogCloseButton" HorizontalAlignment="Right" Padding="8,4" Click="SettingsDialogClose_Click">
+                                <FontIcon Glyph="&#xE8BB;" FontSize="12" />
+                            </Button>
+                        </Grid>
+                        <local:StudioSettingsPanel x:Name="SettingsPanel" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
         </Grid>
     </Grid>
 </Window>

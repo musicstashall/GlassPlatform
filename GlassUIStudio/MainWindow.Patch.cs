@@ -69,6 +69,28 @@ public sealed partial class MainWindow : Window
             TraceStimulusMode.Select => "Trace_StimulusHintSelect",
             _ => "Trace_StimulusHintDefault",
         });
+        ApplyTraceStimulusHintTint(_traceStimulusMode);
+    }
+
+    // Плашка подсказки: мягкая полупрозрачная тонировка по режиму стимула
+    // (нейтральная — Default, синяя — Hover, зелёная — Scroll, фиолетовая —
+    // Select). Текст остаётся обычным Primary, оттенок дают только фон,
+    // рамка и значок — плашка не перебивает карточку акцентом.
+    private void ApplyTraceStimulusHintTint(TraceStimulusMode mode)
+    {
+        (byte R, byte G, byte B) = mode switch
+        {
+            TraceStimulusMode.Hover => ((byte)0, (byte)122, (byte)215),
+            TraceStimulusMode.Scroll => ((byte)18, (byte)178, (byte)128),
+            TraceStimulusMode.Select => ((byte)124, (byte)96, (byte)230),
+            _ => ((byte)122, (byte)134, (byte)153),
+        };
+        TraceStimulusHintPlate.Background =
+            new SolidColorBrush(Windows.UI.Color.FromArgb(32, R, G, B));
+        TraceStimulusHintPlate.BorderBrush =
+            new SolidColorBrush(Windows.UI.Color.FromArgb(96, R, G, B));
+        TraceStimulusHintIcon.Foreground =
+            new SolidColorBrush(Windows.UI.Color.FromArgb(220, R, G, B));
     }
 
     private void TraceStimulus_SelectionChanged(object sender, SelectionChangedEventArgs e)

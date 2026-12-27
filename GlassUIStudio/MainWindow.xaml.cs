@@ -91,7 +91,6 @@ public sealed partial class MainWindow : Window
     // Горячая клавиша зонда (настраивается в окне настроек).
     private uint _hotkeyModifiers;
     private uint _hotkeyVk;
-    private SettingsWindow? _settingsWindow;
     // Закрытие студии с выгрузкой зонда: шторка уже показана и выгрузка
     // идёт в фоне (повторный Closing не должен стартовать вторую).
     private bool _shutdownUnloadStarted;
@@ -102,6 +101,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        WireSettingsPanel();
         ApplyStudioTheme(StudioTheme.Load());
         RestoreLayout();
         _autoProbe = StudioAutoProbe.Load();
@@ -376,29 +376,7 @@ public sealed partial class MainWindow : Window
             : StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk);
         ShortcutHintText.Text = F("Top_ShortcutHint", combo);
         UpdateProbeStateUi();
-        _settingsWindow?.SetProbeHotkeyRegistered(_probe.HotkeyRegistered);
+        SettingsPanel.SetProbeHotkeyRegistered(_probe.HotkeyRegistered);
     }
 
-    private void Settings_Click(object sender, RoutedEventArgs e)
-    {
-        if (_settingsWindow is not null)
-        {
-            _settingsWindow.Activate();
-            return;
-        }
-        var window = new SettingsWindow();
-        _settingsWindow = window;
-        window.ThemeChanged += theme => RootGrid.RequestedTheme = theme;
-        window.LanguageChanged += () => ApplyLanguage(resetStatus: true);
-        window.HotkeyChanged += (modifiers, vk) =>
-        {
-            _hotkeyModifiers = modifiers;
-            _hotkeyVk = vk;
-            _probe.SetHotkey(modifiers, vk);
-            RefreshHotkeyTexts();
-        };
-        window.SetProbeHotkeyRegistered(_probe.HotkeyRegistered);
-        window.Closed += (_, _) => _settingsWindow = null;
-        window.Activate();
-    }
 }

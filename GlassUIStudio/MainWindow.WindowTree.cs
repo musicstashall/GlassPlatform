@@ -182,6 +182,14 @@ public sealed partial class MainWindow : Window
     // когда глобальный клавиатурный хук не сработал.
     private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == VirtualKey.Escape &&
+            SettingsDialogHost.Visibility == Visibility.Visible &&
+            !SettingsPanel.IsCapturingHotkey)
+        {
+            e.Handled = true;
+            HideSettingsDialog();
+            return;
+        }
         // Ctrl+F — только когда фокус в списке трассы (дерево снимка или
         // его строки): при фокусе в других полях сочетание не перехватываем.
         // Общий VirtualKey.Control через GetKeyStateForCurrentThread

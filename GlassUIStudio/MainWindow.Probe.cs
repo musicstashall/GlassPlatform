@@ -28,6 +28,8 @@ public sealed partial class MainWindow : Window
             AppTitleText.Text = T("App_Title");
             RefreshHotkeyTexts();
             SettingsButtonText.Text = T("Settings_Title");
+            SettingsDialogTitleText.Text = T("Settings_Title");
+            SettingsPanel.RefreshLocalizedContent();
 
             TreeTitleText.Text = T("Tree_Title");
             TreeEmptyHintText.Text = T("Tree_EmptyHint");

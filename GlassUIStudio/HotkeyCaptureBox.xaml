@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="GlassUIStudio.HotkeyCaptureBox"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!--
+        Поле записи сочетания клавиш: read-only TextBox принимает фокус,
+        и PreviewKeyDown (туннель, раньше обычной обработки) записывает
+        физически нажатое сочетание. Текст никогда не вводится с клавиатуры.
+    -->
+    <TextBox
+        x:Name="CaptureTextBox"
+        MinWidth="190"
+        VerticalAlignment="Center"
+        IsReadOnly="True"
+        GotFocus="CaptureTextBox_GotFocus"
+        LostFocus="CaptureTextBox_LostFocus"
+        PreviewKeyDown="CaptureTextBox_PreviewKeyDown" />
+</UserControl>
