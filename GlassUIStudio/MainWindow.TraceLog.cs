@@ -45,6 +45,7 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<TreeView, CancellationTokenSource> _traceLogAnimationCancellation = [];
     private readonly Dictionary<TreeView, (TraceLogRowViewModel Row, bool Expanded)> _traceLogAnimationTargets = [];
     private readonly Dictionary<TreeView, long> _traceLogTreeVersions = [];
+    private readonly HashSet<TreeView> _traceTreeRebuildQueued = [];
     private readonly Dictionary<ScrollViewer, TreeView> _traceLogScrollOwners = [];
     private TraceLogRowViewModel? _selectedTraceLogRow;
     private readonly List<TraceLogRowViewModel> _traceSearchMatches = [];
@@ -1496,15 +1497,41 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    // Пересборку дерева из Loaded/DataContextChanged нельзя делать синхронно:
+    // оба события приходят во время прохода раскладки, и замена RootNodes
+    // посреди Measure нативного TreeView возвращает E_FAIL из MeasureOverride
+    // (поймано на ThreadTabHost: this=TraceThreadTabView, 0x80004005).
+    // Откладываем пересборку на Low-приоритет диспетчера — после прохода
+    // раскладки; дублирующиеся события одного дерева схлопываем множеством.
+    private void EnqueueTraceTreeRebuild(TreeView tree, TraceThreadLogViewModel thread)
+    {
+        if (!_traceTreeRebuildQueued.Add(tree))
+            return;
+        var enqueued = DispatcherQueue.TryEnqueue(
+            Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+            () =>
+            {
+                _traceTreeRebuildQueued.Remove(tree);
+                // Презентер/модель могли смениться новым применением трассы,
+                // пока колбэк ждал в очереди: пересобираем только актуальную пару.
+                if (!TraceThreads.Any(candidate => ReferenceEquals(candidate, thread)) ||
+                    !ReferenceEquals(TraceThreadForTree(tree), thread))
+                    return;
+                ConfigureTraceLogHorizontalScroll(tree);
+                RebuildTraceTree(tree, thread);
+                SynchronizeTraceLogSelection(tree);
+                RefreshTraceLogHeaders();
+                EnqueueTraceThreadWidthRefresh(tree);
+            });
+        if (!enqueued)
+            _traceTreeRebuildQueued.Remove(tree);
+    }
+
     private void TraceLogTree_Loaded(object sender, RoutedEventArgs e)
     {
         if (sender is not TreeView tree || TraceThreadForTree(tree) is not { } thread)
             return;
-        ConfigureTraceLogHorizontalScroll(tree);
-        RebuildTraceTree(tree, thread);
-        SynchronizeTraceLogSelection(tree);
-        RefreshTraceLogHeaders();
-        EnqueueTraceThreadWidthRefresh(tree);
+        EnqueueTraceTreeRebuild(tree, thread);
     }
 
     private void TraceLogTree_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -1527,10 +1554,7 @@ public sealed partial class MainWindow : Window
         if (sender is not TreeView tree || !tree.IsLoaded ||
             e.NewValue is not TraceThreadLogViewModel thread)
             return;
-        ConfigureTraceLogHorizontalScroll(tree);
-        RebuildTraceTree(tree, thread);
-        SynchronizeTraceLogSelection(tree);
-        EnqueueTraceThreadWidthRefresh(tree);
+        EnqueueTraceTreeRebuild(tree, thread);
     }
 
     private void TraceThreadTabView_SelectionChanged(object sender, SelectionChangedEventArgs args)
