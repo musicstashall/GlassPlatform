@@ -118,6 +118,14 @@ public sealed partial class MainWindow : Window
     private bool _activateWindowBeforeTrace = true;
     private int _activateWindowDwellMs = 1000;
     private bool _syncingActivateWindow;
+    // Опции зонда ещё грузятся из реестра: парсер XAML ставит IsOn="True"
+    // внутри InitializeComponent, и Toggled-сейвы затирали сохранённые
+    // значения дефолтами до их загрузки в конструкторе.
+    private bool _probeOptionsReady;
+    // Закрытие студии с выгрузкой зонда: шторка уже показана и выгрузка
+    // идёт в фоне (повторный Closing не должен стартовать вторую).
+    private bool _shutdownUnloadStarted;
+    private bool _probeUnloadedOnClose;
     private bool _platformRunningShown;
     private static readonly bool StudioElevated = ProcessStateQuery.IsCurrentProcessElevated();
 
@@ -187,8 +195,10 @@ public sealed partial class MainWindow : Window
         _probe.MoveCursorAwayOnLock = _autoProbe;
         _probe.ActivateWindowOnDwell = _activateWindowBeforeTrace;
         _probe.ActivateWindowDwellMs = _activateWindowDwellMs;
+        _probeOptionsReady = true;
         StudioLog.Info($"trace stimulus initial mode={_traceStimulusMode} cursorAwayOnLock={_probe.MoveCursorAwayOnLock}");
         _traceClient.MouseMoveBlockChanged = blocked => _probe.SetMouseMoveBlocked(blocked);
+        _traceClient.TraceSnapshotReady += OnProbeTraceSnapshotReady;
         Closed += (_, _) =>
         {
             // Temp предпросмотра не должен переживать студию: иначе платформа
@@ -199,7 +209,10 @@ public sealed partial class MainWindow : Window
             _sessionPreview?.Dispose();
             _sessionPreview = null;
             _probe.Dispose();
-            _traceClient.Dispose();
+            // Выгрузка при закрытии уже выполнена под шторкой (см.
+            // OnAppWindowClosing): повторный Dispose только задержит выход.
+            if (!_probeUnloadedOnClose)
+                _traceClient.Dispose();
         };
 
         _loaded = true;
@@ -308,6 +321,24 @@ public sealed partial class MainWindow : Window
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        // Выгрузка зонда при закрытии студии может занимать секунды
+        // (ожидание _gate + снятие GlassCore.dll из цели): отменяем
+        // закрытие, показываем шторку «Завершение работы...» (клики по
+        // окну блокируются) и выгружаем в фоне, затем закрываемся
+        // повторно уже без отмены. Пока выгрузка идёт, повторные
+        // закрытия тоже отменяются — окно доживёт до конца выгрузки.
+        if (_shutdownUnloadStarted && !_probeUnloadedOnClose)
+        {
+            args.Cancel = true;
+            return;
+        }
+        if (!_probeUnloadedOnClose && _traceClient.HasProbeLoaded)
+        {
+            _shutdownUnloadStarted = true;
+            args.Cancel = true;
+            _ = ShutdownUnloadAndCloseAsync();
+            return;
+        }
         try
         {
             var presenter = sender.Presenter as OverlappedPresenter;
@@ -328,6 +359,45 @@ public sealed partial class MainWindow : Window
         catch
         {
             // saving geometry must never block closing
+        }
+    }
+
+    // Фоновая выгрузка зонда при закрытии студии под шторкой: Dispose
+    // ждёт освобождения _gate и снимает GlassCore.dll из цели — UI-поток
+    // при этом свободен, ввод блокирует ShutdownOverlay.
+    private async Task ShutdownUnloadAndCloseAsync()
+    {
+        try
+        {
+            ShowShutdownOverlay();
+            // Дать шторке отрисоваться перед блокирующей выгрузкой.
+            await Task.Yield();
+            await Task.Run(() => _traceClient.Dispose());
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("probe unload on close failed: " + ex.Message);
+        }
+        finally
+        {
+            // Даже при сбое закрытие не должно заклинить: повторный
+            // Closing пройдёт как обычный.
+            _probeUnloadedOnClose = true;
+        }
+        Close();
+    }
+
+    private void ShowShutdownOverlay()
+    {
+        try
+        {
+            ShutdownProgressText.Text = T("Shutdown_InProgress");
+            ShutdownProgressRing.IsActive = true;
+            ShutdownOverlay.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("shutdown overlay show failed: " + ex.Message);
         }
     }
 

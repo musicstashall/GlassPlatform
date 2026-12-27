@@ -800,5 +800,19 @@
                            TextAlignment="Center" TextWrapping="Wrap" />
             </StackPanel>
         </Grid>
+
+        <!-- Shutdown shroud: covers the window while the probe is unloaded
+             during studio close (can take seconds), blocking input until
+             the window really closes. Last in Z-order. -->
+        <Grid x:Name="ShutdownOverlay" Grid.Row="0" Grid.RowSpan="4"
+              Canvas.ZIndex="101" Background="Transparent" IsHitTestVisible="True" Visibility="Collapsed">
+            <Rectangle Fill="{ThemeResource LayerFillColorDefaultBrush}" Opacity="0.88" />
+            <StackPanel Width="320" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
+                <ProgressRing x:Name="ShutdownProgressRing" Width="48" Height="48"
+                              HorizontalAlignment="Center" IsActive="True" />
+                <TextBlock x:Name="ShutdownProgressText" Style="{StaticResource HintStyle}"
+                           TextAlignment="Center" TextWrapping="Wrap" />
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>

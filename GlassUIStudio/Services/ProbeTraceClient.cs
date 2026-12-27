@@ -787,6 +787,17 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     // маршалит вызов на UI-поток.
     public event Action<long, TraceAnalysisResult>? TraceCorrected;
 
+    // Поднимается на рабочем потоке сразу, как зонд отдал трассу
+    // (снапшот кольца снят), но разбор ещё не начался: студия
+    // активирует своё окно в этот момент, а не при построении дерева.
+    public event Action? TraceSnapshotReady;
+
+    // Нужна ли выгрузка зонда при закрытии студии: последний зонд ещё
+    // загружен в цель и платформа (владелец того же образа GlassCore.dll)
+    // не запущена — иначе выгрузка мгновенна и шторка не нужна.
+    public bool HasProbeLoaded =>
+        _lastProbePid != 0 && !PlatformLauncher.HasControlWindow(_lastProbePid);
+
     public async Task<TraceResult> TraceAsync(uint pid, string arch, IntPtr hwnd, int durationMs = 3000,
         IReadOnlyList<uint>? apiFilter = null, CancellationToken ct = default, IProgress<double>? progress = null,
         TraceStimulusMode stimulus = TraceStimulusMode.Default)
@@ -1063,6 +1074,8 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             }
             WaitForStableRingCounters(session);
             var snapshot = session.CaptureTraceSnapshot();
+            // Трасса у зонда: студия активируется сразу, до разбора.
+            TraceSnapshotReady?.Invoke();
             progress?.Report(0.40);
             StudioLog.Info($"probe stage=snapshot pid={pid} elapsedMs={stageTimer.ElapsedMilliseconds} " +
                            $"entries={snapshot.Entries.Count}");
@@ -1189,6 +1202,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                      snapshot.Head != session.TraceHeadRaw || snapshot.Total != session.TraceCountRaw)
             {
                 var corrected = session.CaptureTraceSnapshot();
+                TraceSnapshotReady?.Invoke();
                 var correctedAnalysis = session.AnalyzeTraceSnapshot(pid, corrected);
                 StudioLog.Info($"probe stage=snapshot-corrected pid={pid} entries={corrected.Entries.Count}");
                 if (generation == Interlocked.Read(ref _traceGeneration))

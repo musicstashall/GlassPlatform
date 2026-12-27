@@ -68,6 +68,11 @@ public sealed partial class MainWindow : Window
 
     private void AutoProbe_Toggled(object sender, RoutedEventArgs e)
     {
+        // Парсер XAML ставит IsOn="True" внутри InitializeComponent —
+        // до загрузки значений из реестра в конструкторе. Без guard'а
+        // этот сейв затирал сохранённые опции дефолтами (true).
+        if (!_probeOptionsReady)
+            return;
         _autoProbe = AutoProbeToggle.IsOn;
         StudioAutoProbe.Save(_autoProbe);
         // Манипуляции физическим курсором при захвате цели (увод за
@@ -83,6 +88,8 @@ public sealed partial class MainWindow : Window
 
     private void UnloadProbe_Toggled(object sender, RoutedEventArgs e)
     {
+        if (!_probeOptionsReady)
+            return;
         _unloadProbeAfterTrace = UnloadProbeToggle.IsOn;
         _traceClient.UnloadAfterTrace = _unloadProbeAfterTrace;
         StudioProbeUnload.Save(_unloadProbeAfterTrace);
@@ -91,6 +98,8 @@ public sealed partial class MainWindow : Window
 
     private void ActivateWindow_Toggled(object sender, RoutedEventArgs e)
     {
+        if (!_probeOptionsReady)
+            return;
         _activateWindowBeforeTrace = ActivateWindowToggle.IsOn;
         // Toggled срабатывает ещё внутри InitializeComponent (парсер ставит
         // IsOn из XAML), когда поле NumberBox ещё не создано — guard.
@@ -104,7 +113,7 @@ public sealed partial class MainWindow : Window
 
     private void ActivateWindowDwell_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
-        if (_syncingActivateWindow || double.IsNaN(args.NewValue))
+        if (!_probeOptionsReady || _syncingActivateWindow || double.IsNaN(args.NewValue))
             return;
         _activateWindowDwellMs = (int)Math.Clamp(Math.Round(args.NewValue), 0, 10000);
         StudioActivateWindow.Save(_activateWindowBeforeTrace, _activateWindowDwellMs);
@@ -169,6 +178,13 @@ public sealed partial class MainWindow : Window
         {
             StudioLog.Warn("trace analysis overlay hide failed: " + ex.Message);
         }
+    }
+
+    // Зонд получил трассу (снапшот снят, разбор не начался): студия
+    // активируется сразу, а не в RefreshTraceLog перед деревом.
+    private void OnProbeTraceSnapshotReady()
+    {
+        DispatcherQueue.TryEnqueue(() => ActivateStudioWindowBeforeAnalysis());
     }
 
     // Фоновая остановка зонда могла найти в кольце запись, дописанную

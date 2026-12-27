@@ -71,17 +71,18 @@
   <data name="HookBlocked_Text" xml:space="preserve"><value>Низкоуровневый хук мыши запрещён параметром реестра LowLevelHooksTimeout (=1): Windows не успевает вызвать хук за 1 мс, и прицеливание недоступно. Разрешите хук — значение параметра будет установлено в 1000.</value></data>
   <data name="HookBlocked_Allow" xml:space="preserve"><value>Разрешить</value></data>
   <data name="AutoProbe_On" xml:space="preserve"><value>При захвате цели</value></data>
-  <data name="AutoProbe_Off" xml:space="preserve"><value>Выкл. — вручную</value></data>
+  <data name="AutoProbe_Off" xml:space="preserve"><value>Выкл.</value></data>
   <data name="Probe_ManageTitle" xml:space="preserve"><value>Управление зондом</value></data>
   <data name="UnloadProbe_Header" xml:space="preserve"><value>Выгружать зонд после трассировки</value></data>
   <data name="UnloadProbe_On" xml:space="preserve"><value>Выгружать</value></data>
-  <data name="UnloadProbe_Off" xml:space="preserve"><value>Оставлять загруженным</value></data>
+  <data name="UnloadProbe_Off" xml:space="preserve"><value>Выкл.</value></data>
   <data name="ActivateWindow_Header" xml:space="preserve"><value>Активировать окно перед трассировкой</value></data>
-  <data name="ActivateWindow_On" xml:space="preserve"><value>При наведении и перед сбором</value></data>
+  <data name="ActivateWindow_On" xml:space="preserve"><value>Активировать</value></data>
   <data name="ActivateWindow_Off" xml:space="preserve"><value>Выкл.</value></data>
   <data name="ActivateWindow_Dwell" xml:space="preserve"><value>Пауза HUD-курсора над окном, мс</value></data>
   <data name="Trace_StatusRunning" xml:space="preserve"><value>Трассировка цели…</value></data>
   <data name="Trace_AnalysisRunning" xml:space="preserve"><value>Выполняется анализ...</value></data>
+  <data name="Shutdown_InProgress" xml:space="preserve"><value>Завершение работы...</value></data>
   <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Собрано групп вызовов: {0} — в логе вызовов ниже. Конструктор патчей не заполняется автоматически.</value></data>
   <data name="Trace_StatusErrorFormat" xml:space="preserve"><value>Ошибка трассы: {0}</value></data>
   <data name="Trace_StatusSessionEmpty" xml:space="preserve"><value>Сессионная трасса платформы пуста: окно не перерисовалось или цель недоступна. Список трасс не изменён.</value></data>
@@ -117,7 +118,6 @@
   <data name="Trace_LogUnmatchedCloser" xml:space="preserve"><value>сессия открыта вне снимка</value></data>
   <data name="Trace_LogUnclosedSession" xml:space="preserve"><value>сессия не закрыта в снимке</value></data>
   <data name="Trace_LogCachedDc" xml:space="preserve"><value>DC в кэше uxtheme</value></data>
-  <data name="Trace_ProbeHeader" xml:space="preserve"><value>Группы из трассы</value></data>
   <data name="Trace_FilterAllApis" xml:space="preserve"><value>Все API</value></data>
   <data name="Trace_HooksFromRule" xml:space="preserve"><value>Хуки загружены из сохранённого правила. Собери новую трассу или измени выбор.</value></data>
   <data name="ArchWarningTitle" xml:space="preserve"><value>Несовпадение битности — анализ заблокирован</value></data>

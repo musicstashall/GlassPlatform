@@ -71,17 +71,18 @@
   <data name="HookBlocked_Text" xml:space="preserve"><value>The low-level mouse hook is prohibited by the LowLevelHooksTimeout registry value (=1): Windows cannot invoke the hook within 1 ms, so aiming is unavailable. Allow the hook to set the value to 1000.</value></data>
   <data name="HookBlocked_Allow" xml:space="preserve"><value>Allow</value></data>
   <data name="AutoProbe_On" xml:space="preserve"><value>On target lock</value></data>
-  <data name="AutoProbe_Off" xml:space="preserve"><value>Off — manual trace</value></data>
+  <data name="AutoProbe_Off" xml:space="preserve"><value>Off</value></data>
   <data name="Probe_ManageTitle" xml:space="preserve"><value>Probe management</value></data>
   <data name="UnloadProbe_Header" xml:space="preserve"><value>Unload probe after trace</value></data>
   <data name="UnloadProbe_On" xml:space="preserve"><value>Unload</value></data>
-  <data name="UnloadProbe_Off" xml:space="preserve"><value>Keep loaded</value></data>
+  <data name="UnloadProbe_Off" xml:space="preserve"><value>Off</value></data>
   <data name="ActivateWindow_Header" xml:space="preserve"><value>Activate window before tracing</value></data>
-  <data name="ActivateWindow_On" xml:space="preserve"><value>On dwell and before collect</value></data>
+  <data name="ActivateWindow_On" xml:space="preserve"><value>Activate</value></data>
   <data name="ActivateWindow_Off" xml:space="preserve"><value>Off</value></data>
   <data name="ActivateWindow_Dwell" xml:space="preserve"><value>HUD cursor dwell over window, ms</value></data>
   <data name="Trace_StatusRunning" xml:space="preserve"><value>Tracing target…</value></data>
   <data name="Trace_AnalysisRunning" xml:space="preserve"><value>Analysis in progress...</value></data>
+  <data name="Shutdown_InProgress" xml:space="preserve"><value>Shutting down...</value></data>
   <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Captured {0} API call group(s) into the call log below. The patch constructor is not filled automatically.</value></data>
   <data name="Trace_StatusErrorFormat" xml:space="preserve"><value>Trace error: {0}</value></data>
   <data name="Trace_StatusSessionEmpty" xml:space="preserve"><value>Platform session trace is empty: the window did not repaint or the target is unavailable. Trace list unchanged.</value></data>
@@ -117,7 +118,6 @@
   <data name="Trace_LogUnmatchedCloser" xml:space="preserve"><value>unmatched closer</value></data>
   <data name="Trace_LogUnclosedSession" xml:space="preserve"><value>unclosed session</value></data>
   <data name="Trace_LogCachedDc" xml:space="preserve"><value>DC in uxtheme cache</value></data>
-  <data name="Trace_ProbeHeader" xml:space="preserve"><value>Groups from trace</value></data>
   <data name="Trace_FilterAllApis" xml:space="preserve"><value>All APIs</value></data>
   <data name="Trace_HooksFromRule" xml:space="preserve"><value>Hooks loaded from the saved rule. Collect a new trace or edit the selection.</value></data>
   <data name="ArchWarningTitle" xml:space="preserve"><value>Architecture mismatch — analysis is blocked</value></data>
