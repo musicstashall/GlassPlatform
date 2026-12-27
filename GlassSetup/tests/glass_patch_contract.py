@@ -106,7 +106,10 @@ assert "SetSystemCursor" in probe and "probe-reticle.cur" in probe
 assert "ProbeState.Interact" in probe and "ProbeState.Aim" in probe
 for banned in ["MenuItemFromPoint", "MN_GETHMENU", "MenuItemText", "IsMenu"]:
     assert banned not in probe and banned not in window_probe, banned
-main_cs = (root / "GlassUIStudio/MainWindow.xaml.cs").read_text(encoding="utf-8")
+main_cs = "\n".join((root / f"GlassUIStudio/{_part}").read_text(encoding="utf-8") for _part in (
+    "MainWindow.xaml.cs", "MainWindow.ApiTree.cs", "MainWindow.TraceLog.cs",
+    "MainWindow.CallDetails.cs", "MainWindow.Probe.cs", "MainWindow.WindowTree.cs",
+    "MainWindow.Inspector.cs", "MainWindow.TraceRun.cs", "MainWindow.Patch.cs"))
 assert "SetStudioNoActivate" not in main_cs
 assert "glasspatch-catalog/1" not in models
 # Шаблон хуков по kind удалён (мёртвый код, вызовов не было ни в студии,
@@ -588,7 +591,10 @@ assert re.search(r'extern "C"\s+__declspec\(dllexport\)\s+BOOL WINAPI GlassPaint
 assert "ResolvePreviewHooks" in patch_hooks and "WndCompat_TryGetAcceptedPreview" in patch_hooks
 assert "SessionTargetHwnd" not in patch_hooks  # превью-JSON только из принятого состояния WndCompat
 
-main_cs = (root / "GlassUIStudio/MainWindow.xaml.cs").read_text(encoding="utf-8")
+main_cs = "\n".join((root / f"GlassUIStudio/{_part}").read_text(encoding="utf-8") for _part in (
+    "MainWindow.xaml.cs", "MainWindow.ApiTree.cs", "MainWindow.TraceLog.cs",
+    "MainWindow.CallDetails.cs", "MainWindow.Probe.cs", "MainWindow.WindowTree.cs",
+    "MainWindow.Inspector.cs", "MainWindow.TraceRun.cs", "MainWindow.Patch.cs"))
 auto_click = main_cs[main_cs.index("AutoPreview_Click"):]
 assert auto_click.index("PatchSessionClient") < auto_click.index("PatchStore.SaveTemp"), \
     "session preview must be tried before temp file"
