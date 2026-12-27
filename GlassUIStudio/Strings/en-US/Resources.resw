@@ -71,7 +71,7 @@
   <data name="Trace_StimulusHintDefault" xml:space="preserve"><value>No stimulus: the window is force-repainted and the regular frame drawing is traced. Just collect — with the button or automatically on target lock.</value></data>
   <data name="Trace_StimulusHintHover" xml:space="preserve"><value>Simulates hovering the element: synthetic mouse messages are sent to the window while recording, tracing the redraw under the cursor — hover states and animations. The cursor is restored after collection.</value></data>
   <data name="Trace_StimulusHintScroll" xml:space="preserve"><value>Simulates scrolling the content: synthetic scroll messages are sent to the window, tracing redraws of newly exposed areas. The original scroll position is restored after collection.</value></data>
-  <data name="Trace_StimulusHintSelect" xml:space="preserve"><value>Simulates text selection by cursor: a click and a drag with the button held over the text are sent to the window, tracing the selection highlight rendering.</value></data>
+  <data name="Trace_StimulusHintSelect" xml:space="preserve"><value>Simulates text selection by cursor: a click and a drag with the button held over the text; the highlight redraw of the selected fragment is traced.</value></data>
   <data name="HookBlocked_Text" xml:space="preserve"><value>The low-level mouse hook is prohibited by the LowLevelHooksTimeout registry value (=1): Windows cannot invoke the hook within 1 ms, so aiming is unavailable. Allow the hook to set the value to 1000.</value></data>
   <data name="HookBlocked_Allow" xml:space="preserve"><value>Allow</value></data>
   <data name="AutoProbe_On" xml:space="preserve"><value>On target lock</value></data>
