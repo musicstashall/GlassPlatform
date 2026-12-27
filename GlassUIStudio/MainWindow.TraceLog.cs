@@ -1537,6 +1537,7 @@ public sealed partial class MainWindow : Window
     {
         if (sender is not TreeView tree || TraceThreadForTree(tree) is not { } thread)
             return;
+        StudioLog.Info($"trace tree loaded thread={thread.ThreadId} rootRows={thread.RootRows.Count} rootNodes={tree.RootNodes.Count}");
         EnqueueTraceTreeRebuild(tree, thread);
     }
 
@@ -1567,19 +1568,74 @@ public sealed partial class MainWindow : Window
         EnqueueTraceTreeRebuild(tree, thread);
     }
 
+    private TraceThreadLogViewModel? _pendingTabShowEnsureThread;
+
     private void TraceThreadTabView_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
         // Деревья потоков постоянны (ThreadTabHost): выбранное дерево уже
         // в визуальном дереве и загружено — синхронизируем выделение
         // сразу, без пересборки при возврате на вкладку.
-        var tree = GetActiveTraceThread() is { } thread
+        var thread = GetActiveTraceThread();
+        var tree = thread is not null
             ? FindTraceLogTrees(thread).FirstOrDefault(candidate => candidate.IsLoaded)
             : null;
+        // Страховка первого показа вкладки: дерево свёрнутого презентера
+        // строится по его Loaded, и эта цепочка может не сработать —
+        // шаблон применяется при показе, когда события проводки уже
+        // прошли. Если у активного потока строки есть, а узлов нет,
+        // строим сейчас (или на ближайшем LayoutUpdated). Уже
+        // построенное дерево не трогаем: прокрут/раскрытие сохраняются.
+        if (thread is not null && thread.RootRows.Count > 0 &&
+            (tree is null || tree.RootNodes.Count == 0))
+        {
+            StudioLog.Info($"trace tab show ensure-built thread={thread.ThreadId} tree={(tree is null ? "missing" : "empty")}");
+            EnsureActiveTraceTreeBuilt(thread, tree);
+        }
         if (tree is null)
             SetSelectedTraceLogRow(null, null);
         else
             SynchronizeTraceLogSelection(tree);
         ClearTraceSearchMatches();
+    }
+
+    private void EnsureActiveTraceTreeBuilt(TraceThreadLogViewModel thread, TreeView? tree)
+    {
+        tree ??= FindTraceLogTrees(thread).FirstOrDefault();
+        if (tree is not null)
+        {
+            if (tree.RootNodes.Count == 0)
+                EnqueueTraceTreeRebuild(tree, thread);
+            return;
+        }
+        // Шаблон презентера ещё не применён: достроим на ближайшем
+        // проходе раскладки после показа (дерево появится в визуальном
+        // дереве уже к моменту LayoutUpdated).
+        if (!ReferenceEquals(_pendingTabShowEnsureThread, thread))
+        {
+            _pendingTabShowEnsureThread = thread;
+            TraceThreadTabView.LayoutUpdated += TraceThreadTabView_LayoutUpdated;
+        }
+    }
+
+    private void TraceThreadTabView_LayoutUpdated(object? sender, object e)
+    {
+        var thread = _pendingTabShowEnsureThread;
+        if (thread is null || !TraceThreads.Any(candidate => ReferenceEquals(candidate, thread)))
+        {
+            TraceThreadTabView.LayoutUpdated -= TraceThreadTabView_LayoutUpdated;
+            _pendingTabShowEnsureThread = null;
+            return;
+        }
+        var tree = FindTraceLogTrees(thread).FirstOrDefault();
+        if (tree is null)
+            return; // шаблон ещё не применён — следующий проход раскладки
+        TraceThreadTabView.LayoutUpdated -= TraceThreadTabView_LayoutUpdated;
+        _pendingTabShowEnsureThread = null;
+        if (tree.RootNodes.Count == 0 && thread.RootRows.Count > 0)
+        {
+            StudioLog.Info($"trace tab show ensure-built(layout) thread={thread.ThreadId}");
+            EnqueueTraceTreeRebuild(tree, thread);
+        }
     }
 
     private void TraceThreadTabView_TabCloseRequested(

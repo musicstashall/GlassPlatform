@@ -201,6 +201,7 @@ public sealed partial class ThreadTabHost : UserControl
         }
         var oldItem = SelectedItem;
         _selectedIndex = clamped;
+        StudioLog.Info($"threadtab select index={clamped}");
         UpdateVisibility();
         if (TabStrip.SelectedIndex != clamped)
             TabStrip.SelectedIndex = clamped;
@@ -249,6 +250,8 @@ public sealed partial class ThreadTabHost : UserControl
         {
             WireTree(tree);
             _wiredPresenters.Add(presenter);
+            if (tree.IsLoaded)
+                StudioLog.Info($"threadtab tree wired already-loaded thread={(presenter.Content as TraceThreadLogViewModel)?.ThreadId}");
             wired = true;
         }
         foreach (var border in FindDescendants<Border>(presenter))

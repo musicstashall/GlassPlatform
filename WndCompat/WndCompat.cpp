@@ -377,6 +377,7 @@ namespace WndCompat
         DWORD tid = GetCurrentThreadId();
         g_guiThreadId.store(tid, std::memory_order_release);
 
+        const ULONGLONG initStartTick = GetTickCount64();
         DebugLog(L"[WndCompat][Core] Initialize: BEGIN, mode=%u",
             static_cast<DWORD>(mode));
 
@@ -460,7 +461,8 @@ namespace WndCompat
             DebugLog(L"[WndCompat][ERROR] WinEventHook_Initialize failed");
         }
 
-        DebugLog(L"[WndCompat][Core] Initialize: END");
+        DebugLog(L"[WndCompat][Core] Initialize: END ms=%llu",
+            GetTickCount64() - initStartTick);
     }
 
     void FinalizeGlassCoreRootActivationVisualUpdate(HWND hRoot, BOOL ncActivateFromWmNcActivate) noexcept

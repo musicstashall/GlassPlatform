@@ -919,6 +919,7 @@ public sealed partial class MainWindow : Window
                 _traceLogTreeVersions.Remove(tree);
         }
         EnsureTraceLogScrollSync(tree);
+        StudioLog.Info($"trace tree rebuilt thread={thread.ThreadId} rootRows={thread.RootRows.Count} rootNodes={tree.RootNodes.Count}");
     }
 
     private static TreeViewNode BuildTraceNativeNode(TraceLogRowViewModel row)
