@@ -1,6 +1,7 @@
 using System.Collections.Specialized;
 using Windows.Foundation;
 using GlassUIStudio.Services;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -34,6 +35,7 @@ public sealed partial class ThreadTabHost : UserControl
     private readonly HashSet<ContentPresenter> _layoutRetryPresenters = [];
     private readonly HashSet<Border> _wiredHeaderBorders = [];
     private Brush? _selectedHeaderBrush;
+    private static readonly Brush TransparentHeaderBrush = new SolidColorBrush(Colors.Transparent);
 
     public ThreadTabHost()
     {
@@ -68,10 +70,21 @@ public sealed partial class ThreadTabHost : UserControl
         ? _items[_selectedIndex]
         : null;
 
-    /// <summary>Контейнер заголовка по индексу (MainWindow ищет дерево
-    /// потока через FindTraceLogTrees, контейнер нужен только для
-    /// совместимости старых вызовов).</summary>
-    public object? ContainerFromIndex(int index) => HeaderRepeater.ContainerFromIndex(index);
+    /// <summary>Заголовок потока по индексу. ItemsRepeater не имеет
+    /// ContainerFromIndex — ищем Border заголовка в визуальном дереве
+    /// репитера по Tag (сам VM потока).</summary>
+    public object? ContainerFromIndex(int index)
+    {
+        if (_items is null || index < 0 || index >= _items.Count)
+            return null;
+        var thread = _items[index];
+        foreach (var border in FindDescendants<Border>(HeaderRepeater))
+        {
+            if (ReferenceEquals(border.Tag, thread))
+                return border;
+        }
+        return null;
+    }
 
     public event SelectionChangedEventHandler? SelectionChanged;
     public event EventHandler<ThreadTabCloseRequestedEventArgs>? TabCloseRequested;
@@ -227,11 +240,12 @@ public sealed partial class ThreadTabHost : UserControl
     {
         if (_items is null)
             return;
-        var selectedBrush = _selectedHeaderBrush ?? new SolidColorBrush(Colors.Transparent);
-        for (var i = 0; i < _items.Count; i++)
+        var selectedThread = SelectedItem as TraceThreadLogViewModel;
+        var selectedBrush = _selectedHeaderBrush ?? TransparentHeaderBrush;
+        foreach (var border in FindDescendants<Border>(HeaderRepeater))
         {
-            if (HeaderRepeater.ContainerFromIndex(i) is Border border)
-                border.Background = i == _selectedIndex ? selectedBrush : new SolidColorBrush(Colors.Transparent);
+            if (border.Tag is TraceThreadLogViewModel thread)
+                border.Background = ReferenceEquals(thread, selectedThread) ? selectedBrush : TransparentHeaderBrush;
         }
     }
 

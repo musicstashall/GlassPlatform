@@ -1067,6 +1067,7 @@ assert "TraceThreadTabView" in xaml and "ThreadTabHost" in xaml
 _tab_host_cs = (root / "GlassUIStudio/ThreadTabHost.xaml.cs").read_text(encoding="utf-8")
 assert "TraceThreadContentTemplate" in _tab_host_cs and "ContentPresenter" in _tab_host_cs
 assert "using Windows.Foundation;" in _tab_host_cs
+assert "using Microsoft.UI;" in _tab_host_cs and "HeaderRepeater.ContainerFromIndex" not in _tab_host_cs
 assert "_presenters" in _tab_host_cs and "TabViewItem" not in xaml and "TabViewItem" not in main_cs
 assert "<TabView " not in xaml
 assert 'TabCloseRequested="TraceThreadTabView_TabCloseRequested"' in xaml
