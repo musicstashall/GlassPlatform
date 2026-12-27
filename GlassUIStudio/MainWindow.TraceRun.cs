@@ -191,9 +191,9 @@ public sealed partial class MainWindow : Window
     }
 
     // Зонд получил трассу (снапшот снят, разбор не начался): студия
-    // выводится в foreground на фоновом потоке, параллельно с
-    // разморозкой мыши в ProbeTraceClient, — без маршалинга в
-    // UI-поток, который в этот момент занят продолжением работы.
+    // выводится в foreground синхронно на этом рабочем потоке зонда,
+    // параллельно с разморозкой мыши в ProbeTraceClient и до любого
+    // разбора/UI, — без маршалинга в UI-поток и без фоновой задачи.
     private void OnProbeTraceSnapshotReady()
     {
         ActivateStudioWindowBeforeAnalysis();

@@ -1136,17 +1136,19 @@ public sealed partial class MainWindow : Window
 
     private void ActivateStudioWindowBeforeAnalysis() => ActivateStudioWindow("before trace analysis");
 
-    // Окно студии — в foreground штатными средствами, на фоновом потоке.
-    // Активация вызывается сразу после снапшота трассы, параллельно с
-    // разморозкой мыши (см. ProbeTraceClient.TraceCore), а UI-поток в этот
-    // момент занят продолжением работы, поэтому никакой зависимости от
-    // него: ни маршалинга в DispatcherQueue, ни WinUI Activate() (препятствия
-    // на пути активации), ни topmost-банды. Только стандартная
-    // последовательность: restore свёрнутого окна, затем
-    // NativeMethods.TryActivateWindow (BringWindowToTop + AttachThreadInput
-    // + SetForegroundWindow, при foreground-lock — синтетический Alt).
-    // Один проход без ретраев и таймеров: вызов вне занятого UI-потока
-    // проходит сразу, после чего UI продолжает свою работу.
+    // Окно студии — в foreground штатными средствами, синхронно на
+    // вызывающем потоке. Главный путь — рабочий поток зонда сразу после
+    // снапшота трассы, параллельно с разморозкой мыши и до разбора
+    // (см. ProbeTraceClient.TraceCore): UI-поток в этот момент занят
+    // продолжением работы, поэтому никакой зависимости от него — ни
+    // маршалинга в DispatcherQueue, ни WinUI Activate() (препятствия на
+    // пути активации), ни topmost-банды, ни фоновой задачи (её
+    // планирование добавляло десятки мс и окно приходило уже вместе с
+    // построенным UI). Только стандартная последовательность: restore
+    // свёрнутого окна, затем NativeMethods.TryActivateWindow
+    // (BringWindowToTop + AttachThreadInput + SetForegroundWindow, при
+    // foreground-lock — синтетический Alt). Один проход без ретраев и
+    // таймеров; Win32-вызовы быстрые и не требуют message pump.
     private IntPtr _studioHwnd;
     private int _studioActivationRunning;
 
@@ -1157,7 +1159,10 @@ public sealed partial class MainWindow : Window
             return;
         if (Interlocked.Exchange(ref _studioActivationRunning, 1) != 0)
             return;
-        _ = Task.Run(() => ActivateStudioWindowCore(hwnd, reason));
+        // Синхронно на вызывающем потоке: с рабочего потока зонда это
+        // гарантирует foreground до разбора и построения UI; с UI-потока
+        // (RefreshTraceLog) — до начала проекции, без очереди Dispatcher.
+        ActivateStudioWindowCore(hwnd, reason);
     }
 
     private void ActivateStudioWindowCore(IntPtr hwnd, string reason)
