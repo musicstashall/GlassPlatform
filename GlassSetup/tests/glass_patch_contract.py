@@ -642,6 +642,7 @@ assert "DebugLog(" not in paint_trace.split("void Record(")[1].split("void Recor
 # Платформа: ToggleButton в шапке студии, состояние по HostAlive-мьютексу
 main_xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
 main_xaml_low = main_xaml.lower()
+tab_host_xaml = (root / "GlassUIStudio/ThreadTabHost.xaml").read_text(encoding="utf-8")
 assert "platformtogglebutton" in main_xaml_low and "togglebutton" in main_xaml_low
 assert "StartPlatformButton" not in main_xaml and "StartPlatform_Click" not in main_cs
 assert "TryStopPlatform" in launcher_cs and "IsPlatformRunning" in launcher_cs
@@ -730,7 +731,8 @@ assert "TraceList_ContextRequested" in main_cs and "Копировать яче�
 assert "ReturnValue == number" in main_cs
 assert "e.KeyModifiers" not in main_cs and "IsVirtualKeyDown" in main_cs
 assert "FindAncestor<TreeViewItem>(source)" in main_cs
-assert "SplitTraceLogApiText" in main_cs and "ApiTextBody" in main_xaml
+assert "SplitTraceLogApiText" in main_cs
+assert "ApiTextBody" in (root / "GlassUIStudio/ThreadTabHost.xaml").read_text(encoding="utf-8")
 assert "ConfigureTraceLogHorizontalScroll" in main_cs
 assert "TraceLogMinimumContentWidth" not in main_cs and "ScrollBarVisibility.Auto" in main_cs
 assert "ScrollBarVisibility.Auto" in main_cs
@@ -738,7 +740,7 @@ assert "TraceTreeViewportWidth" in main_cs and "EnqueueTraceThreadWidthRefresh" 
 assert "TraceTreeVerticalBarWidth" in main_cs
 assert "TraceApiCharWidth" in main_cs and "TraceLogApiMinimumWidth" not in main_cs
 assert "presenter.Margin" in main_cs and "ItemsPresenter" in main_cs
-assert 'Width="{x:Bind Row.FillWidth, Mode=OneWay}"' in main_xaml
+assert 'Width="{x:Bind Row.FillWidth, Mode=OneWay}"' in tab_host_xaml
 assert "FitPathToWidth" in main_cs and "public double FillWidth" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert "RightPaddingWidth" in main_cs and "TraceLogRowContentWidth(row) + thread.RightPaddingWidth" in main_cs and "TraceTreeRightPadding" in main_cs
 assert 'Canvas.ZIndex="1"' in main_xaml
@@ -746,7 +748,7 @@ assert "AcrylicInAppFillColorDefaultBrush" in main_xaml and "TraceSearchBarShado
 assert "TraceSearchOptionsButton" in main_xaml and "TraceSearchMatchCaseItem" in main_xaml and "TraceSearchWrapItem" in main_xaml
 assert "_traceSearchMatchCase" in main_cs and "_traceSearchWrap" in main_cs
 assert "TraceLogTree_SizeChanged" in main_cs and "ViewportWidth" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
-assert 'HorizontalAlignment="Left" Width="{x:Bind Row.FillWidth' in main_xaml
+assert 'HorizontalAlignment="Left" Width="{x:Bind Row.FillWidth' in tab_host_xaml
 assert "ApplyLogDragVisualWidths" in main_cs
 assert "TraceSearchMatchCase_Click" in main_cs and "TraceSearchWrap_Click" in main_cs
 assert 'Width="380"' in main_xaml and "<MenuFlyout Placement=" in main_xaml
@@ -780,7 +782,7 @@ _xaml_lines = main_xaml.splitlines()
 _log_title_line = next(i for i, l in enumerate(_xaml_lines) if 'x:Name="LogTitleText"' in l)
 assert any("TraceSearchHintText" in l for l in _xaml_lines[_log_title_line:_log_title_line + 8]), "Ctrl+F hint must sit in the snapshot card title row"
 assert "TraceApiTextBrush" in (root / "GlassUIStudio/App.xaml").read_text(encoding="utf-8")
-assert "{ThemeResource TraceApiTextBrush}" in main_xaml
+assert "{ThemeResource TraceApiTextBrush}" in tab_host_xaml
 assert "TraceSearchHintText" in main_xaml and "Trace_SearchHotHint" in main_cs
 assert "CollectLogDragGrids" in main_cs and "_logColumnDragQueued" not in main_cs
 assert main_cs.count('ElementTitleText.Text = T("Element_Title")') >= 2
@@ -921,9 +923,9 @@ assert "public Brush HighlightBrush" in trace_client
 assert "TraceSessionKind.Paint => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 45, 110, 190))" in trace_client
 assert "TraceSessionKind.GetDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 190, 70, 150))" in trace_client
 assert "TraceSessionKind.CompatDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 190, 150, 40))" in trace_client
-assert "Row.HighlightBrush, Mode=OneWay" in xaml
-assert 'BorderThickness="3" CornerRadius="6"' in xaml
-assert 'Background="Transparent" IsHitTestVisible="False"' in xaml
+assert "Row.HighlightBrush, Mode=OneWay" in tab_host_xaml
+assert 'BorderThickness="3" CornerRadius="6"' in tab_host_xaml
+assert 'Background="Transparent" IsHitTestVisible="False"' in tab_host_xaml
 assert "Snapshot JSON diagnostics were removed" in (root / "GlassUIStudio/docs/StudioUi.md").read_text(encoding="utf-8")
 assert "TraceStimulusMode" in trace_client and "SendHover" in (root / "GlassUIStudio/Services/TraceStimulus.cs").read_text(encoding="utf-8")
 _stimulus_text = (root / "GlassUIStudio/Services/TraceStimulus.cs").read_text(encoding="utf-8")
@@ -1061,23 +1063,26 @@ assert "g_sessionFromGetDc" in paint_trace
 assert "TraceSessionPivot" not in xaml and "TraceSessionCompatDcPivotItem" not in xaml
 assert "TraceSessionPivot_SelectionChanged" not in main_cs
 assert "LibraryPivot" in xaml and "TraceRoleFilter" in main_cs
-assert "TraceThreadTabView" in xaml and "TabItemsSource=\"{x:Bind TraceThreads, Mode=OneWay}\"" in xaml
-assert 'IsAddTabButtonVisible="False"' in xaml
+assert "TraceThreadTabView" in xaml and "ThreadTabHost" in xaml
+_tab_host_cs = (root / "GlassUIStudio/ThreadTabHost.xaml.cs").read_text(encoding="utf-8")
+assert "TraceThreadContentTemplate" in _tab_host_cs and "ContentPresenter" in _tab_host_cs
+assert "_presenters" in _tab_host_cs and "TabViewItem" not in xaml and "TabViewItem" not in main_cs
+assert "<TabView " not in xaml
 assert 'TabCloseRequested="TraceThreadTabView_TabCloseRequested"' in xaml
-assert 'IsClosable="True"' in xaml
-assert "args.Item as TraceThreadLogViewModel" in main_cs
+assert "Close_Click" in tab_host_xaml
+assert "var thread = args.Thread;" in main_cs
 assert "TraceThreads.RemoveAt(index)" in main_cs
 assert "Trace_ThreadHeaderFormat" in main_cs
 # RootNodes passes a TreeViewNode to ItemTemplate. TraceLogTreeNode exposes
 # the row as Row so the custom template keeps strongly typed x:Bind bindings.
-_trace_row_xaml = xaml[xaml.index('x:DataType="services:TraceLogTreeNode"'):]
+_trace_row_xaml = tab_host_xaml[tab_host_xaml.index('x:DataType="services:TraceLogTreeNode"'):]
 assert 'Text="{x:Bind Row.ApiPrefix}"' in _trace_row_xaml and 'Text="{x:Bind Row.ApiTextBody}"' in _trace_row_xaml
 assert 'Text="{x:Bind Row.AnomalyText, Mode=OneWay}"' in _trace_row_xaml
 assert _trace_row_xaml.index('Text="{x:Bind Row.ApiTextBody}"') < _trace_row_xaml.index(
     'Text="{x:Bind Row.AnomalyText, Mode=OneWay}"')
 # Check the attribute through XML rather than depending on attribute order or
 # on Loaded being the first attribute on <TreeView>. The handler is required.
-_trace_xaml_root = ET.fromstring(xaml)
+_trace_xaml_root = ET.fromstring(tab_host_xaml)
 _trace_parents = {child: parent for parent in _trace_xaml_root.iter() for child in parent}
 _anomaly_text = next(
     element for element in _trace_xaml_root.iter()
@@ -1090,10 +1095,12 @@ assert [column.attrib.get("Width") for column in _api_columns] == ["Auto", "*"]
 _trace_tree = next(
     element for element in _trace_xaml_root.iter()
     if element.tag.rsplit("}", 1)[-1] == "TreeView"
-    and element.attrib.get("Loaded") == "TraceLogTree_Loaded")
-assert _trace_tree.attrib["PreviewKeyDown"] == "TraceLogTree_KeyDown"
+    and element.attrib.get("ItemContainerStyle") == "{StaticResource TraceLogTreeItemStyle}")
+# Tree events are wired in code by the persistent host (no XAML handlers).
+assert "tree.Loaded +=" in _tab_host_cs and "tree.PreviewKeyDown +=" in _tab_host_cs
+assert "TraceTreeLoaded += TraceLogTree_Loaded" in main_cs
 assert _trace_tree.attrib["ItemContainerStyle"] == "{StaticResource TraceLogTreeItemStyle}"
-assert '<TreeView.ItemContainerTransitions>' in xaml and '<TransitionCollection />' in xaml
+assert '<TreeView.ItemContainerTransitions>' in tab_host_xaml and '<TransitionCollection />' in tab_host_xaml
 assert 'Row.AnimationOffsetY, Mode=OneWay' in _trace_row_xaml
 assert 'Row.AnimationOpacity, Mode=OneWay' in _trace_row_xaml
 assert 'Width="{x:Bind Row.IndentWidth, Mode=OneWay}"' in _trace_row_xaml

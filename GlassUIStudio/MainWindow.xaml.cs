@@ -138,6 +138,25 @@ public sealed partial class MainWindow : Window
         ActivateWindowDwellBox.IsEnabled = _activateWindowBeforeTrace;
         _syncingActivateWindow = false;
         _traceClient.TraceCorrected += OnProbeTraceCorrected;
+        // Вкладки потоков: ThreadTabHost держит дерево каждого потока в
+        // визуальном дереве постоянно (переключение — только Visibility);
+        // события деревьев и заголовков колонок пробрасываются сюда.
+        TraceThreadTabView.ItemsSource = TraceThreads;
+        TraceThreadTabView.TraceTreeLoaded += TraceLogTree_Loaded;
+        TraceThreadTabView.TraceTreeUnloaded += TraceLogTree_Unloaded;
+        TraceThreadTabView.TraceTreeSizeChanged += TraceLogTree_SizeChanged;
+        TraceThreadTabView.TraceTreeDataContextChanged += TraceLogTree_DataContextChanged;
+        TraceThreadTabView.TraceTreePreviewKeyDown += (s, a) => TraceLogTree_KeyDown(s, (KeyRoutedEventArgs)a);
+        TraceThreadTabView.TraceTreeNodeSelectionChanged += TraceLogTree_SelectionChanged;
+        TraceThreadTabView.TraceTreeContextRequested += (s, a) => TraceList_ContextRequested(s, (ContextRequestedEventArgs)a);
+        TraceThreadTabView.TraceTreeDoubleTapped += (s, a) => TraceLogTree_DoubleTapped(s, (DoubleTappedRoutedEventArgs)a);
+        TraceThreadTabView.TraceTreeExpanding += TraceLogTree_Expanding;
+        TraceThreadTabView.TraceTreeCollapsed += TraceLogTree_Collapsed;
+        TraceThreadTabView.LogColumnHeaderPointerPressed += (s, a) => LogColumnHeader_PointerPressed(s, (PointerRoutedEventArgs)a);
+        TraceThreadTabView.LogColumnHeaderPointerMoved += (s, a) => LogColumnHeader_PointerMoved(s, (PointerRoutedEventArgs)a);
+        TraceThreadTabView.LogColumnHeaderPointerReleased += (s, a) => LogColumnHeader_PointerReleased(s, (PointerRoutedEventArgs)a);
+        TraceThreadTabView.LogColumnHeaderPointerEntered += (s, a) => LogColumnHeader_PointerEntered(s, (PointerRoutedEventArgs)a);
+        TraceThreadTabView.LogColumnHeaderPointerExited += (s, a) => LogColumnHeader_PointerExited(s, (PointerRoutedEventArgs)a);
         TraceStimulusCombo.SelectedIndex = (int)_traceStimulusMode;
         TraceButton.IsEnabled = !_autoProbe;
         RefreshHookBlockedState();
@@ -1287,8 +1306,7 @@ public sealed partial class MainWindow : Window
             }
             RefreshTraceLogHeaders();
         }
-        else if (TraceThreadTabView?.SelectedItem is TabViewItem item &&
-                 item.DataContext is TraceThreadLogViewModel thread)
+        else if (GetActiveTraceThread() is { } thread)
         {
             ApplyWidths(thread.Rows);
             UpdateTraceContentWidth(thread);
@@ -2347,7 +2365,7 @@ public sealed partial class MainWindow : Window
             return thread;
         if (tree.Tag is TraceThreadLogViewModel taggedThread)
             return taggedThread;
-        return FindAncestor<TabViewItem>(tree)?.DataContext as TraceThreadLogViewModel;
+        return FindAncestor<ContentPresenter>(tree)?.Content as TraceThreadLogViewModel;
     }
 
     private List<TreeView> FindTraceLogTrees(TraceThreadLogViewModel thread)
@@ -2510,13 +2528,11 @@ public sealed partial class MainWindow : Window
 
     private void TraceThreadTabView_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
-        if (sender is not TabView tabView)
-            return;
-        // A tab can retain its own SelectedNode while it is not visible. Keep
-        // only the visible tab's row marked, and let Loaded/SelectionChanged
-        // synchronize the row once the new tab's visual tree exists.
-        var tree = tabView.SelectedItem is TabViewItem { IsLoaded: true } item
-            ? FindDescendant<TreeView>(item)
+        // Деревья потоков постоянны (ThreadTabHost): выбранное дерево уже
+        // в визуальном дереве и загружено — синхронизируем выделение
+        // сразу, без пересборки при возврате на вкладку.
+        var tree = GetActiveTraceThread() is { } thread
+            ? FindTraceLogTrees(thread).FirstOrDefault(candidate => candidate.IsLoaded)
             : null;
         if (tree is null)
             SetSelectedTraceLogRow(null, null);
@@ -2526,20 +2542,17 @@ public sealed partial class MainWindow : Window
     }
 
     private void TraceThreadTabView_TabCloseRequested(
-        TabView sender, TabViewTabCloseRequestedEventArgs args)
+        object sender, ThreadTabCloseRequestedEventArgs args)
     {
-        // TabItemsSource generates TabViewItem containers. Remove the data
-        // item, not the container, so the corresponding analysis is discarded
-        // together with its tab.
-        var thread = args.Item as TraceThreadLogViewModel ??
-                     args.Tab.DataContext as TraceThreadLogViewModel;
-        if (thread is null)
-            return;
+        // Удаление потока из TraceThreads убирает его вкладку и постоянный
+        // презентер хоста (ThreadTabHost следит за коллекцией), анализ
+        // отбрасывается вместе с вкладкой.
+        var thread = args.Thread;
         var index = TraceThreads.IndexOf(thread);
         if (index < 0)
             return;
 
-        var selectedIndex = sender.SelectedIndex;
+        var selectedIndex = TraceThreadTabView.SelectedIndex;
         var selectedThread = selectedIndex >= 0 && selectedIndex < TraceThreads.Count
             ? TraceThreads[selectedIndex] : null;
 
@@ -2564,11 +2577,11 @@ public sealed partial class MainWindow : Window
         }
 
         if (selectedThread is null || ReferenceEquals(selectedThread, thread))
-            sender.SelectedIndex = Math.Min(index, TraceThreads.Count - 1);
+            TraceThreadTabView.SelectedIndex = Math.Min(index, TraceThreads.Count - 1);
         else
         {
             var newSelectedIndex = TraceThreads.IndexOf(selectedThread);
-            sender.SelectedIndex = newSelectedIndex >= 0 ? newSelectedIndex : 0;
+            TraceThreadTabView.SelectedIndex = newSelectedIndex >= 0 ? newSelectedIndex : 0;
         }
         RefreshTraceLogHeaders();
         UpdateTraceUiState();
@@ -2919,9 +2932,6 @@ public sealed partial class MainWindow : Window
                 return TraceThreads[tabView.SelectedIndex];
             if (tabView.SelectedItem is TraceThreadLogViewModel selectedThread)
                 return selectedThread;
-            if (tabView.SelectedItem is TabViewItem item &&
-                item.DataContext is TraceThreadLogViewModel itemThread)
-                return itemThread;
         }
         if (GetActiveTraceLogTree() is { } tree)
             return TraceThreadForTree(tree);
@@ -2930,21 +2940,13 @@ public sealed partial class MainWindow : Window
 
     private TreeView? GetActiveTraceLogTree()
     {
-        if (TraceThreadTabView is { } tabView)
+        // Дерево активного потока постоянно в хосте (ThreadTabHost) —
+        // достаточно найти его в визуальном дереве по владельцу-потоку.
+        if (GetActiveTraceThread() is { } thread)
         {
-            if (tabView.SelectedIndex >= 0 &&
-                tabView.ContainerFromIndex(tabView.SelectedIndex) is TabViewItem { IsLoaded: true } indexedItem &&
-                FindDescendant<TreeView>(indexedItem) is { } indexedTree)
-                return indexedTree;
-            if (tabView.SelectedItem is TraceThreadLogViewModel selectedThread)
-            {
-                foreach (var candidate in FindTraceLogTrees(selectedThread))
-                    if (candidate.IsLoaded)
-                        return candidate;
-            }
-            if (tabView.SelectedItem is TabViewItem { IsLoaded: true } item &&
-                FindDescendant<TreeView>(item) is { } tree)
-                return tree;
+            foreach (var candidate in FindTraceLogTrees(thread))
+                if (candidate.IsLoaded)
+                    return candidate;
         }
         return _selectedTraceLogTree;
     }
