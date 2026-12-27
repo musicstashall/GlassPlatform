@@ -1148,6 +1148,7 @@ public sealed partial class MainWindow : Window
     private DispatcherTimer? _studioActivationRetryTimer;
     private int _studioActivationRetryCount;
     private int _studioActivationHoldTicks;
+    private bool _studioTopmostForActivation;
     private string _studioActivationRetryReason = "";
     private const int StudioActivationMaxRetries = 30;
     private const int StudioActivationHoldTicks = 5;
@@ -1191,6 +1192,18 @@ public sealed partial class MainWindow : Window
         }
         if (hwnd == IntPtr.Zero || NativeMethods.GetForegroundWindow() == hwnd)
             return hwnd != IntPtr.Zero;
+        var foreground = NativeMethods.GetForegroundWindow();
+        if (foreground != IntPtr.Zero && foreground != hwnd && IsTopmostWindow(foreground))
+        {
+            // Foreground-окно в topmost-банде: обычная активация ставит студию
+            // в foreground, но поверх topmost-окна она не поднимается —
+            // пользователь видит её «позади». Входим в банду только на время
+            // этой активации (выход — ReleaseStudioTopmost при отводе фокуса).
+            NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE);
+            _studioTopmostForActivation = true;
+            StudioLog.Info($"studio window raised to topmost band over foreground 0x{foreground.ToInt64():X}");
+        }
         if (NativeMethods.IsIconic(hwnd))
         {
             // Свёрнутое окно SetForegroundWindow «активирует» невидимо: окно
@@ -1207,6 +1220,31 @@ public sealed partial class MainWindow : Window
         {
         }
         return NativeMethods.TryActivateWindow(hwnd);
+    }
+
+    private static bool IsTopmostWindow(IntPtr hwnd) =>
+        (NativeMethods.GetWindowLong32(hwnd, NativeMethods.GWL_EXSTYLE) & NativeMethods.WS_EX_TOPMOST) != 0;
+
+    private void ReleaseStudioTopmost()
+    {
+        if (!_studioTopmostForActivation)
+            return;
+        _studioTopmostForActivation = false;
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            if (hwnd != IntPtr.Zero)
+            {
+                // NOACTIVATE: снятие банды не должно уводить foreground у окна,
+                // на которое пользователь только что переключился.
+                NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_NOTOPMOST, 0, 0, 0, 0,
+                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+                StudioLog.Info("studio window left topmost band");
+            }
+        }
+        catch
+        {
+        }
     }
 
     private void StartStudioActivationRetry(string reason)
@@ -1241,6 +1279,7 @@ public sealed partial class MainWindow : Window
         _studioActivationRetryTimer?.Stop();
         _studioActivationRetryCount = 0;
         _studioActivationHoldTicks = 0;
+        ReleaseStudioTopmost();
     }
 
     private void OnStudioActivationRetryTick(object? sender, object? e)
@@ -1250,7 +1289,17 @@ public sealed partial class MainWindow : Window
             _studioActivationHoldTicks--;
             if (!IsStudioForeground())
                 TryActivateStudioWindow();
-            if (_studioActivationHoldTicks <= 0)
+            if (_studioActivationHoldTicks <= 0 &&
+                (!_studioTopmostForActivation || !IsStudioForeground()))
+                StopStudioActivationRetry();
+            return;
+        }
+        if (_studioTopmostForActivation)
+        {
+            // Удержание истекло, студия всё ещё в topmost-банде и foreground:
+            // держим только наблюдение и выходим из банды, когда
+            // пользователь сам переключает фокус на другое окно.
+            if (!IsStudioForeground())
                 StopStudioActivationRetry();
             return;
         }

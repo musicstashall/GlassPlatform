@@ -31,6 +31,7 @@ public static class NativeMethods
     public const uint SWP_SHOWWINDOW = 0x0040;
     public static readonly IntPtr HWND_TOP = IntPtr.Zero;
     public static readonly IntPtr HWND_TOPMOST = new(-1);
+    public static readonly IntPtr HWND_NOTOPMOST = new(-2);
     public const uint WM_DESTROY = 0x0002;
     public const uint WM_CLOSE = 0x0010;
     public const uint WM_LBUTTONDOWN = 0x0201;
