@@ -116,23 +116,33 @@
                         </Grid>
                     </TitleBar.Content>
                 </TitleBar>
-                <!-- CommandBar под заголовком: слева Открыть | Сохранить, Применить
-                     (Content прижимает к левому краю — PrimaryCommands всегда справа),
-                     справа кнопка платформы. Обработчики команд пока только журналируют. -->
-                <CommandBar DefaultLabelPosition="Right" Background="Transparent">
-                    <CommandBar.Content>
-                        <StackPanel Orientation="Horizontal">
-                            <AppBarButton x:Name="CommandOpenButton" Icon="OpenFile" LabelPosition="Horizontal" Click="CommandBar_Open_Click" />
+                <!-- CommandBar под заголовком: PrimaryCommands всегда справа, а подпись
+                     справа от иконки задаёт только DefaultLabelPosition бара (у
+                     LabelPosition отдельно лишь Default/Collapsed), поэтому полоса —
+                     два CommandBar: левый в колонке Auto сжимается до своих кнопок
+                     у левого края (Открыть | Сохранить, Применить), правый на всю
+                     ширину держит кнопку платформы у правого края. Обработчики
+                     команд пока только журналируют. -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <CommandBar Grid.Column="0" DefaultLabelPosition="Right" Background="Transparent">
+                        <CommandBar.PrimaryCommands>
+                            <AppBarButton x:Name="CommandOpenButton" Icon="OpenFile" Click="CommandBar_Open_Click" />
                             <AppBarSeparator />
-                            <AppBarButton x:Name="CommandSaveButton" Icon="Save" LabelPosition="Horizontal" Click="CommandBar_Save_Click" />
-                            <AppBarButton x:Name="CommandApplyButton" Icon="Accept" LabelPosition="Horizontal" Click="CommandBar_Apply_Click" />
-                        </StackPanel>
-                    </CommandBar.Content>
-                    <CommandBar.PrimaryCommands>
-                        <AppBarToggleButton x:Name="PlatformToggleButton" Icon="Play"
-                                            Checked="PlatformToggle_Checked" Unchecked="PlatformToggle_Unchecked" />
-                    </CommandBar.PrimaryCommands>
-                </CommandBar>
+                            <AppBarButton x:Name="CommandSaveButton" Icon="Save" Click="CommandBar_Save_Click" />
+                            <AppBarButton x:Name="CommandApplyButton" Icon="Accept" Click="CommandBar_Apply_Click" />
+                        </CommandBar.PrimaryCommands>
+                    </CommandBar>
+                    <CommandBar Grid.Column="1" DefaultLabelPosition="Right" Background="Transparent">
+                        <CommandBar.PrimaryCommands>
+                            <AppBarToggleButton x:Name="PlatformToggleButton" Icon="Play"
+                                                Checked="PlatformToggle_Checked" Unchecked="PlatformToggle_Unchecked" />
+                        </CommandBar.PrimaryCommands>
+                    </CommandBar>
+                </Grid>
             </StackPanel>
         </Border>
 
