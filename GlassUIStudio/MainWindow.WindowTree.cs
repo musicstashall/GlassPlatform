@@ -1213,7 +1213,7 @@ public sealed partial class MainWindow : Window
     // «Задать правило» (реализуется позже). Узел под курсором ищем обходом
     // визуального дерева, как кнопку-глаз: шаблон помечает PointerPressed
     // handled, поэтому обработчик висит на самом TreeView.
-    private void WindowTreeView_ContextRequested(object sender, ContextRequestedEventArgs e)
+    private void WindowTreeView_ContextRequested(UIElement sender, ContextRequestedEventArgs e)
     {
         if (sender is not TreeView treeView)
             return;
@@ -1264,7 +1264,9 @@ public sealed partial class MainWindow : Window
 
     private static TreeViewItem? FindTreeItemAtPoint(TreeView treeView, ContextRequestedEventArgs e)
     {
-        var point = e.GetCurrentPoint(treeView).Position;
+        // У ContextRequestedEventArgs нет GetCurrentPoint: позиция — TryGetPosition.
+        if (!e.TryGetPosition(treeView, out var point))
+            return null;
         TreeViewItem? best = null;
         double bestArea = double.MaxValue;
         var stack = new Stack<DependencyObject>();

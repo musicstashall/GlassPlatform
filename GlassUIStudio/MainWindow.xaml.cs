@@ -214,7 +214,7 @@ public sealed partial class MainWindow : Window
         // Контекстное меню узла дерева окна: шаблон TreeViewItem помечает
         // PointerPressed handled, ContextRequested ловим на самом TreeView.
         WindowTreeView.AddHandler(UIElement.ContextRequestedEvent,
-            new Microsoft.UI.Xaml.Input.ContextRequestedEventHandler(WindowTreeView_ContextRequested), true);
+            new Windows.Foundation.TypedEventHandler<UIElement, ContextRequestedEventArgs>(WindowTreeView_ContextRequested), true);
         // Шапка: ToggleButton платформы актуален без перезапуска студии —
         // внешняя остановка (Планировщик/LogViewer) видна в течение 2 с.
         _platformTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
