@@ -5,9 +5,11 @@ namespace GlassSettings.Services;
 
 /// <summary>
 /// Уведомления о новых автоотчётах платформы (нативный путь HostCrashAutoReport).
-/// Следит за каталогом отчётов; тост показывается только для свежих отчётов
-/// БЕЗ companion — ручная генерация через диалог companion пишет и повторно
-/// не уведомляется. Нативный фильтр причастности (этап 4) уже отсёк дампы,
+/// Следит за каталогом отчётов; тост показывается только для свежих отчётов,
+/// сформированных автоматически хостовым процессом, — наличие строки
+/// Collector у второй строки файла (см. IsHostAutoReport). Ручная генерация
+/// пользователем в GlassSettings такой строки не пишет и не уведомляется.
+/// Нативный фильтр причастности (этап 4) уже отсёк дампы,
 /// где Glass-модулей в процессе не было, поэтому сам факт тоста означает
 /// «платформа была инжектнута в упавший процесс». Кнопка тоста добавляет
 /// процесс в BlockList (исключения платформы).
@@ -17,6 +19,13 @@ public sealed class CrashAutoReportNotifyService : IDisposable
     private static readonly Regex NativeReportNameRegex = new(
         @"^(.+\.exe)\.\d+$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // Маркер хост-автоотчёта: вторую строку пишет только нативный коллектор
+    // GlassSettings.Native (GlassSettings_GenerateCrashReportFileV1), который
+    // запускает хостовый процесс через rundll32. Managed-отчёты ручной
+    // генерации в GlassSettings такой строки не содержат.
+    private const string HostCollectorLine =
+        "Collector: GlassSettings.Native (GlassSettings_GenerateCrashReportFileV1)";
 
     private readonly object _gate = new();
     private readonly HashSet<string> _seenReports = new(StringComparer.OrdinalIgnoreCase);
@@ -104,8 +113,12 @@ public sealed class CrashAutoReportNotifyService : IDisposable
     {
         try
         {
-            // Ручные отчёты (диалог) имеют companion — не уведомляем повторно.
-            if (File.Exists(CrashReportCatalog.GetCompanionJsonPath(reportPath)))
+            // Уведомляем только об автоотчётах хостового процесса. Ручные
+            // отчёты, сформированные пользователем в GlassSettings, не
+            // уведомляем: у них нет строки Collector нативного коллектора.
+            // Companion здесь больше не маркер ручной генерации (диалог его
+            // не пишет, а удаляет как legacy), поэтому его не используем.
+            if (!IsHostAutoReport(reportPath))
                 return;
 
             var exeName = TryExtractExeName(reportPath);
@@ -115,6 +128,36 @@ public sealed class CrashAutoReportNotifyService : IDisposable
         {
             // Тост — ancillary: падение уведомления не должно ломать watcher.
         }
+    }
+
+    /// <summary>
+    /// Признак автоотчёта хостового процесса: в шапке файла нативный коллектор
+    /// GlassSettings.Native пишет строку Collector (вторая строка отчёта).
+    /// Управляемые отчёты ручной генерации такую строку не содержат. Читаем
+    /// только начало файла; сбой чтения — не автоотчёт (fail-closed: тост не
+    /// показываем, чтобы вручную созданный отчёт не уведомлялся).
+    /// </summary>
+    private static bool IsHostAutoReport(string reportPath)
+    {
+        try
+        {
+            using var stream = new FileStream(
+                reportPath, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var characters = 0;
+            while (characters < 32 * 1024 && reader.ReadLine() is { } line)
+            {
+                characters += line.Length + 1;
+                if (string.Equals(line.Trim(), HostCollectorLine, StringComparison.Ordinal))
+                    return true;
+            }
+        }
+        catch
+        {
+            // Не смогли прочитать шапку — не считаем отчёт хост-автоотчётом.
+        }
+        return false;
     }
 
     /// <summary>
