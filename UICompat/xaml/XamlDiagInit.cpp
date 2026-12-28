@@ -475,8 +475,14 @@ namespace
         return hr;
     }
 
-    // ShellHost QS (лог H12/H14): ControlCenter SHOW при cx=cy=0; sibling CoreWindow 1×1
-    // раньше крал CAS IXDE → Advise на пустом дереве. IXDE только с sized ControlCenterWindow.
+    // ShellHost: источник IXDE — UI-поток ControlCenterWindow при ЛЮБОМ размере.
+    // Раньше IXDE откладывался до sized CC (лог H12/H14: sibling CoreWindow 1×1
+    // крал CAS → Advise на пустом дереве), но NC по клику на часы CC не надувает:
+    // в полном цикле 19:11 CC оставался 0×0 на обоих AttachExisting, и IXDE за
+    // сессию не встал ни разу (стоп: «IXDE не поднят»). Размер CC для установки
+    // не нужен: sized-показ QS догонит CatchUp повторным Notify после успеха
+    // (Init при g_ixdeSucceeded), а NC-панель приходит VTC после Advise.
+    // CoreWindow-sibling по-прежнему defer.
     [[nodiscard]] bool ShouldDeferShellHostIxde(HWND hwnd) noexcept
     {
         if (!hwnd || !IsWindow(hwnd))
@@ -495,12 +501,8 @@ namespace
         if (_wcsicmp(cls, L"ControlCenterWindow") != 0)
             return true;
 
-        RECT rc{};
-        if (!GetClientRect(hwnd, &rc))
-            return true;
-        const int cx = rc.right - rc.left;
-        const int cy = rc.bottom - rc.top;
-        return cx <= 0 || cy <= 0;
+        // CC при 0×0 — валидный источник IXDE: поток тот же, что у sized CC.
+        return false;
     }
 
     // SEH: IXDE только с высокой панели NC (~360×1032).
@@ -604,6 +606,8 @@ namespace
             if (g_ixdeSucceeded.load(std::memory_order_acquire))
                 break;
         }
+        // Поток завершён (успех/исчерпание/abort): разрешаем взвести retry снова.
+        g_sehTallIxdeRetryArmed.store(false, std::memory_order_release);
     }
 
     void ScheduleSehTallIxdeRetry() noexcept
@@ -621,7 +625,9 @@ namespace
             g_sehTallIxdeRetryArmed.store(false, std::memory_order_release);
     }
 
-    [[nodiscard]] HWND FindSizedControlCenterWindowHwnd() noexcept
+    // Любой ControlCenterWindow (в т.ч. 0×0): источник IXDE — поток CC, не размер;
+    // sized-вариант предпочитается по площади.
+    [[nodiscard]] HWND FindControlCenterWindowHwnd() noexcept
     {
         if (!Shared::RootBackdropPolicy::IsShellHostProcess())
             return nullptr;
@@ -631,7 +637,7 @@ namespace
             DWORD pid;
             HWND best;
             int bestArea;
-        } ctx{ GetCurrentProcessId(), nullptr, 0 };
+        } ctx{ GetCurrentProcessId(), nullptr, -1 };
 
         EnumWindows(
             [](HWND hwnd, LPARAM lp) noexcept -> BOOL {
@@ -650,8 +656,6 @@ namespace
                     return TRUE;
                 const int cx = rc.right - rc.left;
                 const int cy = rc.bottom - rc.top;
-                if (cx <= 1 || cy <= 1)
-                    return TRUE;
                 const int area = cx * cy;
                 if (area > c->bestArea)
                 {
@@ -673,7 +677,7 @@ namespace
             if (ShouldAbortInstall()
                 || g_ixdeSucceeded.load(std::memory_order_acquire))
                 break;
-            const HWND sized = FindSizedControlCenterWindowHwnd();
+            const HWND sized = FindControlCenterWindowHwnd();
             if (!sized || ShouldAbortInstall())
                 continue;
             (void)RunFromWindowThread(
@@ -685,6 +689,8 @@ namespace
             if (g_ixdeSucceeded.load(std::memory_order_acquire))
                 break;
         }
+        // Поток завершён (успех/исчерпание/abort): разрешаем взвести retry снова.
+        g_shellHostSizedIxdeRetryArmed.store(false, std::memory_order_release);
     }
 
     void ScheduleShellHostSizedIxdeRetry() noexcept
