@@ -1,4 +1,5 @@
 #include "SharedPch.h"
+#include "GlassSync.h"
 #include <RootBackdropPolicy.h>
 #include <OpenGlassDwmPolicy.h>
 #include <RootPolicyQuery.h>
@@ -15,7 +16,7 @@ namespace Shared::RootBackdropPolicy
     {
         constexpr wchar_t kBackdropAppliedProp[] = L"GlassPlatform.RootBackdropApplied";
 
-        std::mutex              g_appliedHwndsMutex;
+        GlassMutex              g_appliedHwndsMutex;
         std::unordered_set<HWND> g_appliedHwnds;
 
         [[nodiscard]] bool EqualsClassImpl(const wchar_t* a, const wchar_t* b) noexcept
@@ -263,7 +264,7 @@ namespace Shared::RootBackdropPolicy
             return;
         (void)SetPropW(hWnd, kBackdropAppliedProp, reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(1)));
         {
-            std::lock_guard<std::mutex> lock(g_appliedHwndsMutex);
+            GlassLockGuard<GlassMutex> lock(g_appliedHwndsMutex);
             g_appliedHwnds.insert(hWnd);
         }
     }
@@ -274,7 +275,7 @@ namespace Shared::RootBackdropPolicy
             return;
         (void)RemovePropW(hWnd, kBackdropAppliedProp);
         {
-            std::lock_guard<std::mutex> lock(g_appliedHwndsMutex);
+            GlassLockGuard<GlassMutex> lock(g_appliedHwndsMutex);
             g_appliedHwnds.erase(hWnd);
         }
     }
@@ -288,7 +289,7 @@ namespace Shared::RootBackdropPolicy
 
     std::vector<HWND> SnapshotGlassAppliedRootHwnds() noexcept
     {
-        std::lock_guard<std::mutex> lock(g_appliedHwndsMutex);
+        GlassLockGuard<GlassMutex> lock(g_appliedHwndsMutex);
         return std::vector<HWND>(g_appliedHwnds.begin(), g_appliedHwnds.end());
     }
 }
