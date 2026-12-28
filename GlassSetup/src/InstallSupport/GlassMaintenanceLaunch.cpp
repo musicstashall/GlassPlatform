@@ -675,7 +675,8 @@ bool FinalizeControllerStartup(bool ready) noexcept {
         if(find!=INVALID_HANDLE_VALUE){
             do {
                 const std::wstring name=data.cFileName;
-                const std::string ascii(name.begin(),name.end());
+                std::string ascii;ascii.reserve(name.size());
+                for(wchar_t c:name)ascii.push_back(static_cast<char>(c)); // имя файла: сужение осознанное
                 const bool stageFolder=name.rfind(L"Stage-",0)==0;
                 if(stageFolder&&(data.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)&&
                    !(data.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)&&ascii!=active.substr(0,64)) {
