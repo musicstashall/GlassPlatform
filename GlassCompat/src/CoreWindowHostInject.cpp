@@ -520,6 +520,13 @@ namespace
         const bool sched = IsRemoteProcessSchedulable(pid);
         if (!sched)
             LogSehPlmWakeFailureOnce(pid, pkg, hrEn, hrRes);
+        // DIAG (NC latency): HRESULT wake'а на КАЖДОЙ попытке (успех — тоже), тик для host-таймлайна.
+        DebugLog(
+            DBG_IMPORTANT,
+            L"[GlassCompat][CWInject][Diag] wake tick=%llu pid=%u pkg=%s hrEnable=%08X hrResume=%08X sched=%d",
+            static_cast<unsigned long long>(GetTickCount64()),
+            static_cast<unsigned>(pid), pkg.c_str(),
+            static_cast<unsigned>(hrEn), static_cast<unsigned>(hrRes), sched ? 1 : 0);
 
         if (needUninit)
             CoUninitialize();
@@ -606,14 +613,28 @@ namespace
                 : nullptr;
             if (pLoad)
             {
+                // DIAG (NC latency): tickCreate->dllmainTick (SEH) покажет, стартует ли поток внутри сразу.
+                const ULONGLONG tickCreate = GetTickCount64();
                 HANDLE hThread = CreateRemoteThread(hProcess, nullptr, 0, pLoad, remote, 0, nullptr);
+                const DWORD gleCreate = hThread ? 0 : GetLastError();
+                DWORD waitRes = WAIT_FAILED;
+                ULONGLONG tickWaitDone = GetTickCount64();
                 if (hThread)
                 {
                     // ≤2s: иначе Refresh блокирует MsgWait хоста → /stop «не останавливается».
-                    WaitForSingleObject(hThread, 2000);
+                    waitRes = WaitForSingleObject(hThread, 2000);
+                    tickWaitDone = GetTickCount64();
                     CloseHandle(hThread);
                     ok = ModuleLoadedInProcess(pid, loadedLeafName);
                 }
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassCompat][CWInject][Diag] load pid=%u dll=%s tickCreate=%llu tickWaitDone=%llu waitRes=%lu ok=%d gleCreate=%lu",
+                    static_cast<unsigned>(pid), loadedLeafName,
+                    static_cast<unsigned long long>(tickCreate),
+                    static_cast<unsigned long long>(tickWaitDone),
+                    static_cast<unsigned long>(waitRes), ok ? 1 : 0,
+                    static_cast<unsigned long>(gleCreate));
             }
         }
 
@@ -1504,13 +1525,25 @@ namespace GlassCompat::CoreWindowHostInject
                     // (HR14 skip_seh_crt сломал NC custom; @85242 freeze→WerFault).
                     // HR18: перед skip — PLM thaw (IPackageDebugSettings EnableDebugging+Resume).
                     // Start/Search — тот же job freeze, что SEH.
-                    if (IsPlmFreezableCwHostExe(pe.szExeFile)
-                        && !IsRemoteProcessSchedulable(pid))
+                    if (IsPlmFreezableCwHostExe(pe.szExeFile))
                     {
-                        if (!(TrySehPlmWake(pid) && IsRemoteProcessSchedulable(pid)))
+                        // DIAG (NC latency): таймлайн хоста click->attach. Без изменения поведения:
+                        // sched0=true — как раньше, без wake; false — wake + повторный probe.
+                        const bool sched0 = IsRemoteProcessSchedulable(pid);
+                        DebugLog(
+                            DBG_IMPORTANT,
+                            L"[GlassCompat][CWInject][Diag] encounter tick=%llu pid=%u exe=%s sched0=%d",
+                            static_cast<unsigned long long>(GetTickCount64()),
+                            static_cast<unsigned>(pid), pe.szExeFile, sched0 ? 1 : 0);
+                        if (!sched0)
                         {
-                            InstallProcessHook(hSelf, pid);
-                            continue;
+                            const bool woke = TrySehPlmWake(pid);
+                            const bool sched1 = woke && IsRemoteProcessSchedulable(pid);
+                            if (!sched1)
+                            {
+                                InstallProcessHook(hSelf, pid);
+                                continue;
+                            }
                         }
                     }
                     if (IsRemoteLoadCoolingDown(pid))

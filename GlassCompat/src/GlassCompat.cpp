@@ -4036,7 +4036,8 @@ namespace GlassCompat
         StartGuiThreadIfNeeded();
 
 
-        DebugLog(L"[GlassCompat][Core] Initialize: END");
+        DebugLog(L"[GlassCompat][Core] Initialize: END dllmainTick=%llu",
+            static_cast<unsigned long long>(GlassCompat::DllMainTick()));
         return true;
     }
 

@@ -277,9 +277,21 @@ static void WriteRejectedSlot(const wchar_t* exeName) noexcept
         exeName);
 }
 
+static ULONGLONG g_glassDllMainTickMs = 0;
+
+namespace GlassCompat
+{
+    ULONGLONG DllMainTick() noexcept
+    {
+        return g_glassDllMainTickMs;
+    }
+}
+
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved)
 {
     (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH)
+        g_glassDllMainTickMs = GetTickCount64();
 
     switch (reason)
     {

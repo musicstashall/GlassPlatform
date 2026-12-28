@@ -60,5 +60,7 @@ namespace GlassCompat
     /// дальше тишина). Без этого у процесса нет ни GUI-потока, ни minimal watcher'а —
     /// после стопа он держит наши модули вечно. Вызывается из DllMain (attach).
     void EnsureAttachWatcher() noexcept;
+    /// DIAG (NC latency): GetTickCount64() на входе DllMain PROCESS_ATTACH; 0 — не выставлялся.
+    ULONGLONG DllMainTick() noexcept;
     bool RequestShutdown();
 }
