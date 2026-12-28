@@ -724,7 +724,11 @@ public sealed partial class InjectRuntimeModuleTable : UserControl
             // Точка в колонке Task окрашивается предупреждающим цветом с tooltip.
             bool taskbarLoaded = bits.HasFlag(NativeHostInterop.InjectModuleBits.Taskbar);
             bool taskbarVisualTreeActive = (entry.DiagFlags & (uint)NativeHostInterop.InjectDiagFlags.TaskbarVisualTree) != 0;
-            var taskbarWarningBrush = (taskbarLoaded && !taskbarVisualTreeActive)
+            // Жёлтая подсветка «не поднялась» — только при живой платформе
+            // (Beacon Active): после стопа клетка показывает общий маяк
+            // строки (Residual-красный), а не стартовое состояние.
+            var taskbarWarningBrush = (taskbarLoaded && !taskbarVisualTreeActive
+                    && entry.Beacon == InjectRuntimeBeacon.Active)
                 ? ProcessStatusColors.Starting
                 : null;
 

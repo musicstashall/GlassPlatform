@@ -989,6 +989,18 @@ public sealed class InjectRuntimeMonitor
         var scanByPid = scan.ToDictionary(s => s.Pid, s => s);
         var list = new List<InjectRuntimeEntry>();
 
+        // Sweep после стопа: InstanceMutex хоста жив ещё всю фазу
+        // ForceUnloadResiduals (~20 с), поэтому platformRunning из мьютекса
+        // в это окно врёт «работает». Признак реального стопа в sweep —
+        // слоты перешли в Unloading/Unloaded, либо рабочих слотов нет в
+        // принципе (только отвергнутые). По нему неподтверждённые
+        // отвергнутые строки не удерживаем жёлтыми до выхода хоста.
+        var sweepAfterStop = residualSweep && slots.Length > 0 && (
+            slots.Any(static s => s.State is NativeHostInterop.InjectState.Unloading
+                or NativeHostInterop.InjectState.Unloaded)
+            || slots.All(static s => s.Kind is NativeHostInterop.InjectKind.RejectedBlockList
+                or NativeHostInterop.InjectKind.RejectedForbidden));
+
         if (platformRunning)
         {
             var seenSlotPids = new HashSet<uint>();
@@ -1051,6 +1063,13 @@ public sealed class InjectRuntimeMonitor
                     // ставим — там watcher есть, кнопка нужна для ручного force.
                     if (!stateResidual && !scanHit && scanValid)
                         loadUnconfirmed = true;
+
+                    // Sweep после стопа: DLL не подтверждена и признаков
+                    // выгрузки нет — строку не добавляем, WithFade догорает
+                    // её по шаблону прошлого тика (жёлтое → пусто за ≤6 тиков),
+                    // а не держит до «пинка» (выхода хоста с InstanceMutex).
+                    if (sweepAfterStop && !stateResidual && !scanHit && scanValid)
+                        continue;
                 }
                 else if (slot.State is NativeHostInterop.InjectState.Unloading
                     or NativeHostInterop.InjectState.Unloaded)
