@@ -6,13 +6,13 @@ namespace GlassSettings.Services;
 /// <summary>
 /// Уведомления о новых автоотчётах платформы (нативный путь HostCrashAutoReport).
 /// Следит за каталогом отчётов; тост показывается только для свежих отчётов,
-/// сформированных автоматически хостовым процессом, — наличие строки
-/// Collector у второй строки файла (см. IsHostAutoReport). Ручная генерация
+/// сформированных автоматически хостовым процессом, — точная пара строк
+/// заголовка и Collector в начале файла (см. IsHostAutoReport). Ручная генерация
 /// пользователем в GlassSettings такой строки не пишет и не уведомляется.
-/// Нативный фильтр причастности (этап 4) уже отсёк дампы,
-/// где Glass-модулей в процессе не было, поэтому сам факт тоста означает
-/// «платформа была инжектнута в упавший процесс». Кнопка тоста добавляет
-/// процесс в BlockList (исключения платформы).
+/// Нативный фильтр пропускает только дампы с полным инвентарем без Glass-модулей.
+/// Тост подтверждает автоматическую генерацию хостовым коллектором, но не доказывает
+/// инъекцию или участие Glass-модуля в exception path: Unknown inventory также может
+/// привести к отчёту. Кнопка тоста добавляет процесс в BlockList (исключения платформы).
 /// </summary>
 public sealed class CrashAutoReportNotifyService : IDisposable
 {
@@ -24,6 +24,7 @@ public sealed class CrashAutoReportNotifyService : IDisposable
     // GlassSettings.Native (GlassSettings_GenerateCrashReportFileV1), который
     // запускает хостовый процесс через rundll32. Managed-отчёты ручной
     // генерации в GlassSettings такой строки не содержат.
+    private const string HostReportHeaderLine = "GLASS PLATFORM CRASH REPORT (v1)";
     private const string HostCollectorLine =
         "Collector: GlassSettings.Native (GlassSettings_GenerateCrashReportFileV1)";
 
@@ -132,10 +133,11 @@ public sealed class CrashAutoReportNotifyService : IDisposable
 
     /// <summary>
     /// Признак автоотчёта хостового процесса: в шапке файла нативный коллектор
-    /// GlassSettings.Native пишет строку Collector (вторая строка отчёта).
-    /// Управляемые отчёты ручной генерации такую строку не содержат. Читаем
-    /// только начало файла; сбой чтения — не автоотчёт (fail-closed: тост не
-    /// показываем, чтобы вручную созданный отчёт не уведомлялся).
+    /// GlassSettings.Native пишет точный заголовок и строку Collector (первые две строки отчёта).
+    /// Управляемые отчёты ручной генерации такую пару строк не содержат. Читаем только
+    /// две строки шапки, не ищем маркер в произвольном тексте отчёта; сбой чтения —
+    /// не автоотчёт (fail-closed: тост не показываем, чтобы вручную созданный
+    /// отчёт не уведомлялся).
     /// </summary>
     private static bool IsHostAutoReport(string reportPath)
     {
@@ -145,13 +147,11 @@ public sealed class CrashAutoReportNotifyService : IDisposable
                 reportPath, FileMode.Open, FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(stream, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            var characters = 0;
-            while (characters < 32 * 1024 && reader.ReadLine() is { } line)
-            {
-                characters += line.Length + 1;
-                if (string.Equals(line.Trim(), HostCollectorLine, StringComparison.Ordinal))
-                    return true;
-            }
+            var headerLine = reader.ReadLine();
+            var collectorLine = reader.ReadLine();
+            if (string.Equals(headerLine?.Trim(), HostReportHeaderLine, StringComparison.Ordinal) &&
+                string.Equals(collectorLine?.Trim(), HostCollectorLine, StringComparison.Ordinal))
+                return true;
         }
         catch
         {

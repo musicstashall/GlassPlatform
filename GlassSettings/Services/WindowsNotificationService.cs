@@ -163,6 +163,7 @@ public static class WindowsNotificationService
     /// Показывает уведомление в Панели уведомлений Windows о готовом отчёте по минидампу.
     /// <paramref name="excludeExeName"/> — имя процесса для кнопки исключения
     /// (добавление в BlockList); null/невалидное — кнопка не добавляется.
+    /// <param name="summary">Optional attribution metadata; attribution does not gate host notifications.</param>
     /// </summary>
     public static bool TryNotifyCrashReportGenerated(
         string reportPath,
@@ -174,6 +175,7 @@ public static class WindowsNotificationService
         if (string.IsNullOrWhiteSpace(reportPath))
             return false;
 
+        // Attribution is diagnostic metadata, not proof of host generation or exception-path involvement.
         _ = summary;
         return ShowCrashReportToast(reportPath, excludeExeName);
     }

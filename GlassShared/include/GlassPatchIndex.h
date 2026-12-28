@@ -18,14 +18,16 @@ namespace GlassShared
     //
     // Формат указателе-свободный и стабильный между разрядностями:
     // заголовок, таблица записей (exe + смещения/длины JSON-документов),
-    // пул UTF-16-ключей и UTF-8 JSON. Двойной буфер A/B: запись идёт в
+    // пул UTF-16-ключей и UTF-8 JSON. Заголовок имеет фиксированный wire-
+    // размер 40 байт: generation занимает 8 байт, а trailing reserved — 4;
+    // reserved должен быть нулевым. Двойной буфер A/B: запись идёт в
     // неактивный слот, коммит-флаг выставляется последним; читатель берёт
     // валидный слот с большей генерацией. Ключ "*" — документы scope=all.
     inline constexpr uint32_t kGlassPatchIndexMagic = 0x31504947; // 'GPI1'
     inline constexpr uint32_t kGlassPatchIndexVersion = 1;
     inline constexpr wchar_t kGlassPatchIndexMappingA[] = L"Local\\GlassPatchIndex.A";
     inline constexpr wchar_t kGlassPatchIndexMappingB[] = L"Local\\GlassPatchIndex.B";
-    inline constexpr uint32_t kGlassPatchIndexHeaderBytes = 32;
+    inline constexpr uint32_t kGlassPatchIndexHeaderBytes = 40;
     inline constexpr uint32_t kGlassPatchIndexEntryBytes = 16;
 
     // Хост: разобрать enabledDirectory (только *.glasspatch), построить

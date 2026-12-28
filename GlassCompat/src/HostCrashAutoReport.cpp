@@ -6,7 +6,9 @@
 #include <cstdio>
 #include <cwctype>
 #include <iterator>
+#include <limits>
 #include <unordered_set>
+#include <vector>
 
 namespace
 {
@@ -656,7 +658,7 @@ namespace
         // Разбор не удался (битый/неполный дамп) — генерировать как раньше.
         Unknown = 0,
         Present = 1,
-        // Glass-модулей в инвентаре дампа нет: платформа в процессе не была.
+        // Complete loaded-module inventory contains no Glass modules.
         Absent = 2,
     };
 
@@ -696,7 +698,18 @@ namespace
         return true;
     }
 
-    // Та же конвенция имён, что ClassifyGlassModule в CrashGuard.
+    [[nodiscard]] bool IsDumpNameWhiteSpace(std::uint16_t ch) noexcept
+    {
+        // Char.IsWhiteSpace's UTF-16 White_Space set. Control characters are
+        // rejected separately before this check.
+        return ch == 0x20 || ch == 0xA0 || ch == 0x1680 ||
+               (ch >= 0x2000 && ch <= 0x200A) || ch == 0x2028 || ch == 0x2029 ||
+               ch == 0x202F || ch == 0x205F || ch == 0x3000;
+    }
+
+    // The host filter is deliberately conservative: retain CrashGuard's
+    // Glass*/WndCompat* prefixes and the explicit OpenGlass evidence used by
+    // the managed/native report readers. Presence is not exception attribution.
     [[nodiscard]] bool IsGlassModuleBaseName(const wchar_t* base) noexcept
     {
         return _wcsicmp(base, L"GlassCompat.dll") == 0
@@ -705,16 +718,16 @@ namespace
             || _wcsicmp(base, L"ExplorerCompat.dll") == 0
             || _wcsicmp(base, L"TaskbarCompat.dll") == 0
             || _wcsicmp(base, L"UICompat.dll") == 0
+            || _wcsicmp(base, L"OpenGlass.dll") == 0
             || _wcsnicmp(base, L"Glass", 5) == 0
             || _wcsnicmp(base, L"WndCompat", 9) == 0;
     }
 
-    // Фильтр автоотчёта по причастности (этап 4): ModuleListStream минидампа
-    // сканируется на Glass-модули. Нет ни одного — платформа в упавшем
-    // процессе не была, автоотчёт не нужен (ложный класс javaw 17584).
-    // Любой сбой разбора/границ — Unknown, и вызывающий генерирует отчёт
-    // консервативно, как раньше. Все смещения проверяются против размера
-    // файла; dump-controlled RVA никогда не разыменовываются напрямую.
+    // Stage 4 presence filter: a complete ModuleListStream with no Glass
+    // modules lets the host skip the auto-report. This is not exception-path
+    // attribution. Any parse/bounds failure stays Unknown and generates
+    // conservatively. All offsets are checked against the file size; dump-controlled
+    // RVAs are never dereferenced directly.
     [[nodiscard]] DumpGlassPresence ProbeDumpGlassPresence(const std::wstring& dumpPath) noexcept
     {
         HANDLE hFile = CreateFileW(
@@ -742,63 +755,173 @@ namespace
                     && dirOffset <= fileSize
                     && static_cast<std::uint64_t>(streamCount) * sizeof(MiniDumpDirectoryLite) <= fileSize - dirOffset)
                 {
+                    // A module list is a complete inventory only when its declared
+                    // size, every module record, and every module name are valid.
+                    // Otherwise return Unknown so the caller generates conservatively.
+                    auto probeModuleList = [&](const MiniDumpDirectoryLite& dir) -> DumpGlassPresence {
+                        constexpr std::uint32_t kMaxModuleListBytes = 4 * 1024 * 1024;
+                        if (dir.dataSize < sizeof(std::uint32_t) || dir.dataSize > kMaxModuleListBytes
+                            || dir.rva > fileSize
+                            || static_cast<std::uint64_t>(dir.dataSize) > fileSize - dir.rva)
+                            return DumpGlassPresence::Unknown;
+
+                        std::uint32_t moduleCount = 0;
+                        if (!ReadExactAt(hFile, dir.rva, &moduleCount, sizeof(moduleCount)))
+                            return DumpGlassPresence::Unknown;
+
+                        // MINIDUMP_MODULE is 108 bytes; ModuleNameRva is at offset 20.
+                        constexpr std::uint64_t kModuleEntrySize = 108;
+                        constexpr std::uint64_t kModuleNameRvaOffset = 20;
+                        const std::uint64_t expectedDataSize =
+                            sizeof(std::uint32_t) + static_cast<std::uint64_t>(moduleCount) * kModuleEntrySize;
+                        if (expectedDataSize != dir.dataSize)
+                            return DumpGlassPresence::Unknown;
+
+                        struct ModuleRange
+                        {
+                            std::uint64_t Base;
+                            std::uint64_t Size;
+                        };
+                        std::vector<ModuleRange> ranges;
+                        try
+                        {
+                            ranges.reserve(moduleCount);
+                        }
+                        catch (...)
+                        {
+                            return DumpGlassPresence::Unknown;
+                        }
+                        bool glassFound = false;
+                        const std::uint64_t entriesOffset = static_cast<std::uint64_t>(dir.rva) + sizeof(std::uint32_t);
+                        for (std::uint32_t m = 0; m < moduleCount; ++m)
+                        {
+                            const std::uint64_t entryOffset =
+                                entriesOffset + static_cast<std::uint64_t>(m) * kModuleEntrySize;
+                            std::uint64_t baseAddress = 0;
+                            std::uint32_t imageSize = 0;
+                            if (entryOffset > fileSize || sizeof(baseAddress) > fileSize - entryOffset
+                                || !ReadExactAt(hFile, entryOffset, &baseAddress, sizeof(baseAddress)))
+                                return DumpGlassPresence::Unknown;
+                            const std::uint64_t sizeOffset = entryOffset + sizeof(baseAddress);
+                            if (sizeOffset > fileSize || sizeof(imageSize) > fileSize - sizeOffset
+                                || !ReadExactAt(hFile, sizeOffset, &imageSize, sizeof(imageSize)))
+                                return DumpGlassPresence::Unknown;
+                            if (baseAddress == 0 || imageSize == 0
+                                || baseAddress > (std::numeric_limits<std::uint64_t>::max)() - imageSize)
+                                return DumpGlassPresence::Unknown;
+                            ranges.push_back(ModuleRange{ baseAddress, imageSize });
+
+                            const std::uint64_t nameFieldOffset = entryOffset + kModuleNameRvaOffset;
+                            std::uint32_t nameRva = 0;
+                            if (nameFieldOffset > fileSize || sizeof(nameRva) > fileSize - nameFieldOffset
+                                || !ReadExactAt(hFile, nameFieldOffset, &nameRva, sizeof(nameRva)))
+                                return DumpGlassPresence::Unknown;
+                            if (nameRva == 0 || nameRva > fileSize
+                                || fileSize - nameRva < sizeof(std::uint32_t))
+                                return DumpGlassPresence::Unknown;
+
+                            std::uint32_t strLenBytes = 0;
+                            if (!ReadExactAt(hFile, nameRva, &strLenBytes, sizeof(strLenBytes)))
+                                return DumpGlassPresence::Unknown;
+                            if (strLenBytes < sizeof(wchar_t) || strLenBytes > 4096
+                                || (strLenBytes % sizeof(wchar_t)) != 0
+                                || strLenBytes > fileSize - nameRva - sizeof(std::uint32_t))
+                                return DumpGlassPresence::Unknown;
+
+                            // Leave room for a terminator without truncating a valid name.
+                            wchar_t nameBuf[2049]{};
+                            if (!ReadExactAt(hFile, static_cast<std::uint64_t>(nameRva) + sizeof(strLenBytes), nameBuf, strLenBytes))
+                                return DumpGlassPresence::Unknown;
+                            std::uint32_t chars = strLenBytes / sizeof(wchar_t);
+                            while (chars > 0 && nameBuf[chars - 1] == L'\0')
+                                --chars;
+                            if (chars == 0)
+                                return DumpGlassPresence::Unknown;
+
+                            const wchar_t* base = nameBuf;
+                            for (std::uint32_t c = 0; c < chars; ++c)
+                            {
+                                const auto ch = static_cast<std::uint16_t>(nameBuf[c]);
+                                if (ch == 0 || ch == 0xFFFD || ch < 0x20 || (ch >= 0x7F && ch <= 0x9F))
+                                    return DumpGlassPresence::Unknown;
+                                if (ch >= 0xD800 && ch <= 0xDBFF)
+                                {
+                                    if (c + 1 >= chars)
+                                        return DumpGlassPresence::Unknown;
+                                    const auto low = static_cast<std::uint16_t>(nameBuf[c + 1]);
+                                    if (low < 0xDC00 || low > 0xDFFF)
+                                        return DumpGlassPresence::Unknown;
+                                    ++c;
+                                    continue;
+                                }
+                                if (ch >= 0xDC00 && ch <= 0xDFFF)
+                                    return DumpGlassPresence::Unknown;
+                                if (nameBuf[c] == L'\\' || nameBuf[c] == L'/')
+                                    base = nameBuf + c + 1;
+                            }
+                            nameBuf[chars] = L'\0';
+                            bool hasNonWhitespace = false;
+                            for (const wchar_t* p = base; p < nameBuf + chars; ++p)
+                            {
+                                if (!IsDumpNameWhiteSpace(static_cast<std::uint16_t>(*p)))
+                                {
+                                    hasNonWhitespace = true;
+                                    break;
+                                }
+                            }
+                            if (!hasNonWhitespace)
+                                return DumpGlassPresence::Unknown;
+                            if (IsGlassModuleBaseName(base))
+                                glassFound = true;
+                        }
+
+                        // Match the managed inventory's overlap check before calling
+                        // an inventory complete. A parse failure always stays Unknown.
+                        std::sort(ranges.begin(), ranges.end(), [](const ModuleRange& left, const ModuleRange& right) {
+                            return left.Base < right.Base;
+                        });
+                        std::uint64_t previousEnd = 0;
+                        for (const ModuleRange& range : ranges)
+                        {
+                            if (range.Base < previousEnd)
+                                return DumpGlassPresence::Unknown;
+                            previousEnd = range.Base + range.Size;
+                        }
+                        return glassFound ? DumpGlassPresence::Present : DumpGlassPresence::Absent;
+                    };
+
                     constexpr std::uint32_t kModuleListStream = 4;
+                    bool moduleListSeen = false;
+                    bool moduleListInvalid = false;
+                    bool moduleListPresent = false;
                     for (std::uint32_t i = 0; i < streamCount; ++i)
                     {
                         MiniDumpDirectoryLite dir{};
                         if (!ReadExactAt(hFile, dirOffset + static_cast<std::uint64_t>(i) * sizeof(dir), &dir, sizeof(dir)))
+                        {
+                            moduleListInvalid = true;
                             break;
+                        }
                         if (dir.streamType != kModuleListStream)
                             continue;
-                        if (dir.dataSize < sizeof(std::uint32_t) || dir.rva > fileSize
-                            || static_cast<std::uint64_t>(dir.dataSize) > fileSize - dir.rva)
-                            break; // Unknown: поток вне файла
-
-                        std::uint32_t moduleCount = 0;
-                        if (!ReadExactAt(hFile, dir.rva, &moduleCount, sizeof(moduleCount)))
-                            break;
-
-                        // MINIDUMP_MODULE (108 байт): ModuleNameRva — поле по
-                        // смещению 20 (BaseOfImage 8 + Size 4 + CheckSum 4 + TimeDateStamp 4).
-                        constexpr std::uint64_t kModuleEntrySize = 108;
-                        constexpr std::uint64_t kModuleNameRvaOffset = 20;
-                        const std::uint64_t entriesOffset = static_cast<std::uint64_t>(dir.rva) + sizeof(std::uint32_t);
-                        const std::uint32_t maxByStream = (dir.dataSize - sizeof(std::uint32_t)) / static_cast<std::uint32_t>(kModuleEntrySize);
-                        const std::uint32_t count = (std::min)(moduleCount, maxByStream);
-
-                        result = DumpGlassPresence::Absent;
-                        for (std::uint32_t m = 0; m < count; ++m)
+                        if (moduleListSeen)
                         {
-                            std::uint32_t nameRva = 0;
-                            if (!ReadExactAt(hFile, entriesOffset + static_cast<std::uint64_t>(m) * kModuleEntrySize + kModuleNameRvaOffset, &nameRva, sizeof(nameRva)))
-                                continue;
-                            if (nameRva == 0 || nameRva > fileSize)
-                                continue;
-                            std::uint32_t strLenBytes = 0;
-                            if (!ReadExactAt(hFile, nameRva, &strLenBytes, sizeof(strLenBytes)) || strLenBytes == 0 || strLenBytes > 4096)
-                                continue;
-                            wchar_t nameBuf[2048]{};
-                            const std::uint32_t toRead = (std::min)(strLenBytes, static_cast<std::uint32_t>(sizeof(nameBuf) - sizeof(wchar_t)));
-                            if (!ReadExactAt(hFile, static_cast<std::uint64_t>(nameRva) + sizeof(strLenBytes), nameBuf, toRead))
-                                continue;
-                            std::uint32_t chars = toRead / sizeof(wchar_t);
-                            while (chars > 0 && nameBuf[chars - 1] == L'\0')
-                                --chars;
-                            nameBuf[chars] = L'\0';
-                            const wchar_t* base = nameBuf;
-                            for (std::uint32_t c = 0; c < chars; ++c)
-                            {
-                                if (nameBuf[c] == L'\\' || nameBuf[c] == L'/')
-                                    base = nameBuf + c + 1;
-                            }
-                            if (IsGlassModuleBaseName(base))
-                            {
-                                result = DumpGlassPresence::Present;
-                                break;
-                            }
+                            // The managed reader rejects duplicate stream directories.
+                            moduleListInvalid = true;
+                            break;
                         }
-                        break; // ModuleListStream один
+
+                        moduleListSeen = true;
+                        const DumpGlassPresence presence = probeModuleList(dir);
+                        if (presence == DumpGlassPresence::Unknown)
+                        {
+                            moduleListInvalid = true;
+                            break;
+                        }
+                        moduleListPresent = presence == DumpGlassPresence::Present;
                     }
+                    if (moduleListSeen && !moduleListInvalid)
+                        result = moduleListPresent ? DumpGlassPresence::Present : DumpGlassPresence::Absent;
                 }
             }
         }
@@ -939,15 +1062,15 @@ namespace
                 g_seenDumps.insert(key);
                 g_pendingDumps.erase(key);
 
-                // Фильтр причастности: ни одного Glass-модуля в дампе нет —
-                // платформа в процессе не была, автоотчёт не нужен.
-                // Unknown (неразобранный дамп) — генерируем консервативно.
+                // Skip only when the complete loaded-module inventory has no
+                // Glass modules. Unknown (unparsed dump) generates conservatively;
+                // module presence alone does not establish exception-path involvement.
                 if (ProbeDumpGlassPresence(full) == DumpGlassPresence::Absent)
                 {
 #if defined(GLASS_ENABLE_LOGGING) && !defined(GLASS_LOG_SERVER)
                     DebugLog(
                         DBG_IMPORTANT,
-                        L"[GlassCompat][Host] Auto-report skipped: no Glass modules in dump (platform not injected) %s",
+                        L"[GlassCompat][Host] Auto-report skipped: complete loaded-module inventory has no Glass modules %s",
                         full.c_str());
 #endif
                     continue;

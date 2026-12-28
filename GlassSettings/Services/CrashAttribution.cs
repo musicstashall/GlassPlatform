@@ -43,7 +43,9 @@ public static partial class CrashDumpReportService
     {
         var ex = dump.Exception;
         var pc = ex?.ExceptionAddress ?? dump.GlassSnapshot?.ExceptionAddress ?? 0UL;
-        var complete = dump.InventoryStatus == "Complete";
+        // Empty is a valid, complete loaded-module inventory with no modules;
+        // it must produce Absent, not Unknown. Partial/Invalid remain incomplete.
+        var complete = dump.InventoryStatus is "Complete" or "Empty";
         var loaded = dump.Modules.Any(m => m.IsGlass);
         var presence = loaded ? "Present" : complete ? "Absent" : "Unknown";
         var useCdb = cdb is not null && cdb.StackFrameCount > cdb.InlineStackFrameCount;
