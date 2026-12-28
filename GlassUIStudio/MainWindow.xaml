@@ -130,7 +130,7 @@
 
                 <!-- Единое поле карточки (docs/StudioUi.md, Card pattern): заголовок,
                      поле фильтра и дерево — внутри одной карточки, без вложенных карточек. -->
-                <Border Grid.Row="0" Margin="12,10,12,10" Style="{StaticResource CardStyle}" Padding="14,12,14,12">
+                <Border Grid.Row="0" Margin="12,10,2.5,2.5" Style="{StaticResource CardStyle}" Padding="14,12,14,12">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -161,7 +161,7 @@
                             Background="#9AA8B8" />
                 </Border>
 
-                <Border Grid.Row="2" Margin="12,10,12,10" Style="{StaticResource CardStyle}" Padding="14,12,14,12">
+                <Border Grid.Row="2" Margin="12,2.5,2.5,10" Style="{StaticResource CardStyle}" Padding="14,12,14,12">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -249,14 +249,14 @@
             </Border>
 
             <!-- CENTER: редактор хуков, лог вызовов по потокам -->
-            <Grid x:Name="CenterGrid" Grid.Column="2" Padding="12,10,12,10">
+            <Grid x:Name="CenterGrid" Grid.Column="2" Padding="2.5,10,2.5,10">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="1.2*" />
                     <RowDefinition Height="7" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <Border x:Name="TraceCard" Grid.Row="0" Margin="0,0,0,10" Style="{StaticResource CardStyle}">
+                <Border x:Name="TraceCard" Grid.Row="0" Margin="0,0,0,2.5" Style="{StaticResource CardStyle}">
                     <TextBlock x:Name="DrawingHooksTitleText" Style="{StaticResource SectionTitleStyle}" />
                 </Border>
 
@@ -268,7 +268,7 @@
                             Background="#9AA8B8" />
                 </Border>
 
-                <Border Grid.Row="2" Style="{StaticResource CardStyle}" Margin="0,10,0,0">
+                <Border Grid.Row="2" Style="{StaticResource CardStyle}" Margin="0,2.5,0,0">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -338,7 +338,7 @@
 
             <!-- RIGHT: Выбранный элемент / Управление / Параметры API / Патч -->
             <Border x:Name="InspectorPanel" Grid.Column="4">
-                <ScrollViewer x:Name="InspectorScroll" Padding="12,12,12,16" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="InspectorScroll" Padding="2.5,12,12,16" VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="12">
                         <Border Style="{StaticResource CardStyle}">
                             <StackPanel Spacing="8">

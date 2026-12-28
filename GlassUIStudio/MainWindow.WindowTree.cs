@@ -870,14 +870,14 @@ public sealed partial class MainWindow : Window
     // Ширину строки пути берём от левой колонки целиком (не от самого
     // TextBlock): перетаскивание сплиттера меняет колонку, и путь сразу
     // перекомпоновывается под её фактическую ширину минус отступы сетки
-    // (12+12) и рамки строки пути (10+10).
+    // (12+2.5) и рамки строки пути (10+10).
     private void LeftGrid_SizeChanged(object sender, SizeChangedEventArgs e) =>
-        RefreshPathTextTrim(Math.Max(0, e.NewSize.Width - 44));
+        RefreshPathTextTrim(Math.Max(0, e.NewSize.Width - 34.5));
 
     // Без явной ширины берём её от левой колонки (не от самого TextBlock,
     // чья ActualWidth в момент пересчёта может отставать от колонки).
     private void RefreshPathTextTrim() =>
-        RefreshPathTextTrim(Math.Max(0, (LeftGrid?.ActualWidth ?? 0) - 44));
+        RefreshPathTextTrim(Math.Max(0, (LeftGrid?.ActualWidth ?? 0) - 34.5));
 
     private void RefreshPathTextTrim(double available)
     {
