@@ -342,3 +342,10 @@ python GlassSetup\tests\glass_patch_contract.py
 ```
 
 Output: `Build\<Platform>\<Configuration>\GlassUIStudioUnpackaged\`.
+
+`FileVersion` (fourth field) increments on every build from
+`GlassUIStudio\BuildNumber.txt` through the shared `Directory.Build.targets`
+mechanism, so the counter is shared by Debug/Release and x64/x86 for this
+project. The counter file is local and ignored by Git; if it is missing, the
+build recreates it starting from 1. `ProductVersion` is the Glass bundle
+version.

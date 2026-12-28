@@ -10,7 +10,7 @@
     Точки подписи (порядок вложенности артефактов комплекта):
       1. PE  — каждый vcxproj Application/DynamicLibrary после Build: $(TargetPath)
               (модули платформы, GlassSettings.Native, GlassUnins, LogViewer, GlassSetup).
-      2. GlassSettings.exe (single-file publish) — после Publish: $(PublishDir)GlassSettings.exe.
+      2. GlassSettings.exe и GlassUIStudio.exe (single-file publish) — после Publish: $(PublishDir)<AssemblyName>.exe.
       3. MSI — каждый .wixproj на своей платформе после Build: $(TargetPath).
       4. GlassSetup.exe — п.1; перед встраиванием payload GlassSetupVerifyEmbeddedMsi проверяет подписи
          MSI и GlassSettings.Native.dll (Invoke-GlassSign.ps1 -Mode Verify).
@@ -97,14 +97,14 @@
     <Touch Files="$(_GlassSignStamp)" AlwaysCreate="true" />
   </Target>
 
-  <!-- Точка 2: single-file publish GlassSettings (каталог MSI берёт именно его). -->
+  <!-- Точка 2: single-file publish GlassSettings/GlassUIStudio (каталог MSI берёт именно GlassSettings.exe). -->
   <Target Name="GlassSignAfterPublish" AfterTargets="Publish" DependsOnTargets="GlassSignValidateMode"
-          Condition="'$(GlassSign)' != 'Skip' and '$(MSBuildProjectName)' == 'GlassSettings' and '$(GlassSignThisProject)' != 'false'">
+          Condition="'$(GlassSign)' != 'Skip' and ('$(MSBuildProjectName)' == 'GlassSettings' or '$(MSBuildProjectName)' == 'GlassUIStudio') and '$(GlassSignThisProject)' != 'false'">
     <PropertyGroup>
       <_GlassSignPublishExe>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(PublishDir)', '$(AssemblyName).exe'))</_GlassSignPublishExe>
     </PropertyGroup>
     <Exec Condition="'$(PublishDir)' != ''"
           EnvironmentVariables="GLASS_SIGN_PFX_PASSWORD=$(GlassSignPfxPassword)"
-          Command="$(GlassSignCommand) $(_GlassSignSignArgs) -Paths &quot;$(_GlassSignPublishExe)&quot; -Context &quot;GlassSettings publish&quot;" />
+          Command="$(GlassSignCommand) $(_GlassSignSignArgs) -Paths &quot;$(_GlassSignPublishExe)&quot; -Context &quot;$(MSBuildProjectName) publish&quot;" />
   </Target>
 </Project>
