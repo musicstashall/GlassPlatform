@@ -1,4 +1,5 @@
 #include "TaskbarPch.h"
+#include "GlassSync.h"
 #include "xaml/TrayHoverFlyoutPanelRegistry.hpp"
 #include "xaml/brushes/XamlBackdropFactory.hpp"
 
@@ -242,7 +243,7 @@ namespace TaskbarCompat
 
     unsigned TrayHoverFlyoutPanelRegistry::PanelCount() const noexcept
     {
-        std::lock_guard lock(m_mx);
+        GlassLockGuard lock(m_mx);
         return static_cast<unsigned>(m_panels.size());
     }
 
@@ -1115,7 +1116,7 @@ namespace TaskbarCompat
 
         const Registry::Settings settings = [this]() noexcept
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             return m_settings;
         }();
 
@@ -1886,7 +1887,7 @@ namespace TaskbarCompat
             std::shared_ptr<PanelSlot> slot;
             bool canApply = false;
             {
-                std::lock_guard lock(m_mx);
+                GlassLockGuard lock(m_mx);
                 for (auto it = m_panels.begin(); it != m_panels.end();)
                 {
                     if (it->first == handle)
@@ -1975,7 +1976,7 @@ namespace TaskbarCompat
             std::shared_ptr<PanelSlot> slot;
             bool alreadyApplied = false;
             {
-                std::lock_guard lock(m_mx);
+                GlassLockGuard lock(m_mx);
                 for (auto& [h, s] : m_panels)
                 {
                     (void)h;
@@ -2070,7 +2071,7 @@ namespace TaskbarCompat
             std::shared_ptr<PanelSlot> slot;
             bool alreadyApplied = false;
             {
-                std::lock_guard lock(m_mx);
+                GlassLockGuard lock(m_mx);
                 for (auto& [h, s] : m_panels)
                 {
                     (void)h;
@@ -2141,7 +2142,7 @@ namespace TaskbarCompat
             std::shared_ptr<PanelSlot> slot;
             bool alreadyApplied = false;
             {
-                std::lock_guard lock(m_mx);
+                GlassLockGuard lock(m_mx);
                 for (auto& [h, s] : m_panels)
                 {
                     (void)h;
@@ -2240,7 +2241,7 @@ namespace TaskbarCompat
         {
             std::shared_ptr<PanelSlot> slot;
             {
-                std::lock_guard lock(m_mx);
+                GlassLockGuard lock(m_mx);
                 for (auto& [h, s] : m_panels)
                 {
                     (void)h;
@@ -2311,7 +2312,7 @@ namespace TaskbarCompat
 
         std::vector<std::shared_ptr<PanelSlot>> snapshot;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             if (m_panels.empty())
                 return;
             snapshot.reserve(m_panels.size());
@@ -2349,7 +2350,7 @@ namespace TaskbarCompat
     {
         std::shared_ptr<PanelSlot> slot;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             const auto it = m_panels.find(handle);
             if (it != m_panels.end())
             {
@@ -2394,7 +2395,7 @@ namespace TaskbarCompat
 
         std::vector<std::shared_ptr<PanelSlot>> snapshot;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             snapshot.reserve(m_panels.size());
             for (auto& [h, s] : m_panels)
             {
@@ -2448,7 +2449,7 @@ namespace TaskbarCompat
 
         std::vector<std::shared_ptr<PanelSlot>> snapshot;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             snapshot.reserve(m_panels.size());
             for (auto& [h, s] : m_panels)
             {
@@ -2470,13 +2471,13 @@ namespace TaskbarCompat
         if (m_state->shutdown.load(std::memory_order_acquire))
             return;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             m_settings = settings;
         }
 
         std::vector<std::shared_ptr<PanelSlot>> snapshot;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             snapshot.reserve(m_panels.size());
             for (auto& [h, s] : m_panels)
             {
@@ -2527,7 +2528,7 @@ namespace TaskbarCompat
         if (m_state->shutdown.load(std::memory_order_acquire))
             return;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             m_settings = settings;
         }
         ReapplyPatchedBrushes();

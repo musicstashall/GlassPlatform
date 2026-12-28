@@ -1,4 +1,5 @@
 #include "UiPch.h"
+#include "GlassSync.h"
 #include "xaml/SearchWebViewPanelRegistry.hpp"
 
 #include <RootBackdropPolicy.h>
@@ -388,7 +389,7 @@ namespace UICompat
 
     unsigned SearchWebViewPanelRegistry::PanelCount() const noexcept
     {
-        std::lock_guard lock(m_mx);
+        GlassLockGuard lock(m_mx);
         return static_cast<unsigned>(m_panels.size());
     }
 
@@ -399,7 +400,7 @@ namespace UICompat
 
         const Registry::Settings settings = [this]() noexcept
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             return m_settings;
         }();
 
@@ -656,7 +657,7 @@ namespace UICompat
 
             std::shared_ptr<PanelSlot> slot;
             {
-                std::lock_guard lock(m_mx);
+                GlassLockGuard lock(m_mx);
                 auto& ref = m_panels[handle];
                 if (ref && ref->element)
                     return; // уже зарегистрирован (донор)
@@ -688,7 +689,7 @@ namespace UICompat
     {
         std::shared_ptr<PanelSlot> slot;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             const auto it = m_panels.find(handle);
             if (it == m_panels.end())
                 return;
@@ -738,7 +739,7 @@ namespace UICompat
         m_shutdown->store(true, std::memory_order_release);
         std::map<InstanceHandle, std::shared_ptr<PanelSlot>> copy;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             copy.swap(m_panels);
         }
         unsigned cleared = 0;
@@ -796,7 +797,7 @@ namespace UICompat
             return;
         std::vector<std::shared_ptr<PanelSlot>> slots;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             slots.reserve(m_panels.size());
             for (auto& [h, s] : m_panels)
             {
@@ -812,7 +813,7 @@ namespace UICompat
     void SearchWebViewPanelRegistry::UpdateSettings(Registry::Settings settings) noexcept
     {
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             m_settings = settings;
         }
         ReapplyPatchedBrushes();

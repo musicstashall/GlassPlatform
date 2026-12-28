@@ -1,4 +1,5 @@
 #include "TaskbarPch.h"
+#include "GlassSync.h"
 #include "xaml/TaskbarTapSite.hpp"
 #include "xaml/TaskbarVisualTreeWatcher.hpp"
 #include "xaml/TaskbarBackgroundRegistry.hpp"
@@ -25,7 +26,7 @@ namespace TaskbarCompat
     namespace
     {
         // Активная сессия (один TapSite на процесс).
-        std::mutex g_sessionMx;
+        GlassMutex g_sessionMx;
         TaskbarVisualTreeWatcher* g_activeWatcher{ nullptr };
         IVisualTreeService3*      g_activeVts{ nullptr };
         // Защита от реентерабельного SetSite (Sleep/Advise + marshal HWND).
@@ -215,7 +216,7 @@ namespace TaskbarCompat
 
             TaskbarVisualTreeWatcher* watcher = nullptr;
             {
-                std::lock_guard lock(g_sessionMx);
+                GlassLockGuard lock(g_sessionMx);
                 watcher = g_activeWatcher;
                 if (watcher)
                     watcher->AddRef();
@@ -275,7 +276,7 @@ namespace TaskbarCompat
                 return;
             TaskbarVisualTreeWatcher* watcher = nullptr;
             {
-                std::lock_guard lock(g_sessionMx);
+                GlassLockGuard lock(g_sessionMx);
                 watcher = g_activeWatcher;
                 if (watcher)
                     watcher->AddRef();
@@ -409,7 +410,7 @@ namespace TaskbarCompat
             // Keep an unconfirmed callback reachable so a later Stop/SetSite can retry
             // cleanup. If a slot is already occupied, the un-released COM refs still
             // intentionally pin the watcher and module for process lifetime.
-            std::lock_guard lock(g_sessionMx);
+            GlassLockGuard lock(g_sessionMx);
             if (!g_pendingWatcher && !g_pendingVts)
             {
                 g_pendingWatcher = watcher;
@@ -422,7 +423,7 @@ namespace TaskbarCompat
         // вызывающему — обязан RunShutdownSession или опубликовать).
         [[nodiscard]] bool HasPendingSession() noexcept
         {
-            std::lock_guard lock(g_sessionMx);
+            GlassLockGuard lock(g_sessionMx);
             return g_pendingWatcher != nullptr || g_pendingVts != nullptr;
         }
 
@@ -435,7 +436,7 @@ namespace TaskbarCompat
             outVts     = nullptr;
             if (outUnadviseConfirmed)
                 *outUnadviseConfirmed = false;
-            std::lock_guard lock(g_sessionMx);
+            GlassLockGuard lock(g_sessionMx);
             outWatcher = g_pendingWatcher;
             outVts     = g_pendingVts;
             if (outUnadviseConfirmed)
@@ -450,7 +451,7 @@ namespace TaskbarCompat
             IVisualTreeService3* vts,
             bool confirmed) noexcept
         {
-            std::lock_guard lock(g_sessionMx);
+            GlassLockGuard lock(g_sessionMx);
             if (g_pendingWatcher == watcher && g_pendingVts == vts)
                 g_pendingUnadviseConfirmed = confirmed;
         }
@@ -569,7 +570,7 @@ namespace TaskbarCompat
                 return;
             TaskbarVisualTreeWatcher* watcher = nullptr;
             {
-                std::lock_guard lock(g_sessionMx);
+                GlassLockGuard lock(g_sessionMx);
                 watcher = g_activeWatcher;
                 if (watcher)
                     watcher->AddRef();
@@ -638,7 +639,7 @@ namespace TaskbarCompat
 
                 bool doApply = false;
                 {
-                    std::lock_guard lock(g_sessionMx);
+                    GlassLockGuard lock(g_sessionMx);
                     // Сессия может быть ещё не опубликована (stash после неудачного
                     // Advise) — её walk тоже имеет право патчить.
                     if (g_activeWatcher == w || g_pendingWatcher == w)
@@ -879,7 +880,7 @@ namespace TaskbarCompat
             TaskbarVisualTreeWatcher* w = nullptr;
             IVisualTreeService3*      v = nullptr;
             {
-                std::lock_guard lock(g_sessionMx);
+                GlassLockGuard lock(g_sessionMx);
                 w = g_pendingWatcher;
                 v = g_pendingVts;
                 if (w && v && !IsTapShutdownRequested())
@@ -900,7 +901,7 @@ namespace TaskbarCompat
 
             bool stopBeforeRetry = false;
             {
-                std::lock_guard lock(g_sessionMx);
+                GlassLockGuard lock(g_sessionMx);
                 stopBeforeRetry = IsTapShutdownRequested();
                 if (!stopBeforeRetry && g_pendingWatcher == w && g_pendingVts == v)
                     g_pendingUnadviseConfirmed = false;
@@ -956,7 +957,7 @@ namespace TaskbarCompat
 
             bool published = false;
             {
-                std::lock_guard lock(g_sessionMx);
+                GlassLockGuard lock(g_sessionMx);
                 if (g_pendingWatcher == w && !g_activeWatcher && !IsTapShutdownRequested())
                 {
                     g_activeWatcher  = w;
@@ -1197,7 +1198,7 @@ namespace TaskbarCompat
 
         // Только одна активная сессия (как в TranslucentTB).
         {
-            std::lock_guard lock(g_sessionMx);
+            GlassLockGuard lock(g_sessionMx);
             if (g_activeWatcher)
             {
                 // Раньше не DebugLog — тот же AV при отказе вторичной сессии (дамп line ~615).
@@ -1226,7 +1227,7 @@ namespace TaskbarCompat
                     // При неуспешном Unadvise нельзя создавать ещё один callback поверх
                     // старого. Сохраняем stash для Stop; creator refs остаются живы.
                     {
-                        std::lock_guard lock(g_sessionMx);
+                        GlassLockGuard lock(g_sessionMx);
                         if (!g_pendingWatcher && !g_pendingVts)
                         {
                             g_pendingWatcher = staleWatcher;
@@ -1299,7 +1300,7 @@ namespace TaskbarCompat
         // в LVT (objectCount≠0 → TaskbarCompat не выгружался).
         bool stopBeforeAdvise = false;
         {
-            std::lock_guard lock(g_sessionMx);
+            GlassLockGuard lock(g_sessionMx);
             stopBeforeAdvise = IsTapShutdownRequested();
             if (!stopBeforeAdvise)
             {
@@ -1374,7 +1375,7 @@ namespace TaskbarCompat
         {
             bool published = false;
             {
-                std::lock_guard lock(g_sessionMx);
+                GlassLockGuard lock(g_sessionMx);
                 // IsTapShutdownRequested: Stop мог пройти, пока мы спали в ретраях Advise.
                 // Публиковать g_activeWatcher после ShutdownActiveWatcher нельзя — сессию
                 // уже никто не снимет, и LVT останется с callback в выгружаемом образе.
@@ -1436,7 +1437,7 @@ namespace TaskbarCompat
         bool                      pendingUnadviseConfirmed = false;
         bool                      stashBusy      = false;
         {
-            std::lock_guard lock(g_sessionMx);
+            GlassLockGuard lock(g_sessionMx);
             watcher = g_activeWatcher;
             vts     = g_activeVts;
             g_activeWatcher = nullptr;

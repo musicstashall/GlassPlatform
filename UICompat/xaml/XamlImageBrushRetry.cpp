@@ -1,4 +1,5 @@
 #include "UiPch.h"
+#include "GlassSync.h"
 #include "xaml/XamlImageBrushRetry.hpp"
 
 #include <DebugLog.h>
@@ -42,7 +43,7 @@ namespace UICompat
 
         thread_local ImageBrushesForThread g_imageBrushesForThread{};
 
-        std::mutex g_dispatcherRegistryMutex{};
+        GlassMutex g_dispatcherRegistryMutex{};
         std::vector<winrt::weak_ref<winrt::Windows::UI::Core::CoreDispatcher>>
             g_dispatcherRegistry{};
         winrt::event_token g_networkStatusChangedToken{};
@@ -152,7 +153,7 @@ namespace UICompat
 
             std::vector<winrt::Windows::UI::Core::CoreDispatcher> dispatchers;
             {
-                std::lock_guard lock(g_dispatcherRegistryMutex);
+                GlassLockGuard lock(g_dispatcherRegistryMutex);
                 for (auto& weakDispatcher : g_dispatcherRegistry)
                 {
                     try
@@ -296,7 +297,7 @@ namespace UICompat
                         g_imageBrushesForThread.dispatcher = window.Dispatcher();
                         if (g_imageBrushesForThread.dispatcher)
                         {
-                            std::lock_guard lock(g_dispatcherRegistryMutex);
+                            GlassLockGuard lock(g_dispatcherRegistryMutex);
                             g_dispatcherRegistry.push_back(
                                 winrt::make_weak(g_imageBrushesForThread.dispatcher));
                         }
@@ -397,7 +398,7 @@ namespace UICompat
         {
         }
         {
-            std::lock_guard lock(g_dispatcherRegistryMutex);
+            GlassLockGuard lock(g_dispatcherRegistryMutex);
             g_dispatcherRegistry.clear();
         }
         g_imageBrushesForThread.watched.clear();
