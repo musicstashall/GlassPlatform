@@ -238,7 +238,7 @@ public sealed partial class MainWindow : Window
         if (sender is not Border { Tag: string kind, Child: Border grip })
             return;
         SetSplitterCursor(sender as UIElement, kind);
-        grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5B, 0x6B, 0x7A));
+        grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x80, 0x5B, 0x6B, 0x7A));
         AnimateSplitterGrip(grip, kind, hover: true);
     }
 
@@ -273,7 +273,12 @@ public sealed partial class MainWindow : Window
             var vertical = kind is "left" or "right";
             var band = grip.Parent as FrameworkElement;
             var target = hover
-                ? (vertical ? band?.ActualHeight ?? 0 : band?.ActualWidth ?? 0)
+                ? (vertical
+                    ? band?.ActualHeight ?? 0
+                    // Левый горизонтальный сплиттер: вытянутая полоска не
+                    // касается левого края окна (отступ по 8 px с краёв,
+                    // полоска по центру полосы сплиттера).
+                    : (band?.ActualWidth ?? 0) - (kind == "leftTop" ? 16 : 0))
                 : 44;
             if (target <= 0)
                 return;

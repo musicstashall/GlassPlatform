@@ -20,12 +20,6 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
-            <!-- Подзаголовок студии под названием в TitleBar.LeftHeader. -->
-            <Style x:Key="StudioSubtitleStyle" BasedOn="{StaticResource BodyTextBlockStyle}" TargetType="TextBlock">
-                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
-                <Setter Property="TextWrapping" Value="NoWrap" />
-                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-            </Style>
             <!-- GlassSettings uses the body text style and the secondary
                  foreground brush for empty collections. Keep the same visual
                  language in all three Studio list areas. -->
@@ -75,20 +69,15 @@
                 BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
                 Background="{ThemeResource LayerFillColorDefaultBrush}">
             <TitleBar x:Name="AppTitleBar"
+                      Title="GlassUI Studio"
                       IsBackButtonVisible="False"
                       IsPaneToggleButtonVisible="False">
                 <TitleBar.LeftHeader>
-                    <StackPanel Orientation="Horizontal" Spacing="12" Margin="8,0,0,0" VerticalAlignment="Center">
-                        <Border Width="34" Height="34" CornerRadius="8"
-                                VerticalAlignment="Center"
-                                Background="{ThemeResource AccentFillColorDefaultBrush}">
-                            <FontIcon Glyph="&#xE721;" FontSize="16" Foreground="White" />
-                        </Border>
-                        <StackPanel VerticalAlignment="Center" Spacing="1">
-                            <TextBlock x:Name="AppTitleText" Style="{StaticResource TitleTextBlockStyle}" />
-                            <TextBlock x:Name="StudioSubtitleText" Style="{StaticResource StudioSubtitleStyle}" />
-                        </StackPanel>
-                    </StackPanel>
+                    <Border Width="34" Height="34" CornerRadius="8" Margin="8,0,10,0"
+                            VerticalAlignment="Center"
+                            Background="{ThemeResource AccentFillColorDefaultBrush}">
+                        <FontIcon Glyph="&#xE721;" FontSize="16" Foreground="White" />
+                    </Border>
                 </TitleBar.LeftHeader>
                 <TitleBar.Content>
                     <Grid ColumnSpacing="16">
@@ -260,7 +249,7 @@
             </Border>
 
             <!-- CENTER: редактор хуков, лог вызовов по потокам -->
-            <Grid x:Name="CenterGrid" Grid.Column="2" Padding="14,10,14,10">
+            <Grid x:Name="CenterGrid" Grid.Column="2" Padding="12,10,12,10">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="1.2*" />
                     <RowDefinition Height="7" />
@@ -349,7 +338,7 @@
 
             <!-- RIGHT: Выбранный элемент / Управление / Параметры API / Патч -->
             <Border x:Name="InspectorPanel" Grid.Column="4">
-                <ScrollViewer x:Name="InspectorScroll" Padding="14,12,14,16" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="InspectorScroll" Padding="12,12,12,16" VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="12">
                         <Border Style="{StaticResource CardStyle}">
                             <StackPanel Spacing="8">

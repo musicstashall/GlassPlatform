@@ -25,8 +25,8 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            AppTitleText.Text = T("App_Title");
-            StudioSubtitleText.Text = T("App_Subtitle");
+            AppTitleBar.Title = T("App_Title");
+            AppTitleBar.Subtitle = T("App_Subtitle");
             RefreshHotkeyTexts();
             SettingsButtonText.Text = T("Settings_Title");
             SettingsDialogTitleText.Text = T("Settings_Title");
