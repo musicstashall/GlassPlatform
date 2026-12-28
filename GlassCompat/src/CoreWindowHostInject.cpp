@@ -58,6 +58,7 @@ namespace
     enum class RemoteLoadOutcome { Loaded, Queued, Failed };
     // HR18: пакеты, для которых мы вызвали EnableDebugging (нужен парный DisableDebugging).
     std::unordered_set<std::wstring> g_sehPlmDebugPkgs;
+    std::unordered_set<DWORD> g_sehPlmWakeLoggedPids; // одноразовые логи провала wake
     bool g_aclDone = false;
 
     [[nodiscard]] bool IsPlatformStopSignaled() noexcept
@@ -529,6 +530,22 @@ namespace
         return settings;
     }
 
+    void LogSehPlmWakeFailureOnce(DWORD pid, const std::wstring& pkg, HRESULT hrEnable, HRESULT hrResume) noexcept
+    {
+        bool first = false;
+        {
+            GlassLockGuard lock(g_mx);
+            first = g_sehPlmWakeLoggedPids.insert(pid).second;
+        }
+        if (!first)
+            return;
+        DebugLog(
+            DBG_WARNING,
+            L"[GlassCompat][CWInject] PLM wake failed pid=%u pkg=%s hrEnable=%08X hrResume=%08X",
+            static_cast<unsigned>(pid), pkg.empty() ? L"<none>" : pkg.c_str(),
+            static_cast<unsigned>(hrEnable), static_cast<unsigned>(hrResume));
+    }
+
     // Будит PLM-suspended пакет: EnableDebugging + Resume. Возвращает true если после этого
     // remote Sleep-probe проходит (процесс снова планируется).
     [[nodiscard]] bool TrySehPlmWake(DWORD pid) noexcept
@@ -537,6 +554,7 @@ namespace
         const bool gotPkg = QueryPackageFullNameForPid(pid, pkg);
         if (!gotPkg)
         {
+            LogSehPlmWakeFailureOnce(pid, pkg, E_FAIL, E_FAIL);
             return false;
         }
 
@@ -569,6 +587,8 @@ namespace
         }
 
         const bool sched = IsRemoteProcessSchedulable(pid);
+        if (!sched)
+            LogSehPlmWakeFailureOnce(pid, pkg, hrEn, hrRes);
 
         if (needUninit)
             CoUninitialize();
@@ -996,9 +1016,9 @@ namespace
 
     // H54: PostThreadMessage(WM_QUIT) только на GlassGuiThread.
     // Сигнал unload без ожидания (HR6: параллельно всем CW PID).
-    void SignalRemoteUnload(DWORD pid) noexcept
+    bool SignalRemoteUnload(DWORD pid) noexcept
     {
-        (void)SignalCwForceUnloadFlag(pid);
+        const bool flagOk = SignalCwForceUnloadFlag(pid);
         SignalCwForceEvent(pid);
         WakeRemoteCwProcess(pid);
 
@@ -1013,6 +1033,7 @@ namespace
             // WM_QUIT всем потокам explorer → чёрный рабочий стол.
             PostWmNullAllThreads(pid);
         }
+        return flagOk;
     }
 
     // ShellHost: после HostShutdown + успешного Unhook всех WinEvent-hook,
@@ -1128,11 +1149,17 @@ namespace
                 return true;
 
             wchar_t base[MAX_PATH]{};
-            if (QueryProcessExeBase(pid, base, MAX_PATH) && IsShellHostExe(base))
+            const bool isShellHost = QueryProcessExeBase(pid, base, MAX_PATH) && IsShellHostExe(base);
+            if (isShellHost)
                 return TryRemoteDropShellHostResidualPin(pid);
-            return false;
+            if (!IsPlmFreezableCwHostExe(base))
+                return false;
+            // PLM (SEH/Start/Search): GuiTid==0 мог быть ложным чтением frozen-процесса.
+            // Поток RequestShutdown всё равно ставим в очередь ниже — выполнится при thaw
+            // и разбудит watcher/флаг (иначе unload не произойдёт никогда).
         }
-
+        else
+        {
         for (int i = 0; i < 40 && ModuleLoadedInProcess(pid, L"GlassCompat.dll"); ++i)
         {
             // FreeSelf сбросил GuiThreadId mid-wait — дальше только OS-pin storm.
@@ -1157,6 +1184,7 @@ namespace
         }
         if (!ModuleLoadedInProcess(pid, L"GlassCompat.dll"))
             return true;
+        }
 
         // Idle ShellHost: GUI не качает очередь → CreateRemoteThread(RequestShutdown)
         // будит watcher/флаг без открытия ControlCenterWindow.
@@ -2159,9 +2187,17 @@ namespace GlassCompat::CoreWindowHostInject
         for (const DWORD pid : pids)
         {
             (void)TrySehPlmWake(pid);
-            SignalRemoteUnload(pid);
+            const bool flagOk = SignalRemoteUnload(pid);
             WakeRemoteCwProcess(pid);
             PostWmNullToTrackedHwnds(pid);
+            wchar_t base[MAX_PATH]{};
+            const bool hasBase = QueryProcessExeBase(pid, base, MAX_PATH);
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassCompat][CWInject] stop signal pid=%u exe=%s schedulable=%d flag=%d guiTid=%u",
+                static_cast<unsigned>(pid), hasBase ? base : L"?",
+                IsRemoteProcessSchedulable(pid) ? 1 : 0, flagOk ? 1 : 0,
+                ResolveLiveGuiTid(pid));
         }
 
         // Сразу RequestShutdown (не ждать 4s soft-only): idle ShellHost/explorer
@@ -2205,6 +2241,12 @@ namespace GlassCompat::CoreWindowHostInject
                 // Дешёвый wake всегда; полный EnumThread — раз в 10 тиков.
                 PostWmNullToTrackedHwnds(pid);
                 WakeRemoteCwProcess(pid);
+                if ((i % 10) == 0)
+                {
+                    wchar_t base[MAX_PATH]{};
+                    if (QueryProcessExeBase(pid, base, MAX_PATH) && IsPlmFreezableCwHostExe(base))
+                        (void)TrySehPlmWake(pid);
+                }
                 if (guiTid > 1u && (i % 10) == 9)
                     SignalRemoteUnload(pid);
                 else if (guiTid == 0 && (i % 10) == 0)
@@ -2243,6 +2285,15 @@ namespace GlassCompat::CoreWindowHostInject
             }
             if (!anyLoaded)
                 break;
+            if ((i % 10) == 0)
+            {
+                for (const DWORD pid : pids)
+                {
+                    wchar_t base[MAX_PATH]{};
+                    if (QueryProcessExeBase(pid, base, MAX_PATH) && IsPlmFreezableCwHostExe(base))
+                        (void)TrySehPlmWake(pid);
+                }
+            }
             Sleep(50);
         }
 
@@ -2253,6 +2304,15 @@ namespace GlassCompat::CoreWindowHostInject
             // EnableDebugging (не freeze с модулем внутри); PLM сам притормозит позже.
             if (!still)
                 TrySehPlmRest(pid, false);
+            else
+            {
+                wchar_t base[MAX_PATH]{};
+                DebugLog(
+                    DBG_WARNING,
+                    L"[GlassCompat][CWInject] stop residual pid=%u exe=%s — GlassCompat still loaded (watcher/RequestShutdown queued for next thaw)",
+                    static_cast<unsigned>(pid),
+                    QueryProcessExeBase(pid, base, MAX_PATH) ? base : L"?");
+            }
         }
 
         {
