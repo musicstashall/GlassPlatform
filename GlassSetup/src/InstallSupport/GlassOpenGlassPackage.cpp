@@ -237,7 +237,7 @@ static bool PrepareImpl(const std::wstring& workspace,unsigned windowsBuild,cons
             const auto actual=SetupFileVersion(setup);
             GlassPackageRules::Version expected{},found{};
             Require(GlassPackageRules::ParseVersion(version,expected)&&
-                GlassPackageRules::ParseVersion(std::string(actual.begin(),actual.end()),found)&&
+                GlassPackageRules::ParseVersion(GlassPackageRules::ToAscii(actual),found)&&
                 GlassPackageRules::Compare(expected,found)==0,"OpenGlass setup/release version mismatch");
             const auto receipt=setup+L".metadata.json";created.push_back(receipt);
             Write(receipt,GlassInnoExtract::Bytes(metadata.begin(),metadata.end()));

@@ -64,7 +64,7 @@ bool Metadata(const std::wstring& path,Architecture arch,Package& package,std::w
         FAILED(CLSIDFromString(package.productCode.c_str(),&product)))return Fail(error,L"Unexpected official MSI identity",ERROR_INVALID_DATA);
     GlassPackageRules::Version numeric;
     if(std::any_of(package.version.begin(),package.version.end(),[](wchar_t c){return static_cast<unsigned>(c)>127;}) ||
-       !GlassPackageRules::ParseVersion(std::string(package.version.begin(),package.version.end()),numeric))
+       !GlassPackageRules::ParseVersion(GlassPackageRules::ToAscii(package.version),numeric))
         return Fail(error,L"Invalid official MSI ProductVersion",ERROR_INVALID_DATA);
     MsiHandle summary;
     if(MsiGetSummaryInformationW(db.h,nullptr,0,&summary.h)!=ERROR_SUCCESS)return Fail(error,L"MSI summary",ERROR_INVALID_DATA);
@@ -79,7 +79,7 @@ bool NewerMsiVersion(const std::wstring& lhs,const std::wstring& rhs) {
     GlassPackageRules::Version a,b;
     const auto parse=[](const std::wstring& text,GlassPackageRules::Version& version) {
         for(wchar_t c:text)if(c>127)return false;
-        return GlassPackageRules::ParseVersion(std::string(text.begin(),text.end()),version);
+        return GlassPackageRules::ParseVersion(GlassPackageRules::ToAscii(text),version);
     };
     return parse(lhs,a)&&parse(rhs,b)&&GlassPackageRules::Compare(a,b)>0;
 }

@@ -429,7 +429,9 @@ bool BeginControllerChild(std::wstring& error) noexcept {
         if(!QueryFullProcessImageNameW(controllerChild.parent.value,0,image,&count)||!ControllerTrusted(image))return false;
         if(record.size()!=128)return false;
         for(wchar_t c:record)if(c>127)return false;
-        controllerChild.record.assign(record.begin(),record.end());
+        controllerChild.record.clear();
+        controllerChild.record.reserve(record.size());
+        for(wchar_t c:record)controllerChild.record.push_back(static_cast<char>(c)); // ASCII проверен выше
         const auto self=GlassMaintenanceCache::ControllerFileForRecord(controllerChild.record,L"GlassSetup.exe");
         if(self.empty()||!PathsEqualCanonical(self,ModulePath()))return false;
         if(!abort.empty()&&(!ParseControllerHandle(abort,controllerChild.abort.value)||

@@ -41,20 +41,20 @@ inline bool ParseVersion(const std::string& text, Version& out) noexcept {
     }
     return false;
 }
+// Явное сужение wide→char для заведомо ASCII-текстов (версии/хэши):
+// неявный string(wbegin,wend) давал C4244 внутри STL в каждом TU.
+inline std::string ToAscii(const std::wstring& ws) {
+    std::string s;
+    s.reserve(ws.size());
+    for (wchar_t c : ws) s.push_back(static_cast<char>(c));
+    return s;
+}
 inline std::optional<int> CompareVersionText(const std::wstring& installed, const std::wstring& target) {
-    // Сужение wchar_t→char помечаем явно: проверка ASCII ниже гарантирует
-    // диапазон ≤127, неявный конструктор string давал C4244 в STL.
-    auto toAscii = [](const std::wstring& ws) {
-        std::string s;
-        s.reserve(ws.size());
-        for (wchar_t c : ws) s.push_back(static_cast<char>(c));
-        return s;
-    };
     for (const auto* text : {&installed, &target})
         for (wchar_t c : *text) if (static_cast<unsigned>(c) > 127) return std::nullopt;
     Version a{}, b{};
-    if (!ParseVersion(toAscii(installed), a) ||
-        !ParseVersion(toAscii(target), b)) return std::nullopt;
+    if (!ParseVersion(ToAscii(installed), a) ||
+        !ParseVersion(ToAscii(target), b)) return std::nullopt;
     return Compare(a, b);
 }
 enum class Source { Current, LocalPackages, LocalAdjacent, Release, Prepared };
