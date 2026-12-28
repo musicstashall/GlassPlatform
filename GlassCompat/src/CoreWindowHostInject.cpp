@@ -92,14 +92,6 @@ namespace
         g_remoteLoadFailUntilMs.erase(pid);
     }
 
-    // Запись pending сбрасываем без VirtualFreeEx: queued-поток мог ещё не стартовать
-    // и читает буфер с путём; страница остаётся в целевом процессе до его выхода.
-    void ClearRemoteLoadPending(DWORD pid) noexcept
-    {
-        GlassLockGuard lock(g_mx);
-        g_remoteLoadPending.erase(pid);
-    }
-
     void CwForceEventName(DWORD pid, wchar_t (&out)[80]) noexcept
     {
         swprintf_s(out, L"Local\\GlassCompat.CwForce.%u", pid);
@@ -649,7 +641,8 @@ namespace
             return RemoteLoadOutcome::Failed;
         if (ModuleLoadedInProcess(pid, loadedLeafName))
         {
-            ClearRemoteLoadPending(pid);
+            GlassLockGuard lock(g_mx);
+            g_remoteLoadPending.erase(pid); // буфер не трогаем: поток мог ещё не стартовать
             return RemoteLoadOutcome::Loaded;
         }
         if (IsPlatformStopSignaled())
@@ -723,73 +716,8 @@ namespace
         auto* pLoad = hKernel
             ? reinterpret_cast<LPTHREAD_START_ROUTINE>(GetProcAddress(hKernel, "LoadLibraryW"))
             : nullptr;
-
-        // waitMs==0 = очередь в frozen PLM-хост: поток стартует ровно в момент thaw,
-        // т.е. в начале активации NC, и LoadLibrary под loader lock держит UI-поток
-        // SEH (панель открывается с задержкой — лог 19:55). Поэтому поток идёт через
-        // крошечный stub: Sleep(500) → LoadLibraryW(path). Страницу кода, как и буфер
-        // с путём, не освобождаем до старта потока.
-        LPTHREAD_START_ROUTINE threadStart = pLoad;
-        LPVOID threadParam = remote;
-#if defined(_M_X64)
-        if (waitMs == 0 && pLoad && hKernel)
-        {
-            const HMODULE remoteK32 = ModuleBaseInProcess(pid, L"kernel32.dll");
-            const auto* localSleep = reinterpret_cast<const BYTE*>(GetProcAddress(hKernel, "Sleep"));
-            if (remoteK32 && localSleep)
-            {
-                const auto remoteSleep = reinterpret_cast<const BYTE*>(remoteK32)
-                    + (localSleep - reinterpret_cast<const BYTE*>(hKernel));
-                const auto remoteLoad = reinterpret_cast<const BYTE*>(remoteK32)
-                    + (reinterpret_cast<const BYTE*>(pLoad) - reinterpret_cast<const BYTE*>(hKernel));
-                BYTE stub[48]{};
-                size_t o = 0;
-                stub[o++] = 0x48; stub[o++] = 0x83; stub[o++] = 0xEC; stub[o++] = 0x28; // sub rsp,28h
-                stub[o++] = 0xB9; // mov ecx, 500 (Sleep ms)
-                const DWORD delayMs = 500;
-                memcpy(stub + o, &delayMs, sizeof(delayMs)); o += sizeof(delayMs);
-                stub[o++] = 0x48; stub[o++] = 0xB8; // mov rax, remoteSleep
-                const ULONGLONG sleepAddr = reinterpret_cast<ULONGLONG>(remoteSleep);
-                memcpy(stub + o, &sleepAddr, sizeof(sleepAddr)); o += sizeof(sleepAddr);
-                stub[o++] = 0xFF; stub[o++] = 0xD0; // call rax
-                stub[o++] = 0x48; stub[o++] = 0xB9; // mov rcx, remotePath
-                const ULONGLONG pathAddr = reinterpret_cast<ULONGLONG>(remote);
-                memcpy(stub + o, &pathAddr, sizeof(pathAddr)); o += sizeof(pathAddr);
-                stub[o++] = 0x48; stub[o++] = 0xB8; // mov rax, remoteLoadLibraryW
-                const ULONGLONG loadAddr = reinterpret_cast<ULONGLONG>(remoteLoad);
-                memcpy(stub + o, &loadAddr, sizeof(loadAddr)); o += sizeof(loadAddr);
-                stub[o++] = 0xFF; stub[o++] = 0xD0; // call rax
-                stub[o++] = 0x48; stub[o++] = 0x83; stub[o++] = 0xC4; stub[o++] = 0x28; // add rsp,28h
-                stub[o++] = 0xC3; // ret
-                void* remoteCode = VirtualAllocEx(hProcess, nullptr, sizeof(stub),
-                                                  MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-                bool stubReady = remoteCode != nullptr
-                    && WriteProcessMemory(hProcess, remoteCode, stub, sizeof(stub), nullptr);
-                if (stubReady)
-                {
-                    DWORD oldProtect = 0;
-                    stubReady = VirtualProtectEx(hProcess, remoteCode, sizeof(stub),
-                                                 PAGE_EXECUTE_READ, &oldProtect) != FALSE;
-                }
-                if (stubReady)
-                {
-                    threadStart = reinterpret_cast<LPTHREAD_START_ROUTINE>(remoteCode);
-                    threadParam = nullptr;
-                }
-                else
-                {
-                    DebugLog(
-                        DBG_WARNING,
-                        L"[GlassCompat][CWInject] delayed queue stub failed pid=%u leaf=%s gle=%u — direct thread",
-                        static_cast<unsigned>(pid), loadedLeafName, GetLastError());
-                    if (remoteCode)
-                        VirtualFreeEx(hProcess, remoteCode, 0, MEM_RELEASE);
-                }
-            }
-        }
-#endif
-        HANDLE hThread = threadStart
-            ? CreateRemoteThread(hProcess, nullptr, 0, threadStart, threadParam, 0, nullptr)
+        HANDLE hThread = pLoad
+            ? CreateRemoteThread(hProcess, nullptr, 0, pLoad, remote, 0, nullptr)
             : nullptr;
         if (!hThread)
         {
@@ -1678,12 +1606,6 @@ namespace GlassCompat::CoreWindowHostInject
 
     }
 
-    bool HasPendingRemoteLoads() noexcept
-    {
-        GlassLockGuard lock(g_mx);
-        return !g_remoteLoadPending.empty();
-    }
-
     void Refresh() noexcept
     {
         // Хост MsgWait ждёт Stop; длинный Refresh → /stop «зависает».
@@ -1722,8 +1644,6 @@ namespace GlassCompat::CoreWindowHostInject
 
                 const DWORD pid = pe.th32ProcessID;
                 const bool loaded = ModuleLoadedInProcess(pid, L"GlassCompat.dll");
-                if (loaded)
-                    ClearRemoteLoadPending(pid);
                 {
                     const bool firstSeen = [&]() noexcept
                     {

@@ -11,10 +11,6 @@ namespace GlassCompat::CoreWindowHostInject
     /// Вызывать из хост-цикла (не из injected).
     void Refresh() noexcept;
 
-    /// Есть ли queued remote-загрузки в frozen CW-хосты (хост-цикл тогда
-    /// опрашивает Refresh чаще, чтобы bootstrap не ждал полного интервала).
-    bool HasPendingRemoteLoads() noexcept;
-
     /// Снять все per-target хуки до SignalHostShutdown. При остановке задачи
     /// не менять настройки чужих процессов и не посылать им дополнительные wake.
     void Shutdown(bool wakeProcesses) noexcept;

@@ -1284,10 +1284,7 @@ void CALLBACK Main(HWND, HINSTANCE hInstance, LPSTR lpszCmdLine, int)
         if (now >= s_nextCoreWindowInjectMs)
         {
             GlassCompat::CoreWindowHostInject::Refresh();
-            // Пока в frozen-хост висит queued-загрузка — опрос чаще: thaw + загрузка
-            // должны подхватиться bootstrap'ом за ~0.5 с, а не до следующего тика 3 с.
-            s_nextCoreWindowInjectMs = now +
-                (GlassCompat::CoreWindowHostInject::HasPendingRemoteLoads() ? 500 : 3000);
+            s_nextCoreWindowInjectMs = now + 3000;
         }
 
         GlassCompat::HostPollCrashAutoReport();
