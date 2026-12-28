@@ -363,6 +363,15 @@ namespace UICompat
                 // без кастома до первого NC / после рестарта SEH).
                 if (targetTid == 0 && !jumpListTarget)
                 {
+                    if (IsNcAdoptName(nameSkip))
+                    {
+                        const std::wstring nameStr{ nameSkip };
+                        DebugLog(
+                            DBG_WARNING,
+                            L"[UICompat][VTC] NC Add swallowed: no shellSurfaceTid name=%ls tid=%u",
+                            nameStr.c_str(),
+                            static_cast<unsigned>(curTid));
+                    }
                     return S_OK;
                 }
                 if (targetTid != 0 && curTid != targetTid)
@@ -394,9 +403,28 @@ namespace UICompat
                     {
                         const bool ncTarget =
                             mutationType == Add && IsNcAdoptName(nameSkip);
-                        if (!ncTarget
-                            || !TryAdoptShellSurfaceThreadIdForNcVtc(curTid))
+                        const bool adopted = ncTarget
+                            && TryAdoptShellSurfaceThreadIdForNcVtc(curTid);
+                        if (!adopted)
                         {
+                            if (mutationType == Add
+                                && (ncTarget
+                                    || nameSkip.find(L"Notification") != std::wstring_view::npos
+                                    || nameSkip.find(L"Calendar") != std::wstring_view::npos
+                                    || nameSkip.find(L"ControlCenter") != std::wstring_view::npos
+                                    || typeSkip.find(L"MenuFlyoutPresenter") != std::wstring_view::npos))
+                            {
+                                const std::wstring nameStr{ nameSkip };
+                                const std::wstring typeStr{ typeSkip };
+                                DebugLog(
+                                    DBG_WARNING,
+                                    L"[UICompat][VTC] Add swallowed (wrong tid): name=%ls type=%ls tid=%u targetTid=%u handle=%llu",
+                                    nameStr.c_str(),
+                                    typeStr.c_str(),
+                                    static_cast<unsigned>(curTid),
+                                    static_cast<unsigned>(targetTid),
+                                    static_cast<unsigned long long>(element.Handle));
+                            }
                             return S_OK;
                         }
                     }
@@ -407,6 +435,24 @@ namespace UICompat
             {
                 const std::wstring_view type{ element.Type, SysStringLen(element.Type) };
                 const std::wstring_view name{ element.Name, SysStringLen(element.Name) };
+
+                if (Shared::RootBackdropPolicy::IsShellNotificationHostProcess()
+                    && (name.find(L"Notification") != std::wstring_view::npos
+                        || name.find(L"Calendar") != std::wstring_view::npos
+                        || name.find(L"ControlCenter") != std::wstring_view::npos
+                        || name.find(L"MediaTransport") != std::wstring_view::npos
+                        || type.find(L"MenuFlyoutPresenter") != std::wstring_view::npos))
+                {
+                    const std::wstring nameStr{ name };
+                    const std::wstring typeStr{ type };
+                    DebugLog(
+                        DBG_IMPORTANT,
+                        L"[UICompat][VTC] Add candidate: name=%ls type=%ls handle=%llu tid=%u",
+                        nameStr.c_str(),
+                        typeStr.c_str(),
+                        static_cast<unsigned long long>(element.Handle),
+                        static_cast<unsigned>(GetCurrentThreadId()));
+                }
 
                 if (TryRegisterNcPanel(element.Handle, type, name))
                     return S_OK;
@@ -981,6 +1027,22 @@ namespace UICompat
                         }
                         if (m_ncRegistry->PanelCount() > before)
                             ++registeredNc;
+                    }
+                    if (nameView == L"NotificationCenterGrid"
+                        || nameView == L"CalendarCenterGrid"
+                        || nameView == L"ControlCenterRegion"
+                        || nameView == L"MediaTransportControlsRegion"
+                        || nameView == L"MediaTransportControlsRoot")
+                    {
+                        const auto rtName = winrt::get_class_name(insp);
+                        DebugLog(
+                            DBG_WARNING,
+                            L"[UICompat][VTC] CatchUp NC candidate: name=%ls type=%ls hr=0x%08X handle=%llu panels=%u",
+                            name.c_str(),
+                            rtName.c_str(),
+                            static_cast<unsigned>(hr),
+                            static_cast<unsigned long long>(handle),
+                            m_ncRegistry->PanelCount());
                     }
                 }
 

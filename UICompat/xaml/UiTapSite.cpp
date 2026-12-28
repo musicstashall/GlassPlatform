@@ -381,7 +381,16 @@ namespace UICompat
         {
             GlassLockGuard lock(g_sessionMx);
             if (g_activeWatcher)
+            {
+                // Диагностика ShellHost NC: второй корень (popup-окно NC) может
+                // приходить со своим SetSite и молча отбиваться здесь — тогда
+                // его дерево никто не смотрит (CatchUp ходит только по CC).
+                DebugLog(
+                    DBG_WARNING,
+                    L"[UICompat][TapSite] SetSite отклонён: active watcher уже есть tid=%u",
+                    static_cast<unsigned>(GetCurrentThreadId()));
                 return E_UNEXPECTED;
+            }
         }
 
         if (m_site)
