@@ -20,6 +20,12 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
+            <!-- Подзаголовок студии под названием в TitleBar.LeftHeader. -->
+            <Style x:Key="StudioSubtitleStyle" BasedOn="{StaticResource BodyTextBlockStyle}" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="TextWrapping" Value="NoWrap" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            </Style>
             <!-- GlassSettings uses the body text style and the secondary
                  foreground brush for empty collections. Keep the same visual
                  language in all three Studio list areas. -->
@@ -65,19 +71,25 @@
              SetTitleBar в MainWindow.xaml.cs, как в GlassSettings). Поля
              поиска в заголовке нет и не добавляем: поиск по трассе —
              Ctrl+F, фильтры деревьев — в карточках. -->
-        <Border Grid.Row="0" Padding="8,4" BorderThickness="0,0,0,1"
+        <Border Grid.Row="0" Padding="8,8" BorderThickness="0,0,0,1"
                 BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
                 Background="{ThemeResource LayerFillColorDefaultBrush}">
             <TitleBar x:Name="AppTitleBar"
-                      Title="GlassUI Studio"
+                      MinHeight="48"
                       IsBackButtonVisible="False"
                       IsPaneToggleButtonVisible="False">
                 <TitleBar.LeftHeader>
-                    <Border Width="34" Height="34" CornerRadius="8" Margin="8,0,10,0"
-                            VerticalAlignment="Center"
-                            Background="{ThemeResource AccentFillColorDefaultBrush}">
-                        <FontIcon Glyph="&#xE721;" FontSize="16" Foreground="White" />
-                    </Border>
+                    <StackPanel Orientation="Horizontal" Spacing="12" Margin="8,0,0,0" VerticalAlignment="Center">
+                        <Border Width="34" Height="34" CornerRadius="8"
+                                VerticalAlignment="Center"
+                                Background="{ThemeResource AccentFillColorDefaultBrush}">
+                            <FontIcon Glyph="&#xE721;" FontSize="16" Foreground="White" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center" Spacing="1">
+                            <TextBlock x:Name="AppTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="StudioSubtitleText" Style="{StaticResource StudioSubtitleStyle}" />
+                        </StackPanel>
+                    </StackPanel>
                 </TitleBar.LeftHeader>
                 <TitleBar.Content>
                     <Grid ColumnSpacing="16">
