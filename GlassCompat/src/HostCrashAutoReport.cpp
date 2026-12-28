@@ -13,7 +13,8 @@ namespace
     constexpr wchar_t kSettingsKeyPath[] = L"Software\\StanislavKa\\GlassPlatform\\GlassSettings";
     constexpr wchar_t kInstallKeyPath[] = L"Software\\GlassPlatform";
     constexpr wchar_t kWatcherMutexName[] = L"Local\\GlassPlatform.HostAutoReportWatcher";
-    constexpr wchar_t kIgnoreFileName[] = L"ignore.txt";
+    constexpr wchar_t kIgnoreFileName[] = L".ignore";
+    constexpr wchar_t kLegacyIgnoreFileName[] = L"ignore.txt";
 
     constexpr const wchar_t* kDumpFolderRegPaths[] = {
         L"Software\\StanislavKa\\GlassPlatform\\Crashes",
@@ -55,6 +56,7 @@ namespace
     std::unordered_set<std::wstring> g_seenDumps;
     std::unordered_map<std::wstring, PendingDumpState> g_pendingDumps;
     IgnoreCacheState g_ignoreCache;
+    IgnoreCacheState g_legacyIgnoreCache;
 
     [[nodiscard]] bool TryAcquireHostWatcherRole() noexcept
     {
@@ -324,12 +326,8 @@ namespace
         return ToLowerCopy(t);
     }
 
-    void RefreshIgnoreCache(const std::wstring& platformFolder)
+    void RefreshIgnoreCacheFile(const std::wstring& path, IgnoreCacheState& cache)
     {
-        const std::wstring path = platformFolder.empty()
-            ? std::wstring{}
-            : (platformFolder + L"\\" + kIgnoreFileName);
-
         WIN32_FILE_ATTRIBUTE_DATA fad{};
         const bool exists = !path.empty()
             && GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad) != FALSE
@@ -337,11 +335,11 @@ namespace
 
         if (!exists)
         {
-            g_ignoreCache.filePath = path;
-            g_ignoreCache.fileExists = false;
-            g_ignoreCache.fileSize = 0;
-            g_ignoreCache.lastWriteTime = 0;
-            g_ignoreCache.entriesLower.clear();
+            cache.filePath = path;
+            cache.fileExists = false;
+            cache.fileSize = 0;
+            cache.lastWriteTime = 0;
+            cache.entriesLower.clear();
             return;
         }
 
@@ -352,19 +350,19 @@ namespace
         mtimeUi.HighPart = fad.ftLastWriteTime.dwHighDateTime;
         const ULONGLONG mtime = mtimeUi.QuadPart;
 
-        if (g_ignoreCache.fileExists &&
-            g_ignoreCache.filePath == path &&
-            g_ignoreCache.fileSize == fileSize &&
-            g_ignoreCache.lastWriteTime == mtime)
+        if (cache.fileExists &&
+            cache.filePath == path &&
+            cache.fileSize == fileSize &&
+            cache.lastWriteTime == mtime)
         {
             return;
         }
 
-        g_ignoreCache.filePath = path;
-        g_ignoreCache.fileExists = true;
-        g_ignoreCache.fileSize = fileSize;
-        g_ignoreCache.lastWriteTime = mtime;
-        g_ignoreCache.entriesLower.clear();
+        cache.filePath = path;
+        cache.fileExists = true;
+        cache.fileSize = fileSize;
+        cache.lastWriteTime = mtime;
+        cache.entriesLower.clear();
 
         if (fileSize == 0 || fileSize > 256 * 1024)
             return;
@@ -416,7 +414,7 @@ namespace
                 : wide.substr(pos, eol - pos);
             const std::wstring norm = NormalizeIgnoreEntry(line);
             if (!norm.empty())
-                g_ignoreCache.entriesLower.insert(norm);
+                cache.entriesLower.insert(norm);
 
             if (eol == std::wstring::npos)
                 break;
@@ -424,6 +422,18 @@ namespace
             while (pos < wide.size() && (wide[pos] == L'\r' || wide[pos] == L'\n'))
                 ++pos;
         }
+    }
+
+    void RefreshIgnoreCache(const std::wstring& platformFolder)
+    {
+        const std::wstring path = platformFolder.empty()
+            ? std::wstring{}
+            : (platformFolder + L"\\" + kIgnoreFileName);
+        const std::wstring legacyPath = platformFolder.empty()
+            ? std::wstring{}
+            : (platformFolder + L"\\" + kLegacyIgnoreFileName);
+        RefreshIgnoreCacheFile(path, g_ignoreCache);
+        RefreshIgnoreCacheFile(legacyPath, g_legacyIgnoreCache);
     }
 
     [[nodiscard]] std::wstring ExtractProcessNameFromDumpFile(const wchar_t* fileName)
@@ -456,23 +466,28 @@ namespace
 
     [[nodiscard]] bool IsDumpFileNameIgnored(const wchar_t* fileName)
     {
-        if (g_ignoreCache.entriesLower.empty())
+        if (g_ignoreCache.entriesLower.empty() && g_legacyIgnoreCache.entriesLower.empty())
             return false;
 
         const std::wstring proc = ExtractProcessNameFromDumpFile(fileName);
         if (proc.empty())
             return false;
 
-        if (g_ignoreCache.entriesLower.find(proc) != g_ignoreCache.entriesLower.end())
-            return true;
-
-        if (proc.size() > 4 && proc.compare(proc.size() - 4, 4, L".exe") == 0)
+        const auto isIgnored = [&proc](const IgnoreCacheState& cache)
         {
-            const std::wstring stem = proc.substr(0, proc.size() - 4);
-            return !stem.empty() && g_ignoreCache.entriesLower.find(stem) != g_ignoreCache.entriesLower.end();
-        }
+            if (cache.entriesLower.find(proc) != cache.entriesLower.end())
+                return true;
 
-        return g_ignoreCache.entriesLower.find(proc + L".exe") != g_ignoreCache.entriesLower.end();
+            if (proc.size() > 4 && proc.compare(proc.size() - 4, 4, L".exe") == 0)
+            {
+                const std::wstring stem = proc.substr(0, proc.size() - 4);
+                return !stem.empty() && cache.entriesLower.find(stem) != cache.entriesLower.end();
+            }
+
+            return cache.entriesLower.find(proc + L".exe") != cache.entriesLower.end();
+        };
+
+        return isIgnored(g_ignoreCache) || isIgnored(g_legacyIgnoreCache);
     }
 
     [[nodiscard]] std::wstring ResolveReportsFolder()

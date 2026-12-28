@@ -222,9 +222,14 @@ def test_source_contracts():
     upd_coord = (ROOT / "GlassSettings/Services/ProductUpdateCoordinator.cs").read_text(encoding="utf-8")
     assert "WindowsNotificationService.TryNotifyPendingUpdates()" in upd_coord
 
-    # 4d. Ignore list (ignore.txt in user folder only, applied to user + system folders, toggle still deletes all)
+    # 4d. Ignore list (.ignore in user folder only, applied to user + system folders, toggle still deletes all)
     ignore_cs = (ROOT / "GlassSettings/Services/CrashDumpIgnoreList.cs").read_text(encoding="utf-8")
-    assert 'IgnoreFileName = "ignore.txt"' in ignore_cs
+    assert 'IgnoreFileName = ".ignore"' in ignore_cs
+    assert 'LegacyIgnoreFileName = "ignore.txt"' in ignore_cs
+    assert "FileAttributes.Hidden" in ignore_cs
+    assert "ReadProcessNames(legacyPath, result)" in ignore_cs
+    assert "File.WriteAllText(legacyPath" not in ignore_cs
+    assert "MarkHidden(path);" in ignore_cs
     assert "ResolvePlatformFolder()" in ignore_cs
     assert "ResolveSystemFolder" not in ignore_cs
     dump_cat = (ROOT / "GlassSettings/Services/CrashDumpCatalog.cs").read_text(encoding="utf-8")
@@ -232,7 +237,10 @@ def test_source_contracts():
     assert "CountAllFilesOnDisk" in dump_cat
     assert "IgnoreRequested" in table
     assert "Crashes_Ignore" in table
-    assert 'kIgnoreFileName[] = L"ignore.txt"' in host_cpp
+    assert 'kIgnoreFileName[] = L".ignore"' in host_cpp
+    assert 'kLegacyIgnoreFileName[] = L"ignore.txt"' in host_cpp
+    assert "g_legacyIgnoreCache" in host_cpp
+    assert "RefreshIgnoreCacheFile(legacyPath, g_legacyIgnoreCache);" in host_cpp
     assert "IsDumpFileNameIgnored" in host_cpp
     assert "ResolvePlatformDumpFolder()" in host_cpp
 
