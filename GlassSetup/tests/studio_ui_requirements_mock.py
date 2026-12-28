@@ -11,11 +11,21 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
-MAIN_CS = (ROOT / "GlassUIStudio/MainWindow.xaml.cs").read_text(encoding="utf-8")
+MAIN_PARTS = (
+    "MainWindow.xaml.cs", "MainWindow.ApiTree.cs", "MainWindow.TraceLog.cs",
+    "MainWindow.CallDetails.cs", "MainWindow.Probe.cs", "MainWindow.WindowTree.cs",
+    "MainWindow.Inspector.cs", "MainWindow.TraceRun.cs", "MainWindow.Patch.cs",
+)
+MAIN_CS = "\n".join(
+    (ROOT / f"GlassUIStudio/{part}").read_text(encoding="utf-8")
+    for part in MAIN_PARTS
+)
+CALL_DETAILS_CS = (ROOT / "GlassUIStudio/MainWindow.CallDetails.cs").read_text(encoding="utf-8")
 TRACE_CS = (ROOT / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 PROBE_CS = (ROOT / "GlassUIStudio/Services/WindowProbe.cs").read_text(encoding="utf-8")
 XAML_PATH = ROOT / "GlassUIStudio/MainWindow.xaml"
 XAML = XAML_PATH.read_text(encoding="utf-8")
+TAB_HOST_XAML = (ROOT / "GlassUIStudio/ThreadTabHost.xaml").read_text(encoding="utf-8")
 
 
 def indent_level(level: int, closer: bool) -> int:
@@ -54,16 +64,23 @@ assert availability_ui("alive", True) == "refresh"
 assert availability_ui("not_found", False) == "empty"
 assert availability_ui("unknown", True) == "refresh"
 
-call_params = MAIN_CS[
-    MAIN_CS.index("private static List<CallParamRow> BuildCallParamRows"):
-    MAIN_CS.index("private async Task ShowHookEditDialogAsync")
+call_params = CALL_DETAILS_CS[
+    CALL_DETAILS_CS.index("private static List<CallParamRow> BuildCallParamRows"):
 ]
 assert "Call_Param_Api" not in call_params
 assert "Call_Param_Time" not in call_params
-assert "entry.Api" not in call_params
+# The card follows the selected API signature. The API name and timestamp stay
+# in the trace row; they are not duplicated as generic parameter rows.
+assert 'Name = entry.Api' not in call_params
+assert 'Name = "Api"' not in call_params
 assert "FormatTraceLogTime" not in call_params
-for caption in ("HWND", "HDC", "Rect", "Color", "Part / State", "return"):
-    assert f'Name = "{caption}"' in call_params
+assert 'Handle("hWnd", entry.Hwnd)' in call_params
+assert 'Handle("hdc", entry.Hdc)' in call_params
+assert 'Rect("rect")' in call_params
+assert 'HexColor("color", entry.Color)' in call_params
+assert 'Dec("part", entry.Part)' in call_params
+assert 'Dec("state", entry.State)' in call_params
+assert 'Name = "return"' in call_params
 
 for caption in (
     "Class name", "HWND", "Size", "Position", "Screen coordinates",
@@ -75,7 +92,7 @@ assert "ElementClassText" not in XAML
 assert "public int IndentLevel => Node.IsCloser ? Math.Max(0, Level - 1) : Level;" in TRACE_CS
 assert "public double IndentWidth => IndentLevel * IndentStep;" in TRACE_CS
 assert "public bool ShowCloserParentGuide => Node.IsCloser && Level > 0;" in TRACE_CS
-assert "Row.ShowCloserParentGuide" in XAML
+assert "Row.ShowCloserParentGuide" in TAB_HOST_XAML
 assert "GetCapturedProcessAvailability" in PROBE_CS
 assert "Process.GetProcessById" in PROBE_CS and "process.HasExited" in PROBE_CS
 assert "RefreshWindowTreeAvailability" in PROBE_CS

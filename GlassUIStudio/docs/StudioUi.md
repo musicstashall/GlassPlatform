@@ -20,13 +20,12 @@ Inside the card, top to bottom:
 2. the input field (filter box) spanning the card's inner width;
 3. the content (tree/list) filling the remaining height.
 
-Auxiliary plates inside a card (the path row in «Окно») are secondary-fill
-fields (`CardBackgroundFillColorSecondaryBrush`) **within the same card**,
+Auxiliary plates inside a card (the path row in the **Window** card) are
+secondary-fill fields (`CardBackgroundFillColorSecondaryBrush`) **within the same card**,
 never a second card. Card padding is uniform (`14,12,14,12`); spacing
 between sections comes from card `Margin` against splitters/dividers,
 not from nested section paddings. The left column follows this exactly:
-«API перехватов» and «Окно» are each a single card holding title, filter
-and tree.
+the **API Hooks** and **Window** cards each hold a title, filter and tree.
 
 Surface translucency is theme-level, never per-control: the brush
 overrides in `App.xaml` (`LayerFillColorDefault`, `CardBackgroundFillColor*`,
@@ -106,7 +105,7 @@ Both trees on the left use the same alternating-row fill as the trace list
 
 ## API tree filter
 
-A filter box under the «API перехватов» heading works like the window tree
+A filter box under the **API Hooks** heading works like the window tree
 filter: a match on an API name shows its module group with the matching
 rows; a match on the module name (`user32.dll`) shows the whole group with
 all children. Clearing the filter restores the previous group
@@ -116,7 +115,7 @@ the group, visible or filtered out. The checked set is persisted in the registry
 
 ## Probe API selection mask (architecture contract)
 
-The checked set of the «API перехватов» tree is stored **exclusively**
+The checked set of the **API Hooks** tree is stored **exclusively**
 as a bitmask — never as a name list:
 
 - Registry: `HKCU\Software\StanislavKa\GlassPlatform\GlassUIStudio`,
@@ -143,7 +142,7 @@ as a bitmask — never as a name list:
 
 ## Selected-element card
 
-The card under «Выбранный элемент» is the parameter table and nothing else:
+The card under **Selected element** is the parameter table and nothing else:
 no meta line, no rectangle line and no style chips underneath it.
 
 - `Style` and `ExStyle` are ordinary table rows (hardcoded English names,
@@ -155,7 +154,7 @@ no meta line, no rectangle line and no style chips underneath it.
 
 ## Copying parameters
 
-Both parameter tables («Выбранный элемент» and «Параметры API») support text
+Both parameter tables (**Selected element** and **API Parameters**) support text
 copying from cells:
 
 - **Selection**: double-click selects a word; dragging with the mouse button
@@ -164,15 +163,15 @@ copying from cells:
 - **Ctrl+C** copies the current text selection (handled on the list's
   `PreviewKeyDown`, deterministically, instead of relying on TextBlock's own
   clipboard behavior).
-- **«Копировать»** in the cell context menu copies the selection, or the
-  full cell text when nothing is selected.
+- **Copy** in the cell context menu copies the selection, or the full cell text
+  when nothing is selected.
 
 Copying never touches the trace ring or the target process; it only reads the
 already-rendered cell text of the selected element / API call.
 
 ## API call card
 
-«Параметры API» rows are built from the selected call's **signature**, not
+**API Parameters** rows are built from the selected call's **signature**, not
 from a dump of non-zero ring fields: parameter names and the row count follow
 the API (e.g. `DrawTextW` shows `hdc`, `lprc`, `format` — the `Part` slot
 holds `uFormat` for this API, `fuOptions` for `ExtTextOut`, `rop` for
@@ -439,8 +438,8 @@ which appear as glyph-index values in `ExtTextOut` text — are replaced
 with spaces so a row never breaks mid-text), ellipsized at the right
 column edge when it does not
 fit — long texts do not stretch the column. The quoted text itself is
-rendered in orange, following API Monitor's presentation. The «Параметры API» card always
-shows the full captured text in its `text` row (with a `…` suffix when the
+rendered in orange, following API Monitor's presentation. The **API Parameters**
+card always shows the full captured text in its `text` row (with a `…` suffix when the
 255-character capture truncated it), and the card itself scrolls
 horizontally.
 
@@ -510,9 +509,9 @@ with the mouse wheel.
 `Ctrl+F` while the trace list has focus opens a find bar floating over
 the top of the trace list (also closable with `Esc`), styled like the Windows 11
 Notepad find bar: acrylic background, drop shadow, next/previous/options/
-close buttons. The options button (sliders icon) opens a menu with
-«С учетом регистра» (match case) and «Циклический переход» (wrap-around,
-on by default) toggles. Typing is debounced with a 1000 ms
+close buttons. The options button (sliders icon) opens a menu with **Match
+case** and **Wrap around** (on by default) toggles. Typing is debounced with a
+1000 ms
 `DispatcherQueueTimer` (the same pattern as the GlassSettings search):
 when the pause elapses, matches over the active thread's rows (resolved
 by the tab `SelectedIndex`) are computed in the background, the
@@ -525,9 +524,9 @@ when the scroll range allows; a visible match only moves the selection.
 Far matches are first scrolled to by their model offset (visible-row
 index × row height, since virtualization may not have realized their
 containers yet), then centered precisely by the realized container.
-The «Для поиска нажмите Ctrl+F» hint sits at the right end of the
-lower «Снимок трассы» card title row, opposite its heading (the upper
-card is «Конструктор патчей», a different panel).
+The **Press Ctrl+F to search** hint sits at the right end of the lower
+**Trace snapshot** card title row, opposite its heading (the upper card is the
+**Patch constructor** placeholder, a different panel).
 The list is not filtered. Matching covers all fields of the row: API name,
 caller module, text, and every parameter value shown in the card. A numeric
 query (decimal or `0x` hex) additionally matches the numeric entry fields —
@@ -538,6 +537,6 @@ that HDC, searching an HDC also returns the opener entries themselves.
 
 ## Copying from the trace list
 
-Right-clicking a row cell opens a menu: «Копировать ячейку» copies the value
-of the column under the cursor (№ / time / module / API line), «Копировать
-строку» copies all columns tab-separated. The clicked row becomes selected.
+Right-clicking a row cell opens a menu: **Copy cell** copies the value of the
+column under the cursor (number / time / module / API line), and **Copy row**
+copies all columns tab-separated. The clicked row becomes selected.
