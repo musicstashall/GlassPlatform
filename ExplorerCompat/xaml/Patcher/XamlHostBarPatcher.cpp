@@ -1,4 +1,5 @@
 #include "ExplorerPch.h"
+#include "GlassSync.h"
 #include "xaml/Patcher/XamlHostBarPatcher.h"
 #include "xaml/Patcher/XamlHostBarPatcherState.h"
 #include "xaml/Patcher/XamlHostBarPatcherInternals.h"
@@ -63,7 +64,7 @@ void XamlHostBarPatcher::NotifyExplorerStartupPulse() noexcept
     const ULONGLONG until = GetTickCount64() + kExplorerStartupGateMs;
     g_explorerStartupGateUntilTick.store(until, std::memory_order_release);
     g_startupGateLogPrinted.store(false, std::memory_order_release);
-    std::lock_guard lock(g_xamlMutex);
+    GlassLockGuard lock(g_xamlMutex);
 }
 
 bool XamlHostBarPatcher::TypeOrNameHintsExplorerUi(BSTR type, BSTR name) noexcept
@@ -104,7 +105,7 @@ bool XamlHostBarPatcher::AncestorChainIncludesShellChrome(IXamlDiagnostics* diag
 
     std::vector<UINT64> chain;
     {
-        std::lock_guard lock(g_xamlMutex);
+        GlassLockGuard lock(g_xamlMutex);
         UINT64 cur = static_cast<UINT64>(leaf);
         for (int i = 0; i < 64; ++i)
         {
@@ -163,7 +164,7 @@ HRESULT XamlHostBarPatcher::TryDiagnosticBlackenBackground(
         panel->Release();
         if (FAILED(hrL)) { if (old) old->Release(); return hrL; }
         blackAsBrush->Release(); blackAsBrush = nullptr;
-        { std::lock_guard lock(g_xamlMutex); g_explorerDiagBackgrounds[key] = ExplorerDiagBgPatch{ old, BgPatchTarget::Panel }; }
+        { GlassLockGuard lock(g_xamlMutex); g_explorerDiagBackgrounds[key] = ExplorerDiagBgPatch{ old, BgPatchTarget::Panel }; }
         //DebugLog(DBG_IMPORTANT, L"[ExplorerCompat][XamlTree][Diag] зачернён Background (IPanel) handle=%llu", static_cast<unsigned long long>(key));
         return S_OK;
         };
@@ -178,7 +179,7 @@ HRESULT XamlHostBarPatcher::TryDiagnosticBlackenBackground(
         ctl->Release();
         if (FAILED(hrL)) { if (old) old->Release(); return hrL; }
         blackAsBrush->Release(); blackAsBrush = nullptr;
-        { std::lock_guard lock(g_xamlMutex); g_explorerDiagBackgrounds[key] = ExplorerDiagBgPatch{ old, BgPatchTarget::Control }; }
+        { GlassLockGuard lock(g_xamlMutex); g_explorerDiagBackgrounds[key] = ExplorerDiagBgPatch{ old, BgPatchTarget::Control }; }
         //DebugLog(DBG_IMPORTANT, L"[ExplorerCompat][XamlTree][Diag] зачернён Background (IControl) handle=%llu", static_cast<unsigned long long>(key));
         return S_OK;
         };
@@ -193,7 +194,7 @@ HRESULT XamlHostBarPatcher::TryDiagnosticBlackenBackground(
         border->Release();
         if (FAILED(hrL)) { if (old) old->Release(); return hrL; }
         blackAsBrush->Release(); blackAsBrush = nullptr;
-        { std::lock_guard lock(g_xamlMutex); g_explorerDiagBackgrounds[key] = ExplorerDiagBgPatch{ old, BgPatchTarget::Border }; }
+        { GlassLockGuard lock(g_xamlMutex); g_explorerDiagBackgrounds[key] = ExplorerDiagBgPatch{ old, BgPatchTarget::Border }; }
         DebugLog(DBG_IMPORTANT, L"[ExplorerCompat][XamlTree][Diag] зачернён Background (IBorder) handle=%llu", static_cast<unsigned long long>(key));
         return S_OK;
         };
@@ -214,7 +215,7 @@ void XamlHostBarPatcher::RestoreDiagBackgrounds(IXamlDiagnostics* diag) noexcept
         return;
     std::unordered_map<UINT64, ExplorerDiagBgPatch> local;
     {
-        std::lock_guard lock(g_xamlMutex);
+        GlassLockGuard lock(g_xamlMutex);
         local.swap(g_explorerDiagBackgrounds);
     }
     for (auto& [handle, patch] : local)
@@ -225,7 +226,7 @@ void XamlHostBarPatcher::TrackParent(InstanceHandle child, InstanceHandle parent
 {
     if (child != 0 && parent != 0)
     {
-        std::lock_guard lock(g_xamlMutex);
+        GlassLockGuard lock(g_xamlMutex);
         g_parentOf[static_cast<UINT64>(child)] = static_cast<UINT64>(parent);
     }
 }
@@ -235,7 +236,7 @@ void XamlHostBarPatcher::TrackElementMetadata(VisualElement element) noexcept
     if (element.Handle == 0)
         return;
     const UINT64 key = static_cast<UINT64>(element.Handle);
-    std::lock_guard lock(g_xamlMutex);
+    GlassLockGuard lock(g_xamlMutex);
     if (element.Name)
         g_nameOf[key] = element.Name;
     if (element.Type)
@@ -253,7 +254,7 @@ void XamlHostBarPatcher::RegisterExplorerShellHwnd(HWND hShell) noexcept
         return;
     if (wcscmp(cls, L"CabinetWClass") != 0 && wcscmp(cls, L"ExploreWClass") != 0)
         return;
-    std::lock_guard lock(g_xamlMutex);
+    GlassLockGuard lock(g_xamlMutex);
     g_patchedExplorerShellHwnds.insert(hShell);
 }
 
@@ -264,7 +265,7 @@ const std::unordered_set<HWND>& XamlHostBarPatcher::GetPatchedExplorerShellHwnds
 
 void XamlHostBarPatcher::ClearPatchedExplorerShellHwnds() noexcept
 {
-    std::lock_guard lock(g_xamlMutex);
+    GlassLockGuard lock(g_xamlMutex);
     g_patchedExplorerShellHwnds.clear();
 }
 int XamlHostBarPatcher::ApplyExplorerChrome(
@@ -315,7 +316,7 @@ void XamlHostBarPatcher::RestoreExplorerChrome(
 }
 void XamlHostBarPatcher::OnElementRemoved(IXamlDiagnostics* diag, VisualElement element) noexcept
 {
-    std::lock_guard lock(g_xamlMutex);
+    GlassLockGuard lock(g_xamlMutex);
     const UINT64 key = static_cast<UINT64>(element.Handle);
     g_parentOf.erase(key);
     g_nameOf.erase(key);
@@ -399,7 +400,7 @@ void XamlHostBarPatcher::StopHostBarRepatchTimer() noexcept
     HWND hMsg = XamlShutdownMarshal::GetMessageWindowHwnd();
     if (hMsg)
         KillTimer(hMsg, XamlShutdownMarshal::kRepatchTimerId);
-    std::lock_guard lock(g_xamlMutex);
+    GlassLockGuard lock(g_xamlMutex);
     g_repatchCyclesRemaining = 0;
 }
 
@@ -413,7 +414,7 @@ void XamlHostBarPatcher::CollectExplorerShellHwndsWithWinUi(std::unordered_set<H
 
 void XamlHostBarPatcher::Cleanup() noexcept
 {
-    std::lock_guard lock(g_xamlMutex);
+    GlassLockGuard lock(g_xamlMutex);
     g_parentOf.clear();
     g_nameOf.clear();
     g_typeOf.clear();

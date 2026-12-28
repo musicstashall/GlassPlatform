@@ -1,4 +1,5 @@
 #include "ExplorerPch.h"
+#include "GlassSync.h"
 #include "xaml/XamlDiagInit.hpp"
 #include "xaml/XamlGlassIds.hpp"
 #include "xaml/XamlShutdownMarshal.hpp"
@@ -147,14 +148,14 @@ namespace
     std::atomic<bool> g_loggedNoSystemAppsUdkCandidates{ false };
     std::atomic<bool> g_noSystemAppsUdkCandidatesConfirmed{ false };
     std::atomic<int> g_udkPathRejectLogBudget{ 64 };
-    std::mutex g_collectSystemAppsMx;
+    GlassMutex g_collectSystemAppsMx;
 
     [[nodiscard]] bool CollectSystemAppsClientDirs(
         std::vector<std::wstring>& clientDirs,
         std::wstring* systemAppsRoot = nullptr) noexcept
     {
         // Сериализация: BootstrapScan + NotifyBridge + MUX warmup могут звать одновременно.
-        std::lock_guard lock(g_collectSystemAppsMx);
+        GlassLockGuard lock(g_collectSystemAppsMx);
 
         clientDirs.clear();
         if (systemAppsRoot)

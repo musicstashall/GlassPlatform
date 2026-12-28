@@ -1,5 +1,6 @@
 // GlassCore/src/Subsystems/MenuEvents.cpp
 #include "CorePch.h"
+#include "GlassSync.h"
 #include <Subsystems/MenuEvents.h>
 
 #include <Subsystems/MenuHandler.h>
@@ -28,7 +29,7 @@ namespace GlassCore::Menu
 {
     namespace
     {
-        std::mutex g_classicMenuBarHoldMutex;
+        GlassMutex g_classicMenuBarHoldMutex;
         std::unordered_set<HWND> g_classicMenuBarHoldHwnds;
         [[nodiscard]] bool ClassicMenuBarNcBracketApplies(HWND hWnd) noexcept
         {
@@ -52,12 +53,12 @@ namespace GlassCore::Menu
                 return;
             Hooks::UxThemeHooks::EnableExtTextOutHook(false);
             Hooks::UxThemeHooks::SetCurrentMenuHwnd(nullptr);
-            std::lock_guard lock(g_classicMenuBarHoldMutex);
+            GlassLockGuard lock(g_classicMenuBarHoldMutex);
             if (hWnd && g_classicMenuBarHoldHwnds.find(hWnd) != g_classicMenuBarHoldHwnds.end())
                 Hooks::UxThemeHooks::SetCurrentMenuHwnd(hWnd);
         }
 
-        std::mutex g_nativeThemeBorderSetupMutex;
+        GlassMutex g_nativeThemeBorderSetupMutex;
         std::unordered_set<HWND> g_nativeThemeBorderSetupDone;
         thread_local bool g_inNativeThemeNcPaint{ false };
 
@@ -76,7 +77,7 @@ namespace GlassCore::Menu
         {
             if (!hWnd)
                 return;
-            std::lock_guard lock(g_nativeThemeBorderSetupMutex);
+            GlassLockGuard lock(g_nativeThemeBorderSetupMutex);
             g_nativeThemeBorderSetupDone.erase(hWnd);
         }
     }
@@ -189,7 +190,7 @@ namespace GlassCore::Menu
 
         bool alreadyDone = false;
         {
-            std::lock_guard lock(g_nativeThemeBorderSetupMutex);
+            GlassLockGuard lock(g_nativeThemeBorderSetupMutex);
             alreadyDone = g_nativeThemeBorderSetupDone.find(hWnd) != g_nativeThemeBorderSetupDone.end();
             if (alreadyDone && !forceRefresh)
                 return;
@@ -204,7 +205,7 @@ namespace GlassCore::Menu
 
         if (!alreadyDone)
         {
-            std::lock_guard lock(g_nativeThemeBorderSetupMutex);
+            GlassLockGuard lock(g_nativeThemeBorderSetupMutex);
             g_nativeThemeBorderSetupDone.insert(hWnd);
         }
 
@@ -448,7 +449,7 @@ namespace GlassCore::Menu
     {
         if (!hWnd || Shared::WinApiUtils::IsThemed(hWnd, L"Menu"))
             return;
-        std::lock_guard lock(g_classicMenuBarHoldMutex);
+        GlassLockGuard lock(g_classicMenuBarHoldMutex);
         const auto inserted = g_classicMenuBarHoldHwnds.insert(hWnd).second;
         if (inserted)
             Hooks::UxThemeHooks::EnableExtTextOutHook(true);
@@ -458,7 +459,7 @@ namespace GlassCore::Menu
     {
         if (!hWnd)
             return;
-        std::lock_guard lock(g_classicMenuBarHoldMutex);
+        GlassLockGuard lock(g_classicMenuBarHoldMutex);
         const auto erased = g_classicMenuBarHoldHwnds.erase(hWnd);
         if (erased)
             Hooks::UxThemeHooks::EnableExtTextOutHook(false);
@@ -482,7 +483,7 @@ namespace GlassCore::Menu
     {
         std::vector<HWND> toRelease;
         {
-            std::lock_guard lock(g_classicMenuBarHoldMutex);
+            GlassLockGuard lock(g_classicMenuBarHoldMutex);
             toRelease.assign(g_classicMenuBarHoldHwnds.begin(), g_classicMenuBarHoldHwnds.end());
             g_classicMenuBarHoldHwnds.clear();
         }

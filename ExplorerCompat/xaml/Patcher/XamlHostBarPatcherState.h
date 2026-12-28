@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ExplorerPch.h"
+#include "GlassSync.h"
 
 #include <windows.ui.xaml.media.h>
 
@@ -68,7 +69,7 @@ struct ExplorerDiagBgPatch
 
 extern std::atomic<ULONGLONG> g_explorerStartupGateUntilTick;
 extern std::atomic<bool> g_startupGateLogPrinted;
-extern std::mutex g_xamlMutex;
+extern GlassMutex g_xamlMutex;
 extern std::atomic<bool> g_disableHostBarPatching;
 extern std::atomic<DWORD> g_vtcCallbackTid;
 extern std::atomic<bool> g_pendingApplyHostBarChrome;

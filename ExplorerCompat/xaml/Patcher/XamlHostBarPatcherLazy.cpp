@@ -1,4 +1,5 @@
 #include "ExplorerPch.h"
+#include "GlassSync.h"
 #include "xaml/Patcher/XamlHostBarPatcher.h"
 #include "xaml/Patcher/XamlHostBarPatcherState.h"
 #include "xaml/Patcher/XamlHostBarPatcherInternals.h"
@@ -31,7 +32,7 @@
 
 namespace
 {
-    std::mutex g_repatchTabElementsMutex;
+    GlassMutex g_repatchTabElementsMutex;
 } // namespace
 
 namespace XamlHostBarPatcher::Internal
@@ -96,7 +97,7 @@ namespace XamlHostBarPatcher::Internal
             return;
         std::vector<PendingLazyHostBar> batch;
         {
-            std::lock_guard lock(g_xamlMutex);
+            GlassLockGuard lock(g_xamlMutex);
             batch = std::move(g_pendingLazyHostBars);
             g_pendingLazyHostBars.clear();
         }
@@ -127,7 +128,7 @@ namespace XamlHostBarPatcher::Internal
             {
                 bool dropStale = false;
                 {
-                    std::lock_guard lock(g_xamlMutex);
+                    GlassLockGuard lock(g_xamlMutex);
                     dropStale = (g_parentOf.find(e.handle) == g_parentOf.end());
                 }
                 if (!dropStale)
@@ -136,7 +137,7 @@ namespace XamlHostBarPatcher::Internal
         }
         if (!stillPending.empty())
         {
-            std::lock_guard lock(g_xamlMutex);
+            GlassLockGuard lock(g_xamlMutex);
             for (const auto& e : stillPending)
             {
                 bool dup = false;
@@ -176,7 +177,7 @@ void XamlHostBarPatcher::RepatchTabElements(IXamlDiagnostics* diag) noexcept
         return;
     }
 
-    std::lock_guard repatchLock(g_repatchTabElementsMutex);
+    GlassLockGuard repatchLock(g_repatchTabElementsMutex);
 
     Internal::ProcessPendingLazyHostBars(diag);
 
@@ -194,7 +195,7 @@ void XamlHostBarPatcher::RepatchTabElements(IXamlDiagnostics* diag) noexcept
 
     std::unordered_map<UINT64, std::vector<TabRepatchEntry>> targets;
     {
-        std::lock_guard lock(g_xamlMutex);
+        GlassLockGuard lock(g_xamlMutex);
         targets = g_tabRepatchTargets;
     }
 
@@ -254,7 +255,7 @@ void XamlHostBarPatcher::RepatchTabElements(IXamlDiagnostics* diag) noexcept
     vts->Release();
 
     {
-        std::lock_guard lock(g_xamlMutex);
+        GlassLockGuard lock(g_xamlMutex);
         for (UINT64 k : keysToEraseOnFailure)
             g_tabRepatchTargets.erase(k);
     }

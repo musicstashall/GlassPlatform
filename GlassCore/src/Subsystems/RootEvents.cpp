@@ -11,6 +11,7 @@
 //   OnRootDetach                  — cleanup (Root_DetachAll).
 
 #include "CorePch.h"
+#include "GlassSync.h"
 #include <dwmapi.h>
 
 #pragma comment(lib, "dwmapi.lib")
@@ -78,7 +79,7 @@ namespace
         bool  lastVisible      = false;
     };
 
-    std::mutex g_win10TrayBorderMutex;
+    GlassMutex g_win10TrayBorderMutex;
     std::unordered_map<HWND, Win10TrayBorderState> g_win10TrayBorders;
 
     [[nodiscard]] UINT GetWin10TrayBorderDetachMsg() noexcept
@@ -169,7 +170,7 @@ namespace
 
         Win10TrayBorderState state{};
         {
-            std::lock_guard lock(g_win10TrayBorderMutex);
+            GlassLockGuard lock(g_win10TrayBorderMutex);
             auto it = g_win10TrayBorders.find(hTray);
             if (it == g_win10TrayBorders.end())
                 return;
@@ -177,7 +178,7 @@ namespace
         }
 
         auto saveState = [&](const Win10TrayBorderState& updated) noexcept {
-            std::lock_guard lock(g_win10TrayBorderMutex);
+            GlassLockGuard lock(g_win10TrayBorderMutex);
             auto it = g_win10TrayBorders.find(hTray);
             if (it != g_win10TrayBorders.end())
                 it->second = updated;
@@ -322,7 +323,7 @@ namespace
         {
             HWND overlay = nullptr;
             {
-                std::lock_guard lock(g_win10TrayBorderMutex);
+                GlassLockGuard lock(g_win10TrayBorderMutex);
                 auto it = g_win10TrayBorders.find(hWnd);
                 if (it != g_win10TrayBorders.end())
                 {
@@ -370,7 +371,7 @@ namespace
 
         bool needSubclass = false;
         {
-            std::lock_guard lock(g_win10TrayBorderMutex);
+            GlassLockGuard lock(g_win10TrayBorderMutex);
             auto& st = g_win10TrayBorders[hTray];
             st.colorUseNone    = border.colorUseNone;
             st.colorUseDefault = border.colorUseDefault;
@@ -387,7 +388,7 @@ namespace
         {
             if (!SetWindowSubclass(hTray, Win10TrayBorderSubclassProc, kWin10TrayBorderSubclassId, 0))
             {
-                std::lock_guard lock(g_win10TrayBorderMutex);
+                GlassLockGuard lock(g_win10TrayBorderMutex);
                 auto it = g_win10TrayBorders.find(hTray);
                 if (it != g_win10TrayBorders.end())
                     it->second.subclassed = false;
@@ -410,7 +411,7 @@ namespace
             HWND overlay = nullptr;
             bool wasSubclassed = false;
             {
-                std::lock_guard lock(g_win10TrayBorderMutex);
+                GlassLockGuard lock(g_win10TrayBorderMutex);
                 auto it = g_win10TrayBorders.find(hTray);
                 if (it != g_win10TrayBorders.end())
                 {
@@ -436,7 +437,7 @@ namespace
         // Fallback на случай, если поток трея не ответил на SendMessageTimeoutW.
         HWND overlay = nullptr;
         {
-            std::lock_guard lock(g_win10TrayBorderMutex);
+            GlassLockGuard lock(g_win10TrayBorderMutex);
             auto it = g_win10TrayBorders.find(hTray);
             if (it != g_win10TrayBorders.end())
             {
@@ -468,7 +469,7 @@ namespace
         bool  borderColorUseNone     = false;
     };
 
-    std::mutex g_swcaApplyCacheMutex;
+    GlassMutex g_swcaApplyCacheMutex;
     std::unordered_map<HWND, SwcaApplySignature> g_swcaApplyCache;
 
     thread_local const wchar_t* g_nextSwcaApplyReason = L"UNSPECIFIED";
@@ -916,7 +917,7 @@ namespace GlassCore::Root
             sig.gradientArgb = rootGradientArgb;
 
             {
-                std::lock_guard lock(g_swcaApplyCacheMutex);
+                GlassLockGuard lock(g_swcaApplyCacheMutex);
                 const auto it = g_swcaApplyCache.find(hRoot);
                 if (it != g_swcaApplyCache.end() && SwcaSignaturesEqual(it->second, sig))
                 {
@@ -1128,7 +1129,7 @@ namespace GlassCore::Root
                 backdrop.effectType);
 
             {
-                std::lock_guard lock(g_swcaApplyCacheMutex);
+                GlassLockGuard lock(g_swcaApplyCacheMutex);
                 g_swcaApplyCache[hRoot] = sig;
             }
 
@@ -1296,7 +1297,7 @@ namespace GlassCore::Root
         sig.gradientArgb = rootGradientArgb;
 
         {
-            std::lock_guard lock(g_swcaApplyCacheMutex);
+            GlassLockGuard lock(g_swcaApplyCacheMutex);
             const auto it = g_swcaApplyCache.find(hRoot);
             if (it != g_swcaApplyCache.end() && SwcaSignaturesEqual(it->second, sig))
             {
@@ -1325,7 +1326,7 @@ namespace GlassCore::Root
             backdrop.effectType);
 
         {
-            std::lock_guard lock(g_swcaApplyCacheMutex);
+            GlassLockGuard lock(g_swcaApplyCacheMutex);
             g_swcaApplyCache[hRoot] = sig;
         }
 
@@ -1404,7 +1405,7 @@ namespace GlassCore::Root
 
     void ClearRootSwcaApplyCache() noexcept
     {
-        std::lock_guard lock(g_swcaApplyCacheMutex);
+        GlassLockGuard lock(g_swcaApplyCacheMutex);
         g_swcaApplyCache.clear();
     }
 
@@ -1412,7 +1413,7 @@ namespace GlassCore::Root
     {
         if (!hRoot)
             return;
-        std::lock_guard lock(g_swcaApplyCacheMutex);
+        GlassLockGuard lock(g_swcaApplyCacheMutex);
         (void)g_swcaApplyCache.erase(hRoot);
     }
 
