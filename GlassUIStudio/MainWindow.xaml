@@ -20,13 +20,6 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
-            <!-- Подзаголовок студии под названием: статичная подпись
-                 представления, а не технический статус зонда. -->
-            <Style x:Key="StudioSubtitleStyle" BasedOn="{StaticResource BodyTextBlockStyle}" TargetType="TextBlock">
-                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
-                <Setter Property="TextWrapping" Value="NoWrap" />
-                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-            </Style>
             <!-- GlassSettings uses the body text style and the secondary
                  foreground brush for empty collections. Keep the same visual
                  language in all three Studio list areas. -->
@@ -68,45 +61,51 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Command bar -->
-        <Border Grid.Row="0" Padding="16,12" BorderThickness="0,0,0,1"
+        <!-- Command bar: TitleBar-контрол как заголовок окна (подключение —
+             SetTitleBar в MainWindow.xaml.cs, как в GlassSettings). Поля
+             поиска в заголовке нет и не добавляем: поиск по трассе —
+             Ctrl+F, фильтры деревьев — в карточках. -->
+        <Border Grid.Row="0" Padding="8,4" BorderThickness="0,0,0,1"
                 BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
                 Background="{ThemeResource LayerFillColorDefaultBrush}">
-            <Grid ColumnSpacing="16">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                    <Border Width="34" Height="34" CornerRadius="8"
+            <TitleBar x:Name="AppTitleBar"
+                      Title="GlassUI Studio"
+                      IsBackButtonVisible="False"
+                      IsPaneToggleButtonVisible="False">
+                <TitleBar.LeftHeader>
+                    <Border Width="34" Height="34" CornerRadius="8" Margin="8,0,10,0"
+                            VerticalAlignment="Center"
                             Background="{ThemeResource AccentFillColorDefaultBrush}">
                         <FontIcon Glyph="&#xE721;" FontSize="16" Foreground="White" />
                     </Border>
-                    <StackPanel VerticalAlignment="Center" Spacing="1">
-                        <TextBlock x:Name="AppTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <TextBlock x:Name="StudioSubtitleText" Style="{StaticResource StudioSubtitleStyle}" />
-                    </StackPanel>
-                    <Border Margin="12,0,0,0" Padding="10,4" CornerRadius="12" VerticalAlignment="Center"
-                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                        <TextBlock x:Name="TargetPillText" FontSize="12"
-                                   TextTrimming="CharacterEllipsis" MaxWidth="320" />
-                    </Border>
-                </StackPanel>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <TextBlock x:Name="ShortcutHintText" Style="{StaticResource HintStyle}"
-                               VerticalAlignment="Center" Margin="0,0,4,0" />
-                    <Button x:Name="SettingsButton" Click="Settings_Click" VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE713;" FontSize="14" VerticalAlignment="Center" />
-                            <TextBlock x:Name="SettingsButtonText" VerticalAlignment="Center" />
+                </TitleBar.LeftHeader>
+                <TitleBar.Content>
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Padding="10,4" CornerRadius="12" VerticalAlignment="Center" HorizontalAlignment="Left"
+                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                            <TextBlock x:Name="TargetPillText" FontSize="12"
+                                       TextTrimming="CharacterEllipsis" MaxWidth="320" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <TextBlock x:Name="ShortcutHintText" Style="{StaticResource HintStyle}"
+                                       VerticalAlignment="Center" Margin="0,0,4,0" />
+                            <Button x:Name="SettingsButton" Click="Settings_Click" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE713;" FontSize="14" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="SettingsButtonText" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <ToggleButton x:Name="PlatformToggleButton"
+                                          Checked="PlatformToggle_Checked" Unchecked="PlatformToggle_Unchecked" />
                         </StackPanel>
-                    </Button>
-                    <ToggleButton x:Name="PlatformToggleButton"
-                                  Checked="PlatformToggle_Checked" Unchecked="PlatformToggle_Unchecked" />
-                </StackPanel>
-            </Grid>
+                    </Grid>
+                </TitleBar.Content>
+            </TitleBar>
         </Border>
 
         <InfoBar x:Name="ArchWarningBar" Grid.Row="1" Margin="16,8,16,0" IsOpen="False"
@@ -131,7 +130,7 @@
 
                 <!-- Единое поле карточки (docs/StudioUi.md, Card pattern): заголовок,
                      поле фильтра и дерево — внутри одной карточки, без вложенных карточек. -->
-                <Border Grid.Row="0" Margin="12,10,12,12" Style="{StaticResource CardStyle}" Padding="14,12,14,12">
+                <Border Grid.Row="0" Margin="12,10,12,10" Style="{StaticResource CardStyle}" Padding="14,12,14,12">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -154,7 +153,7 @@
                     </Grid>
                 </Border>
 
-                <Border x:Name="SplitterLeftTop" Grid.Row="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                <Border x:Name="SplitterLeftTop" Grid.Row="1" Background="Transparent"
                         Tag="leftTop" PointerPressed="Splitter_PointerPressed" PointerMoved="Splitter_PointerMoved"
                         PointerReleased="Splitter_PointerReleased" PointerCanceled="Splitter_PointerCanceled" PointerEntered="Splitter_PointerEntered"
                         PointerExited="Splitter_PointerExited">
@@ -162,7 +161,7 @@
                             Background="#9AA8B8" />
                 </Border>
 
-                <Border Grid.Row="2" Margin="12,12,12,10" Style="{StaticResource CardStyle}" Padding="14,12,14,12">
+                <Border Grid.Row="2" Margin="12,10,12,10" Style="{StaticResource CardStyle}" Padding="14,12,14,12">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -241,7 +240,7 @@
                 </Border>
             </Grid>
 
-            <Border x:Name="SplitterLeft" Grid.Column="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+            <Border x:Name="SplitterLeft" Grid.Column="1" Background="Transparent"
                     Tag="left" PointerPressed="Splitter_PointerPressed" PointerMoved="Splitter_PointerMoved"
                     PointerReleased="Splitter_PointerReleased" PointerCanceled="Splitter_PointerCanceled" PointerEntered="Splitter_PointerEntered"
                     PointerExited="Splitter_PointerExited">
@@ -261,7 +260,7 @@
                     <TextBlock x:Name="DrawingHooksTitleText" Style="{StaticResource SectionTitleStyle}" />
                 </Border>
 
-                <Border x:Name="SplitterCenter" Grid.Row="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                <Border x:Name="SplitterCenter" Grid.Row="1" Background="Transparent"
                         Tag="center" PointerPressed="Splitter_PointerPressed" PointerMoved="Splitter_PointerMoved"
                         PointerReleased="Splitter_PointerReleased" PointerCanceled="Splitter_PointerCanceled" PointerEntered="Splitter_PointerEntered"
                         PointerExited="Splitter_PointerExited">
@@ -329,7 +328,7 @@
                 </Border>
             </Grid>
 
-            <Border x:Name="SplitterRight" Grid.Column="3" Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+            <Border x:Name="SplitterRight" Grid.Column="3" Background="Transparent"
                     Tag="right" PointerPressed="Splitter_PointerPressed" PointerMoved="Splitter_PointerMoved"
                     PointerReleased="Splitter_PointerReleased" PointerCanceled="Splitter_PointerCanceled" PointerEntered="Splitter_PointerEntered"
                     PointerExited="Splitter_PointerExited">

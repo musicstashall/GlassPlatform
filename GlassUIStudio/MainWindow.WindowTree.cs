@@ -12,6 +12,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
@@ -124,6 +125,8 @@ public sealed partial class MainWindow : Window
             ? LeftGrid.RowDefinitions[0].ActualHeight : 240;
         CompositionTarget.Rendering -= OnSplitterDragRendering;
         CompositionTarget.Rendering += OnSplitterDragRendering;
+        if (sender is Border { Child: Border grip })
+            AnimateSplitterGrip(grip, kind, hover: true);
         (sender as UIElement)?.CapturePointer(e.Pointer);
         SetSplitterCursor(sender as UIElement, kind);
         e.Handled = true;
@@ -233,18 +236,55 @@ public sealed partial class MainWindow : Window
 
     private void Splitter_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is Border { Tag: string kind })
-            SetSplitterCursor(sender as UIElement, kind);
-        if (sender is Border { Child: Border grip })
-            grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5B, 0x6B, 0x7A));
+        if (sender is not Border { Tag: string kind, Child: Border grip })
+            return;
+        SetSplitterCursor(sender as UIElement, kind);
+        grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5B, 0x6B, 0x7A));
+        AnimateSplitterGrip(grip, kind, hover: true);
     }
 
     private void Splitter_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
+        if (sender is not Border { Tag: string kind, Child: Border grip })
+            return;
         if (_dragSplitter is null)
+        {
             SetSplitterCursor(sender as UIElement, null);
-        if (sender is Border { Child: Border grip })
-            grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9A, 0xA8, 0xB8));
+            AnimateSplitterGrip(grip, kind, hover: false);
+        }
+        grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9A, 0xA8, 0xB8));
+    }
+
+    // Полоска-ручка посредине сплиттера: в покое — короткий отрезок
+    // (44 px), при наведении на зону сплиттера плавно вытягивается во
+    // всю длину полосы, при уходе курсора так же плавно возвращается.
+    // Сам сплиттер прозрачен — видна только полоска.
+    private void AnimateSplitterGrip(Border grip, string kind, bool hover)
+    {
+        try
+        {
+            var vertical = kind is "left" or "right";
+            var band = grip.Parent as FrameworkElement;
+            var target = hover
+                ? (vertical ? band?.ActualHeight ?? 0 : band?.ActualWidth ?? 0)
+                : 44;
+            if (target <= 0)
+                return;
+            var animation = new DoubleAnimation
+            {
+                To = target,
+                Duration = TimeSpan.FromMilliseconds(180),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            };
+            var storyboard = new Storyboard();
+            storyboard.Children.Add(animation);
+            Storyboard.SetTarget(animation, grip);
+            Storyboard.SetTargetProperty(animation, vertical ? "Height" : "Width");
+            storyboard.Begin();
+        }
+        catch
+        {
+        }
     }
 
     // Резервный выход из захвата: ESC в UI-потоке (если фокус на окне студии),

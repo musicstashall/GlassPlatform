@@ -109,6 +109,8 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        try { ExtendsContentIntoTitleBar = true; }
+        catch { /* TitleBar API может быть недоступен */ }
         WireSettingsPanel();
         ApplyStudioTheme(StudioTheme.Load());
         ApplyStudioBackdrop(StudioBackdrop.Load());
@@ -160,6 +162,8 @@ public sealed partial class MainWindow : Window
         catch
         {
         }
+
+        Activated += OnWindowActivatedApplyTitleBar;
 
         BuildApiTree();
 
@@ -230,6 +234,46 @@ public sealed partial class MainWindow : Window
 
     private static string T(string key) => StudioResources.Get(key);
     private static string F(string key, params object?[] args) => StudioResources.Format(key, args);
+
+    private bool _titleBarAttached;
+
+    // TitleBar как заголовок окна: после первого показа окна подключаем
+    // элемент как системный title bar (drag-зона и системные кнопки окна
+    // у правого края), до этого заголовок работает как обычная панель.
+    // Паттерн GlassSettings (ApplyDeferredWindowChrome).
+    private void OnWindowActivatedApplyTitleBar(Window sender, WindowActivatedEventArgs args)
+    {
+        if (_titleBarAttached)
+            return;
+        _titleBarAttached = true;
+        try
+        {
+            SetTitleBar(AppTitleBar);
+        }
+        catch { return; }
+        HideTitleBarSearchField();
+    }
+
+    // Поля поиска в заголовке студии нет и не добавляем (поиск по трассе —
+    // Ctrl+F, фильтры деревьев — в карточках); если шаблон TitleBar
+    // принесёт собственное поле поиска, прячем его.
+    private void HideTitleBarSearchField()
+    {
+        if (AppTitleBar is null)
+            return;
+        var stack = new Stack<DependencyObject>();
+        stack.Push(AppTitleBar);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is FrameworkElement fe &&
+                fe.Name.Contains("Search", StringComparison.OrdinalIgnoreCase))
+                fe.Visibility = Visibility.Collapsed;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var k = count - 1; k >= 0; --k)
+                stack.Push(VisualTreeHelper.GetChild(current, k));
+        }
+    }
 
     private void InitializeStudioWindow()
     {
