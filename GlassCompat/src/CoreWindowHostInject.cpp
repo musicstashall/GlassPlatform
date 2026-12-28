@@ -623,11 +623,12 @@ namespace
         DWORD pid,
         const std::wstring& dllPath,
         const wchar_t* loadedLeafName,
-        DWORD waitMs = 2000) noexcept
+        DWORD waitMs = 2000,
+        bool skipLoadedCheck = false) noexcept
     {
         if (dllPath.empty() || !loadedLeafName || !loadedLeafName[0])
             return RemoteLoadOutcome::Failed;
-        if (ModuleLoadedInProcess(pid, loadedLeafName))
+        if (!skipLoadedCheck && ModuleLoadedInProcess(pid, loadedLeafName))
         {
             ClearRemoteLoadPending(pid);
             return RemoteLoadOutcome::Loaded;
@@ -712,7 +713,7 @@ namespace
         LPTHREAD_START_ROUTINE threadStart = pLoad;
         LPVOID threadParam = remote;
 #if defined(_M_X64)
-        if (waitMs == 0 && pLoad && hKernel)
+        if (waitMs == 0 && pLoad && hKernel && IsRemoteProcessFrozen(pid))
         {
             const HMODULE remoteK32 = ModuleBaseInProcess(pid, L"kernel32.dll");
             const auto* localSleep = reinterpret_cast<const BYTE*>(GetProcAddress(hKernel, "Sleep"));
@@ -1726,12 +1727,14 @@ namespace GlassCompat::CoreWindowHostInject
                     // thaw. TrySehPlmWake остался только в shutdown-путях.
                     if (IsRemoteLoadCoolingDown(pid))
                         continue;
-                    const DWORD loadWaitMs =
-                        (IsPlmFreezableCwHostExe(pe.szExeFile) && IsRemoteProcessFrozen(pid))
-                            ? 0u : 2000u;
+                    // PLM-хосты — всегда очередь без ожидания (Windhawk не ждёт никогда):
+                    // синхронный confirm на StartMenu съедал ~1.7 с host-потока в стартовом
+                    // Refresh (лог 20:00). Stub-Sleep внутри — только если хост frozen.
+                    const bool plmFreezable = IsPlmFreezableCwHostExe(pe.szExeFile);
+                    const DWORD loadWaitMs = plmFreezable ? 0u : 2000u;
                     // H46: не erase g_bootstrappedPids на Toolhelp false-negative —
                     // иначе лишний LoadLibrary pin + повторный bootstrap.
-                    const RemoteLoadOutcome outcome = TryRemoteLoadLibrary(pid, compatPath, L"GlassCompat.dll", loadWaitMs);
+                    const RemoteLoadOutcome outcome = TryRemoteLoadLibrary(pid, compatPath, L"GlassCompat.dll", loadWaitMs, /*skipLoadedCheck=*/true);
                     if (outcome == RemoteLoadOutcome::Loaded)
                     {
                         ClearRemoteLoadFail(pid);
