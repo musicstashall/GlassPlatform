@@ -7,7 +7,6 @@
   <data name="App_Title" xml:space="preserve"><value>GlassUI Studio</value></data>
   <data name="App_Subtitle" xml:space="preserve"><value>Трассировка WinAPI · дерево окон · конструктор патчей</value></data>
   <data name="Top_NoTarget" xml:space="preserve"><value>Цель не выбрана</value></data>
-  <data name="Top_ShortcutHint" xml:space="preserve"><value>{0} — Наведение/Взаимодействие · Esc — отмена</value></data>
   <data name="Settings_Title" xml:space="preserve"><value>Настройки</value></data>
   <data name="Settings_Appearance" xml:space="preserve"><value>Внешний вид</value></data>
   <data name="Settings_Theme" xml:space="preserve"><value>Тема</value></data>
@@ -75,10 +74,10 @@
   <data name="Trace_ServiceSuffix" xml:space="preserve"><value> · служебный вызов</value></data>
   <data name="Trace_HandledSuffix" xml:space="preserve"><value> · обработан платформой</value></data>
   <data name="Trace_NoCallerSuffix" xml:space="preserve"><value> · вызыватель не определён — строку нельзя выбрать в правило</value></data>
-  <data name="Status_Ready" xml:space="preserve"><value>Готово. Включи Probe (HUD или Ctrl+Alt+Shift+P): курсор станет прицелом. ПКМ открывает меню цели, наведи на контрол и зафиксируй ЛКМ; Esc отменяет.</value></data>
-  <data name="Status_Aim" xml:space="preserve"><value>Наведение: курсор-прицел. ПКМ открывает меню цели; наведи на контрол и зафиксируй ЛКМ. Ctrl+Alt+Shift+P переключает на «Взаимодействие» (обычный курсор, клики идут цели). Esc отменяет.</value></data>
-  <data name="Status_Interact" xml:space="preserve"><value>Взаимодействие: обычный курсор, клики идут цели. Открой ComboBox/список/меню, затем нажми круглую HUD-ручку или Ctrl+Alt+Shift+P для возврата в «Наведение». Esc отменяет Probe.</value></data>
-  <data name="Status_LockedFormat" xml:space="preserve"><value>Зафиксировано: {0}. Дерево содержит только HWND. Примени правило и сохрани/включи. Esc выходит из Probe.</value></data>
+  <data name="Status_ReadyFormat" xml:space="preserve"><value>Готово. {0} — наведение на элемент окна; щелчок фиксирует, Esc отменяет.</value></data>
+  <data name="Status_AimFormat" xml:space="preserve"><value>Наведение: щелчок фиксирует элемент; {0} — «Взаимодействие»; Esc — отмена.</value></data>
+  <data name="Status_InteractFormat" xml:space="preserve"><value>Взаимодействие: клики идут цели; {0} или ручка HUD — обратно в наведение; Esc — отмена.</value></data>
+  <data name="Status_LockedFormat" xml:space="preserve"><value>Зафиксировано: {0}; Esc — выход из Probe.</value></data>
   <data name="Status_ProbeExited" xml:space="preserve"><value>Probe завершён. Дерево и патч остались как снимок; клик по живому HWND-узлу подсветит его.</value></data>
   <data name="Status_ProbeErrorFormat" xml:space="preserve"><value>Ошибка Probe: {0}</value></data>
   <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>Этот HWND больше не существует; дерево — снимок последнего состояния цели.</value></data>

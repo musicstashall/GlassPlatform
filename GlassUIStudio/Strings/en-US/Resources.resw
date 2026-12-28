@@ -7,7 +7,6 @@
   <data name="App_Title" xml:space="preserve"><value>GlassUI Studio</value></data>
   <data name="App_Subtitle" xml:space="preserve"><value>WinAPI tracing · window tree · patch builder</value></data>
   <data name="Top_NoTarget" xml:space="preserve"><value>No target</value></data>
-  <data name="Top_ShortcutHint" xml:space="preserve"><value>{0} — Aim/Interact · Esc — cancel</value></data>
   <data name="Settings_Title" xml:space="preserve"><value>Settings</value></data>
   <data name="Settings_Appearance" xml:space="preserve"><value>Appearance</value></data>
   <data name="Settings_Theme" xml:space="preserve"><value>Theme</value></data>
@@ -75,10 +74,10 @@
   <data name="Trace_ServiceSuffix" xml:space="preserve"><value> · service call</value></data>
   <data name="Trace_HandledSuffix" xml:space="preserve"><value> · handled by platform</value></data>
   <data name="Trace_NoCallerSuffix" xml:space="preserve"><value> · caller unknown — row cannot be used in a rule</value></data>
-  <data name="Status_Ready" xml:space="preserve"><value>Ready. Arm Probe (HUD or Ctrl+Alt+Shift+P): the cursor becomes the reticle. Right-click opens a target menu, move over a control, left-click locks it, Esc cancels.</value></data>
-  <data name="Status_Aim" xml:space="preserve"><value>Aim: reticle cursor. Right-click opens the target menu; hover a control and left-click to lock. Ctrl+Alt+Shift+P switches to Interact (normal cursor, clicks go to target). Esc cancels.</value></data>
-  <data name="Status_Interact" xml:space="preserve"><value>Interact: normal cursor, clicks go to the target. Open a ComboBox/list/menu, then click the round HUD grip or press Ctrl+Alt+Shift+P to return to Aim. Esc cancels Probe.</value></data>
-  <data name="Status_LockedFormat" xml:space="preserve"><value>Locked {0}. The tree shows HWNDs only. Apply rule, then Save &amp; enable. Esc exits Probe.</value></data>
+  <data name="Status_ReadyFormat" xml:space="preserve"><value>Ready. {0} — hover a window element; click locks it, Esc cancels.</value></data>
+  <data name="Status_AimFormat" xml:space="preserve"><value>Aim: click locks the element; {0} — Interact; Esc cancels.</value></data>
+  <data name="Status_InteractFormat" xml:space="preserve"><value>Interact: clicks go to the target; {0} or the HUD grip returns to Aim; Esc cancels.</value></data>
+  <data name="Status_LockedFormat" xml:space="preserve"><value>Locked: {0}; Esc exits Probe.</value></data>
   <data name="Status_ProbeExited" xml:space="preserve"><value>Probe exited. The tree and patch remain as a snapshot; click a live HWND node to highlight it.</value></data>
   <data name="Status_ProbeErrorFormat" xml:space="preserve"><value>Probe error: {0}</value></data>
   <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>This HWND no longer exists; the tree is a snapshot of the last target state.</value></data>

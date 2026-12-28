@@ -104,7 +104,7 @@ public sealed partial class MainWindow : Window
         UpdateWindowTreeEmptyState();
         UpdateTraceUiState();
         if (resetStatus)
-            StatusText.Text = T("Status_Ready");
+            StatusText.Text = F("Status_ReadyFormat", ProbeHotkeyText());
     }
 
     // ── Probe events ─────────────────────────────────────────────────────────
@@ -119,10 +119,10 @@ public sealed partial class MainWindow : Window
         switch (state)
         {
             case ProbeService.ProbeState.Aim:
-                StatusText.Text = T("Status_Aim");
+                StatusText.Text = F("Status_AimFormat", ProbeHotkeyText());
                 break;
             case ProbeService.ProbeState.Interact:
-                StatusText.Text = T("Status_Interact");
+                StatusText.Text = F("Status_InteractFormat", ProbeHotkeyText());
                 break;
         }
     }

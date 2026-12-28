@@ -101,7 +101,6 @@
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Border Padding="10,4" CornerRadius="12" VerticalAlignment="Center" HorizontalAlignment="Left"
                                     Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
@@ -109,10 +108,6 @@
                                 <TextBlock x:Name="TargetPillText" FontSize="12"
                                            TextTrimming="CharacterEllipsis" MaxWidth="320" />
                             </Border>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <TextBlock x:Name="ShortcutHintText" Style="{StaticResource HintStyle}"
-                                           VerticalAlignment="Center" Margin="0,0,4,0" />
-                            </StackPanel>
                         </Grid>
                     </TitleBar.Content>
                     <!-- Правый край заголовка перед системными кнопками: комбобокс темы

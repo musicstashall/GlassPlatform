@@ -435,8 +435,15 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    // Подсказка комбинации в заголовке: зависит от назначенной
-    // горячей клавиши и фактической регистрации.
+    // Текст назначенной комбинации для статусных строк футера:
+    // подсказка в заголовке убрана как дубль футера.
+    private string ProbeHotkeyText() =>
+        _hotkeyVk == 0
+            ? T("Settings_HotkeyNone")
+            : StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk);
+
+    // Регистрация горячей клавиши изменилась: панель настроек
+    // показывает подсказку о занятости комбинации.
     private void RefreshHotkeyTexts()
     {
         if (!DispatcherQueue.HasThreadAccess)
@@ -444,10 +451,6 @@ public sealed partial class MainWindow : Window
             DispatcherQueue.TryEnqueue(RefreshHotkeyTexts);
             return;
         }
-        var combo = _hotkeyVk == 0
-            ? T("Settings_HotkeyNone")
-            : StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk);
-        ShortcutHintText.Text = F("Top_ShortcutHint", combo);
         SettingsPanel.SetProbeHotkeyRegistered(_probe.HotkeyRegistered);
     }
 
