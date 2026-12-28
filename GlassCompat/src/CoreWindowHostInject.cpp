@@ -1,4 +1,5 @@
 #include "CompatPch.h"
+#include "GlassSync.h"
 #include "CoreWindowHostInject.h"
 #include "GlassCompat.h"
 #include "HostPidHelper.h"
@@ -37,7 +38,7 @@ namespace
         HWINEVENTHOOK locationHook = nullptr;
     };
 
-    std::mutex g_mx;
+    GlassMutex g_mx;
     std::unordered_map<unsigned long long, ThreadHook> g_hooks; // key = (pid<<32)|tid
     std::unordered_set<DWORD> g_bootstrappedPids;
     std::unordered_set<DWORD> g_remoteLoadPids;
@@ -64,7 +65,7 @@ namespace
 
     [[nodiscard]] bool IsRemoteLoadCoolingDown(DWORD pid) noexcept
     {
-        std::lock_guard lock(g_mx);
+        GlassLockGuard lock(g_mx);
         const auto it = g_remoteLoadFailUntilMs.find(pid);
         if (it == g_remoteLoadFailUntilMs.end())
             return false;
@@ -73,13 +74,13 @@ namespace
 
     void MarkRemoteLoadFailed(DWORD pid) noexcept
     {
-        std::lock_guard lock(g_mx);
+        GlassLockGuard lock(g_mx);
         g_remoteLoadFailUntilMs[pid] = GetTickCount64() + 30000ull;
     }
 
     void ClearRemoteLoadFail(DWORD pid) noexcept
     {
-        std::lock_guard lock(g_mx);
+        GlassLockGuard lock(g_mx);
         g_remoteLoadFailUntilMs.erase(pid);
     }
 
@@ -108,7 +109,7 @@ namespace
     {
         if (!pid)
             return;
-        std::lock_guard lock(g_mx);
+        GlassLockGuard lock(g_mx);
         if (g_cwForceEvents.contains(pid))
             return;
 
@@ -130,7 +131,7 @@ namespace
     {
         HANDLE hEvt = nullptr;
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             if (const auto it = g_cwForceEvents.find(pid); it != g_cwForceEvents.end())
                 hEvt = it->second;
         }
@@ -154,7 +155,7 @@ namespace
 
     void CloseCwForceEvents() noexcept
     {
-        std::lock_guard lock(g_mx);
+        GlassLockGuard lock(g_mx);
         for (auto& [pid, h] : g_cwForceEvents)
         {
             (void)pid;
@@ -478,7 +479,7 @@ namespace
         HRESULT hrRes = E_FAIL;
         bool alreadyEnabled = false;
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             alreadyEnabled = g_sehPlmDebugPkgs.find(pkg) != g_sehPlmDebugPkgs.end();
         }
         if (settings)
@@ -494,7 +495,7 @@ namespace
         }
         if (SUCCEEDED(hrEn))
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             g_sehPlmDebugPkgs.insert(pkg);
         }
 
@@ -517,7 +518,7 @@ namespace
 
         bool weEnabled = false;
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             weEnabled = g_sehPlmDebugPkgs.find(pkg) != g_sehPlmDebugPkgs.end();
         }
         if (!weEnabled)
@@ -536,7 +537,7 @@ namespace
         }
         if (SUCCEEDED(hrDis))
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             g_sehPlmDebugPkgs.erase(pkg);
         }
 
@@ -600,7 +601,7 @@ namespace
         CloseHandle(hProcess);
         if (ok && _wcsicmp(loadedLeafName, L"GlassCompat.dll") == 0)
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             g_remoteLoadPids.insert(pid);
         }
         return ok;
@@ -609,7 +610,7 @@ namespace
     bool TryRemoteBootstrap(DWORD pid) noexcept
     {
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             if (g_bootstrappedPids.contains(pid))
                 return true;
         }
@@ -653,7 +654,7 @@ namespace
         if (ok)
         {
             {
-                std::lock_guard lock(g_mx);
+                GlassLockGuard lock(g_mx);
                 g_bootstrappedPids.insert(pid);
                 g_remoteLoadPids.insert(pid);
                 if (exitCode > 1u)
@@ -727,7 +728,7 @@ namespace
         const bool wpmOk = TryReadRemoteGuiThreadIdEx(pid, &wpmTid);
         DWORD cached = 0;
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             if (const auto it = g_remoteGuiTids.find(pid); it != g_remoteGuiTids.end())
                 cached = it->second;
         }
@@ -744,7 +745,7 @@ namespace
         }
 
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             if (tid > 1u)
                 g_remoteGuiTids[pid] = tid;
             else
@@ -988,7 +989,7 @@ namespace
         // H47: не держать g_mx вокруг SetWinEventHook (reentrancy / чужой callback).
         const auto key = MakeKey(pid, 0);
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             if (g_hooks.contains(key))
                 return;
         }
@@ -1025,7 +1026,7 @@ namespace
             WINEVENT_INCONTEXT);
 
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             if (g_hooks.contains(key))
             {
                 UnhookWinEvent(hook);
@@ -1040,7 +1041,7 @@ namespace
         }
         unsigned hooksForPid = 0;
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             for (const auto& [k, th] : g_hooks)
             {
                 (void)k;
@@ -1235,7 +1236,7 @@ namespace
     {
         if (!pid || !hwnd)
             return;
-        std::lock_guard lock(g_mx);
+        GlassLockGuard lock(g_mx);
         auto& vec = g_remoteCwHwnds[pid];
         for (const HWND known : vec)
         {
@@ -1261,7 +1262,7 @@ namespace
         // HR8 remote_show_skip cloaked ОТКАТАН (первый кадр дефолт; hide запрещён).
         DWORD guiTid = 0;
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             if (const auto it = g_remoteGuiTids.find(pid); it != g_remoteGuiTids.end())
                 guiTid = it->second;
         }
@@ -1288,7 +1289,7 @@ namespace
     void PostRemoteAttachExisting(DWORD pid) noexcept
     {
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             if (g_attachExistingPosted.contains(pid))
                 return;
             g_attachExistingPosted.insert(pid);
@@ -1296,7 +1297,7 @@ namespace
 
         DWORD guiTid = 0;
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             if (const auto it = g_remoteGuiTids.find(pid); it != g_remoteGuiTids.end())
                 guiTid = it->second;
         }
@@ -1312,7 +1313,7 @@ namespace
         }
         if (!posted)
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             g_attachExistingPosted.erase(pid);
         }
     }
@@ -1323,7 +1324,7 @@ namespace
     {
         std::vector<HWND> hwnds;
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             if (const auto it = g_remoteCwHwnds.find(pid); it != g_remoteCwHwnds.end())
                 hwnds = it->second;
         }
@@ -1530,7 +1531,7 @@ namespace GlassCompat::CoreWindowHostInject
         {
             VisibleCwEnumCtx vis{};
             {
-                std::lock_guard lock(g_mx);
+                GlassLockGuard lock(g_mx);
                 for (DWORD pid : g_remoteLoadPids)
                 {
                     if (vis.pidCount >= 8u)
@@ -1601,7 +1602,7 @@ namespace GlassCompat::CoreWindowHostInject
         std::vector<DWORD> wakePids;
         std::vector<HWINEVENTHOOK> hooks;
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             for (auto& [key, th] : g_hooks)
             {
                 (void)key;
@@ -1639,7 +1640,7 @@ namespace GlassCompat::CoreWindowHostInject
         // other processes, set remote unload flags, or force FreeLibrary here.
         std::vector<std::wstring> debugPackages;
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             debugPackages.assign(g_sehPlmDebugPkgs.begin(), g_sehPlmDebugPkgs.end());
             g_sehPlmDebugPkgs.clear();
             g_remoteLoadPids.clear();
@@ -1810,7 +1811,7 @@ namespace GlassCompat::CoreWindowHostInject
         // немедленном remote thread — даём Stop ~2с.
         std::vector<DWORD> pids;
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             pids.assign(g_remoteLoadPids.begin(), g_remoteLoadPids.end());
             g_remoteLoadPids.clear();
             g_bootstrappedPids.clear();
@@ -2019,7 +2020,7 @@ namespace GlassCompat::CoreWindowHostInject
 
         CloseCwForceEvents();
         {
-            std::lock_guard lock(g_mx);
+            GlassLockGuard lock(g_mx);
             g_remoteGuiTids.clear();
             g_remoteCwHwnds.clear();
             g_attachExistingPosted.clear();

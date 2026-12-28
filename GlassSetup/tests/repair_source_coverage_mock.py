@@ -11,7 +11,7 @@ h=r'''
 #include <cwchar>
 #include <iostream>
 #define _wcsicmp wcscasecmp
-using UINT=unsigned;
+using UINT=unsigned;using DWORD=unsigned;
 constexpr unsigned ERROR_SUCCESS=0,MSIINSTALLCONTEXT_MACHINE=4,MSICODE_PRODUCT=0,MSISOURCETYPE_NETWORK=1;
 constexpr const wchar_t* INSTALLPROPERTY_PACKAGENAME=L"PackageName",*INSTALLPROPERTY_LASTUSEDSOURCE=L"LastUsedSource";
 struct Registration {std::wstring local=L"local.msi",version=L"1.0",sid=L"";unsigned context=4;};

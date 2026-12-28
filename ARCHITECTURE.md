@@ -120,6 +120,8 @@ Install root means the directory containing the EXE/DLL.
 | `Local\GlassHostPid.x64` / `.x86` | FileMapping | Host PID |
 | `Local\GlassPlatform.InjectMap.x64` | FileMapping | Live map of injected processes (x64 DLL / host) |
 | `Local\GlassPlatform.InjectMap.x86` | FileMapping | Live map of injected processes (x86 DLL / host) |
+| `Local\GlassPatchIndex.A` / `.B` | FileMapping | Host-built patch index (glasspatch/2): versioned, pointer-free, double-buffered; each process copies only its own records once in `DoInitialize` (no folder watcher) |
+| `Local\GlassCore.ProbeOnly.<pid>` | FileMapping | Probe-only marker: `GlassCore` DllMain skips `Engine` so `GlassCore_ProbeOnlyInit` installs only `ApiProbe` |
 
 The monitor determines a row's architecture from the **map name** (which DLL opened
 or created it), not through `IsWow64Process`. GlassSettings reads and merges both

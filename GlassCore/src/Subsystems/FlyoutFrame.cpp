@@ -1,4 +1,5 @@
 #include "CorePch.h"
+#include "GlassSync.h"
 #include <Subsystems/FlyoutFrame.h>
 #include <Subsystems/Settings.h>
 #include <Subsystems/EffectHelper.h>
@@ -13,7 +14,7 @@ namespace GlassCore::FlyoutFrame
 {
     namespace
     {
-        std::mutex g_hostBorderDeferredMutex;
+        GlassMutex g_hostBorderDeferredMutex;
         std::unordered_set<HWND> g_hostBorderDeferredHwnds;
         [[nodiscard]] WndCompat::Menu::BorderContext ToMenuBorder(
             const Settings::BorderContext& border) noexcept
@@ -121,7 +122,7 @@ namespace GlassCore::FlyoutFrame
     {
         if (!hWnd)
             return;
-        std::lock_guard lock(g_hostBorderDeferredMutex);
+        GlassLockGuard lock(g_hostBorderDeferredMutex);
         if (deferred)
         {
             g_hostBorderDeferredHwnds.insert(hWnd);
@@ -139,7 +140,7 @@ namespace GlassCore::FlyoutFrame
     {
         if (!hWnd)
             return false;
-        std::lock_guard lock(g_hostBorderDeferredMutex);
+        GlassLockGuard lock(g_hostBorderDeferredMutex);
         return g_hostBorderDeferredHwnds.find(hWnd) != g_hostBorderDeferredHwnds.end();
     }
 
@@ -147,7 +148,7 @@ namespace GlassCore::FlyoutFrame
     {
         if (!hWnd)
             return;
-        std::lock_guard lock(g_hostBorderDeferredMutex);
+        GlassLockGuard lock(g_hostBorderDeferredMutex);
         g_hostBorderDeferredHwnds.erase(hWnd);
     }
 

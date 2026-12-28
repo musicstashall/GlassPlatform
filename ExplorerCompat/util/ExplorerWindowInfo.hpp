@@ -2,6 +2,9 @@
 #include <windows.h>
 #include <string>
 
+// windows.h определяет макрос IsMaximized(hwnd) — он ломает метод ниже (C4003).
+#undef IsMaximized
+
 struct ExplorerWindowInfo
 {
     HWND Hwnd = nullptr;

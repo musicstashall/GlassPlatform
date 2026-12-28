@@ -94,8 +94,11 @@ BundleArtifacts/
 __pycache__/
 *.py[cod]
 
-# ---- Локальные скрипты публикации ----
+# ---- Локальные скрипты и профили публикации ----
 /Publish-GlassSettings.ps1
+/Publish-GlassUIStudio.ps1
+GlassUIStudio/Properties/PublishProfiles/*.pubxml
+GlassUIStudio/Properties/PublishProfiles/*.pubxml.user
 
 # ---- Закрытые ключи подписи — никогда в репозиторий (публичный .cer в Shared/certs/ допустим) ----
 *.pfx

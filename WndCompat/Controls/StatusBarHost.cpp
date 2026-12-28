@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "StatusBarHost.h"
 #include <WndCompat.h>
 #include <GlassControlKind.h>
@@ -9,7 +10,7 @@
 namespace
 {
     std::vector<HWND> g_windows;
-    std::mutex        g_mutex;
+    GlassMutex        g_mutex;
 }
 
 namespace WndCompat
@@ -24,7 +25,7 @@ namespace WndCompat
         GlassMarkWindow(hWnd, GlassControlKind::StatusBar);
         WndCompat::TryRegisterTextGlowClientWithGlassCore(hWnd);
         {
-            std::lock_guard lock(g_mutex);
+            GlassLockGuard lock(g_mutex);
             g_windows.push_back(hWnd);
         }
         DebugLog(L"[WndCompat][StatusBar] StatusBar_Attach: hwnd=0x%p", hWnd);
@@ -35,7 +36,7 @@ namespace WndCompat
         WndCompat::UnregisterTextGlowClientWithGlassCore(hWnd);
         GlassShared::GlassUnmarkWindow(hWnd);
         {
-            std::lock_guard lock(g_mutex);
+            GlassLockGuard lock(g_mutex);
             const auto it = std::find(g_windows.begin(), g_windows.end(), hWnd);
             if (it != g_windows.end())
                 g_windows.erase(it);
@@ -46,7 +47,7 @@ namespace WndCompat
     {
         std::vector<HWND> copy;
         {
-            std::lock_guard lock(g_mutex);
+            GlassLockGuard lock(g_mutex);
             copy = g_windows;
             g_windows.clear();
         }

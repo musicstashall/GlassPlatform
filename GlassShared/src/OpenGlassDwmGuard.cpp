@@ -1,4 +1,5 @@
 #include "SharedPch.h"
+#include "GlassSync.h"
 #include <OpenGlassDwmGuard.h>
 #include <OpenGlassDwmGuardPolicy.h>
 #include <OpenGlassHostLaunch.h>
@@ -42,7 +43,7 @@ namespace Shared::OpenGlassDwmGuard
             bool present = false;
         };
 
-        std::mutex g_gate; // единственное наблюдение в процессе (GS x64/x86, Setup)
+        GlassMutex g_gate; // единственное наблюдение в процессе (GS x64/x86, Setup)
         std::atomic<DWORD> g_state{ kStateIdle };
         std::atomic<bool> g_workerRunning{ false };
         std::atomic<bool> g_stopRequested{ false };
@@ -347,7 +348,7 @@ namespace Shared::OpenGlassDwmGuard
             const ULONGLONG nowFileTime = FileTimeNowUtc();
 
             {
-                std::lock_guard<std::mutex> lock(g_gate);
+                GlassLockGuard<GlassMutex> lock(g_gate);
                 WriteMarkerQuarantine(reason, nowFileTime);
             }
             g_state.store(kStateQuarantined, std::memory_order_release);
@@ -386,7 +387,7 @@ namespace Shared::OpenGlassDwmGuard
 
             Action action = Action::Suspect;
             {
-                std::lock_guard<std::mutex> lock(g_gate);
+                GlassLockGuard<GlassMutex> lock(g_gate);
                 AppendCrash(g_crashTimes, nowFileTime);
                 ++g_totalCrashes;
                 const bool wasDanger = g_state.load(std::memory_order_acquire) == kStateDanger;
@@ -452,7 +453,7 @@ namespace Shared::OpenGlassDwmGuard
                 {
                     bool crash = false;
                     {
-                        std::lock_guard<std::mutex> lock(g_gate);
+                        GlassLockGuard<GlassMutex> lock(g_gate);
                         if (g_baseline.present)
                         {
                             const bool pidChanged = !current.present || current.pid != g_baseline.pid;
@@ -484,7 +485,7 @@ namespace Shared::OpenGlassDwmGuard
 
     bool Arm(DWORD armedBy, const std::wstring& ogVersion) noexcept
     {
-        std::lock_guard<std::mutex> lock(g_gate);
+        GlassLockGuard<GlassMutex> lock(g_gate);
         if (g_workerRunning.load(std::memory_order_acquire))
             return true; // уже наблюдаем — повторное вооружение не нужно
 

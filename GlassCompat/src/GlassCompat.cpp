@@ -1,5 +1,7 @@
-﻿#include "CompatPch.h"
+#include "CompatPch.h"
 #include "GlassCompat.h"
+#include "GlassSync.h"
+#include "PatchStore.h"
 #include <windows.h>
 #include <dwmapi.h>
 #include <tlhelp32.h>
@@ -534,8 +536,8 @@ namespace
     // Заменяет старый ReadModeForPid, который зависел от GlassPlatform.
     static Shared::InjectionMode ReadModeFromRegistry()
     {
-        static std::once_flag s_initFlag;
-        std::call_once(s_initFlag, []() { AttachList::Initialize(); });
+        static GlassOnce s_initFlag;
+        GlassCallOnce(s_initFlag, []() { AttachList::Initialize(); });
 
         std::wstring processName = GetProcessNameLower();
         Shared::InjectionMode mode = AttachList::GetProcessMode(processName);
@@ -1495,6 +1497,20 @@ namespace
                 anyModuleKept = true;
             }
 
+            // Единая с зондом дисциплина выгрузки: Engine::Shutdown
+            // останавливает ApiProbe первой ступенью; если зонд всё ещё
+            // активен (detach/drain не удался в бюджет), образ не
+            // освобождаем — детур продолжит исполнение в снятом образе.
+            // Экспорт отсутствует (старый GlassCore) — зонда нет.
+            if (hCoreFree && IsPeerLogWorkerAlive(hCoreFree, "GlassCore_IsApiProbeActive"))
+            {
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassCompat][Core] [Shutdown] skip FreeLibrary GlassCore (api probe active)");
+                hCoreFree = nullptr;
+                anyModuleKept = true;
+            }
+
             if (hCoreFree)
             {
                 result |= UnloadResult::FreeCore_Called;
@@ -2289,6 +2305,10 @@ namespace
                 L"[GlassCompat][Core] DoInitialize: blocked process — skip peer modules");
             return;
         }
+        // Центр патчей (этап 3): один раз на процесс, до GlassCore и WndCompat.
+        // Только индекс хоста в общей памяти — файлы Patches не читаются.
+        GlassCompat::PatchStore::LoadForCurrentProcess();
+
         const std::wstring corePath = ResolvePeerDllPath(hSelf, L"GlassCore.dll");
         const std::wstring wndPath = ResolvePeerDllPath(hSelf, L"WndCompat.dll");
         DebugLog(std::format(L"[GlassCompat][Core] Process name: {}", processName).c_str());
@@ -3467,8 +3487,8 @@ namespace
 
     void StartCwUnloadWatcher() noexcept
     {
-        static std::once_flag s_cwUnloadOnce;
-        std::call_once(s_cwUnloadOnce, []() noexcept
+        static GlassOnce s_cwUnloadOnce;
+        GlassCallOnce(s_cwUnloadOnce, []() noexcept
         {
             if (!Shared::RootBackdropPolicy::IsCoreWindowHostProcess())
                 return;
@@ -3689,7 +3709,7 @@ namespace
     void StartMinimalUnloadWatcher(ULONGLONG path) noexcept
     {
         // R12c: регистрация слота отделена от создания потока. Раньше всё лежало внутри
-        // std::call_once, и первый вызов (страховка path=4 из DllMain) навсегда «съедал»
+        // GlassCallOnce (INIT_ONCE), и первый вызов (страховка path=4 из DllMain) навсегда «съедал»
         // право записать более точный путь. Из-за этого процессы из ProcessBlockList и
         // Forbidden больше не помечались Rejected* и пропадали из списка «отвергнутых».
         // Теперь поток создаётся один раз, а слот уточняется при каждом обращении
@@ -3738,8 +3758,8 @@ namespace
             }
         }
 
-        static std::once_flag s_minimalUnloadOnce;
-        std::call_once(s_minimalUnloadOnce, [path]() noexcept
+        static GlassOnce s_minimalUnloadOnce;
+        GlassCallOnce(s_minimalUnloadOnce, [path]() noexcept
         {
             HMODULE hRef = nullptr;
             if (!GetModuleHandleExW(

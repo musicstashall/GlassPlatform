@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "DateTimePickerSubclass.h"
 #include "WndCompat.h"
 #include <CommCtrl.h>
@@ -14,7 +15,7 @@ namespace
     constexpr UINT_PTR kDateTimePickerSubclassId = 1;
 
     std::vector<HWND> g_windows;
-    std::mutex        g_mutex;
+    GlassMutex        g_mutex;
 
     void ApplyDefaultGuiFontIfNeeded(HWND hWnd) noexcept
     {
@@ -76,7 +77,7 @@ namespace WndCompat
         GlassMarkWindow(hWnd, kind);
 
         {
-            std::lock_guard lock(g_mutex);
+            GlassLockGuard lock(g_mutex);
             g_windows.push_back(hWnd);
         }
 
@@ -92,7 +93,7 @@ namespace WndCompat
         GlassShared::GlassUnmarkWindow(hWnd);
 
         {
-            std::lock_guard lock(g_mutex);
+            GlassLockGuard lock(g_mutex);
             const auto it = std::find(g_windows.begin(), g_windows.end(), hWnd);
             if (it != g_windows.end())
                 g_windows.erase(it);
@@ -103,7 +104,7 @@ namespace WndCompat
     {
         std::vector<HWND> copy;
         {
-            std::lock_guard lock(g_mutex);
+            GlassLockGuard lock(g_mutex);
             copy = g_windows;
             g_windows.clear();
         }

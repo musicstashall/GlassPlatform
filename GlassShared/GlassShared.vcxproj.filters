@@ -134,7 +134,22 @@
     <ClCompile Include="src\WndCompatHostApi.cpp">
       <Filter>src</Filter>
     </ClCompile>
-  </ItemGroup>
+      <ClCompile Include="src\GlassInstallerLaunch.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="src\GlassModulePath.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="src\GlassPatch.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="src\GlassPatchIndex.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="src\RegistrySanity.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+</ItemGroup>
   <ItemGroup>
     <ClInclude Include="include\cpprt.h">
       <Filter>include</Filter>
@@ -182,9 +197,6 @@
       <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="include\GlassPlatformTask.h">
-      <Filter>include</Filter>
-    </ClInclude>
-    <ClInclude Include="include\GlassStop.h">
       <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="include\GlassShellMenuConstants.h">
@@ -351,7 +363,28 @@
     </ClInclude>
     <ClInclude Include="SharedPch.h">
     </ClInclude>
-  </ItemGroup>
+      <ClInclude Include="include\GlassModulePath.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\GlassPatch.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\GlassPatchApiCatalog.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\GlassPatchIndex.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\GlassPatchMatch.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\GlassPatchSession.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\GlassProcessState.h">
+      <Filter>include</Filter>
+    </ClInclude>
+</ItemGroup>
   <ItemGroup>
     <None Include="packages.config">
     </None>

@@ -23,6 +23,7 @@ public static class NativeMethods
     public const uint GW_HWNDPREV = 3;
     public const int SW_HIDE = 0;
     public const int SW_SHOWNOACTIVATE = 4;
+    public const int SW_RESTORE = 9;
     public const uint SWP_NOSIZE = 0x0001;
     public const uint SWP_NOMOVE = 0x0002;
     public const uint SWP_NOZORDER = 0x0004;
@@ -51,6 +52,8 @@ public static class NativeMethods
     public static readonly IntPtr HKEY_CURRENT_USER = new(unchecked((int)0x80000001));
     public const uint REG_DWORD = 4;
     public const uint WM_TIMER = 0x0113;
+    public const uint WM_SETCURSOR = 0x007E;
+    public const uint WM_CAPTURECHANGED = 0x0086;
     public const int MA_NOACTIVATE = 3;
     public const int HTTRANSPARENT = -1;
     public const uint ULW_ALPHA = 0x00000002;
@@ -61,6 +64,7 @@ public static class NativeMethods
     public const uint MOD_ALT = 0x0001;
     public const uint MOD_CONTROL = 0x0002;
     public const uint MOD_SHIFT = 0x0004;
+    public const uint MOD_WIN = 0x0008;
     public const uint MOD_NOREPEAT = 0x4000;
     public const int WH_KEYBOARD_LL = 13;
     public const int WH_MOUSE_LL = 14;
@@ -70,6 +74,7 @@ public static class NativeMethods
     public const uint WM_SYSKEYDOWN = 0x0104;
     public const uint WM_SYSKEYUP = 0x0105;
     public const uint VK_ESCAPE = 0x1B;
+    public const uint LLKHF_UP = 0x80;
     public const uint RDW_INVALIDATE = 0x0001;
     public const uint RDW_UPDATENOW = 0x0100;
     public const uint RDW_ALLCHILDREN = 0x0080;
@@ -243,6 +248,9 @@ public static class NativeMethods
     [DllImport("user32.dll")]
     public static extern bool GetCursorPos(out POINT lpPoint);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetCursorPos(int x, int y);
+
     [DllImport("user32.dll")]
     public static extern IntPtr WindowFromPoint(POINT point);
 
@@ -250,7 +258,86 @@ public static class NativeMethods
     public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
 
     [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    private const byte VK_MENU = 0x12;
+    private const uint KEYEVENTF_KEYUP = 0x0002;
+
+    [DllImport("user32.dll")]
+    public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+    [DllImport("user32.dll")]
+    public static extern bool BringWindowToTop(IntPtr hwnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    // Активировать окно (foreground) надёжно для несфокусированного
+    // процесса: AttachThreadInput к потоку текущего foreground-окна
+    // снимает ограничение SetForegroundWindow. True — окно уже было
+    // активным или стало активным после вызова.
+    public static bool TryActivateWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+            return false;
+        var foreground = GetForegroundWindow();
+        if (foreground == hwnd)
+            return true;
+        BringWindowToTop(hwnd);
+        var attached = false;
+        var foregroundThread = foreground != IntPtr.Zero
+            ? GetWindowThreadProcessId(foreground, out _)
+            : 0;
+        var ownThread = GetCurrentThreadId();
+        if (foregroundThread != 0 && foregroundThread != ownThread)
+            attached = AttachThreadInput(ownThread, foregroundThread, true);
+        var activated = SetForegroundWindow(hwnd);
+        if (!activated || GetForegroundWindow() != hwnd)
+        {
+            // Foreground-lock не снялся attach-ом (поток foreground — чужой
+            // процесс, зонд держит хоткей у себя: последнего input у студии нет).
+            // Синтетический Alt — классический сброс блокировки foreground.
+            keybd_event(VK_MENU, 0, 0, UIntPtr.Zero);
+            activated = SetForegroundWindow(hwnd);
+            keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        }
+        if (attached)
+            AttachThreadInput(ownThread, foregroundThread, false);
+        return activated || GetForegroundWindow() == hwnd;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetCapture(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern void ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetCapture();
+
+    [DllImport("user32.dll")]
     public static extern IntPtr GetParent(IntPtr hwnd);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SCROLLINFO
+    {
+        public uint cbSize;
+        public uint fMask;
+        public int nMin;
+        public int nMax;
+        public uint nPage;
+        public int nPos;
+        public int nTrackPos;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool GetScrollInfo(IntPtr hwnd, int nBar, ref SCROLLINFO lpsi);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetScrollInfo(IntPtr hwnd, int nBar, ref SCROLLINFO lpsi, bool redraw);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern int GetClassNameW(IntPtr hwnd, StringBuilder text, int maxCount);
@@ -540,5 +627,96 @@ public static class NativeMethods
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool Module32NextW(IntPtr hSnapshot, ref MODULEENTRY32W lpme);
+
+    // Классический диалог сохранения Win32 (comdlg32). В unpackaged
+    // WinUI WinRT FileSavePicker может падать с пустым сообщением
+    // COM-исключения; GetSaveFileNameW работает в любом десктопном
+    // процессе. False — отмена (extendedError == 0) или ошибка.
+    public const uint OFN_OVERWRITEPROMPT = 0x0002;
+    public const uint OFN_HIDEREADONLY = 0x0004;
+    public const uint OFN_NOCHANGEDIR = 0x0008;
+    public const uint OFN_PATHMUSTEXIST = 0x0000800;
+
+    // Все строковые поля — IntPtr: структура обязана оставаться blittable,
+    // иначе Marshal.SizeOf<OPENFILENAMEW>() бросает ArgumentException
+    // («cannot be marshaled as an unmanaged structure», LogViewer-10).
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct OPENFILENAMEW
+    {
+        public uint lStructSize;
+        public IntPtr hwndOwner;
+        public IntPtr hInstance;
+        public IntPtr lpstrFilter;
+        public IntPtr lpstrCustomFilter;
+        public uint nMaxCustFilter;
+        public uint nFilterIndex;
+        public IntPtr lpstrFile;
+        public uint nMaxFile;
+        public IntPtr lpstrFileTitle;
+        public uint nMaxFileTitle;
+        public IntPtr lpstrInitialDir;
+        public IntPtr lpstrTitle;
+        public uint Flags;
+        public ushort nFileOffset;
+        public ushort nFileExtension;
+        public IntPtr lpstrDefExt;
+        public IntPtr lCustData;
+        public IntPtr lpfnHook;
+        public IntPtr lpTemplateName;
+        public IntPtr pvReserved;
+        public uint dwReserved;
+        public uint FlagsEx;
+    }
+
+    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool GetSaveFileNameW(ref OPENFILENAMEW ofn);
+
+    [DllImport("comdlg32.dll", SetLastError = true)]
+    public static extern uint CommDlgExtendedError();
+
+    public static bool TryGetSaveFileName(IntPtr owner, string title, string suggestedFileName,
+        string filter, string defaultExtension, out string path, out uint extendedError)
+    {
+        path = "";
+        extendedError = 0;
+        const int maxFileChars = 4096;
+        var fileBytes = new byte[maxFileChars * 2];
+        var suggestedBytes = Encoding.Unicode.GetBytes(suggestedFileName);
+        Array.Copy(suggestedBytes, fileBytes, Math.Min(suggestedBytes.Length, fileBytes.Length - 2));
+        var fileHandle = GCHandle.Alloc(fileBytes, GCHandleType.Pinned);
+        var filterPtr = Marshal.StringToHGlobalUni(filter);
+        var titlePtr = Marshal.StringToHGlobalUni(title);
+        var defExtPtr = Marshal.StringToHGlobalUni(defaultExtension);
+        try
+        {
+            var filePtr = fileHandle.AddrOfPinnedObject();
+            var ofn = new OPENFILENAMEW
+            {
+                lStructSize = (uint)Marshal.SizeOf<OPENFILENAMEW>(),
+                hwndOwner = owner,
+                lpstrFilter = filterPtr,
+                nFilterIndex = 1,
+                lpstrFile = filePtr,
+                nMaxFile = maxFileChars,
+                lpstrTitle = titlePtr,
+                Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY,
+                lpstrDefExt = defExtPtr,
+            };
+            if (!GetSaveFileNameW(ref ofn))
+            {
+                extendedError = CommDlgExtendedError();
+                return false;
+            }
+            path = Marshal.PtrToStringUni(filePtr) ?? "";
+            return true;
+        }
+        finally
+        {
+            fileHandle.Free();
+            Marshal.FreeHGlobal(filterPtr);
+            Marshal.FreeHGlobal(titlePtr);
+            Marshal.FreeHGlobal(defExtPtr);
+        }
+    }
 
 }

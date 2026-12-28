@@ -1,6 +1,7 @@
 // Реестр InkGlow-клиентов: register на attach, glow только для hwnd в реестре; soft-invalidate при reload.
 
 #include "CorePch.h"
+#include "GlassSync.h"
 #include <Subsystems/TextGlowClientRegistry.h>
 #include <Subsystems/RenderText.h>
 #include <Hooks/Static.h>
@@ -16,7 +17,7 @@ namespace GlassCore::TextGlow
 {
     namespace
     {
-        std::mutex g_glowMutex;
+        GlassMutex g_glowMutex;
         std::unordered_map<std::uintptr_t, TextGlowSpreadCategory> g_categoryByHwnd;
         std::unordered_map<std::uintptr_t, TextGlowClientRole>   g_roleByHwnd;
         std::unordered_map<std::uintptr_t, std::unordered_set<std::uintptr_t>> g_glowHwndByRoot;
@@ -142,18 +143,24 @@ namespace GlassCore::TextGlow
             if (!hWnd || !IsWindow(hWnd))
                 return;
 
-            const bool isAtlPopupListBox = IsWindowClassHwnd(hWnd, L"ATL:LISTBOX")
+            // Одно имя класса на окно: прежняя форма через IsWindowClassHwnd
+            // делала до 9 syscalls GetClassNameW на каждый HWND обхода.
+            wchar_t cn[256]{};
+            if (GetClassNameW(hWnd, cn, static_cast<int>(std::size(cn))) <= 0)
+                return;
+
+            const bool isAtlPopupListBox = _wcsicmp(cn, L"ATL:LISTBOX") == 0
                 && (GetWindowLongW(hWnd, GWL_STYLE) & WS_CHILD) == 0;
 
-            if (IsWindowClassHwnd(hWnd, L"DropDown")
-                || IsWindowClassHwnd(hWnd, L"ViewControlClass")
-                || IsWindowClassHwnd(hWnd, L"ComboLBox")
-                || IsWindowClassHwnd(hWnd, L"ATL:ComboLBox")
-                || isAtlPopupListBox
-                || IsWindowClassHwnd(hWnd, L"ListviewPopup")
-                || IsWindowClassHwnd(hWnd, L"tooltips_class32")
-                || IsWindowClassHwnd(hWnd, L"ATL:tooltips_class32")
-                || IsWindowClassHwnd(hWnd, L"MicrosoftWindowsTooltip"))
+            if (isAtlPopupListBox
+                || _wcsicmp(cn, L"DropDown") == 0
+                || _wcsicmp(cn, L"ViewControlClass") == 0
+                || _wcsicmp(cn, L"ComboLBox") == 0
+                || _wcsicmp(cn, L"ATL:ComboLBox") == 0
+                || _wcsicmp(cn, L"ListviewPopup") == 0
+                || _wcsicmp(cn, L"tooltips_class32") == 0
+                || _wcsicmp(cn, L"ATL:tooltips_class32") == 0
+                || _wcsicmp(cn, L"MicrosoftWindowsTooltip") == 0)
             {
                 RegisterTextGlowPopupClient(hWnd, TextGlowSpreadCategory::Minimal);
             }
@@ -175,8 +182,17 @@ namespace GlassCore::TextGlow
             return TRUE;
         }
 
-        BOOL CALLBACK EnumTopLevelRebindProc(HWND hWnd, LPARAM) noexcept
+        BOOL CALLBACK EnumTopLevelRebindProc(HWND hWnd, LPARAM lParam) noexcept
         {
+            // Реестр TextGlow внутрипроцессный: окна чужих процессов здесь
+            // регистрировать бессмысленно, а обход всего рабочего стола
+            // (EnumWindows + рекурсия по детям + GetClassNameW на окно)
+            // занимал секунды UI-потока при каждом Reload настроек —
+            // в частности на WM_ACTIVATE при создании окна LogViewer.
+            DWORD pid = 0;
+            if (GetWindowThreadProcessId(hWnd, &pid) == 0 ||
+                pid != static_cast<DWORD>(lParam))
+                return TRUE;
             RebindOneWindow(hWnd);
             EnumChildWindows(hWnd, EnumChildRebindProc, 0);
             return TRUE;
@@ -284,7 +300,7 @@ namespace GlassCore::TextGlow
             return ResolveTextGlowSpreadCategory(hWnd, kind);
 
         {
-            std::lock_guard lock(g_glowMutex);
+            GlassLockGuard lock(g_glowMutex);
             const auto it = g_categoryByHwnd.find(reinterpret_cast<std::uintptr_t>(hWnd));
             if (it != g_categoryByHwnd.end())
                 return it->second;
@@ -313,7 +329,7 @@ namespace GlassCore::TextGlow
         const std::uintptr_t rootKey = reinterpret_cast<std::uintptr_t>(hRoot);
         const std::uintptr_t hKey    = reinterpret_cast<std::uintptr_t>(hControl);
 
-        std::lock_guard lock(g_glowMutex);
+        GlassLockGuard lock(g_glowMutex);
         if (!IsCategoryAllowedBySpreadMode(category))
         {
             EraseHwndFromMaps(hControl);
@@ -336,7 +352,7 @@ namespace GlassCore::TextGlow
     {
         if (!hControl)
             return;
-        std::lock_guard lock(g_glowMutex);
+        GlassLockGuard lock(g_glowMutex);
         EraseHwndFromMaps(hControl);
         DebugLog(DBG_IMPORTANT, L"[GlassCore][TextGlow] Unregister hCtrl=0x%p", hControl);
     }
@@ -373,7 +389,7 @@ namespace GlassCore::TextGlow
             return;
         }
         {
-            std::lock_guard lock(g_glowMutex);
+            GlassLockGuard lock(g_glowMutex);
             const auto it = g_categoryByHwnd.find(reinterpret_cast<std::uintptr_t>(hControl));
             if (it != g_categoryByHwnd.end() && it->second == effective)
                 return;
@@ -413,7 +429,7 @@ namespace GlassCore::TextGlow
     {
         if (!hWnd || !IsWindow(hWnd))
             return false;
-        std::lock_guard lock(g_glowMutex);
+        GlassLockGuard lock(g_glowMutex);
         return g_categoryByHwnd.find(reinterpret_cast<std::uintptr_t>(hWnd)) != g_categoryByHwnd.end();
     }
 
@@ -441,7 +457,7 @@ namespace GlassCore::TextGlow
 
         std::vector<HWND> copy;
         {
-            std::lock_guard lock(g_glowMutex);
+            GlassLockGuard lock(g_glowMutex);
             const auto it = g_glowHwndByRoot.find(reinterpret_cast<std::uintptr_t>(hRoot));
             if (it == g_glowHwndByRoot.end())
                 return;
@@ -459,7 +475,7 @@ namespace GlassCore::TextGlow
             TextGlowSpreadCategory category = TextGlowSpreadCategory::Minimal;
             TextGlowClientRole role         = TextGlowClientRole::Control;
             {
-                std::lock_guard lock(g_glowMutex);
+                GlassLockGuard lock(g_glowMutex);
                 const std::uintptr_t hKey = reinterpret_cast<std::uintptr_t>(h);
                 const auto catIt = g_categoryByHwnd.find(hKey);
                 if (catIt == g_categoryByHwnd.end())
@@ -504,10 +520,11 @@ namespace GlassCore::TextGlow
     void RebindTextGlowClientsFromMarkedWindows() noexcept
     {
         {
-            std::lock_guard lock(g_glowMutex);
+            GlassLockGuard lock(g_glowMutex);
             PurgeRegistryClientsAboveSpreadLocked();
         }
-        EnumWindows(EnumTopLevelRebindProc, 0);
+        EnumWindows(EnumTopLevelRebindProc,
+            static_cast<LPARAM>(::GetCurrentProcessId()));
         DebugLog(DBG_IMPORTANT, L"[GlassCore][TextGlow] RebindTextGlowClientsFromMarkedWindows done");
     }
 
@@ -529,7 +546,7 @@ namespace GlassCore::TextGlow
 
         std::vector<Target> targets;
         {
-            std::lock_guard lock(g_glowMutex);
+            GlassLockGuard lock(g_glowMutex);
             targets.reserve(g_categoryByHwnd.size());
             for (const auto& entry : g_categoryByHwnd)
             {
@@ -562,7 +579,7 @@ namespace GlassCore::TextGlow
     {
         if (!hRoot)
             return;
-        std::lock_guard lock(g_glowMutex);
+        GlassLockGuard lock(g_glowMutex);
         const auto it = g_glowHwndByRoot.find(reinterpret_cast<std::uintptr_t>(hRoot));
         if (it == g_glowHwndByRoot.end())
             return;
@@ -576,7 +593,7 @@ namespace GlassCore::TextGlow
 
     void ClearAllTextGlowClients() noexcept
     {
-        std::lock_guard lock(g_glowMutex);
+        GlassLockGuard lock(g_glowMutex);
         g_categoryByHwnd.clear();
         g_roleByHwnd.clear();
         g_glowHwndByRoot.clear();

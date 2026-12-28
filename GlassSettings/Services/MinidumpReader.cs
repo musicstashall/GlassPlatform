@@ -253,7 +253,13 @@ public static class MinidumpReader
             var buf = ReadBytes(fs, modLoc.Rva, (int)Math.Min(modLoc.Size, 4 * 1024 * 1024u));
             var count = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(0, 4));
             var maxCount = (uint)((buf.Length - 4) / 108);
-            inventoryStatus = !complete || count > maxCount ? "Partial" : count == 0 ? "Empty" : "Complete";
+            var expectedSize = 4UL + (ulong)count * 108;
+            var validStreamSize = modLoc.Size <= 4 * 1024 * 1024u && expectedSize == modLoc.Size;
+            // Never turn a truncated count or trailing bytes into a complete
+            // inventory. The clamp below is only for safe diagnostic display;
+            // the status remains incomplete and attribution stays fail-closed.
+            inventoryStatus = !complete || !validStreamSize || count > maxCount
+                ? "Partial" : count == 0 ? "Empty" : "Complete";
             count = Math.Min(count, maxCount);
             modules.Capacity = (int)count;
 
@@ -326,7 +332,10 @@ public static class MinidumpReader
             var entrySize = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(4, 4));
             var entryCount = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(8, 4));
 
-            if (hdrSize >= 12 && entrySize >= 24 && hdrSize <= buf.Length)
+            var expectedSize = (ulong)hdrSize + (ulong)entryCount * entrySize;
+            var validLayout = hdrSize >= 12 && entrySize >= 24 && hdrSize <= buf.Length &&
+                              unlLoc.Size <= 2 * 1024 * 1024u && expectedSize == unlLoc.Size;
+            if (validLayout)
             {
                 var maxEntries = (uint)((buf.Length - hdrSize) / entrySize);
                 unloadStatus = !complete || entryCount > maxEntries ? "Partial" : entryCount == 0 ? "Empty" : "Complete";
@@ -352,6 +361,12 @@ public static class MinidumpReader
                         baseName,
                         IsGlassModuleName(baseName)));
                 }
+            }
+            else
+            {
+                // A malformed header, an oversized stream, or trailing data is
+                // not an empty/complete unload inventory.
+                unloadStatus = "Partial";
             }
         }
 
@@ -402,9 +417,15 @@ public static class MinidumpReader
                 inventoryStatus = "Partial";
             end = m.BaseAddress > ulong.MaxValue - m.SizeOfImage ? ulong.MaxValue : m.BaseAddress + m.SizeOfImage;
         }
-        if (unloaded.Any(m => string.IsNullOrWhiteSpace(m.BaseName) || m.SizeOfImage == 0 || m.BaseAddress == 0 ||
-            m.BaseAddress > ulong.MaxValue - m.SizeOfImage))
-            unloadStatus = "Partial";
+        ulong unloadedEnd = 0;
+        foreach (var m in unloaded.OrderBy(m => m.BaseAddress))
+        {
+            if (string.IsNullOrWhiteSpace(m.BaseName) || m.SizeOfImage == 0 || m.BaseAddress == 0 ||
+                m.BaseAddress > ulong.MaxValue - m.SizeOfImage || m.BaseAddress < unloadedEnd)
+                unloadStatus = "Partial";
+            unloadedEnd = m.BaseAddress > ulong.MaxValue - m.SizeOfImage
+                ? ulong.MaxValue : m.BaseAddress + m.SizeOfImage;
+        }
 
         return new MinidumpMetadata(
             DumpPath: dumpPath,
@@ -603,13 +624,13 @@ public static class MinidumpReader
             return null;
         var lenBuf = ReadBytes(fs, rva, 4);
         var byteLen = BinaryPrimitives.ReadUInt32LittleEndian(lenBuf);
-        if (byteLen == 0 || byteLen > 65536 || (byteLen & 1) != 0)
+        if (byteLen == 0 || byteLen > 4096 || (byteLen & 1) != 0)
             return null;
         if ((long)rva + 4 + byteLen > fileLen)
             return null;
         var strBuf = ReadBytes(fs, (long)rva + 4, (int)byteLen);
         var value = Encoding.Unicode.GetString(strBuf).TrimEnd('\0');
-        return value.Contains('\uFFFD') || value.Any(char.IsControl) ? null : value;
+        return value.Length == 0 || value.Contains('\uFFFD') || value.Any(char.IsControl) ? null : value;
     }
 
     private static byte[] ReadBytes(FileStream fs, long offset, int count)

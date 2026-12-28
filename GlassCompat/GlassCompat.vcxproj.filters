@@ -34,7 +34,13 @@
     <ClCompile Include="src\HostShellWatchdog.cpp">
       <Filter>src</Filter>
     </ClCompile>
-  </ItemGroup>
+      <ClCompile Include="src\CoreWindowHostInject.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="src\PatchStore.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+</ItemGroup>
   <ItemGroup>
     <ClInclude Include="Include\AttachList.h">
       <Filter>Include</Filter>
@@ -63,7 +69,10 @@
     <ClInclude Include="Include\ShortLivedAgent.h">
       <Filter>Include</Filter>
     </ClInclude>
-  </ItemGroup>
+      <ClInclude Include="Include\PatchStore.h">
+      <Filter>Include</Filter>
+    </ClInclude>
+</ItemGroup>
   <ItemGroup>
     <None Include="GlassCompat.def">
     </None>

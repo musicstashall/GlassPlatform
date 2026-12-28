@@ -7,6 +7,7 @@
 // Образец: ListViewHost.cpp
 
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "HeaderHost.h"
 #include <WndCompat.h>
 #include <GlassControlKind.h>
@@ -18,7 +19,7 @@
 namespace
 {
     std::vector<HWND> g_headerWindows;
-    std::mutex        g_headerMutex;
+    GlassMutex        g_headerMutex;
 }
 
 namespace WndCompat
@@ -36,7 +37,7 @@ namespace WndCompat
         WndCompat::TryRegisterTextGlowClientWithGlassCore(hWnd);
 
         {
-            std::lock_guard lock(g_headerMutex);
+            GlassLockGuard lock(g_headerMutex);
             g_headerWindows.push_back(hWnd);
         }
 
@@ -49,7 +50,7 @@ namespace WndCompat
         GlassShared::GlassUnmarkWindow(hWnd);
 
         {
-            std::lock_guard lock(g_headerMutex);
+            GlassLockGuard lock(g_headerMutex);
             auto it = std::find(g_headerWindows.begin(), g_headerWindows.end(), hWnd);
             if (it != g_headerWindows.end())
                 g_headerWindows.erase(it);
@@ -62,7 +63,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_headerMutex);
+            GlassLockGuard lock(g_headerMutex);
             windows.swap(g_headerWindows);
         }
 

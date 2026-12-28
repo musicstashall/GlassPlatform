@@ -410,7 +410,7 @@ namespace WndCompat
         {
             // Окно умирает: поштучный detach AMCCustomTab/WinForms_Window
             // здесь уместен даже без полного восстановления (см. выше).
-            DetachRecordedKind(hWnd, marker);
+            (void)DetachRecordedKind(hWnd, marker); // окно умирает — результат не нужен
             GlassShared::GlassUnmarkWindow(hWnd);
         }
         if (Root_IsAttached(hWnd))

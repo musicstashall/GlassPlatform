@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "MonthCalSubclass.h"
 #include <WndCompat.h>
 #include <CommCtrl.h>
@@ -27,7 +28,7 @@ namespace
 
     std::vector<HWND> g_monthCalWindows;
     std::unordered_map<HWND, SavedMonthCalColors> g_monthCalSavedColors;
-    std::mutex g_monthCalMutex;
+    GlassMutex g_monthCalMutex;
 
     LRESULT CALLBACK MonthCalSubclassProc(
         HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
@@ -40,7 +41,7 @@ namespace
         SavedMonthCalColors saved{};
         bool hadSaved = false;
         {
-            std::lock_guard lock(g_monthCalMutex);
+            GlassLockGuard lock(g_monthCalMutex);
             const auto it = std::find(g_monthCalWindows.begin(), g_monthCalWindows.end(), hWnd);
             if (it != g_monthCalWindows.end())
                 g_monthCalWindows.erase(it);
@@ -186,13 +187,13 @@ namespace WndCompat
 
         // Сохраняем исходные цвета до подмены, чтобы MonthCal_Detach вернул их после остановки.
         {
-            std::lock_guard lock(g_monthCalMutex);
+            GlassLockGuard lock(g_monthCalMutex);
             if (g_monthCalSavedColors.find(hWnd) == g_monthCalSavedColors.end())
             {
                 SavedMonthCalColors orig{};
-                orig.background = MonthCal_GetColor(hWnd, MCSC_BACKGROUND);
-                orig.titleBk    = MonthCal_GetColor(hWnd, MCSC_TITLEBK);
-                orig.monthBk    = MonthCal_GetColor(hWnd, MCSC_MONTHBK);
+                orig.background = static_cast<COLORREF>(MonthCal_GetColor(hWnd, MCSC_BACKGROUND));
+                orig.titleBk    = static_cast<COLORREF>(MonthCal_GetColor(hWnd, MCSC_TITLEBK));
+                orig.monthBk    = static_cast<COLORREF>(MonthCal_GetColor(hWnd, MCSC_MONTHBK));
                 g_monthCalSavedColors.emplace(hWnd, orig);
             }
         }
@@ -212,7 +213,7 @@ namespace WndCompat
             GlassShared::GlassMarkWindow(hWnd, GlassShared::GlassControlKind::MonthCal);
 
             {
-                std::lock_guard lock(g_monthCalMutex);
+                GlassLockGuard lock(g_monthCalMutex);
                 if (std::find(g_monthCalWindows.begin(), g_monthCalWindows.end(), hWnd) == g_monthCalWindows.end())
                     g_monthCalWindows.push_back(hWnd);
             }
@@ -249,7 +250,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_monthCalMutex);
+            GlassLockGuard lock(g_monthCalMutex);
             windows = g_monthCalWindows;
             g_monthCalWindows.clear();
         }

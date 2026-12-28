@@ -36,6 +36,7 @@
 //   Menu и DropDown — на m_backdropWindow через ApplyEffect (backdrop + border), как MenuEvents::OnPopupSized.
 
 #include "CorePch.h"
+#include "GlassSync.h"
 #include <Subsystems/Animation.h>
 #include <Subsystems/Settings.h>
 #include <Subsystems/FlyoutFrame.h>
@@ -101,7 +102,7 @@ namespace GlassCore::Animation
         wil::com_ptr<IDCompositionVisual2> backdropThumbnailVisual;
     };
 
-    static std::mutex g_win10PendingThumbMutex;
+    static GlassMutex g_win10PendingThumbMutex;
     static std::unordered_map<HWND, Win10PendingThumb> g_win10PendingThumbs;
 
     static void ReleaseWin10PendingThumb(HWND overlayWnd) noexcept
@@ -111,7 +112,7 @@ namespace GlassCore::Animation
 
         Win10PendingThumb pending{};
         {
-            std::lock_guard lock(g_win10PendingThumbMutex);
+            GlassLockGuard lock(g_win10PendingThumbMutex);
             auto it = g_win10PendingThumbs.find(overlayWnd);
             if (it == g_win10PendingThumbs.end())
                 return;
@@ -158,7 +159,7 @@ namespace GlassCore::Animation
 
         Win10PendingThumb pending{};
         {
-            std::lock_guard lock(g_win10PendingThumbMutex);
+            GlassLockGuard lock(g_win10PendingThumbMutex);
             auto it = g_win10PendingThumbs.find(overlayWnd);
             if (it == g_win10PendingThumbs.end())
                 return;
@@ -1338,7 +1339,7 @@ namespace GlassCore::Animation
                     m_thumbnail = nullptr;
                     m_backdropThumbnail = nullptr;
                     {
-                        std::lock_guard lock(g_win10PendingThumbMutex);
+                        GlassLockGuard lock(g_win10PendingThumbMutex);
                         g_win10PendingThumbs[window] = std::move(pending);
                     }
                 }

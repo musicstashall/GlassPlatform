@@ -553,7 +553,7 @@ namespace GlassDesktopActions
                 options.allowTaskStop = true;   // прежний StopOrphanAutorunTaskInstance
                 options.wakeResiduals = true;   // прежний WakeWinEventCallbackThreads
                 const Shared::GlassStop::Result r = Shared::GlassStop::Request(a, options);
-                GS::RefreshInjectResidualSticky(a);
+                (void)GS::RefreshInjectResidualSticky(a);
                 if (!r.hostGone || r.residualProcesses != 0)
                 {
                     // Хост не ушёл или остались процессы с нашими модулями: из UI важно

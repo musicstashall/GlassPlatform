@@ -52,7 +52,6 @@
 #include <Core/Intercept/IATRegistry.h>
 #include <Hooks/RootGdiHooks.h>
 #if defined(_DEBUG)
-#include <Core/Intercept/DebugDetourHooks.h>
 #endif
 
 #include <unordered_map>
@@ -1892,13 +1891,6 @@ namespace GlassCore::ComboLBox
             g_user32AnimateDetourInstalled = false;
         }
 
-#if defined(_DEBUG)
-        if (const HRESULT hrProbe = GlassCore::Hooks::DebugDetourHooks::SetEnabled(
-                GlassCore::Hooks::DebugDetourHooks::DDH_ComboLBoxPaintProbe,
-                false);
-            FAILED(hrProbe))
-            DebugLog(DBG_WARNING, L"[GlassCore][ComboLBox] DebugDetour ComboLBoxPaintProbe(off) hr=0x%08X", hrProbe);
-#endif
 
         DisableAllOverallHooks();
 

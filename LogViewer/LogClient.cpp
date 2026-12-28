@@ -1,4 +1,5 @@
 #include "SharedPch.h"
+#include "GlassSync.h"
 
 #include "framework.h"
 #include "LogClient.h"
@@ -21,7 +22,7 @@ static HWND g_hwndTarget = nullptr;
 // Очередь LogEntry между пайп-потоком и GUI
 // ---------------------------------------------------------------------------
 
-static std::mutex              g_entryQueueMutex;
+static GlassMutex              g_entryQueueMutex;
 static std::deque<LogEntry>    g_pendingEntries;
 static std::atomic<std::uint64_t> g_droppedEntries{0};
 
@@ -34,7 +35,7 @@ static void ScheduleLogDrain() noexcept
 
 static void EnqueueLogEntryFromPipeThread(LogEntry&& e)
 {
-    std::lock_guard<std::mutex> lock(g_entryQueueMutex);
+    GlassLockGuard<GlassMutex> lock(g_entryQueueMutex);
     while (g_pendingEntries.size() >= kMaxPendingLogEntries)
     {
         g_pendingEntries.pop_front();
@@ -49,7 +50,7 @@ static void EnqueueLogEntryFromPipeThread(LogEntry&& e)
 std::vector<LogEntry> DrainLogEntryQueueUpTo(std::size_t maxEntries)
 {
     std::vector<LogEntry> result;
-    std::lock_guard<std::mutex> lock(g_entryQueueMutex);
+    GlassLockGuard<GlassMutex> lock(g_entryQueueMutex);
     const std::size_t n = (std::min)(maxEntries, g_pendingEntries.size());
     result.reserve(n);
     for (std::size_t i = 0; i < n; ++i)
@@ -64,7 +65,7 @@ void RequeueLogEntriesFront(std::vector<LogEntry>&& entries)
 {
     if (entries.empty())
         return;
-    std::lock_guard<std::mutex> lock(g_entryQueueMutex);
+    GlassLockGuard<GlassMutex> lock(g_entryQueueMutex);
     g_pendingEntries.insert(g_pendingEntries.begin(),
         std::make_move_iterator(entries.begin()),
         std::make_move_iterator(entries.end()));
@@ -78,7 +79,7 @@ std::uint64_t ConsumeLogQueueDroppedCount() noexcept
 
 bool HasPendingLogEntries() noexcept
 {
-    std::lock_guard<std::mutex> lock(g_entryQueueMutex);
+    GlassLockGuard<GlassMutex> lock(g_entryQueueMutex);
     return !g_pendingEntries.empty();
 }
 
@@ -86,14 +87,14 @@ bool HasPendingLogEntries() noexcept
 // Фоновое разрешение имён PID (OpenProcess вне GUI-потока)
 // ---------------------------------------------------------------------------
 
-static std::mutex                     g_pidQueueMutex;
-static std::condition_variable        g_pidCv;
+static GlassMutex                     g_pidQueueMutex;
+static GlassConditionVariable        g_pidCv;
 static std::deque<uint32_t>           g_pidQueue;
 static std::unordered_set<uint32_t>   g_pidQueued;
 static std::atomic<bool>              g_pidWorkerStop{false};
 static std::thread                    g_pidWorker;
 
-static std::mutex                                      g_pidResultMutex;
+static GlassMutex                                      g_pidResultMutex;
 static std::vector<std::pair<uint32_t, std::wstring>> g_pidResults;
 static std::atomic<bool>                               g_pidFlushPosted{false};
 
@@ -125,7 +126,7 @@ static void PidWorkerThreadProc()
         uint32_t pid = 0;
         bool have = false;
         {
-            std::unique_lock<std::mutex> lock(g_pidQueueMutex);
+            GlassUniqueLock<GlassMutex> lock(g_pidQueueMutex);
             g_pidCv.wait_for(lock, 200ms, [] {
                 return g_pidWorkerStop.load(std::memory_order_relaxed) || !g_pidQueue.empty();
             });
@@ -144,7 +145,7 @@ static void PidWorkerThreadProc()
 
         std::wstring label = ResolveProcessName(pid);
         {
-            std::lock_guard<std::mutex> rl(g_pidResultMutex);
+            GlassLockGuard<GlassMutex> rl(g_pidResultMutex);
             g_pidResults.emplace_back(pid, std::move(label));
         }
         if (!g_pidFlushPosted.exchange(true, std::memory_order_acq_rel))
@@ -162,7 +163,7 @@ void EnqueuePidForLabelResolution(uint32_t processId) noexcept
     try
     {
         {
-            std::lock_guard<std::mutex> lock(g_pidQueueMutex);
+            GlassLockGuard<GlassMutex> lock(g_pidQueueMutex);
             if (g_pidQueued.contains(processId))
                 return;
             g_pidQueued.insert(processId);
@@ -178,7 +179,7 @@ void EnqueuePidForLabelResolution(uint32_t processId) noexcept
 void TakePendingPidLabelResults(std::vector<std::pair<uint32_t, std::wstring>>& out)
 {
     out.clear();
-    std::lock_guard<std::mutex> lock(g_pidResultMutex);
+    GlassLockGuard<GlassMutex> lock(g_pidResultMutex);
     out.swap(g_pidResults);
     g_pidFlushPosted.store(false, std::memory_order_release);
 }
@@ -242,6 +243,7 @@ DWORD WINAPI LogClientThread(LPVOID)
             if (bytesRead < minSize || src->length == 0)
                 continue;
 
+            const wchar_t* text = reinterpret_cast<const wchar_t*>(src + 1);
             LogEntry e{};
             e.processId = src->processId;
             e.threadId = src->threadId;
@@ -255,7 +257,7 @@ DWORD WINAPI LogClientThread(LPVOID)
             {
                 e.level = src->level < 5 ? src->level : 0;
                 if (src->length > 1)
-                    e.text.assign(src->text, src->length - 1);
+                    e.text.assign(text, src->length - 1);
                 ParseLogTags(e.text, e.module, e.subsystem);
             }
 

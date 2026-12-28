@@ -1,6 +1,7 @@
 // Реестр Edit/RichEdit (+ WinForms): register на attach, soft-invalidate при ink reload.
 
 #include "CorePch.h"
+#include "GlassSync.h"
 #include <Subsystems/TextInkClientRegistry.h>
 #include <GlassControlKind.h>
 #include <DebugLog.h>
@@ -16,7 +17,7 @@ namespace GlassCore::TextInk
     {
         using WndCompatEnsureWinFormsWindowMarkedFn = void(WINAPI*)(HWND) noexcept;
 
-        std::mutex g_inkMutex;
+        GlassMutex g_inkMutex;
         std::unordered_map<std::uintptr_t, std::unordered_set<std::uintptr_t>> g_inkHwndByBucket;
         std::unordered_map<std::uintptr_t, std::uintptr_t> g_bucketByHwnd;
 
@@ -128,7 +129,7 @@ namespace GlassCore::TextInk
 
             std::vector<HWND> copy;
             {
-                std::lock_guard lock(g_inkMutex);
+                GlassLockGuard lock(g_inkMutex);
                 const auto it = g_inkHwndByBucket.find(reinterpret_cast<std::uintptr_t>(hBucket));
                 if (it == g_inkHwndByBucket.end())
                 {
@@ -193,7 +194,7 @@ namespace GlassCore::TextInk
         const std::uintptr_t hKey      = reinterpret_cast<std::uintptr_t>(hControl);
         const HWND gaRoot              = GetAncestor(hControl, GA_ROOT);
 
-        std::lock_guard lock(g_inkMutex);
+        GlassLockGuard lock(g_inkMutex);
         EraseHwndFromMaps(hControl);
         g_bucketByHwnd[hKey] = bucketKey;
         g_inkHwndByBucket[bucketKey].insert(hKey);
@@ -210,7 +211,7 @@ namespace GlassCore::TextInk
     {
         if (!hControl)
             return;
-        std::lock_guard lock(g_inkMutex);
+        GlassLockGuard lock(g_inkMutex);
         EraseHwndFromMaps(hControl);
         DebugLog(DBG_IMPORTANT, L"[GlassCore][TextInk] Unregister hCtrl=0x%p", hControl);
     }
@@ -231,7 +232,7 @@ namespace GlassCore::TextInk
         if (!IsTextInkRegisterCandidate(GlassShared::GlassGetWindowKind(hControl)))
             return;
         {
-            std::lock_guard lock(g_inkMutex);
+            GlassLockGuard lock(g_inkMutex);
             const auto it = g_bucketByHwnd.find(reinterpret_cast<std::uintptr_t>(hControl));
             if (it != g_bucketByHwnd.end())
                 return;
@@ -243,7 +244,7 @@ namespace GlassCore::TextInk
     {
         if (!hWnd || !IsWindow(hWnd))
             return false;
-        std::lock_guard lock(g_inkMutex);
+        GlassLockGuard lock(g_inkMutex);
         return g_bucketByHwnd.find(reinterpret_cast<std::uintptr_t>(hWnd)) != g_bucketByHwnd.end();
     }
 
@@ -267,7 +268,7 @@ namespace GlassCore::TextInk
             buckets.push_back(hRoot);
 
         {
-            std::lock_guard lock(g_inkMutex);
+            GlassLockGuard lock(g_inkMutex);
             for (const auto& entry : g_inkHwndByBucket)
             {
                 const HWND bucket = reinterpret_cast<HWND>(entry.first);
@@ -319,7 +320,7 @@ namespace GlassCore::TextInk
 
         std::vector<std::uintptr_t> purgeBuckets;
         {
-            std::lock_guard lock(g_inkMutex);
+            GlassLockGuard lock(g_inkMutex);
             for (const auto& entry : g_inkHwndByBucket)
             {
                 const HWND bucket = reinterpret_cast<HWND>(entry.first);
@@ -347,7 +348,7 @@ namespace GlassCore::TextInk
 
     void ClearAllTextInkClients() noexcept
     {
-        std::lock_guard lock(g_inkMutex);
+        GlassLockGuard lock(g_inkMutex);
         g_inkHwndByBucket.clear();
         g_bucketByHwnd.clear();
     }

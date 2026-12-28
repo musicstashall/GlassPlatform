@@ -40,10 +40,18 @@ prefix=r'''
 #include <string>
 #include <vector>
 using ULONGLONG=std::uint64_t;using DWORD=std::uint32_t;using HRESULT=int;using HWINEVENTHOOK=void*;
+// Portable stand-ins for the Win32 wrappers used by the extracted source.
+using GlassMutex=std::mutex;
+template<class Mutex> class GlassLockGuard {
+    Mutex& mutex_;
+public:
+    explicit GlassLockGuard(Mutex& mutex):mutex_(mutex){mutex_.lock();}
+    ~GlassLockGuard(){mutex_.unlock();}
+};
 constexpr HRESULT S_OK=0,S_FALSE=1;constexpr int COINIT_MULTITHREADED=0;
 #define SUCCEEDED(hr) ((hr)>=0)
 struct ThreadHook{DWORD pid=0;HWINEVENTHOOK hook=nullptr,uncloakHook=nullptr,locationHook=nullptr;};
-std::mutex g_mx;std::map<int,ThreadHook> g_hooks;std::set<DWORD> g_bootstrappedPids,g_remoteLoadPids,g_remoteGuiTids,g_remoteCwHwnds,g_attachExistingPosted;
+GlassMutex g_mx;std::map<int,ThreadHook> g_hooks;std::set<DWORD> g_bootstrappedPids,g_remoteLoadPids,g_remoteGuiTids,g_remoteCwHwnds,g_attachExistingPosted;
 std::set<std::wstring> g_sehPlmDebugPkgs;
 struct Fake{int unhooks=0,wakes=0,posts=0,sleeps=0,inits=0,uninits=0,releases=0,closeEvents=0;
  bool settings=true;HRESULT init=S_OK;std::vector<std::wstring> disabled;} f;

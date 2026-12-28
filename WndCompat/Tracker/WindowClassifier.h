@@ -12,6 +12,7 @@ enum class WindowRole
     Control,    // дочерний контрол (WS_CHILD)
     Tray,       // панель задач
     Special,    // специальные popup DropDown (ListviewPopup, ViewControlClass...)
+    Other,      // по патчу (glasspatch/2): без встроенного хоста, только PatchProvider
     Ignored     // не обрабатывается
 };
 
@@ -113,6 +114,9 @@ enum class ControlKind
     PopupMenu,                      // меню (#32768 и совместимые) → Menu_Attach
     PopupTooltip,                   // подсказка → Tooltip_AttachIfNeeded
     PopupGeneric,                   // прочий popup → Root_Attach (generic glass path)
+
+    // ── Патчевые окна без встроенного хоста (role == Other) ───────────────
+    Custom,                         // только по схеме патча (CustomHost/CustomHooks)
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

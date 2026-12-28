@@ -1,4 +1,5 @@
 #include "ExplorerPch.h"
+#include "GlassSync.h"
 #include "xaml/Patcher/XamlHostBarPatcher.h"
 #include "xaml/Patcher/XamlHostBarPatcherState.h"
 #include "xaml/Patcher/XamlHostBarPatcherInternals.h"
@@ -499,7 +500,7 @@ namespace XamlHostBarPatcher::Internal
         if (leaf == 0)
             return out;
 
-        std::lock_guard lock(g_xamlMutex);
+        GlassLockGuard lock(g_xamlMutex);
         UINT64 cur = leaf;
         for (int depth = 0; depth < maxDepth; ++depth)
         {
@@ -524,7 +525,7 @@ namespace XamlHostBarPatcher::Internal
     {
         if (leaf == 0)
             return;
-        std::lock_guard lock(g_xamlMutex);
+        GlassLockGuard lock(g_xamlMutex);
         UINT64 cur = leaf;
         for (int depth = 0; depth < maxDepth; ++depth)
         {
@@ -1758,7 +1759,7 @@ namespace XamlHostBarPatcher::Internal
     {
         if (elem == 0)
             return false;
-        std::lock_guard lock(g_xamlMutex);
+        GlassLockGuard lock(g_xamlMutex);
         const auto nit = g_nameOf.find(elem);
         if (nit == g_nameOf.end() || nit->second.empty())
             return false;
@@ -1848,7 +1849,7 @@ namespace XamlHostBarPatcher::Internal
         std::unordered_map<HostBarPropPatchKey, IInspectable*, HostBarPropPatchKeyHash> localInspectables;
         std::unordered_map<UINT64, std::vector<TabRepatchEntry>> tabTargetsForOpacityRestore;
         {
-            std::lock_guard lock(g_xamlMutex);
+            GlassLockGuard lock(g_xamlMutex);
             tabTargetsForOpacityRestore = g_tabRepatchTargets;
             local.swap(g_hostBarPropertyPatches);
             localInspectables.swap(g_hostBarOriginalInspectables);
@@ -2097,7 +2098,7 @@ namespace XamlHostBarPatcher::Internal
         g_disableHostBarPatching.store(true, std::memory_order_release);
         RestoreExplorerChromeHostBarOnlyImpl(diag);
 
-        std::lock_guard lock(g_xamlMutex);
+        GlassLockGuard lock(g_xamlMutex);
         for (auto& [handle, brush] : g_originalFills)
         {
             if (!brush)

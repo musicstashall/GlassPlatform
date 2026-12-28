@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "WndCompat.h"
 
 #include "TooltipSubclass.h"
@@ -20,7 +21,7 @@
 
 namespace
 {
-    std::mutex g_tooltipMutex;
+    GlassMutex g_tooltipMutex;
     std::vector<HWND> g_tooltipWindows;
 
     // dwRefData сабкласса: окно подсказки VCL (THintWindow). Его рисует код EXE,
@@ -47,7 +48,7 @@ namespace
 
     void Tooltip_RemoveFromList(HWND hWnd)
     {
-        std::lock_guard lock(g_tooltipMutex);
+        GlassLockGuard lock(g_tooltipMutex);
         g_tooltipWindows.erase(
             std::remove(g_tooltipWindows.begin(), g_tooltipWindows.end(), hWnd),
             g_tooltipWindows.end());
@@ -55,7 +56,7 @@ namespace
 
     [[nodiscard]] bool Tooltip_IsTrackedInternal(HWND hWnd)
     {
-        std::lock_guard lock(g_tooltipMutex);
+        GlassLockGuard lock(g_tooltipMutex);
         return std::find(g_tooltipWindows.begin(), g_tooltipWindows.end(), hWnd) != g_tooltipWindows.end();
     }
 
@@ -224,7 +225,7 @@ namespace WndCompat
     {
         std::vector<HWND> copy;
         {
-            std::lock_guard lock(g_tooltipMutex);
+            GlassLockGuard lock(g_tooltipMutex);
             copy = g_tooltipWindows;
         }
 
@@ -251,7 +252,7 @@ namespace WndCompat
             return;
 
         {
-            std::lock_guard lock(g_tooltipMutex);
+            GlassLockGuard lock(g_tooltipMutex);
             if (std::find(g_tooltipWindows.begin(), g_tooltipWindows.end(), hWnd) != g_tooltipWindows.end())
                 return;
         }
@@ -260,7 +261,7 @@ namespace WndCompat
             return;
 
         {
-            std::lock_guard lock(g_tooltipMutex);
+            GlassLockGuard lock(g_tooltipMutex);
             g_tooltipWindows.push_back(hWnd);
         }
 
@@ -282,7 +283,7 @@ namespace WndCompat
             return;
 
         {
-            std::lock_guard lock(g_tooltipMutex);
+            GlassLockGuard lock(g_tooltipMutex);
             if (std::find(g_tooltipWindows.begin(), g_tooltipWindows.end(), hWnd) != g_tooltipWindows.end())
                 return;
         }
@@ -291,7 +292,7 @@ namespace WndCompat
             return;
 
         {
-            std::lock_guard lock(g_tooltipMutex);
+            GlassLockGuard lock(g_tooltipMutex);
             g_tooltipWindows.push_back(hWnd);
         }
 
@@ -329,7 +330,7 @@ namespace WndCompat
     {
         std::vector<HWND> copy;
         {
-            std::lock_guard lock(g_tooltipMutex);
+            GlassLockGuard lock(g_tooltipMutex);
             copy.swap(g_tooltipWindows);
         }
 

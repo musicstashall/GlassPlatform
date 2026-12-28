@@ -11,6 +11,13 @@ EXPORTS
     GlassCompat_EnsureExplorerCompatLoaded
     GlassCompat_EnsureUICompatLoaded
     GlassCompat_WinEventProc
+    GlassCompat_PatchCount
+    GlassCompat_PatchGetJsonUtf8
+    GlassCompat_PatchIsTemp
+    GlassCompat_PatchApplyTemp
+    GlassCompat_PatchClearTemp
+    GlassCompat_PatchProcessMatches
+    GlassCompat_PatchRebuildIndex
     GlassCompat_CwForceUnloadFlag DATA
     GlassCompat_GuiThreadId DATA
     Main

@@ -1,5 +1,6 @@
 // GlassCore/src/Core/Intercept/Hooks.cpp
 #include "CorePch.h"
+#include "GlassSync.h"
 #include <Core/Intercept/Hooks.h>
 #include "Module\ModuleHandler.h"
 #include <Core/Intercept/IATRegistry.h>
@@ -11,11 +12,12 @@
 namespace GlassCore::Hooks
 {
     static std::vector<HookCallback> g_callbacks;
-    static std::mutex g_cbMutex;
+    static GlassMutex g_cbMutex;
     static HHOOK g_msgHook = nullptr;
 
     bool Install()
     {
+        const ULONGLONG installStartTick = GetTickCount64();
         DebugLog(L"[GlassCore][Hooks] Hooks::Install\n");
 
         (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
@@ -33,7 +35,8 @@ namespace GlassCore::Hooks
             Shared::InjectProcessMap::DiagHooks,
             true);
 
-        DebugLog(L"[GlassCore][Hooks] Hooks::Install done\n");
+        DebugLog(L"[GlassCore][Hooks] Hooks::Install done ms=%llu\n",
+            GetTickCount64() - installStartTick);
         return true;
     }
 
@@ -61,14 +64,14 @@ namespace GlassCore::Hooks
 
     void RegisterWindowCallback(HookCallback cb)
     {
-        std::lock_guard<std::mutex> lk(g_cbMutex);
+        GlassLockGuard<GlassMutex> lk(g_cbMutex);
         g_callbacks.push_back(cb);
     }
 
     // Вспомогательная функция — дернуть все зарегистрированные коллбеки для окна
     void InvokeCallbacks(HWND hwnd)
     {
-        std::lock_guard<std::mutex> lk(g_cbMutex);
+        GlassLockGuard<GlassMutex> lk(g_cbMutex);
         for (auto cb : g_callbacks)
         {
             if (cb)

@@ -1,4 +1,6 @@
 #include "WndPch.h"
+#include "GlassSync.h"
+#include <GlassLogClient.h> // Release: DebugLog.h его не тянет
 #include "WndCompat.h"
 #include <GlassMessages.h>
 #include <GlassControlKind.h>
@@ -93,11 +95,6 @@ namespace WndCompat
             return TRUE;
         }
 
-        if (msg == WM_GLASS_PATCH_RELOAD)
-        {
-            GlassPatchRegistry::HandleReloadMessage();
-            return 0;
-        }
 
         if (msg == WM_GLASS_PATCH_SESSION)
         {
@@ -178,8 +175,8 @@ namespace WndCompat
             HINSTANCE hInst = reinterpret_cast<HINSTANCE>(
                 GetModuleHandleW(L"WndCompat.dll"));
 
-            static std::once_flag s_regFlag;
-            std::call_once(s_regFlag, [hInst]()
+            static GlassOnce s_regFlag;
+            GlassCallOnce(s_regFlag, [hInst]()
                 {
                     WNDCLASSEXW wc{};
                     wc.cbSize = sizeof(wc);
@@ -382,6 +379,7 @@ namespace WndCompat
         DWORD tid = GetCurrentThreadId();
         g_guiThreadId.store(tid, std::memory_order_release);
 
+        const ULONGLONG initStartTick = GetTickCount64();
         DebugLog(L"[WndCompat][Core] Initialize: BEGIN, mode=%u",
             static_cast<DWORD>(mode));
 
@@ -454,8 +452,7 @@ namespace WndCompat
 
         // Control-окно и снапшот патчей — ДО первого скана окон в
         // WinEventHook_Initialize: иначе уже открытые окна классифицируются
-        // без загруженных патчей, а watcher постит WM_GLASS_PATCH_RELOAD
-        // в несуществующее окно.
+        // без загруженных патчей. Источник — индекс хоста (этап 3), без watcher'а.
         Internal::EnsureControlWindow();
         GlassPatchRegistry::Initialize();
 
@@ -466,7 +463,8 @@ namespace WndCompat
             DebugLog(L"[WndCompat][ERROR] WinEventHook_Initialize failed");
         }
 
-        DebugLog(L"[WndCompat][Core] Initialize: END");
+        DebugLog(L"[WndCompat][Core] Initialize: END ms=%llu",
+            GetTickCount64() - initStartTick);
     }
 
     void FinalizeGlassCoreRootActivationVisualUpdate(HWND hRoot, BOOL ncActivateFromWmNcActivate) noexcept

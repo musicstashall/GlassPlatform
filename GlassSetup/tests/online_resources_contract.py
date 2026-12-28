@@ -89,6 +89,8 @@ assert "IsSafeRelativePath" in catalog_cs
 assert "ClearIgnore" in catalog_cs
 assert "RemoveFromIgnore" in catalog_cs
 assert "MarkDeletedInIgnoreIfCatalogItem" in catalog_cs
+assert "FileAttributes.Hidden" in catalog_cs
+assert catalog_cs.count("MarkIgnoreFileHidden(path);") >= 2
 assert "DownloadSingleItemAsync" in catalog_cs
 assert "GetMissingCatalogItems" in catalog_cs
 assert "bool includeIgnored = false" in catalog_cs

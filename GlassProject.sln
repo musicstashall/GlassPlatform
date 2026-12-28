@@ -121,8 +121,6 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "MSI", "MSI", "{36D591C7-65C
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GlassUIStudio", "GlassUIStudio\GlassUIStudio.csproj", "{046967A1-7491-4F19-8E78-F00C9194EA66}"
 EndProject
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "GlassUIStudio.Probe", "GlassUIStudio.Probe\GlassUIStudio.Probe.vcxproj", "{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}"
-EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -133,18 +131,17 @@ Global
 		Release|x86 = Release|x86
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
-		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Debug|Any CPU.ActiveCfg = Debug|x64
-		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Debug|Any CPU.Build.0 = Debug|x64
-		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Debug|x64.ActiveCfg = Debug|x64
-		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Debug|x64.Build.0 = Debug|x64
-		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Debug|x86.Build.0 = Debug|Win32
-		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Debug|x86.ActiveCfg = Debug|Win32
-		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Release|Any CPU.ActiveCfg = Release|x64
-		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Release|Any CPU.Build.0 = Release|x64
-		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Release|x64.ActiveCfg = Release|x64
-		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Release|x64.Build.0 = Release|x64
-		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Release|x86.Build.0 = Release|Win32
-		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Release|x86.ActiveCfg = Release|Win32
+
+
+
+
+
+
+
+
+
+
+
 		{2C6F1ACD-6C13-4A92-AD60-3852B1BDE19B}.Debug|Any CPU.ActiveCfg = Debug|x64
 		{2C6F1ACD-6C13-4A92-AD60-3852B1BDE19B}.Debug|Any CPU.Build.0 = Debug|x64
 		{2C6F1ACD-6C13-4A92-AD60-3852B1BDE19B}.Debug|x64.ActiveCfg = Debug|x64

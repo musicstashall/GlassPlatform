@@ -37,7 +37,11 @@ public static partial class CrashDumpReportService
         Check(Analyze(dump with { Modules = modules.Reverse().ToArray() }) == sample, "inventory order");
         Check(JsonSerializer.Deserialize<CrashAttribution>(JsonSerializer.Serialize(sample)) == sample, "round trip");
         Check(Analyze(dump, true).GlassParticipation == "Unknown", "capture handler");
-        Check(Analyze(dump with { InventoryStatus = "Partial" }).GlassPresence == "Unknown", "partial inventory");
+        foreach (var status in new[] { "Partial", "Invalid", "Unknown" })
+            Check(Analyze(dump with { InventoryStatus = status }).GlassPresence == "Unknown", $"incomplete inventory: {status}");
+        var emptyAttribution = Analyze(dump with { Modules = [], InventoryStatus = "Empty" });
+        Check(emptyAttribution.GlassPresence == "Absent" && !emptyAttribution.EvidenceLimitations.Contains("IncompleteInventory"),
+            "empty inventory is complete but has no Glass modules");
         Check(Analyze(dump with { Exception = ex with { ThreadId = 99 } }).GlassParticipation == "Unknown", "wrong thread");
         var loaded = dump with { Modules = [glass, .. modules] };
         Check(Analyze(loaded).GlassInvolvement == "LoadedOnly", "presence is not participation");
@@ -51,6 +55,9 @@ public static partial class CrashDumpReportService
         cdb.FaultingStackWarning = "truncated";
         Check(Analyze(loaded).GlassParticipation == "Unknown", "truncated");
         Check(!MinidumpReader.IsGlassModuleName("GlassCompatBackup.dll"), "prefix");
+        Check(MinidumpReader.IsGlassModuleName("gLaSsCoRe.DLL"), "case-insensitive known name");
+        Check(MinidumpReader.IsGlassModuleName("OpenGlass.dll"), "OpenGlass name");
+        MinidumpInventoryFixtures.Run();
         Check(FindModuleContaining([glass], 0x1000) == glass && FindModuleContaining([glass], 0x2000) == null, "bounds");
         Check(FindModuleContaining([glass, glass], 0x1001) == null, "overlap");
         var history = dump with { UnloadedModules = [new(0x1000, 0x1000, 0, 0, "", glass.BaseName, true)] };

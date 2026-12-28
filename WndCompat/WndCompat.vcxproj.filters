@@ -212,7 +212,22 @@
     <ClCompile Include="Tracker\SubclassDiagPublish.cpp">
       <Filter>Tracker</Filter>
     </ClCompile>
-  </ItemGroup>
+      <ClCompile Include="Controls\CustomHost.cpp">
+      <Filter>Controls</Filter>
+    </ClCompile>
+    <ClCompile Include="Popup\CustomHost.cpp">
+      <Filter>Popup</Filter>
+    </ClCompile>
+    <ClCompile Include="Root\CustomHost.cpp">
+      <Filter>Root</Filter>
+    </ClCompile>
+    <ClCompile Include="Tracker\ControlReattach.cpp">
+      <Filter>Tracker</Filter>
+    </ClCompile>
+    <ClCompile Include="Tracker\GlassPatchRegistry.cpp">
+      <Filter>Tracker</Filter>
+    </ClCompile>
+</ItemGroup>
   <ItemGroup>
     <ClInclude Include="Controls\ButtonHost.h">
       <Filter>Controls</Filter>
@@ -363,7 +378,22 @@
     <ClInclude Include="WinUiBridge\CoreWindowHost.h">
       <Filter>WinUiBridge</Filter>
     </ClInclude>
-  </ItemGroup>
+      <ClInclude Include="Controls\CustomHost.h">
+      <Filter>Controls</Filter>
+    </ClInclude>
+    <ClInclude Include="Popup\CustomHost.h">
+      <Filter>Popup</Filter>
+    </ClInclude>
+    <ClInclude Include="Root\CustomHost.h">
+      <Filter>Root</Filter>
+    </ClInclude>
+    <ClInclude Include="Tracker\ControlReattach.h">
+      <Filter>Tracker</Filter>
+    </ClInclude>
+    <ClInclude Include="Tracker\GlassPatchRegistry.h">
+      <Filter>Tracker</Filter>
+    </ClInclude>
+</ItemGroup>
   <ItemGroup>
     <None Include="packages.config">
     </None>

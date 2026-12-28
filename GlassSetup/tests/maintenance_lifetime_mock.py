@@ -56,6 +56,9 @@ bool fileProduct=false,rootsKnown=true,officialProduct=false;
 namespace GlassInstallUtil {struct InstallRoots {std::wstring openGlass;}; bool ResolveInstallRoots(InstallRoots&){return rootsKnown;}}
 namespace GlassOpenGlassInstall {bool HasProduct(){return officialProduct;}}
 namespace GlassOpenGlassFiles {bool HasReceipt(const std::wstring&){return fileProduct;}}
+namespace GlassPackageRules {
+inline std::string ToAscii(const std::wstring& ws){std::string s;for(wchar_t c:ws)s.push_back(static_cast<char>(c));return s;}
+}
 // REBOOT
 // LIFE
 void reset(){assert(live==0);GlassMaintenanceReboot::pinRequested=false;trusted=registryReadable=registryWritable=true;busy=registryPresent=locked=false;registration=259;files.clear();dirs={L"root\\Installer",L"root\\Installer\\"+std::wstring(64,L'a'),L"root\\Current"};files[L"root\\Installer\\Active"]="record";}

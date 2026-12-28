@@ -58,6 +58,7 @@ namespace GlassShared
         Root                      = 37, // top-level / GA_ROOT в g_rootWindows (WndCompat RootSubclass)
         AMCCustomTab              = 38, // AMCCustomTab — кастомный C#/WinForms таб-контрол mmc.exe (MFC42u.dll), BWM PaintHandler
         CoolBar                   = 39, // TCoolBar / CoolBar — свой путь Delphi (TCoolBarSubclass + delphi/TCoolBarDraw)
+        Custom                    = 40, // вид Other/Custom: патч-провайдер (D8)
     };
 
     // Атом для имени property — создаётся один раз в процессе.

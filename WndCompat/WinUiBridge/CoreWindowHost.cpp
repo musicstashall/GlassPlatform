@@ -1,6 +1,7 @@
 // NC surfaces: CoreWindow (SEH/SMEH/Search) + ControlCenterWindow (ShellHost QS).
 // Без субкласса HWND — уведомление UICompat (IXDE interest).
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "WinUiBridge/CoreWindowHost.h"
 
 #include <SystemHelper.h>
@@ -17,7 +18,7 @@ namespace
 
     constexpr unsigned kMaxPendingCoreWindows = 16;
 
-    std::mutex                      g_cwMutex;
+    GlassMutex                      g_cwMutex;
     std::vector<HWND>               g_coreWindows;
     std::vector<HWND>               g_pendingCoreHwnds;
     UICompatNotifyCoreWindowFn      g_pfnNotifyCoreWindow = nullptr;
@@ -170,7 +171,7 @@ namespace WndCompat
 
         UICompatNotifyCoreWindowFn pfnNotify = nullptr;
         {
-            std::lock_guard lock(g_cwMutex);
+            GlassLockGuard lock(g_cwMutex);
             RefreshUICompatExportsUnlocked(/*forceReload=*/false);
             if (!g_pfnNotifyCoreWindow)
             {
@@ -202,7 +203,7 @@ namespace WndCompat
 
         bool hadInterest = false;
         {
-            std::lock_guard lock(g_cwMutex);
+            GlassLockGuard lock(g_cwMutex);
             auto eraseFrom = [](std::vector<HWND>& v, HWND hwnd) noexcept -> bool {
                 const auto it = std::find(v.begin(), v.end(), hwnd);
                 if (it == v.end())
@@ -230,7 +231,7 @@ namespace WndCompat
     {
         std::vector<HWND> copy;
         {
-            std::lock_guard lock(g_cwMutex);
+            GlassLockGuard lock(g_cwMutex);
             copy.swap(g_coreWindows);
             g_pendingCoreHwnds.clear();
             for (std::size_t i = 0; i < copy.size(); ++i)
@@ -250,7 +251,7 @@ namespace WndCompat
     {
         std::vector<HWND> pending;
         {
-            std::lock_guard lock(g_cwMutex);
+            GlassLockGuard lock(g_cwMutex);
             RefreshUICompatExportsUnlocked(/*forceReload=*/true);
             if (!g_pfnNotifyCoreWindow)
                 return;
@@ -374,7 +375,7 @@ namespace WndCompat
     {
         std::vector<HWND> tracked;
         {
-            std::lock_guard lock(g_cwMutex);
+            GlassLockGuard lock(g_cwMutex);
             RefreshUICompatExportsUnlocked(/*forceReload=*/true);
             if (!g_pfnNotifyCoreWindow)
                 return;
@@ -404,7 +405,7 @@ namespace WndCompat
 
     void CoreWindowHost_ResetUICompatNotifyProcCache() noexcept
     {
-        std::lock_guard lock(g_cwMutex);
+        GlassLockGuard lock(g_cwMutex);
         g_pfnNotifyCoreWindow = nullptr;
         g_pfnNotifyShellSurface = nullptr;
         g_pfnReleaseInterest  = nullptr;

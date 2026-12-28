@@ -1175,6 +1175,7 @@ public static class OnlineResourceCatalogService
             if (!File.Exists(path))
                 return set;
 
+            MarkIgnoreFileHidden(path);
             foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
             {
                 var line = raw.Trim();
@@ -1189,6 +1190,19 @@ public static class OnlineResourceCatalogService
         }
 
         return set;
+    }
+
+    private static void MarkIgnoreFileHidden(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.Hidden);
+        }
+        catch (Exception)
+        {
+            // Keep the ignore list readable on filesystems without hidden attributes.
+        }
     }
 
     private static void WriteIgnoreSetUnlocked(ThemeResourceCollection collection, HashSet<string> set)
@@ -1208,6 +1222,7 @@ public static class OnlineResourceCatalogService
         var sorted = set.OrderBy(static s => s, StringComparer.OrdinalIgnoreCase);
         var bytes = Encoding.UTF8.GetBytes(string.Join("\n", sorted) + "\n");
         WriteFileAtomic(path, bytes);
+        MarkIgnoreFileHidden(path);
     }
 
     private static string NormalizeIgnoreKey(string relativePath) =>

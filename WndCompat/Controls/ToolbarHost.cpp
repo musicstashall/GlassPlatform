@@ -2,6 +2,7 @@
 // Без SubclassProc — все хуки ставятся через ToolbarHooks (GlassCore).
 
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "ToolbarHost.h"
 #include <WndCompat.h>
 #include <GlassControlKind.h>
@@ -18,7 +19,7 @@
 namespace
 {
     std::vector<HWND> g_toolbarWindows;
-    std::mutex        g_toolbarMutex;
+    GlassMutex        g_toolbarMutex;
 }
 
 namespace WndCompat
@@ -44,7 +45,7 @@ namespace WndCompat
         WndCompat::TryRegisterTextGlowClientWithGlassCore(hWnd);
 
         {
-            std::lock_guard lock(g_toolbarMutex);
+            GlassLockGuard lock(g_toolbarMutex);
             g_toolbarWindows.push_back(hWnd);
         }
         
@@ -57,7 +58,7 @@ namespace WndCompat
         GlassShared::GlassUnmarkWindow(hWnd);
 
         {
-            std::lock_guard lock(g_toolbarMutex);
+            GlassLockGuard lock(g_toolbarMutex);
             auto it = std::find(g_toolbarWindows.begin(), g_toolbarWindows.end(), hWnd);
             if (it != g_toolbarWindows.end())
                 g_toolbarWindows.erase(it);
@@ -70,7 +71,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_toolbarMutex);
+            GlassLockGuard lock(g_toolbarMutex);
             windows.swap(g_toolbarWindows);
         }
 
@@ -87,7 +88,7 @@ namespace WndCompat
 
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_toolbarMutex);
+            GlassLockGuard lock(g_toolbarMutex);
             windows = g_toolbarWindows;
         }
 

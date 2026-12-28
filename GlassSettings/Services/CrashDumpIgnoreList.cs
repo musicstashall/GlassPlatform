@@ -3,13 +3,15 @@ using System.Text;
 namespace GlassSettings.Services;
 
 /// <summary>
-/// Файл игнора минидампов и отчётов по имени процесса (<c>ignore.txt</c>).
+/// Файл игнора минидампов и отчётов по имени процесса (<c>.ignore</c>).
 /// Создаётся строго в пользовательском каталоге дампов платформы (<see cref="CrashDumpCatalog.ResolvePlatformFolder"/>),
 /// но применяется ко всем каталогам (включая системный <c>%LOCALAPPDATA%\CrashDumps</c>).
+/// Прежний <c>ignore.txt</c> читается только для совместимости и больше не создаётся.
 /// </summary>
 public static class CrashDumpIgnoreList
 {
-    public const string IgnoreFileName = "ignore.txt";
+    public const string IgnoreFileName = ".ignore";
+    private const string LegacyIgnoreFileName = "ignore.txt";
     private const string HeaderComment =
         "# GlassPlatform crash dump ignore list (one process name per line, case-insensitive)";
 
@@ -21,31 +23,56 @@ public static class CrashDumpIgnoreList
     public static string ResolveIgnoreFilePath() =>
         Path.Combine(CrashDumpCatalog.ResolvePlatformFolder(), IgnoreFileName);
 
-    public static IReadOnlySet<string> ReadIgnoredProcesses()
-    {
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var path = ResolveIgnoreFilePath();
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-            return result;
+    private static string ResolveLegacyIgnoreFilePath() =>
+        Path.Combine(CrashDumpCatalog.ResolvePlatformFolder(), LegacyIgnoreFileName);
 
+    private static void MarkHidden(string path)
+    {
         try
         {
-            lock (FileLock)
-            {
-                if (!File.Exists(path))
-                    return result;
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.Hidden);
+        }
+        catch (Exception)
+        {
+            // Чтение списка не должно зависеть от поддержки hidden attribute.
+        }
+    }
 
-                foreach (var rawLine in File.ReadLines(path, Encoding.UTF8))
-                {
-                    var normalized = NormalizeProcessName(rawLine);
-                    if (!string.IsNullOrEmpty(normalized))
-                        result.Add(normalized);
-                }
+    private static void ReadProcessNames(string path, HashSet<string> result)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                return;
+
+            MarkHidden(path);
+            foreach (var rawLine in File.ReadLines(path, Encoding.UTF8))
+            {
+                var normalized = NormalizeProcessName(rawLine);
+                if (!string.IsNullOrEmpty(normalized))
+                    result.Add(normalized);
             }
         }
         catch (Exception)
         {
-            // нечитаемый файл не должен ронять UI или хост
+            // Нечитаемый файл не должен ронять UI или хост.
+        }
+    }
+
+    public static IReadOnlySet<string> ReadIgnoredProcesses()
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var path = ResolveIgnoreFilePath();
+        var legacyPath = ResolveLegacyIgnoreFilePath();
+        if (string.IsNullOrWhiteSpace(path))
+            return result;
+
+        lock (FileLock)
+        {
+            ReadProcessNames(path, result);
+            if (!string.Equals(path, legacyPath, StringComparison.OrdinalIgnoreCase))
+                ReadProcessNames(legacyPath, result);
         }
 
         return result;
@@ -64,7 +91,7 @@ public static class CrashDumpIgnoreList
         if (set.Contains(normalized))
             return true;
 
-        // Поддержка ручного редактирования ignore.txt без ".exe" или с ".exe".
+        // Поддержка ручного редактирования .ignore без ".exe" или с ".exe".
         if (normalized.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
             var stem = normalized[..^4];
@@ -106,7 +133,7 @@ public static class CrashDumpIgnoreList
     }
 
     /// <summary>
-    /// Добавляет имя процесса в <c>ignore.txt</c> в пользовательском каталоге.
+    /// Добавляет имя процесса в <c>.ignore</c> в пользовательском каталоге.
     /// Возвращает <c>true</c>, если процесс добавлен (не был в списке ранее).
     /// </summary>
     public static bool AddIgnoredProcess(string? processName)
@@ -123,32 +150,32 @@ public static class CrashDumpIgnoreList
                 return false;
 
             var path = Path.Combine(folder, IgnoreFileName);
+            var legacyPath = Path.Combine(folder, LegacyIgnoreFileName);
             lock (FileLock)
             {
                 Directory.CreateDirectory(folder);
 
                 var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var fileExists = File.Exists(path);
-                if (fileExists)
-                {
-                    foreach (var line in File.ReadLines(path, Encoding.UTF8))
-                    {
-                        var norm = NormalizeProcessName(line);
-                        if (!string.IsNullOrEmpty(norm))
-                            existing.Add(norm);
-                    }
-                }
+                ReadProcessNames(path, existing);
+                ReadProcessNames(legacyPath, existing);
 
                 if (IsProcessIgnored(normalized, existing))
+                {
+                    MarkHidden(path);
+                    MarkHidden(legacyPath);
                     return false;
+                }
 
                 var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-                if (!fileExists)
+                if (!File.Exists(path))
                 {
-                    File.WriteAllText(
-                        path,
-                        HeaderComment + Environment.NewLine + normalized + Environment.NewLine,
-                        utf8NoBom);
+                    // Keep existing entries when the first new file is created.
+                    var initialText = File.Exists(legacyPath)
+                        ? File.ReadAllText(legacyPath, Encoding.UTF8)
+                        : HeaderComment + Environment.NewLine;
+                    if (initialText.Length > 0 && initialText[^1] != '\n')
+                        initialText += Environment.NewLine;
+                    File.WriteAllText(path, initialText + normalized + Environment.NewLine, utf8NoBom);
                 }
                 else
                 {
@@ -160,6 +187,8 @@ public static class CrashDumpIgnoreList
                     File.WriteAllText(path, sb.ToString(), utf8NoBom);
                 }
 
+                MarkHidden(path);
+                MarkHidden(legacyPath);
                 added = true;
             }
         }

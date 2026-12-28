@@ -58,7 +58,8 @@ namespace GlassMaintenanceCache {
  bool TrustedPath(const std::wstring& path,bool directory){auto it=nodes.find(path);return it!=nodes.end()&&it->second.trusted&&bool(it->second.attr&16)==directory&&!(it->second.attr&1024);}
  bool TrustedDirectory(const std::wstring& path){return TrustedPath(path,true);}
 }
-namespace GlassPackageRules {struct Version{};bool ParseVersion(const std::string& s,Version&){return s=="3.0.2.3749";}}
+namespace GlassPackageRules {struct Version{};bool ParseVersion(const std::string& s,Version&){return s=="3.0.2.3749";}
+inline std::string ToAscii(const std::wstring& ws){std::string s;for(wchar_t c:ws)s.push_back(static_cast<char>(c));return s;}}
 // PRODUCTION
 const std::wstring root=L"C:\\Program Files\\Glass\\OpenGlass";
 void reset(){assert(handles.empty());nodes.clear();for(auto p:{L"C:\\",L"C:\\Program Files",L"C:\\Program Files\\Glass",L"C:\\Stage"})nodes[p].attr=16;

@@ -1,4 +1,5 @@
 #include "SharedPch.h"
+#include "GlassSync.h"
 
 #include "LogViewerGlassAttach.h"
 #include <GlassControlKind.h>
@@ -21,7 +22,7 @@ namespace
     std::vector<HWND> g_tabControlWindows;
 
     std::vector<HWND> g_buttonWindows;
-    std::mutex        g_buttonMutex;
+    GlassMutex        g_buttonMutex;
 }
 
 namespace LogViewerGlassAttach
@@ -151,7 +152,7 @@ namespace LogViewerGlassAttach
         GlassMarkWindow(hWnd, kind);
 
         {
-            std::lock_guard lock(g_buttonMutex);
+            GlassLockGuard lock(g_buttonMutex);
             g_buttonWindows.push_back(hWnd);
         }
     }
@@ -162,7 +163,7 @@ namespace LogViewerGlassAttach
             GlassShared::GlassUnmarkWindow(hWnd);
 
         {
-            std::lock_guard lock(g_buttonMutex);
+            GlassLockGuard lock(g_buttonMutex);
             auto it = std::find(g_buttonWindows.begin(), g_buttonWindows.end(), hWnd);
             if (it != g_buttonWindows.end())
                 g_buttonWindows.erase(it);
@@ -190,7 +191,7 @@ namespace LogViewerGlassAttach
     void ShutdownCleanup() noexcept
     {
         {
-            std::lock_guard lock(g_buttonMutex);
+            GlassLockGuard lock(g_buttonMutex);
             for (HWND hWnd : g_buttonWindows)
             {
                 if (hWnd && ::IsWindow(hWnd))

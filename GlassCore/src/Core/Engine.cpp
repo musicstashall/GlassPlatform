@@ -1,5 +1,6 @@
 #include "CorePch.h"
 #include "Core\Engine.h"
+#include <GlassLogClient.h> // Release: DebugLog.h его не тянет
 
 #include <cstdio>
 
@@ -15,7 +16,8 @@
 #include "Subsystems\TextInkClientRegistry.h"
 #include <Hooks/DropDown.h>
 #include <Hooks/PaintTrace.h>
-#include <Hooks/PatchPaintRuntime.h>
+#include <Hooks/PatchProvider.h>
+#include <Hooks/ApiProbe.h>
 #include <Hooks/ComboLBox.h>
 #include <Hooks/MonthCal.h>
 #include <Hooks/DirectUI.h>
@@ -63,11 +65,21 @@ namespace GlassCore::Engine
     static std::atomic<bool> g_initFailed{ false };
     // Последний успешно начатый шаг Initialize (для диагностики AV / soft-abort).
     static std::atomic<unsigned> g_initStep{ 0 };
-    static HMODULE g_module = nullptr;
+    static std::atomic<ULONGLONG> g_initStartTick{ 0 };
+    static std::atomic<HMODULE> g_module{ nullptr };
 
     static void LogInitStep(unsigned step) noexcept
     {
         g_initStep.store(step, std::memory_order_release);
+        // Пофазовый тайминг старта (OutputDebugString виден в отладчике
+        // даже в LogViewer-процессе, где pipe-лог подавлен): последняя
+        // напечатанная фаза перед паузой — виновник медленного старта.
+        const ULONGLONG startTick = g_initStartTick.load(std::memory_order_relaxed);
+        if (startTick != 0)
+        {
+            DebugLog(DBG_IMPORTANT, L"[GlassCore][Engine] init step=%u ms=%llu\n",
+                step, GetTickCount64() - startTick);
+        }
     }
 
     [[nodiscard]] bool IsReady() noexcept
@@ -78,6 +90,16 @@ namespace GlassCore::Engine
     [[nodiscard]] bool InitFailed() noexcept
     {
         return g_initFailed.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] bool IsActive() noexcept
+    {
+        // g_module remains set through engine shutdown. A failed initialization
+        // also keeps ownership: AbortPartialInit may already have installed hooks.
+        return g_initialized.load(std::memory_order_acquire) ||
+               g_initInProgress.load(std::memory_order_acquire) ||
+               g_initFailed.load(std::memory_order_acquire) ||
+               g_module.load(std::memory_order_acquire) != nullptr;
     }
 
     bool Initialize(HMODULE module)
@@ -114,6 +136,29 @@ namespace GlassCore::Engine
         {
             g_initInProgress.store(false, std::memory_order_release);
             return false;
+        }
+
+        const ULONGLONG initStartTick = GetTickCount64();
+        g_initStartTick.store(initStartTick, std::memory_order_relaxed);
+
+        // Зонд при незапущенной платформе (этап 5): полная инициализация
+        // сначала снимает ApiProbe — детуры зонда и продуктовые не сосуществуют.
+        // If a detour cannot be removed, do not install the product hooks on
+        // top of a partially stopped probe. Гейт IsActive: в обычном процессе
+        // платформы (LogViewer и др.) зонд не запускался — Stop() там лишний
+        // вызов с drain-ожиданиями на старте каждого процесса; в master его
+        // в Initialize не было вовсе.
+        if (GlassCore::ApiProbe::IsActive())
+        {
+            const ULONGLONG stopStart = GetTickCount64();
+            const bool stopped = GlassCore::ApiProbe::Stop();
+            DebugLog(DBG_IMPORTANT, L"[GlassCore][Engine] ApiProbe stop at init ok=%d ms=%llu\n",
+                stopped ? 1 : 0, GetTickCount64() - stopStart);
+            if (!stopped)
+            {
+                g_initInProgress.store(false, std::memory_order_release);
+                return false;
+            }
         }
 
         g_module = module;
@@ -203,6 +248,7 @@ namespace GlassCore::Engine
         GlassCore::DelphiInputIcons::Startup();
         GlassCore::UiRibbon::Startup();
         GlassCore::Root::Startup();
+        GlassCore::PatchProvider::Startup(); // этап 4: сессионные провайдеры патча
         GlassCore::ExplorerFrameControl::Startup();
         GlassCore::IeServerControl::Startup();
         // PaintDispatcher запускается последним среди Startup — провайдеры уже зарегистрированы
@@ -215,6 +261,10 @@ namespace GlassCore::Engine
 
         g_initialized.store(true, std::memory_order_release);
         g_initInProgress.store(false, std::memory_order_release);
+        // Постоянная тайминг-диагностика старта процесса платформы
+        // (LogViewer и др.): суммарное время Initialize одной строкой.
+        DebugLog(DBG_IMPORTANT, L"[GlassCore][Engine] Initialize done ms=%llu\n",
+            GetTickCount64() - initStartTick);
         return true;
     }
 
@@ -254,10 +304,16 @@ namespace GlassCore::Engine
 
     void HostExitShutdown() noexcept
     {
+        // Ступень 1 выгрузки зонда — первой, как в Shutdown: платформенный
+        // стоп в master останавливал пробу внутри ComboLBox::Shutdown.
+        // Только если зонд реально активен: в probe-less процессах Stop()
+        // добавлял drain-ожидания к каждому завершению (регрессия LogViewer).
+        if (GlassCore::ApiProbe::IsActive())
+            (void)GlassCore::ApiProbe::Stop();
+
         if (!g_initialized.exchange(false))
             return;
 
-        GlassCore::PatchPaintRuntime::ReleaseAll();
         GlassCore::PaintTrace::DetachAll();
         GlassCore::Animation::ShutdownHostExit();
         BufferedPaintUnInit();
@@ -268,18 +324,37 @@ namespace GlassCore::Engine
 
     void Shutdown()
     {
+        const ULONGLONG shutdownStartTick = GetTickCount64();
+        // Ступень 1 единой выгрузки GlassCore — первой ступенью платформенного
+        // стопа, до PaintTrace и подсистем, и даже в образе без движка
+        // (probe-only: GlassCore_Shutdown мог прийти до инициализации):
+        // GlassCompat освобождает образ только при неактивном зонде
+        // (гейт GlassCore_IsApiProbeActive), а зонд обязан остановиться здесь,
+        // как проба останавливалась в master внутри ComboLBox::Shutdown.
+        if (GlassCore::ApiProbe::IsActive() && !GlassCore::ApiProbe::Stop())
+            DebugLog(DBG_WARNING, L"[GlassCore][Engine] ApiProbe stop incomplete at shutdown; probe image must stay loaded\n");
+
         if (!g_initialized.exchange(false))
+        {
+            DebugLog(DBG_IMPORTANT, L"[GlassCore][Engine] Shutdown (not initialized) ms=%llu\n",
+                GetTickCount64() - shutdownStartTick);
             return;
+        }
 
-
-        // Этап 4: сессия студии закрывается раньше PaintDispatcher/DetachAll —
-        // сначала патчевый рантайм (IAT по caller-модулям) и детуры трассы,
-        // без SendMessage: тела хуков видят shutdown-флаги и проходят в оригиналы.
-        GlassCore::PatchPaintRuntime::ReleaseAll();
-        GlassCore::PaintTrace::DetachAll();
+        {
+            const ULONGLONG paintTraceTick = GetTickCount64();
+            GlassCore::PaintTrace::DetachAll();
+            DebugLog(DBG_IMPORTANT, L"[GlassCore][Engine] Shutdown PaintTrace detach ms=%llu\n",
+                GetTickCount64() - paintTraceTick);
+        }
 
         // 0) Сначала останавливаем анимационный поток
-        GlassCore::Animation::Shutdown();
+        {
+            const ULONGLONG animTick = GetTickCount64();
+            GlassCore::Animation::Shutdown();
+            DebugLog(DBG_IMPORTANT, L"[GlassCore][Engine] Shutdown Animation ms=%llu\n",
+                GetTickCount64() - animTick);
+        }
 
         GlassCore::Hooks::TaskbarHooks::Shutdown();
 
@@ -344,6 +419,8 @@ namespace GlassCore::Engine
 
         g_module = nullptr;
 
+        DebugLog(DBG_IMPORTANT, L"[GlassCore][Engine] Shutdown done ms=%llu\n",
+            GetTickCount64() - shutdownStartTick);
 #if defined(GLASS_ENABLE_LOGGING) && !defined(GLASS_LOG_SERVER) && defined(_DEBUG)
         Shared::Log::GlassLogClient::Instance().Stop();
 #endif

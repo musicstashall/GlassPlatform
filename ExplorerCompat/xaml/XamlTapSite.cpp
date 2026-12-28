@@ -1,4 +1,5 @@
 #include "ExplorerPch.h"
+#include "GlassSync.h"
 #include "xaml/XamlTapSite.hpp"
 #include "xaml/XamlVisualTreeWatcher.hpp"
 #include "xaml/Patcher/XamlHostBarPatcher.h"
@@ -131,12 +132,12 @@ namespace
     std::atomic<XamlTapSite*> g_liveTapSite{ nullptr };
     // IXamlDiagnostics для OnRepatchTimer (хранится отдельно от g_visualTreeService).
     IXamlDiagnostics* g_xamlDiag = nullptr;
-    std::mutex g_xamlDiagMx;
+    GlassMutex g_xamlDiagMx;
     // Между SetSite и AdviseVisualTreeChange на worker-потоке (или WM_ADVISE для совместимости).
     IVisualTreeService3* g_pendingAdviseVts = nullptr;
     XamlVisualTreeWatcher* g_pendingAdviseWatcher = nullptr;
 
-    std::mutex g_adviseMx;
+    GlassMutex g_adviseMx;
     HANDLE g_hAdviseWorker{};
 
     DWORD WINAPI AdviseWorkerThreadProc(LPVOID) noexcept
@@ -581,19 +582,19 @@ namespace
 
     HANDLE g_hApplyHostBarChromeDone{};
     HANDLE g_hRestoreHostBarChromeDone{};
-    std::once_flag g_applyHostBarChromeEventOnce;
-    std::once_flag g_restoreHostBarChromeEventOnce;
+    GlassOnce g_applyHostBarChromeEventOnce;
+    GlassOnce g_restoreHostBarChromeEventOnce;
 
     void EnsureApplyHostBarChromeDoneEvent() noexcept
     {
-        std::call_once(g_applyHostBarChromeEventOnce, []() noexcept {
+        GlassCallOnce(g_applyHostBarChromeEventOnce, []() noexcept {
             g_hApplyHostBarChromeDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         });
     }
 
     void EnsureRestoreHostBarChromeDoneEvent() noexcept
     {
-        std::call_once(g_restoreHostBarChromeEventOnce, []() noexcept {
+        GlassCallOnce(g_restoreHostBarChromeEventOnce, []() noexcept {
             g_hRestoreHostBarChromeDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         });
     }
@@ -1029,7 +1030,7 @@ void XamlTapSite::OnRootBackdropEnabled() noexcept
 
 IXamlDiagnostics* XamlTapSite::AddRefXamlDiagnosticsIfAvailable() noexcept
 {
-    std::lock_guard lock(g_xamlDiagMx);
+    GlassLockGuard lock(g_xamlDiagMx);
     if (!g_xamlDiag)
         return nullptr;
     g_xamlDiag->AddRef();
@@ -1106,7 +1107,7 @@ void XamlTapSite::CancelDeferredAdvisePending() noexcept
 
     HANDLE hWorker = nullptr;
     {
-        std::lock_guard lock(g_adviseMx);
+        GlassLockGuard lock(g_adviseMx);
         if (g_pendingAdviseVts && g_pendingAdviseWatcher)
         {
             g_pendingAdviseWatcher->Release();
@@ -1139,7 +1140,7 @@ void XamlTapSite::CompleteDeferredAdvise() noexcept
     IVisualTreeService3* vts = nullptr;
     XamlVisualTreeWatcher* watcher = nullptr;
     {
-        std::lock_guard lock(g_adviseMx);
+        GlassLockGuard lock(g_adviseMx);
         vts = g_pendingAdviseVts;
         watcher = g_pendingAdviseWatcher;
         g_pendingAdviseVts = nullptr;
@@ -1216,7 +1217,7 @@ HRESULT XamlTapSite::ShutdownVisualTreeWatcher() noexcept
         g_visualTreeService->Release();
         g_visualTreeService = nullptr;
         {
-            std::lock_guard lock(g_xamlDiagMx);
+            GlassLockGuard lock(g_xamlDiagMx);
             if (g_xamlDiag)
             {
                 g_xamlDiag->Release();
@@ -1243,7 +1244,7 @@ void XamlTapSite::OnRepatchTimer() noexcept
 
     int cyclesLeft = 0;
     {
-        std::lock_guard lock(g_xamlMutex);
+        GlassLockGuard lock(g_xamlMutex);
         if (g_repatchCyclesRemaining <= 0)
         {
             HWND hMsg = XamlShutdownMarshal::GetMessageWindowHwnd();
@@ -1337,7 +1338,7 @@ HRESULT STDMETHODCALLTYPE XamlTapSite::SetSite(IUnknown* pUnkSite) noexcept
     auto* watcher = new (std::nothrow) XamlVisualTreeWatcher(xamlDiag);
     // Сохраняем IXamlDiagnostics для OnRepatchTimer (AddRef — своя ссылка).
     {
-        std::lock_guard lock(g_xamlDiagMx);
+        GlassLockGuard lock(g_xamlDiagMx);
         g_xamlDiag = xamlDiag; // уже имеет +1 от QI выше
     }
     // НЕ вызываем Release — g_xamlDiag теперь владеет ссылкой из QI.
@@ -1345,7 +1346,7 @@ HRESULT STDMETHODCALLTYPE XamlTapSite::SetSite(IUnknown* pUnkSite) noexcept
     if (!watcher)
     {
         {
-            std::lock_guard lock(g_xamlDiagMx);
+            GlassLockGuard lock(g_xamlDiagMx);
             if (g_xamlDiag)
             {
                 g_xamlDiag->Release();
@@ -1375,7 +1376,7 @@ HRESULT STDMETHODCALLTYPE XamlTapSite::SetSite(IUnknown* pUnkSite) noexcept
 
     GlassExplorerXamlDiag_BeginAdviseSequence(setSiteTid);
     {
-        std::lock_guard lock(g_adviseMx);
+        GlassLockGuard lock(g_adviseMx);
         g_pendingAdviseVts = vts;
         g_pendingAdviseWatcher = watcher;
     }
@@ -1388,7 +1389,7 @@ HRESULT STDMETHODCALLTYPE XamlTapSite::SetSite(IUnknown* pUnkSite) noexcept
             L"[ExplorerCompat][TAPSite] CreateThread(Advise) failed GLE=%u — синхронный Advise (fallback)",
             static_cast<unsigned>(GetLastError()));
         {
-            std::lock_guard lock(g_adviseMx);
+            GlassLockGuard lock(g_adviseMx);
             g_pendingAdviseVts = nullptr;
             g_pendingAdviseWatcher = nullptr;
         }
@@ -1400,7 +1401,7 @@ HRESULT STDMETHODCALLTYPE XamlTapSite::SetSite(IUnknown* pUnkSite) noexcept
             watcher->Release();
             vts->Release();
             {
-                std::lock_guard lock(g_xamlDiagMx);
+                GlassLockGuard lock(g_xamlDiagMx);
                 if (g_xamlDiag)
                 {
                     g_xamlDiag->Release();
@@ -1427,7 +1428,7 @@ HRESULT STDMETHODCALLTYPE XamlTapSite::SetSite(IUnknown* pUnkSite) noexcept
     }
 
     {
-        std::lock_guard lock(g_adviseMx);
+        GlassLockGuard lock(g_adviseMx);
         g_hAdviseWorker = hThread;
     }
     DebugLog(

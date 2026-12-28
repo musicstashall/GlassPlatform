@@ -129,7 +129,6 @@ public static class PatchCatalogClient
         foreach (var item in file.Items)
         {
             if (!IsSafeId(item.Id) || string.IsNullOrWhiteSpace(item.Title) || item.Title.Length > 160 ||
-                item.Arch is not ("x64" or "x86") ||
                 !IsSafeFile(item.File) || !IsHex64(item.Sha256) || item.Size is <= 0 or > MaxPatchBytes ||
                 item.Scope is not ("all" or "process") || !ids.Add(item.Id))
             {
@@ -140,8 +139,11 @@ public static class PatchCatalogClient
         return file.Items;
     }
 
+    // Патчи glasspatch/2 не зависят от разрядности: фильтр по архитектуре
+    // отключён (поле Arch в каталоге оставлено для совместимости со старыми
+    // ответами сервера).
     private static List<PatchCatalogEntry> FilterForStudioArch(List<PatchCatalogEntry> items) =>
-        items.Where(i => string.Equals(i.Arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase)).ToList();
+        items;
 
     public static async Task<(bool Ok, string Message)> DownloadAndEnableAsync(
         PatchCatalogEntry entry, CancellationToken ct = default)
@@ -205,12 +207,6 @@ public static class PatchCatalogClient
         if (!string.Equals(doc.Scope, entry.Scope, StringComparison.OrdinalIgnoreCase))
         {
             error = "patch scope does not match catalog entry";
-            return false;
-        }
-        if (!string.Equals(doc.Arch, entry.Arch, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(doc.Arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
-        {
-            error = "patch arch does not match catalog entry or studio arch";
             return false;
         }
         return true;

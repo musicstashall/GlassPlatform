@@ -10,6 +10,9 @@ namespace GlassCore::Engine
     void AbortPartialInit() noexcept;
     [[nodiscard]] bool IsReady() noexcept;
     [[nodiscard]] bool InitFailed() noexcept;
+    // True while the shared engine image is being initialized, running,
+    // shut down, or owned after a failed initialization. Probe-only returns false.
+    [[nodiscard]] bool IsActive() noexcept;
     void Shutdown();
     /// Host UI (GlassSettings): процесс завершается — без полного teardown подсистем.
     void HostExitShutdown() noexcept;

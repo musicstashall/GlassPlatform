@@ -21,7 +21,6 @@ public static class GlassPatchCodec
     };
 
     private static readonly Regex IdRegex = new("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$", RegexOptions.Compiled);
-    private static readonly Regex VersionRegex = new(@"^\d{1,5}(\.\d{1,5}){0,3}$", RegexOptions.Compiled);
 
     public static string Serialize(GlassPatchDocument doc) =>
         JsonSerializer.Serialize(doc, JsonOptions) + "\n";
@@ -62,14 +61,9 @@ public static class GlassPatchCodec
             error = "patch is null";
             return false;
         }
-        if (doc.Schema != "glasspatch/1")
+        if (doc.Schema != "glasspatch/2")
         {
-            error = "schema must be \"glasspatch/1\"";
-            return false;
-        }
-        if (doc.Arch is not ("x64" or "x86"))
-        {
-            error = "arch must be 'x64' or 'x86'";
+            error = "schema must be \"glasspatch/2\"";
             return false;
         }
         if (!IdRegex.IsMatch(doc.Id ?? ""))
@@ -95,49 +89,10 @@ public static class GlassPatchCodec
                 error = "process.exe is required for scope 'process'";
                 return false;
             }
-            if (!string.IsNullOrEmpty(doc.Process.Arch) &&
-                !new[] { "x64", "x86", "any" }.Contains(doc.Process.Arch, StringComparer.OrdinalIgnoreCase))
-            {
-                error = "process.arch must be x64, x86 or any";
-                return false;
-            }
-            if (!string.IsNullOrEmpty(doc.Process.Arch) &&
-                !string.Equals(doc.Process.Arch, "any", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(doc.Process.Arch, doc.Arch, StringComparison.OrdinalIgnoreCase))
-            {
-                error = "process.arch must match patch arch";
-                return false;
-            }
-            if ((doc.Process.Product?.Length ?? 0) > 256)
-            {
-                error = "process.product is too long";
-                return false;
-            }
-            if (doc.Process.Version is { } version)
-            {
-                if (!string.IsNullOrEmpty(version.Min) && !VersionRegex.IsMatch(version.Min))
-                {
-                    error = "process.version.min must be numeric";
-                    return false;
-                }
-                if (!string.IsNullOrEmpty(version.Max) && !VersionRegex.IsMatch(version.Max))
-                {
-                    error = "process.version.max must be numeric";
-                    return false;
-                }
-            }
-            if (!string.IsNullOrEmpty(doc.Process.Sha256) && !IsHex64(doc.Process.Sha256))
-            {
-                error = "process.sha256 must be 64 hex characters";
-                return false;
-            }
         }
         else if (doc.Scope == "all")
         {
-            if (doc.Process is not null &&
-                (!string.IsNullOrEmpty(doc.Process.Exe) || !string.IsNullOrEmpty(doc.Process.Arch) ||
-                 !string.IsNullOrEmpty(doc.Process.Product) || doc.Process.Version is not null ||
-                 !string.IsNullOrEmpty(doc.Process.Sha256)))
+            if (doc.Process is not null && !string.IsNullOrEmpty(doc.Process.Exe))
             {
                 error = "process must be null for scope 'all'";
                 return false;
@@ -166,11 +121,6 @@ public static class GlassPatchCodec
                 error = "match.parentClass is invalid";
                 return false;
             }
-            if (rule.Match.Match is not ("exact" or "prefix"))
-            {
-                error = "match.match must be 'exact' or 'prefix'";
-                return false;
-            }
             if (rule.Classify is null || !GlassPatchCatalog.Roles.Contains(rule.Classify.Role, StringComparer.OrdinalIgnoreCase))
             {
                 error = "unknown WindowRole in classify.role";
@@ -186,23 +136,29 @@ public static class GlassPatchCodec
                 error = "rule.origin must be 'auto' or 'manual'";
                 return false;
             }
-            if (rule.Hooks is null)
+            if (rule.Sessions is null)
             {
-                error = "rule.hooks is required";
+                error = "rule.sessions is required";
                 return false;
             }
-            rule.Hooks.Background ??= [];
-            rule.Hooks.Text ??= [];
-            if (rule.Hooks.Background.Count > 16 || rule.Hooks.Text.Count > 16 ||
-                rule.Hooks.Background.Count + rule.Hooks.Text.Count > 32)
+            rule.Sessions.Paint ??= [];
+            rule.Sessions.PostPaint ??= [];
+            rule.Sessions.GetDC ??= [];
+            rule.Sessions.CompatDC ??= [];
+            if (rule.Sessions.Paint.Count > 16 || rule.Sessions.PostPaint.Count > 16 ||
+                rule.Sessions.GetDC.Count > 16 || rule.Sessions.CompatDC.Count > 16 ||
+                rule.Sessions.Count > 32)
             {
                 error = "too many hooks in a rule";
                 return false;
             }
 
             var selectors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (hook, isBackground) in rule.Hooks.Background.Select(h => (h, true))
-                         .Concat(rule.Hooks.Text.Select(h => (h, false))))
+            foreach (var session in new[] { ("paint", rule.Sessions.Paint),
+                         ("postpaint", rule.Sessions.PostPaint),
+                         ("getdc", rule.Sessions.GetDC),
+                         ("compatdc", rule.Sessions.CompatDC) })
+            foreach (var hook in session.Item2)
             {
                 var spec = GlassPatchCatalog.FindHook(hook.Api);
                 if (spec is null)
@@ -210,26 +166,22 @@ public static class GlassPatchCodec
                     error = "unknown hook api: " + hook.Api;
                     return false;
                 }
-                if (spec.Role != (isBackground ? "background" : "text"))
+                var isFill = spec.Kind == "fill";
+                if (isFill)
                 {
-                    error = "hook api has a different role in the catalog: " + hook.Api;
-                    return false;
-                }
-                if (isBackground)
-                {
-                    if (hook.Mode is not ("opaqueBlack" or "alphaBrush"))
+                    if (hook.Mode is not ("black" or "opaqueBrush"))
                     {
-                        error = "hook.mode must be 'opaqueBlack' or 'alphaBrush'";
+                        error = "hook.mode must be 'black' or 'opaqueBrush'";
                         return false;
                     }
-                    if (hook.Mode == "opaqueBlack" && !spec.OpaqueBlack)
+                    if (hook.Mode == "black" && !spec.Black)
                     {
-                        error = "hook api does not support opaqueBlack: " + hook.Api;
+                        error = "hook api does not support black: " + hook.Api;
                         return false;
                     }
-                    if (hook.Mode == "alphaBrush" && !spec.AlphaBrush)
+                    if (hook.Mode == "opaqueBrush" && !spec.OpaqueBrush)
                     {
-                        error = "hook api does not support alphaBrush: " + hook.Api;
+                        error = "hook api does not support opaqueBrush: " + hook.Api;
                         return false;
                     }
                 }
@@ -244,18 +196,13 @@ public static class GlassPatchCodec
                     error = "caller.module must be a module basename (no path)";
                     return false;
                 }
-                if (hook.Caller.Match is not ("direct" or "stack"))
+                if (hook.Caller.Match is not "direct")
                 {
-                    error = "caller.match must be 'direct' or 'stack'";
+                    error = "caller.match must be 'direct'";
                     return false;
                 }
-                if (hook.Caller.MaxDepth is int depth && depth is < 1 or > 32)
-                {
-                    error = "caller.maxDepth must be 1..32";
-                    return false;
-                }
-                var selector = hook.Api.ToLowerInvariant() + "|" + hook.Caller.Module.ToLowerInvariant() +
-                               "|" + hook.Caller.Match;
+                var selector = session.Item1 + "|" + hook.Api.ToLowerInvariant() + "|" +
+                               hook.Caller.Module.ToLowerInvariant();
                 if (!selectors.Add(selector))
                 {
                     error = "duplicate hook api/caller selector: " + hook.Api;
@@ -277,9 +224,6 @@ public static class GlassPatchCodec
 
     private static bool IsValidClass(string? value) =>
         !string.IsNullOrEmpty(value) && value.Length <= 256 && value.All(c => c >= 0x20);
-
-    private static bool IsHex64(string value) =>
-        value.Length == 64 && value.All(Uri.IsHexDigit);
 
     public static string Sha256Hex(ReadOnlySpan<byte> bytes) =>
         Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
@@ -306,8 +250,8 @@ public static class PatchPaths
     public static string Root { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GlassPlatform");
 
-    public static string LocalDir => Ensure(Path.Combine(Root, "Patches", "Local", Arch));
-    public static string EnabledDir => Ensure(Path.Combine(Root, "Patches", "Enabled", Arch));
+    public static string LocalDir => Ensure(Path.Combine(Root, "Patches", "Local"));
+    public static string EnabledDir => Ensure(Path.Combine(Root, "Patches", "Enabled"));
     public static string CacheDir => Ensure(Path.Combine(Root, "Cache", "Resources", "Patches"));
 
     private static string Ensure(string path)
@@ -334,12 +278,6 @@ public sealed class PatchStore
             var text = File.ReadAllText(path, Encoding.UTF8);
             if (!GlassPatchCodec.Deserialize(text, out doc, out error))
                 return false;
-            if (doc is not null && !string.Equals(doc.Arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
-            {
-                error = $"patch arch {doc.Arch} does not match studio arch {PatchPaths.Arch}";
-                doc = null;
-                return false;
-            }
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -354,11 +292,6 @@ public sealed class PatchStore
         error = "";
         if (!GlassPatchCodec.Validate(doc, out error))
             return false;
-        if (!string.Equals(doc.Arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
-        {
-            error = $"patch arch {doc.Arch} does not match studio/platform arch {PatchPaths.Arch}";
-            return false;
-        }
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -454,22 +387,21 @@ public sealed class PatchStore
         }
     }
 
-    public static GlassPatchDocument CreateForProcess(string exe, string arch)
+    public static GlassPatchDocument CreateForProcess(string exe)
     {
         var baseName = exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? exe[..^4] : exe;
         var id = "local." + GlassPatchCodec.SanitizeIdPart(baseName) + "." +
                  (Environment.TickCount & 0xFFFFFFFF).ToString("X8");
         return new GlassPatchDocument
         {
-            Arch = PatchPaths.Arch,
             Id = id,
             Name = exe + " — local patch",
             Scope = "process",
-            Process = new GlassPatchProcess { Exe = exe, Arch = PatchPaths.Arch },
+            Process = new GlassPatchProcess { Exe = exe },
         };
     }
 
-    public static GlassPatchDocument? FindForProcess(string exe, string arch)
+    public static GlassPatchDocument? FindForProcess(string exe)
     {
         foreach (var dir in new[] { PatchPaths.EnabledDir, PatchPaths.LocalDir })
         {
@@ -478,9 +410,7 @@ public sealed class PatchStore
                 if (!LoadFile(file, out var doc, out _) || doc is null)
                     continue;
                 if (doc.Scope == "process" && doc.Process is not null &&
-                    string.Equals(doc.Process.Exe, exe, StringComparison.OrdinalIgnoreCase) &&
-                    (string.IsNullOrEmpty(doc.Process.Arch) || doc.Process.Arch == "any" ||
-                     string.Equals(doc.Process.Arch, arch, StringComparison.OrdinalIgnoreCase)))
+                    string.Equals(doc.Process.Exe, exe, StringComparison.OrdinalIgnoreCase))
                 {
                     return doc;
                 }

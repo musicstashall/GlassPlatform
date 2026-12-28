@@ -1,4 +1,5 @@
 #include "SharedPch.h"
+#include "GlassSync.h"
 
 #include "framework.h"
 #include "GlassLogServer.h"
@@ -82,7 +83,7 @@ namespace Shared::Log
             m_acceptThread.join();
 
         {
-            std::lock_guard<std::mutex> lock(m_pipeMutex);
+            GlassLockGuard<GlassMutex> lock(m_pipeMutex);
             if (m_pipe != INVALID_HANDLE_VALUE)
             {
                 ::FlushFileBuffers(m_pipe);
@@ -171,7 +172,7 @@ namespace Shared::Log
             DbgOutServer(L"AcceptThreadProc: client connected");
 
             {
-                std::lock_guard<std::mutex> lock(m_pipeMutex);
+                GlassLockGuard<GlassMutex> lock(m_pipeMutex);
                 if (m_pipe != INVALID_HANDLE_VALUE)
                 {
                     ::FlushFileBuffers(m_pipe);
@@ -202,7 +203,7 @@ namespace Shared::Log
             }
 
             {
-                std::lock_guard<std::mutex> lock(m_pipeMutex);
+                GlassLockGuard<GlassMutex> lock(m_pipeMutex);
                 if (m_pipe == pipe)
                 {
                     ::FlushFileBuffers(m_pipe);
@@ -226,7 +227,7 @@ namespace Shared::Log
         while (m_running.load(std::memory_order_acquire))
         {
             {
-                std::unique_lock<std::mutex> lock(m_queueMutex);
+                GlassUniqueLock<GlassMutex> lock(m_queueMutex);
                 m_queueCv.wait_for(lock, std::chrono::milliseconds(8), [this]() {
                     return !m_queue.empty()
                         || !m_running.load(std::memory_order_acquire);
@@ -242,12 +243,12 @@ namespace Shared::Log
             if (batch.empty())
                 continue;
 
-            std::lock_guard<std::mutex> pipeLock(m_pipeMutex);
+            GlassLockGuard<GlassMutex> pipeLock(m_pipeMutex);
 
             if (m_pipe == INVALID_HANDLE_VALUE)
             {
                 // Пайпа нет — не терять batch, вернуть в голову очереди (порядок FIFO)
-                std::lock_guard<std::mutex> ql(m_queueMutex);
+                GlassLockGuard<GlassMutex> ql(m_queueMutex);
                 for (size_t i = batch.size(); i > 0; --i)
                     m_queue.push_front(std::move(batch[i - 1]));
                 batch.clear();
@@ -268,7 +269,7 @@ namespace Shared::Log
                 packet->processId = e.processId;
                 packet->threadId  = e.threadId;
                 packet->length    = static_cast<std::uint32_t>(len);
-                memcpy(packet->text, e.text.c_str(), len * sizeof(wchar_t));
+                memcpy(packet + 1, e.text.c_str(), len * sizeof(wchar_t));
 
                 DWORD written = 0;
                 BOOL ok = ::WriteFile(
@@ -291,7 +292,7 @@ namespace Shared::Log
                     m_pipe = INVALID_HANDLE_VALUE;
                     // Неотправленная текущая и хвост батча — вернуть в очередь (FIFO).
                     {
-                        std::lock_guard<std::mutex> ql(m_queueMutex);
+                        GlassLockGuard<GlassMutex> ql(m_queueMutex);
                         for (std::size_t j = batch.size(); j > sentCount; --j)
                             m_queue.push_front(std::move(batch[j - 1]));
                     }
@@ -331,7 +332,7 @@ namespace Shared::Log
         out += prefix;
         out += text;
 
-        std::lock_guard<std::mutex> lock(m_queueMutex);
+        GlassLockGuard<GlassMutex> lock(m_queueMutex);
 
         if (m_queue.size() >= kMaxQueueSize)
         {

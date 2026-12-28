@@ -146,7 +146,7 @@ namespace Shared::PlatformPresenceMonitor
 
         void ApplySnapshot(const PlatformPresenceState::Snapshot& snap, DWORD prevMode) noexcept
         {
-            PlatformPresenceState::TryWriteSnapshot(snap, true);
+            (void)PlatformPresenceState::TryWriteSnapshot(snap, true);
             RootPolicyQuery::SetRootBackdropMode(snap.rootBackdropMode);
             RootPolicyQuery::RefreshRootBackdropPolicyCache();
 

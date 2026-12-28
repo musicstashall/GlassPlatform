@@ -27,6 +27,7 @@ public static class WindowsNotificationService
     private const string AumidRegPath = @"Software\Classes\AppUserModelId\" + AppUserModelId;
     private const string ProtocolRegPath = @"Software\Classes\" + ProtocolScheme;
     private const string InstallUpdateActionHost = "install-update";
+    private const string CrashExcludeActionHost = "crash-exclude";
     private const string ToastGroupCrashReports = "gp_crash";
     private const string ToastGroupUpdates = "gp_updates";
     private const string ToastIconCrashReport = "toast-crash-report.png";
@@ -102,6 +103,24 @@ public static class WindowsNotificationService
             if (!string.Equals(uri.Scheme, ProtocolScheme, StringComparison.OrdinalIgnoreCase))
                 return 1;
 
+            if (string.Equals(uri.Host, CrashExcludeActionHost, StringComparison.OrdinalIgnoreCase))
+            {
+                // Кнопка «Исключить процесс» в тосте о краш-отчёте: добавляем
+                // exe в BlockList платформы (исключения инъекции). Имя строго
+                // валидируется — тост не должен быть вектором произвольной
+                // записи в реестр.
+                var process = TryGetQueryValue(uri, "process");
+                if (IsValidExcludeProcessName(process))
+                {
+                    var exeName = BlockListRegistry.NormalizeExeName(process!);
+                    if (!BlockListRegistry.IsBlocked(exeName))
+                        BlockListRegistry.Add(exeName);
+                    return 0;
+                }
+
+                return 1;
+            }
+
             if (string.Equals(uri.Host, InstallUpdateActionHost, StringComparison.OrdinalIgnoreCase))
             {
                 if (!string.IsNullOrEmpty(GlassMaintenanceSetupPaths.SetupExecutablePath()) &&
@@ -142,19 +161,57 @@ public static class WindowsNotificationService
 
     /// <summary>
     /// Показывает уведомление в Панели уведомлений Windows о готовом отчёте по минидампу.
+    /// <paramref name="excludeExeName"/> — имя процесса для кнопки исключения
+    /// (добавление в BlockList); null/невалидное — кнопка не добавляется.
+    /// <param name="summary">Optional attribution metadata; attribution does not gate host notifications.</param>
     /// </summary>
-    public static bool TryNotifyCrashReportGenerated(string reportPath, CrashDumpReportSummary? summary = null)
+    public static bool TryNotifyCrashReportGenerated(
+        string reportPath,
+        CrashDumpReportSummary? summary = null,
+        string? excludeExeName = null)
     {
         if (!GlassSettingsRegistry.ReadWindowsNotificationsEnabled())
             return false;
         if (string.IsNullOrWhiteSpace(reportPath))
             return false;
 
+        // Attribution is diagnostic metadata, not proof of host generation or exception-path involvement.
         _ = summary;
-        return ShowCrashReportToast(reportPath);
+        return ShowCrashReportToast(reportPath, excludeExeName);
     }
 
-    private static bool ShowCrashReportToast(string reportPath)
+    internal static bool IsValidExcludeProcessName(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > 260 || value.Length <= 4)
+            return false;
+        if (!value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            return false;
+        foreach (var ch in value)
+        {
+            if (ch < 0x20 || ch is '\\' or '/' or ':' or '*' or '?' or '"' or '<' or '>' or '|')
+                return false;
+        }
+        return true;
+    }
+
+    private static string? TryGetQueryValue(Uri uri, string key)
+    {
+        var query = uri.Query;
+        if (string.IsNullOrEmpty(query) || query[0] != '?')
+            return null;
+        foreach (var pair in query[1..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eq = pair.IndexOf('=');
+            if (eq < 0)
+                continue;
+            var name = Uri.UnescapeDataString(pair[..eq]);
+            if (string.Equals(name, key, StringComparison.OrdinalIgnoreCase))
+                return Uri.UnescapeDataString(pair[(eq + 1)..]);
+        }
+        return null;
+    }
+
+    private static bool ShowCrashReportToast(string reportPath, string? excludeExeName)
     {
         try
         {
@@ -166,11 +223,18 @@ public static class WindowsNotificationService
             var reportUri = TryToFileUri(reportPath);
             var folderUri = TryToFileUri(folderPath);
 
-            var actions = new List<(string Content, string Uri)>(2);
+            var actions = new List<(string Content, string Uri)>(3);
             if (!string.IsNullOrWhiteSpace(reportUri))
                 actions.Add((GlassSettingsResources.Get("Toast_CrashReportActionOpen"), reportUri));
             if (!string.IsNullOrWhiteSpace(folderUri))
                 actions.Add((GlassSettingsResources.Get("Toast_CrashReportActionFolder"), folderUri));
+            if (IsValidExcludeProcessName(excludeExeName)
+                && !BlockListRegistry.IsBlocked(excludeExeName!))
+            {
+                var excludeUri =
+                    $"{ProtocolScheme}://{CrashExcludeActionHost}?process={Uri.EscapeDataString(excludeExeName!)}";
+                actions.Add((GlassSettingsResources.Get("Toast_CrashReportActionExclude"), excludeUri));
+            }
 
             var tag = "cr_" + ShortHash8(reportPath);
             return ShowProtocolToast(

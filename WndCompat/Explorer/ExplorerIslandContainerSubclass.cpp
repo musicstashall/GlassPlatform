@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "Explorer/ExplorerIslandContainerSubclass.h"
 #include <WndCompat.h>
 #include <GlassMessages.h>
@@ -12,7 +13,7 @@
 namespace
 {
     static std::vector<HWND> g_islandWindows;
-    static std::mutex        g_islandWindowsMutex;
+    static GlassMutex        g_islandWindowsMutex;
 
     void RestoreIslandDefaultAfterLiveOff(HWND hWnd) noexcept
     {
@@ -125,7 +126,7 @@ namespace
         case WM_NCDESTROY:
         {
             {
-                std::lock_guard lock(g_islandWindowsMutex);
+                GlassLockGuard lock(g_islandWindowsMutex);
                 auto it = std::find(g_islandWindows.begin(), g_islandWindows.end(), hWnd);
                 if (it != g_islandWindows.end())
                     g_islandWindows.erase(it);
@@ -150,7 +151,7 @@ namespace WndCompat
             return;
 
         {
-            std::lock_guard lock(g_islandWindowsMutex);
+            GlassLockGuard lock(g_islandWindowsMutex);
             if (std::find(g_islandWindows.begin(), g_islandWindows.end(), hWnd) != g_islandWindows.end())
                 return;
             g_islandWindows.push_back(hWnd);
@@ -163,7 +164,7 @@ namespace WndCompat
         }
         else
         {
-            std::lock_guard lock(g_islandWindowsMutex);
+            GlassLockGuard lock(g_islandWindowsMutex);
             auto it = std::find(g_islandWindows.begin(), g_islandWindows.end(), hWnd);
             if (it != g_islandWindows.end())
                 g_islandWindows.erase(it);
@@ -174,7 +175,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_islandWindowsMutex);
+            GlassLockGuard lock(g_islandWindowsMutex);
             windows = std::move(g_islandWindows);
         }
 
@@ -217,7 +218,7 @@ namespace WndCompat
 
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_islandWindowsMutex);
+            GlassLockGuard lock(g_islandWindowsMutex);
             windows = g_islandWindows;
         }
 

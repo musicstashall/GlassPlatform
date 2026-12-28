@@ -12,9 +12,9 @@ SmartScreen and UAC show “Unknown publisher”; this is expected. The signatur
 confirms the file's **authorship and integrity**, not the publisher's reputation.
 
 **Signed artifacts:** all platform DLLs/EXEs (`Build\x64|x86\Release`),
-`GlassSettings.exe` (single-file publish), `GlassSettings.Native.dll`,
-`GlassUnins.exe`, four first-party MSIs (Glass and GlassSettings
-x64/x86), and `GlassSetup.exe`. OpenGlass is installed using
+`GlassSettings.exe` and `GlassUIStudio.exe` (single-file publish),
+`GlassSettings.Native.dll`, `GlassUnins.exe`, four first-party MSIs (Glass and
+GlassSettings x64/x86), and `GlassSetup.exe`. OpenGlass is installed using
 the official upstream EXE, not a custom MSI; SecureUxTheme uses its official
 upstream MSI. Visual resources for OpenGlass (`Resources/`) are delivered online
 by `GlassSettings` rather than via an MSI. These packages are not signed with the Glass certificate; third-party

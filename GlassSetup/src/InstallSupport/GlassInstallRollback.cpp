@@ -715,7 +715,7 @@ bool ExecuteRollback(SessionState& state, CopyProgressFn onProgress, RestoreScop
 bool PreservePlatformUserPath(const SessionState& state, bool x64) noexcept {
     const wchar_t* name=x64?L"InstallPathX64":L"InstallPathX86";
     for (const auto& item:state.registryValues) {
-        if (item.hive!=HKEY_LOCAL_MACHINE || item.view!=(x64?KEY_WOW64_64KEY:KEY_WOW64_32KEY) ||
+        if (item.hive!=HKEY_LOCAL_MACHINE || item.view!=static_cast<REGSAM>(x64?KEY_WOW64_64KEY:KEY_WOW64_32KEY) ||
             _wcsicmp(item.key.c_str(),L"Software\\GlassPlatform")!=0 ||
             _wcsicmp(item.name.c_str(),name)!=0) continue;
         if (!item.existed) return true; // MSI may register the new value.

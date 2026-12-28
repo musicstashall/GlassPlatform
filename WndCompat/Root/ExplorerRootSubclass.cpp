@@ -282,7 +282,7 @@ namespace WndCompat
     {
         if (uMsg == WndCompat::WM_GLASS_DETACH_ROOT)
         {
-            Root::ExplorerBridge::OnDetachRoot(hWnd, ExplorerRootSubclassProc, uIdSubclass);
+            (void)Root::ExplorerBridge::OnDetachRoot(hWnd, ExplorerRootSubclassProc, uIdSubclass);
             WndCompat::WinEventHook_SignalDetachComplete();
             return 0;
         }

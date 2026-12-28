@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include "GlassSync.h"
 #include <string>
 #include <atomic>
 #include <thread>
@@ -78,7 +79,7 @@ namespace Shared::Log
             EnsureWorkerStarted();
 
             {
-                std::lock_guard<std::mutex> lock(m_queueMutex);
+                GlassLockGuard<GlassMutex> lock(m_queueMutex);
                 m_queue.push_back({ text, level, ::GetCurrentThreadId() });
             }
             m_queueCv.notify_one();
@@ -256,7 +257,7 @@ namespace Shared::Log
                 PendingItem item;
 
                 {
-                    std::unique_lock<std::mutex> lock(m_queueMutex);
+                    GlassUniqueLock<GlassMutex> lock(m_queueMutex);
                     m_queueCv.wait(lock, [this]() {
                         return !m_running.load(std::memory_order_acquire) || !m_queue.empty();
                         });
@@ -279,7 +280,7 @@ namespace Shared::Log
                     if (m_running.load(std::memory_order_acquire))
                     {
                         {
-                            std::lock_guard<std::mutex> lock(m_queueMutex);
+                            GlassLockGuard<GlassMutex> lock(m_queueMutex);
                             m_queue.push_front(std::move(item));
                         }
                         m_queueCv.notify_one();
@@ -325,7 +326,7 @@ namespace Shared::Log
                     if (m_running.load(std::memory_order_acquire))
                     {
                         {
-                            std::lock_guard<std::mutex> lock(m_queueMutex);
+                            GlassLockGuard<GlassMutex> lock(m_queueMutex);
                             m_queue.push_front(std::move(item));
                         }
                         m_queueCv.notify_one();
@@ -432,8 +433,8 @@ namespace Shared::Log
 
         HANDLE                   m_pipe;
 
-        std::mutex               m_queueMutex;
-        std::condition_variable  m_queueCv;
+        GlassMutex               m_queueMutex;
+        GlassConditionVariable  m_queueCv;
         std::deque<PendingItem>  m_queue;
     };
 

@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "TreeViewHost.h"
 #include <WndCompat.h>
 #include <GlassControlKind.h>
@@ -23,7 +24,7 @@ namespace
     };
 
     std::vector<HWND> g_treeViewWindows;
-    std::mutex        g_treeViewMutex;
+    GlassMutex        g_treeViewMutex;
     std::unordered_map<ATOM, TreeViewClassBrushEntry> g_treeViewClassBrushes;
 
     void ApplyTreeViewClassBlackBrush(HWND hWnd) noexcept
@@ -37,7 +38,7 @@ namespace
             SetClassLongPtr(hWnd, GCLP_HBRBACKGROUND, reinterpret_cast<LONG_PTR>(GetStockObject(BLACK_BRUSH))));
         SetClassLongPtr(hWnd, GCL_STYLE, prevClassStyle | CS_HREDRAW | CS_VREDRAW);
 
-        std::lock_guard lock(g_treeViewMutex);
+        GlassLockGuard lock(g_treeViewMutex);
         const auto [it, inserted] = g_treeViewClassBrushes.try_emplace(
             classAtom,
             TreeViewClassBrushEntry{ hPrevBrush, prevClassStyle, 1 });
@@ -51,7 +52,7 @@ namespace
         if (!classAtom)
             return;
 
-        std::lock_guard lock(g_treeViewMutex);
+        GlassLockGuard lock(g_treeViewMutex);
         const auto brushIt = g_treeViewClassBrushes.find(classAtom);
         if (brushIt == g_treeViewClassBrushes.end())
             return;
@@ -92,7 +93,7 @@ namespace WndCompat
 
         bool tracked = false;
         {
-            std::lock_guard lock(g_treeViewMutex);
+            GlassLockGuard lock(g_treeViewMutex);
             tracked = std::find(g_treeViewWindows.begin(), g_treeViewWindows.end(), hWnd)
                 != g_treeViewWindows.end();
         }
@@ -104,7 +105,7 @@ namespace WndCompat
 
         if (!tracked)
         {
-            std::lock_guard lock(g_treeViewMutex);
+            GlassLockGuard lock(g_treeViewMutex);
             if (std::find(g_treeViewWindows.begin(), g_treeViewWindows.end(), hWnd)
                 == g_treeViewWindows.end())
             {
@@ -126,7 +127,7 @@ namespace WndCompat
         GlassShared::GlassUnmarkWindow(hWnd);
 
         {
-            std::lock_guard lock(g_treeViewMutex);
+            GlassLockGuard lock(g_treeViewMutex);
             auto it = std::find(g_treeViewWindows.begin(), g_treeViewWindows.end(), hWnd);
             if (it != g_treeViewWindows.end())
                 g_treeViewWindows.erase(it);
@@ -137,7 +138,7 @@ namespace WndCompat
 
     bool TreeView_IsTracked(HWND hWnd) noexcept
     {
-        std::lock_guard lock(g_treeViewMutex);
+        GlassLockGuard lock(g_treeViewMutex);
         return std::find(g_treeViewWindows.begin(), g_treeViewWindows.end(), hWnd)
             != g_treeViewWindows.end();
     }
@@ -146,7 +147,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_treeViewMutex);
+            GlassLockGuard lock(g_treeViewMutex);
             windows.swap(g_treeViewWindows);
             g_treeViewClassBrushes.clear();
         }
@@ -168,7 +169,7 @@ namespace WndCompat
 
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_treeViewMutex);
+            GlassLockGuard lock(g_treeViewMutex);
             windows = g_treeViewWindows;
         }
 

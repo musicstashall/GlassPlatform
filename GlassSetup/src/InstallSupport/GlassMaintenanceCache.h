@@ -350,11 +350,11 @@ inline bool RegisterRepairSource(const std::wstring& file,std::vector<std::wstri
         const wchar_t* user=reg.context==MSIINSTALLCONTEXT_MACHINE?nullptr:reg.sid.c_str();
         const auto slash=file.find_last_of(L'\\');const auto folder=file.substr(0,slash+1),name=file.substr(slash+1);
         const auto registration=L"product="+code+L" SID="+reg.sid+L" context="+std::to_wstring(reg.context);
-        UINT result=MsiSourceListAddSourceExW(code.c_str(),user,reg.context,MSICODE_PRODUCT|MSISOURCETYPE_NETWORK,folder.c_str(),0);
+        UINT result=MsiSourceListAddSourceExW(code.c_str(),user,reg.context,static_cast<DWORD>(MSICODE_PRODUCT)|static_cast<DWORD>(MSISOURCETYPE_NETWORK),folder.c_str(),0);
         if(result!=ERROR_SUCCESS)return Diag::Fail(L"MsiSourceListAddSourceExW",file,result,registration,L"MSI");
         result=MsiSourceListSetInfoW(code.c_str(),user,reg.context,MSICODE_PRODUCT,INSTALLPROPERTY_PACKAGENAME,name.c_str());
         if(result!=ERROR_SUCCESS)return Diag::Fail(L"MsiSourceListSetInfoW",file,result,registration+L" PackageName",L"MSI");
-        result=MsiSourceListSetInfoW(code.c_str(),user,reg.context,MSICODE_PRODUCT|MSISOURCETYPE_NETWORK,INSTALLPROPERTY_LASTUSEDSOURCE,folder.c_str());
+        result=MsiSourceListSetInfoW(code.c_str(),user,reg.context,static_cast<DWORD>(MSICODE_PRODUCT)|static_cast<DWORD>(MSISOURCETYPE_NETWORK),INSTALLPROPERTY_LASTUSEDSOURCE,folder.c_str());
         if(result!=ERROR_SUCCESS)return Diag::Fail(L"MsiSourceListSetInfoW",file,result,registration+L" LastUsedSource",L"MSI");
     }
     return true;
