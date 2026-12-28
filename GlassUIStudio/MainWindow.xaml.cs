@@ -292,14 +292,10 @@ public sealed partial class MainWindow : Window
 
     private void InitializeStudioWindow()
     {
-        try
-        {
-            SystemBackdrop = new MicaBackdrop();
-        }
-        catch (Exception ex)
-        {
-            StudioLog.Warn("Mica backdrop unavailable: " + ex.Message);
-        }
+        // SystemBackdrop назначает только ApplyStudioBackdrop (конструктор,
+        // по реестру). Повторное назначение здесь отсоединяло кастомный
+        // backdrop от цели, и первая же смена темы падала с
+        // E_INVALIDARG ("target") в базовом обработчике конфигурации.
         try
         {
             var (showCmd, left, top, width, height) = StudioWindowPlacement.LoadOrDefault();

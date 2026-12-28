@@ -63,6 +63,14 @@ public sealed class StudioWindowBackdrop : SystemBackdrop
         }
     }
 
+    // Базовая реализация бросает E_INVALIDARG ("target") при смене темы,
+    // когда конфигурация цели уже не зарегистрирована (известный баг
+    // WinUI для кастомных backdrop). Тема материала синхронизируется
+    // через ActualThemeChanged -> SynchronizeConfigurationTheme, базу не дёргаем.
+    protected override void OnDefaultSystemBackdropConfigurationChanged(ICompositionSupportsSystemBackdrop target, XamlRoot xamlRoot)
+    {
+    }
+
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop disconnectedTarget)
     {
         try

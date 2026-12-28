@@ -424,9 +424,11 @@ public static class StudioBackdrop
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            // Дефолт без сохранённого выбора — Mica (прежний стартовый вид со
+            // штатным MicaBackdrop); Normalize ниже уведёт её в Acrylic на Win10.
             var mode = key?.GetValue(StudioRegistry.WindowBackdropValue) is int v && v >= 0 && v <= 3
                 ? (StudioBackdropMode)(uint)v
-                : StudioBackdropMode.System;
+                : StudioBackdropMode.Mica;
             return Normalize(mode);
         }
         catch (Exception ex)
