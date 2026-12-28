@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Windows.h>
+#include "GlassSync.h"
 #include <atomic>
 #include <cstdint>
 #include <map>
@@ -189,7 +190,7 @@ namespace UICompat
         winrt::com_ptr<IXamlDiagnostics> m_diagnostics;
         winrt::com_ptr<IVisualTreeService3> m_vts3;
         std::shared_ptr<RegistryState> m_state{ std::make_shared<RegistryState>() };
-        mutable std::mutex m_mx;
+        mutable GlassMutex m_mx;
         std::map<InstanceHandle, std::shared_ptr<PanelSlot>> m_panels;
         std::atomic<unsigned> m_unresolved{ 0 };
         // Theme refresh при закрытых меню (пустой snapshot) — новые Register

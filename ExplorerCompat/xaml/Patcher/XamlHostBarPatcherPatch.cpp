@@ -1,4 +1,5 @@
 #include "ExplorerPch.h"
+#include "GlassSync.h"
 #include "xaml/Patcher/XamlHostBarPatcher.h"
 #include "xaml/Patcher/XamlHostBarPatcherState.h"
 #include "xaml/Patcher/XamlHostBarPatcherInternals.h"
@@ -124,7 +125,7 @@ namespace XamlHostBarPatcher::Internal
         // Проверить, не патчили ли уже
         const HostBarPropPatchKey key{ static_cast<UINT64>(target), propIndex };
         {
-            std::lock_guard lock(g_xamlMutex);
+            GlassLockGuard lock(g_xamlMutex);
             if (g_hostBarPropertyPatches.find(key) != g_hostBarPropertyPatches.end())
                 return false;
         }
@@ -148,7 +149,7 @@ namespace XamlHostBarPatcher::Internal
         }
 
         {
-            std::lock_guard lock(g_xamlMutex);
+            GlassLockGuard lock(g_xamlMutex);
             g_hostBarPropertyPatches[key] = oldValue;
         }
 
@@ -261,7 +262,7 @@ namespace XamlHostBarPatcher::Internal
 
         InstanceHandle oldValue = 0;
         {
-            std::lock_guard lock(g_xamlMutex);
+            GlassLockGuard lock(g_xamlMutex);
             if (g_hostBarPropertyPatches.find(key) != g_hostBarPropertyPatches.end())
             {
                 if (!g_loggedPatchSkipAlreadyInRegistry.exchange(true, std::memory_order_relaxed))
@@ -287,7 +288,7 @@ namespace XamlHostBarPatcher::Internal
             (void)diag->GetIInspectableFromHandle(oldValue, &oldInsp);
         if (oldInsp)
         {
-            std::lock_guard lock(g_xamlMutex);
+            GlassLockGuard lock(g_xamlMutex);
             if (g_hostBarOriginalInspectables.find(key) == g_hostBarOriginalInspectables.end())
                 g_hostBarOriginalInspectables.emplace(key, oldInsp); // владение map
             else
@@ -343,7 +344,7 @@ namespace XamlHostBarPatcher::Internal
         }
 
         {
-            std::lock_guard lock(g_xamlMutex);
+            GlassLockGuard lock(g_xamlMutex);
             if (g_hostBarPropertyPatches.find(key) != g_hostBarPropertyPatches.end())
             {
                 if (oldValue != 0)
@@ -363,7 +364,7 @@ namespace XamlHostBarPatcher::Internal
     {
         const UINT64 key = static_cast<UINT64>(handle);
         {
-            std::lock_guard lock(g_xamlMutex);
+            GlassLockGuard lock(g_xamlMutex);
             auto& vec = g_tabRepatchTargets[key];
             // Не дублировать
             for (const auto& e : vec)
@@ -385,7 +386,7 @@ namespace XamlHostBarPatcher::Internal
     {
         XamlShutdownMarshal::EnsureMessageWindow();
         {
-            std::lock_guard lock(g_xamlMutex);
+            GlassLockGuard lock(g_xamlMutex);
             g_repatchCyclesRemaining = kRepatchMaxCycles;
         }
         HWND hMsg = XamlShutdownMarshal::GetMessageWindowHwnd();
@@ -416,7 +417,7 @@ namespace XamlHostBarPatcher::Internal
     {
         if (leaf == 0)
             return 0;
-        std::lock_guard lock(g_xamlMutex);
+        GlassLockGuard lock(g_xamlMutex);
         int depth = 0;
         UINT64 cur = leaf;
         for (int i = 0; i < 64; ++i)
@@ -450,7 +451,7 @@ namespace XamlHostBarPatcher::Internal
         if (!element.Type || element.Handle == 0)
             return false;
         const UINT64 key = static_cast<UINT64>(element.Handle);
-        std::lock_guard lock(g_xamlMutex);
+        GlassLockGuard lock(g_xamlMutex);
         for (const auto& p : g_pendingLazyHostBars)
         {
             if (p.handle == key)
@@ -478,7 +479,7 @@ namespace XamlHostBarPatcher::Internal
     // Является ли элемент потомком TabContainer (для LayoutRoot и безымянных)?
     [[nodiscard]] bool IsChildOfTabContainer(UINT64 handle) noexcept
     {
-        std::lock_guard lock(g_xamlMutex);
+        GlassLockGuard lock(g_xamlMutex);
         auto it = g_parentOf.find(handle);
         if (it == g_parentOf.end())
             return false;
@@ -488,7 +489,7 @@ namespace XamlHostBarPatcher::Internal
     // Рекурсивная проверка: handle или любой его предок — TabContainer?
     [[nodiscard]] bool IsInsideTabContainer(UINT64 handle) noexcept
     {
-        std::lock_guard lock(g_xamlMutex);
+        GlassLockGuard lock(g_xamlMutex);
         UINT64 cur = handle;
         for (int i = 0; i < 16; ++i)
         {
@@ -510,7 +511,7 @@ namespace XamlHostBarPatcher::Internal
     {
         if (leaf == 0 || !names || nameCount == 0)
             return false;
-        std::lock_guard lock(g_xamlMutex);
+        GlassLockGuard lock(g_xamlMutex);
         UINT64 cur = leaf;
         for (int depth = 0; depth < 64; ++depth)
         {
@@ -677,7 +678,7 @@ namespace XamlHostBarPatcher::Internal
                     L"Microsoft.UI.Xaml.Controls.Grid.BorderBrush");
                 if (ElementNameEquals(name, L"TabContainer"))
                 {
-                    std::lock_guard lock(g_xamlMutex);
+                    GlassLockGuard lock(g_xamlMutex);
                     g_tabContainerHandles.insert(static_cast<UINT64>(h));
                 }
             }
@@ -801,7 +802,7 @@ namespace XamlHostBarPatcher::Internal
         {
             bool isTabContainerChild = false;
             {
-                std::lock_guard lock(g_xamlMutex);
+                GlassLockGuard lock(g_xamlMutex);
                 auto it = g_parentOf.find(static_cast<UINT64>(h));
                 if (it != g_parentOf.end())
                     isTabContainerChild = g_tabContainerHandles.count(it->second) > 0;

@@ -64,7 +64,7 @@ inline bool RetireUnused() {
         do {
             const std::wstring name=data.cFileName;
             if(name==L"."||name==L"..")continue;
-            const std::string ascii(name.begin(),name.end());
+            const std::string ascii=GlassPackageRules::ToAscii(name);
             if((data.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)&&!(data.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)&&
                (ControllerRecordValid(ascii+ascii)||name.rfind(L"Stage-",0)==0)) {
                 if(!RemoveFlat(store+L"\\"+name))ok=false;

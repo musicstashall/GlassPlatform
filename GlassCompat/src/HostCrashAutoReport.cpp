@@ -1,6 +1,8 @@
 #include "CompatPch.h"
 #include "HostCrashAutoReport.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cwctype>
 #include <iterator>
@@ -634,6 +636,162 @@ namespace
         }
     }
 
+    enum class DumpGlassPresence
+    {
+        // Разбор не удался (битый/неполный дамп) — генерировать как раньше.
+        Unknown = 0,
+        Present = 1,
+        // Glass-модулей в инвентаре дампа нет: платформа в процессе не была.
+        Absent = 2,
+    };
+
+    struct MiniDumpHeaderLite
+    {
+        std::uint32_t signature = 0;
+        std::uint32_t version = 0;
+        std::uint32_t numberOfStreams = 0;
+        std::uint32_t streamDirectoryRva = 0;
+        std::uint32_t checkSum = 0;
+        std::uint32_t timeDateStamp = 0;
+        std::uint64_t flags = 0;
+    };
+
+    struct MiniDumpDirectoryLite
+    {
+        std::uint32_t streamType = 0;
+        std::uint32_t dataSize = 0; // MINIDUMP_LOCATION_DESCRIPTOR.DataSize
+        std::uint32_t rva = 0;      // MINIDUMP_LOCATION_DESCRIPTOR.Rva
+    };
+
+    [[nodiscard]] bool ReadExactAt(HANDLE hFile, std::uint64_t offset, void* buffer, std::uint32_t size) noexcept
+    {
+        LARGE_INTEGER li{};
+        li.QuadPart = static_cast<LONGLONG>(offset);
+        if (!SetFilePointerEx(hFile, li, nullptr, FILE_BEGIN))
+            return false;
+        DWORD readTotal = 0;
+        auto* bytes = static_cast<std::uint8_t*>(buffer);
+        while (readTotal < size)
+        {
+            DWORD chunk = 0;
+            if (!ReadFile(hFile, bytes + readTotal, size - readTotal, &chunk, nullptr) || chunk == 0)
+                return false;
+            readTotal += chunk;
+        }
+        return true;
+    }
+
+    // Та же конвенция имён, что ClassifyGlassModule в CrashGuard.
+    [[nodiscard]] bool IsGlassModuleBaseName(const wchar_t* base) noexcept
+    {
+        return _wcsicmp(base, L"GlassCompat.dll") == 0
+            || _wcsicmp(base, L"GlassCore.dll") == 0
+            || _wcsicmp(base, L"WndCompat.dll") == 0
+            || _wcsicmp(base, L"ExplorerCompat.dll") == 0
+            || _wcsicmp(base, L"TaskbarCompat.dll") == 0
+            || _wcsicmp(base, L"UICompat.dll") == 0
+            || _wcsnicmp(base, L"Glass", 5) == 0
+            || _wcsnicmp(base, L"WndCompat", 9) == 0;
+    }
+
+    // Фильтр автоотчёта по причастности (этап 4): ModuleListStream минидампа
+    // сканируется на Glass-модули. Нет ни одного — платформа в упавшем
+    // процессе не была, автоотчёт не нужен (ложный класс javaw 17584).
+    // Любой сбой разбора/границ — Unknown, и вызывающий генерирует отчёт
+    // консервативно, как раньше. Все смещения проверяются против размера
+    // файла; dump-controlled RVA никогда не разыменовываются напрямую.
+    [[nodiscard]] DumpGlassPresence ProbeDumpGlassPresence(const std::wstring& dumpPath) noexcept
+    {
+        HANDLE hFile = CreateFileW(
+            dumpPath.c_str(),
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr);
+        if (hFile == INVALID_HANDLE_VALUE)
+            return DumpGlassPresence::Unknown;
+
+        DumpGlassPresence result = DumpGlassPresence::Unknown;
+        LARGE_INTEGER fileSizeLi{};
+        if (GetFileSizeEx(hFile, &fileSizeLi) && fileSizeLi.QuadPart >= static_cast<LONGLONG>(sizeof(MiniDumpHeaderLite)))
+        {
+            const std::uint64_t fileSize = static_cast<std::uint64_t>(fileSizeLi.QuadPart);
+            MiniDumpHeaderLite header{};
+            if (ReadExactAt(hFile, 0, &header, sizeof(header)) && header.signature == 0x504D444Du /* 'MDMP' */)
+            {
+                const std::uint32_t streamCount = header.numberOfStreams;
+                const std::uint64_t dirOffset = header.streamDirectoryRva;
+                if (streamCount <= 1024
+                    && dirOffset <= fileSize
+                    && static_cast<std::uint64_t>(streamCount) * sizeof(MiniDumpDirectoryLite) <= fileSize - dirOffset)
+                {
+                    constexpr std::uint32_t kModuleListStream = 4;
+                    for (std::uint32_t i = 0; i < streamCount; ++i)
+                    {
+                        MiniDumpDirectoryLite dir{};
+                        if (!ReadExactAt(hFile, dirOffset + static_cast<std::uint64_t>(i) * sizeof(dir), &dir, sizeof(dir)))
+                            break;
+                        if (dir.streamType != kModuleListStream)
+                            continue;
+                        if (dir.dataSize < sizeof(std::uint32_t) || dir.rva > fileSize
+                            || static_cast<std::uint64_t>(dir.dataSize) > fileSize - dir.rva)
+                            break; // Unknown: поток вне файла
+
+                        std::uint32_t moduleCount = 0;
+                        if (!ReadExactAt(hFile, dir.rva, &moduleCount, sizeof(moduleCount)))
+                            break;
+
+                        // MINIDUMP_MODULE (108 байт): ModuleNameRva — поле по
+                        // смещению 20 (BaseOfImage 8 + Size 4 + CheckSum 4 + TimeDateStamp 4).
+                        constexpr std::uint64_t kModuleEntrySize = 108;
+                        constexpr std::uint64_t kModuleNameRvaOffset = 20;
+                        const std::uint64_t entriesOffset = static_cast<std::uint64_t>(dir.rva) + sizeof(std::uint32_t);
+                        const std::uint32_t maxByStream = (dir.dataSize - sizeof(std::uint32_t)) / static_cast<std::uint32_t>(kModuleEntrySize);
+                        const std::uint32_t count = (std::min)(moduleCount, maxByStream);
+
+                        result = DumpGlassPresence::Absent;
+                        for (std::uint32_t m = 0; m < count; ++m)
+                        {
+                            std::uint32_t nameRva = 0;
+                            if (!ReadExactAt(hFile, entriesOffset + static_cast<std::uint64_t>(m) * kModuleEntrySize + kModuleNameRvaOffset, &nameRva, sizeof(nameRva)))
+                                continue;
+                            if (nameRva == 0 || nameRva > fileSize)
+                                continue;
+                            std::uint32_t strLenBytes = 0;
+                            if (!ReadExactAt(hFile, nameRva, &strLenBytes, sizeof(strLenBytes)) || strLenBytes == 0 || strLenBytes > 4096)
+                                continue;
+                            wchar_t nameBuf[2048]{};
+                            const std::uint32_t toRead = (std::min)(strLenBytes, static_cast<std::uint32_t>(sizeof(nameBuf) - sizeof(wchar_t)));
+                            if (!ReadExactAt(hFile, static_cast<std::uint64_t>(nameRva) + sizeof(strLenBytes), nameBuf, toRead))
+                                continue;
+                            std::uint32_t chars = toRead / sizeof(wchar_t);
+                            while (chars > 0 && nameBuf[chars - 1] == L'\0')
+                                --chars;
+                            nameBuf[chars] = L'\0';
+                            const wchar_t* base = nameBuf;
+                            for (std::uint32_t c = 0; c < chars; ++c)
+                            {
+                                if (nameBuf[c] == L'\\' || nameBuf[c] == L'/')
+                                    base = nameBuf + c + 1;
+                            }
+                            if (IsGlassModuleBaseName(base))
+                            {
+                                result = DumpGlassPresence::Present;
+                                break;
+                            }
+                        }
+                        break; // ModuleListStream один
+                    }
+                }
+            }
+        }
+
+        CloseHandle(hFile);
+        return result;
+    }
+
     void ScanDumpFolders(ULONGLONG nowTickMs, bool immediateFlush)
     {
         DWORD enabled = 0;
@@ -765,6 +923,20 @@ namespace
 
                 g_seenDumps.insert(key);
                 g_pendingDumps.erase(key);
+
+                // Фильтр причастности: ни одного Glass-модуля в дампе нет —
+                // платформа в процессе не была, автоотчёт не нужен.
+                // Unknown (неразобранный дамп) — генерируем консервативно.
+                if (ProbeDumpGlassPresence(full) == DumpGlassPresence::Absent)
+                {
+#if defined(GLASS_ENABLE_LOGGING) && !defined(GLASS_LOG_SERVER)
+                    DebugLog(
+                        DBG_IMPORTANT,
+                        L"[GlassCompat][Host] Auto-report skipped: no Glass modules in dump (platform not injected) %s",
+                        full.c_str());
+#endif
+                    continue;
+                }
 
                 const std::wstring& nativeDllPath = getNativeDll();
                 if (!nativeDllPath.empty())

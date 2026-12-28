@@ -1,4 +1,5 @@
 #include "TaskbarPch.h"
+#include "GlassSync.h"
 #include "xaml/TrayMenuFlyoutPanelRegistry.hpp"
 #include "xaml/brushes/XamlBackdropFactory.hpp"
 
@@ -182,7 +183,7 @@ namespace TaskbarCompat
 
     unsigned TrayMenuFlyoutPanelRegistry::PanelCount() const noexcept
     {
-        std::lock_guard lock(m_mx);
+        GlassLockGuard lock(m_mx);
         return static_cast<unsigned>(m_panels.size());
     }
 
@@ -583,7 +584,7 @@ namespace TaskbarCompat
 
         const Registry::Settings settings = [this]() noexcept
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             return m_settings;
         }();
 
@@ -829,7 +830,7 @@ namespace TaskbarCompat
         {
             std::shared_ptr<PanelSlot> slot;
             {
-                std::lock_guard lock(m_mx);
+                GlassLockGuard lock(m_mx);
                 auto& ref = m_panels[handle];
                 if (!ref)
                     ref = std::make_shared<PanelSlot>();
@@ -880,7 +881,7 @@ namespace TaskbarCompat
 
         std::vector<std::shared_ptr<PanelSlot>> snapshot;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             if (m_panels.empty())
                 return;
             snapshot.reserve(m_panels.size());
@@ -916,7 +917,7 @@ namespace TaskbarCompat
     {
         std::shared_ptr<PanelSlot> slot;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             const auto it = m_panels.find(handle);
             if (it == m_panels.end())
                 return;
@@ -947,7 +948,7 @@ namespace TaskbarCompat
 
         std::vector<std::shared_ptr<PanelSlot>> snapshot;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             snapshot.reserve(m_panels.size());
             for (auto& [h, s] : m_panels)
             {
@@ -1001,7 +1002,7 @@ namespace TaskbarCompat
 
         std::vector<std::shared_ptr<PanelSlot>> snapshot;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             snapshot.reserve(m_panels.size());
             for (auto& [h, s] : m_panels)
             {
@@ -1019,7 +1020,7 @@ namespace TaskbarCompat
         if (m_state->shutdown.load(std::memory_order_acquire))
             return;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             m_settings = settings;
         }
         m_state->paintPathXaml.store(settings.paintPathXaml, std::memory_order_release);
@@ -1029,7 +1030,7 @@ namespace TaskbarCompat
 
         std::vector<std::shared_ptr<PanelSlot>> snapshot;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             snapshot.reserve(m_panels.size());
             for (auto& [h, s] : m_panels)
             {
@@ -1089,7 +1090,7 @@ namespace TaskbarCompat
         if (m_state->shutdown.load(std::memory_order_acquire))
             return;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             m_settings = settings;
         }
         m_state->paintPathXaml.store(settings.paintPathXaml, std::memory_order_release);

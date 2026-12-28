@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "WinEventHandler.h"
 #include "ControlReattach.h"
 #include "Tracker/BackdropPolicyRescan.h"
@@ -97,7 +98,7 @@ namespace
     static HWINEVENTHOOK     g_winEventHook = nullptr;
 
     static std::atomic<bool> g_hookInstalled{ false };
-    static std::mutex        g_hookMutex;
+    static GlassMutex        g_hookMutex;
 
     static std::atomic<long> g_inCallback{ 0 };
     static HANDLE            g_noCallbacksEvent = nullptr;
@@ -137,7 +138,7 @@ namespace
     // WindowClassifier, IsShuttingDown), что и при обычном EVENT_OBJECT_CREATE.
     // Хуки снимаются в WinEventHook_Shutdown вместе с основным WinEvent-хуком.
     static std::unordered_map<DWORD, HHOOK> g_perThreadGetMsgHooks;
-    static std::mutex                        g_perThreadHooksMutex;
+    static GlassMutex                        g_perThreadHooksMutex;
 
     // Event-based shutdown: GUI-threads signal when all subclasses are removed
     static HANDLE           g_hDetachAllDone = nullptr;
@@ -307,7 +308,7 @@ namespace
     // Установить WH_GETMESSAGE хук для потока tid (идемпотентно).
     void InstallGetMsgHookForThread(DWORD tid) noexcept
     {
-        std::lock_guard lock(g_perThreadHooksMutex);
+        GlassLockGuard lock(g_perThreadHooksMutex);
         if (g_perThreadGetMsgHooks.contains(tid))
             return;
 
@@ -341,7 +342,7 @@ namespace
     // Снять все per-thread WH_GETMESSAGE хуки (вызывается из WinEventHook_Shutdown).
     void UninstallAllGetMsgHooks() noexcept
     {
-        std::lock_guard lock(g_perThreadHooksMutex);
+        GlassLockGuard lock(g_perThreadHooksMutex);
         for (auto& [tid, hHook] : g_perThreadGetMsgHooks)
         {
             UnhookWindowsHookEx(hHook);
@@ -456,7 +457,7 @@ namespace WndCompat
     // повторы отсекаются Root_IsAttached / TryRegister внутри Dispatch*.
     void WINAPI RequestRootAttachForHwnd(HWND hWnd) noexcept
     {
-        static std::mutex s_catchupReqMutex;
+        static GlassMutex s_catchupReqMutex;
         static std::unordered_map<HWND, ULONGLONG> s_catchupLastReq;
         if (!hWnd || !IsWindow(hWnd))
             return;
@@ -470,7 +471,7 @@ namespace WndCompat
         // Троттлинг: не чаще одного запроса на HWND в 2 с — гасит рекурсию
         // (синхронная перерисовка внутри attach) и шторм PostMessage при failing attach.
         {
-            std::lock_guard lock(s_catchupReqMutex);
+            GlassLockGuard lock(s_catchupReqMutex);
             const ULONGLONG now = GetTickCount64();
             const auto it = s_catchupLastReq.find(hWnd);
             if (it != s_catchupLastReq.end() && now - it->second < 2000)
@@ -1510,7 +1511,7 @@ namespace WndCompat
         // H9: initial scan делает SendMessageTimeout/WndHandler — нельзя держать g_hookMutex
         // (дедлок с чужим GUI-потоком / GetMsgHook). Скан — вне lock (как Detach на Shutdown).
         {
-            std::lock_guard<std::mutex> lock(g_hookMutex);
+            GlassLockGuard<GlassMutex> lock(g_hookMutex);
 
             if (g_hookInstalled.load())
                 return true;
@@ -1567,7 +1568,7 @@ namespace WndCompat
 
     void WinEventHook_ShutdownHostExit()
     {
-        std::lock_guard<std::mutex> lock(g_hookMutex);
+        GlassLockGuard<GlassMutex> lock(g_hookMutex);
 
         if (!g_hookInstalled.load() && !g_winEventHook)
             return;
@@ -1741,7 +1742,7 @@ namespace WndCompat
         // DispatchMessage/HWND_BROADCAST — нет uicompat_free_result / FreeSelf.
         const bool cwHost = Shared::RootBackdropPolicy::IsCoreWindowHostProcess();
         {
-            std::lock_guard<std::mutex> lock(g_hookMutex);
+            GlassLockGuard<GlassMutex> lock(g_hookMutex);
 
             if (g_winEventHook)
             {
@@ -1924,7 +1925,7 @@ namespace WndCompat
 
     void WinEventHook_SetMode(Shared::InjectionMode mode) noexcept
     {
-        std::lock_guard<std::mutex> lock(g_hookMutex);
+        GlassLockGuard<GlassMutex> lock(g_hookMutex);
         if (g_mode == mode)
             return;
 

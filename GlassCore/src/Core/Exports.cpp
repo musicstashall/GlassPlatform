@@ -1,6 +1,7 @@
 // GlassCore/src/Core/Exports.cpp
 #include "CorePch.h"
 #include <cstdio>
+#include <GlassLogClient.h> // Release: DebugLog.h его не тянет
 #include "Subsystems/MenuEvents.h"
 #include <Subsystems/FlyoutFrame.h>
 #include <Hooks/DropDown.h>

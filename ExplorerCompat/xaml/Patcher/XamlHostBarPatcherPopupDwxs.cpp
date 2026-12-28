@@ -1,4 +1,5 @@
 #include "ExplorerPch.h"
+#include "GlassSync.h"
 #include "xaml/Patcher/XamlHostBarPatcher.h"
 #include "xaml/Patcher/XamlHostBarPatcherCommon.h"
 #include "xaml/Patcher/XamlHostBarPatcherState.h"
@@ -25,18 +26,18 @@ namespace XamlHostBarPatcher::Detail
 {
     namespace
     {
-        std::mutex g_pendingDwxsMx;
+        GlassMutex g_pendingDwxsMx;
         std::vector<UINT64> g_pendingDwxs;
 
         void PushPendingDwxs(UINT64 dwxsU) noexcept
         {
-            std::lock_guard lock(g_pendingDwxsMx);
+            GlassLockGuard lock(g_pendingDwxsMx);
             g_pendingDwxs.push_back(dwxsU);
         }
 
         [[nodiscard]] bool SnapshotPendingDwxs(std::vector<UINT64>& outCopy) noexcept
         {
-            std::lock_guard lock(g_pendingDwxsMx);
+            GlassLockGuard lock(g_pendingDwxsMx);
             if (g_pendingDwxs.empty())
                 return false;
             outCopy = g_pendingDwxs;
@@ -45,7 +46,7 @@ namespace XamlHostBarPatcher::Detail
 
         void ErasePendingDwxs(UINT64 dwxsU) noexcept
         {
-            std::lock_guard lock(g_pendingDwxsMx);
+            GlassLockGuard lock(g_pendingDwxsMx);
             g_pendingDwxs.erase(
                 std::remove(g_pendingDwxs.begin(), g_pendingDwxs.end(), dwxsU),
                 g_pendingDwxs.end());

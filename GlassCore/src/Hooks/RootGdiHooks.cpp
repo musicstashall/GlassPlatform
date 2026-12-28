@@ -1436,7 +1436,7 @@ namespace GlassCore::Root
             GlassCore::PatchHooks::HookRuntimeInfo themeInfo;
             const bool themeActive = patchHwnd &&
                 GlassCore::PatchHooks::IsActive(patchHwnd, OHK_DELPHI_DRAWTHEMETEXTEX) &&
-                (GlassCore::PatchHooks::GetActiveHookInfo(patchHwnd, OHK_DELPHI_DRAWTHEMETEXTEX, themeInfo),
+                ((void)GlassCore::PatchHooks::GetActiveHookInfo(patchHwnd, OHK_DELPHI_DRAWTHEMETEXTEX, themeInfo),
                  true);
             const bool themeConditionsOk = !themeInfo.alphaText ||
                 (themeInfo.conditions.themePart < 0 || themeInfo.conditions.themePart == part) &&

@@ -1,4 +1,5 @@
 #include "SharedPch.h"
+#include "GlassSync.h"
 #include <GlassHostRegistry.h>
 
 #include <shared_mutex>
@@ -8,7 +9,7 @@ namespace Shared::GlassHostRegistry
 {
     namespace
     {
-        std::shared_mutex g_mutex;
+        GlassRWMutex g_mutex;
         std::unordered_map<HWND, std::uint32_t> g_flagsByHwnd;
     }
 
@@ -16,7 +17,7 @@ namespace Shared::GlassHostRegistry
     {
         if (!hWnd)
             return;
-        std::unique_lock lock(g_mutex);
+        GlassUniqueLock lock(g_mutex);
         (void)g_flagsByHwnd.erase(hWnd);
     }
 
@@ -24,7 +25,7 @@ namespace Shared::GlassHostRegistry
     {
         if (!hTopLevel)
             return false;
-        std::shared_lock lock(g_mutex);
+        GlassSharedLock lock(g_mutex);
         const auto it = g_flagsByHwnd.find(hTopLevel);
         if (it == g_flagsByHwnd.end())
             return false;
@@ -35,7 +36,7 @@ namespace Shared::GlassHostRegistry
     {
         if (!hTopLevel)
             return;
-        std::unique_lock lock(g_mutex);
+        GlassUniqueLock lock(g_mutex);
         g_flagsByHwnd[hTopLevel] |= kSubtreeGlassDisabled;
     }
 }

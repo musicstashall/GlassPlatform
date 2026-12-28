@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Windows.h>
+#include "GlassSync.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -106,7 +107,7 @@ namespace UICompat
         winrt::com_ptr<IXamlDiagnostics> m_diagnostics;
         winrt::com_ptr<IVisualTreeService3> m_vts3;
         std::shared_ptr<RegistryState> m_state{ std::make_shared<RegistryState>() };
-        mutable std::mutex m_mx;
+        mutable GlassMutex m_mx;
         std::map<InstanceHandle, std::shared_ptr<PanelSlot>> m_panels;
     };
 }

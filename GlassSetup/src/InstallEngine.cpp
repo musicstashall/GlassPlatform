@@ -1594,9 +1594,6 @@ bool InstallEngine::RunOneMsi(const std::wstring& msiPath, const std::wstring& i
 
     if (!RecheckRelatedProducts(productCode.c_str()) || !targetSafe()) { MsiEnableLogW(0,nullptr,0);return false; }
     std::wstring props = GlassInstallMsi::BuildInstallPropertyString(installDir, false);
-    const wchar_t* msiName=PathFindFileNameW(msiPath.c_str());
-    const bool secureUxThemeMsi=msiName &&
-        (_wcsicmp(msiName,L"SecureUxTheme-x64.msi")==0 || _wcsicmp(msiName,L"SecureUxTheme-x86.msi")==0);
     InstallLog::LineFormat(L"MsiInstallProduct %s", msiPath.c_str());
     InstallLog::LineFormat(L"  %s", props.c_str());
 
@@ -2040,7 +2037,7 @@ bool InstallEngine::BuildExecutionPlan() noexcept {
             if(!GlassMaintenanceCache::Identity(tempDir_+L"\\"+probe.file,targetCode,targetVersion) ||
                _wcsicmp(targetCode.c_str(),probe.code)!=0)return refuse(L"Prepared MSI identity does not match its row");
             GlassPackageRules::Version target{};
-            if(!GlassPackageRules::ParseVersion(std::string(targetVersion.begin(),targetVersion.end()),target))
+            if(!GlassPackageRules::ParseVersion(GlassPackageRules::ToAscii(targetVersion),target))
                 return refuse(L"Invalid prepared MSI version");
             fact.version=P::Version::Same;codeIndex=0;
             for(const auto* code:{probe.code,probe.legacy}) {
@@ -2067,7 +2064,7 @@ bool InstallEngine::BuildExecutionPlan() noexcept {
                      std::wstring oldCode,oldVersion;GlassPackageRules::Version installed{};
                     if(!GlassMaintenanceCache::Identity(old.cachedMsiPath,oldCode,oldVersion) ||
                        _wcsicmp(oldCode.c_str(),code)!=0 ||
-                       !GlassPackageRules::ParseVersion(std::string(oldVersion.begin(),oldVersion.end()),installed))
+                       !GlassPackageRules::ParseVersion(GlassPackageRules::ToAscii(oldVersion),installed))
                          return refuse(std::wstring(code)+L": installed rollback MSI identity is invalid: "+old.cachedMsiPath);
                     const int comparison=GlassPackageRules::Compare(installed,target);
                     if(comparison>0)fact.version=P::Version::Newer;
@@ -2122,7 +2119,7 @@ bool InstallEngine::BuildExecutionPlan() noexcept {
                !GlassMaintenanceCache::Identity(secureUxPackage_.path,code,version) ||
                _wcsicmp(code.c_str(),secureUxPackage_.productCode.c_str())!=0 ||
                version!=secureUxPackage_.version ||
-               !GlassPackageRules::ParseVersion(std::string(version.begin(),version.end()),parsed))
+               !GlassPackageRules::ParseVersion(GlassPackageRules::ToAscii(version),parsed))
                 return refuse(L"Prepared SecureUxTheme MSI identity changed");
             sut.ownership=P::Ownership::Managed;sut.condition=P::Condition::Healthy;
             sut.source=P::Source::Verified;sut.version=P::Version::Same;

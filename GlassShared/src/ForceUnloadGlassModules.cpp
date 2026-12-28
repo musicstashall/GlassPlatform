@@ -5,6 +5,8 @@
 
 #include <TlHelp32.h>
 
+#include <cwchar>
+
 namespace Shared::ForceUnloadGlassModules
 {
     namespace
@@ -62,18 +64,30 @@ namespace Shared::ForceUnloadGlassModules
             return found;
         }
 
-        [[nodiscard]] bool RemoteFreeLibrary(HANDLE hProcess, HMODULE hMod) noexcept
+        enum class RemoteFreeOutcome
+        {
+            Failed,
+            // Поток завершился, FreeLibrary вернул TRUE: refcount уменьшен
+            // (модуль может остаться загруженным при чужих ссылках).
+            Decremented,
+            // Поток не завершился за бюджет (loader lock / suspended): он
+            // выполнит FreeLibrary позже по захваченному адресу. Прогрессом
+            // НЕ считаем и слоты по нему не чистим.
+            TimedOut,
+        };
+
+        [[nodiscard]] RemoteFreeOutcome RemoteFreeLibrary(HANDLE hProcess, HMODULE hMod) noexcept
         {
             if (!hProcess || !hMod)
-                return false;
+                return RemoteFreeOutcome::Failed;
 
             const HMODULE hKernel = GetModuleHandleW(L"kernel32.dll");
             if (!hKernel)
-                return false;
+                return RemoteFreeOutcome::Failed;
             const auto pFreeLibrary = reinterpret_cast<LPTHREAD_START_ROUTINE>(
                 GetProcAddress(hKernel, "FreeLibrary"));
             if (!pFreeLibrary)
-                return false;
+                return RemoteFreeOutcome::Failed;
 
             HANDLE hThread = CreateRemoteThread(
                 hProcess,
@@ -84,11 +98,39 @@ namespace Shared::ForceUnloadGlassModules
                 0,
                 nullptr);
             if (!hThread)
-                return false;
+                return RemoteFreeOutcome::Failed;
 
             const DWORD wait = WaitForSingleObject(hThread, 1500);
+            if (wait != WAIT_OBJECT_0)
+            {
+                CloseHandle(hThread);
+                return RemoteFreeOutcome::TimedOut;
+            }
+
+            DWORD exitCode = 0;
+            (void)GetExitCodeThread(hThread, &exitCode);
             CloseHandle(hThread);
-            return wait == WAIT_OBJECT_0;
+            // Exit code remote-потока = BOOL-результат FreeLibrary.
+            return exitCode != 0 ? RemoteFreeOutcome::Decremented : RemoteFreeOutcome::Failed;
+        }
+
+        // Suspended-процесс (UWP/AppContainer заморожен ОС, процесс под
+        // отладчиком): remote-поток не запустится, пока процесс не резюмирован.
+        // Best-effort NtResumeProcess (ntdll) перед remote-потоками; на
+        // обычном процессе это no-op. Разрешение — PROCESS_SUSPEND_RESUME
+        // в маске OpenProcess вызывающего.
+        void ResumeProcessBestEffort(HANDLE hProcess) noexcept
+        {
+            if (!hProcess)
+                return;
+            using NtResumeProcessFn = LONG(NTAPI*)(HANDLE);
+            const HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll");
+            if (!hNtdll)
+                return;
+            const auto pNtResumeProcess = reinterpret_cast<NtResumeProcessFn>(
+                GetProcAddress(hNtdll, "NtResumeProcess"));
+            if (pNtResumeProcess)
+                (void)pNtResumeProcess(hProcess);
         }
 
         [[nodiscard]] bool TargetNeedsX86Agent(DWORD pid) noexcept
@@ -156,13 +198,17 @@ namespace Shared::ForceUnloadGlassModules
 
         HANDLE hProcess = OpenProcess(
             PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
-                PROCESS_VM_WRITE | PROCESS_VM_READ | PROCESS_DUP_HANDLE,
+                PROCESS_VM_WRITE | PROCESS_VM_READ | PROCESS_DUP_HANDLE |
+                PROCESS_SUSPEND_RESUME,
             FALSE,
             pid);
         if (!hProcess)
             return ForceUnloadResult::Failed;
 
-        bool any = false;
+        ResumeProcessBestEffort(hProcess);
+
+        bool anyDecremented = false;
+        bool anyTimedOut = false;
         for (int pass = 0; pass < 4; ++pass)
         {
             bool freedThisPass = false;
@@ -171,10 +217,15 @@ namespace Shared::ForceUnloadGlassModules
                 const HMODULE hMod = FindModuleBase(pid, name);
                 if (!hMod)
                     continue;
-                if (RemoteFreeLibrary(hProcess, hMod))
+                const RemoteFreeOutcome outcome = RemoteFreeLibrary(hProcess, hMod);
+                if (outcome == RemoteFreeOutcome::Decremented)
                 {
-                    any = true;
+                    anyDecremented = true;
                     freedThisPass = true;
+                }
+                else if (outcome == RemoteFreeOutcome::TimedOut)
+                {
+                    anyTimedOut = true;
                 }
             }
             if (!freedThisPass)
@@ -184,9 +235,38 @@ namespace Shared::ForceUnloadGlassModules
 
         CloseHandle(hProcess);
 
-        if (any)
-            ClearInjectMapsForPid(pid);
+        if (anyTimedOut)
+        {
+            wchar_t ods[256]{};
+            swprintf_s(
+                ods,
+                L"[GlassShared][ForceUnload] remote FreeLibrary timeout pid=%u (loader lock / suspended?)\n",
+                static_cast<unsigned>(pid));
+            OutputDebugStringW(ods);
+        }
 
-        return any ? ForceUnloadResult::Ok : ForceUnloadResult::Failed;
+        // Верификация перед успехом: модулей физически нет в процессе.
+        // Раньше Ok+очистка слотов ставились по факту завершения потока,
+        // хотя FreeLibrary мог вернуть FALSE (refcount держит хост) —
+        // слот чистился при живом модуле. Теперь слоты чистим только
+        // когда rescan пуст; иначе Failed и слоты остаются (Residual
+        // маркер в GlassSettings строится по скану модулей).
+        bool allGone = true;
+        for (const wchar_t* name : kGlassModules)
+        {
+            if (FindModuleBase(pid, name) != nullptr)
+            {
+                allGone = false;
+                break;
+            }
+        }
+
+        if (allGone && anyDecremented)
+        {
+            ClearInjectMapsForPid(pid);
+            return ForceUnloadResult::Ok;
+        }
+
+        return ForceUnloadResult::Failed;
     }
 }

@@ -47,7 +47,7 @@ inline bool Query(Record& record,std::wstring& error) noexcept {
             found.directory[1]==L':'&&found.directory[2]==L'\\'&&
             found.directory.find_first_of(L"\"\r\n")==std::wstring::npos&&
             (command==L"\""+found.uninstaller+L"\""||command==found.uninstaller)&&
-            GlassPackageRules::ParseVersion(std::string(found.version.begin(),found.version.end()),version);
+            GlassPackageRules::ParseVersion(GlassPackageRules::ToAscii(found.version),version);
         if(!valid){error=L"Invalid official OpenGlass directory, version or uninstaller registration";return false;}
         found.installed=true;record=std::move(found);return true;
     }catch(...){if(key)RegCloseKey(key);error=L"Official OpenGlass inventory failed";return false;}
@@ -56,8 +56,8 @@ inline bool SameVersion(const std::wstring& a,const std::wstring& b) noexcept {
     try {
         for(const auto& value:{a,b})for(wchar_t c:value)if((c<L'0'||c>L'9')&&c!=L'.')return false;
         GlassPackageRules::Version left,right;
-        return GlassPackageRules::ParseVersion(std::string(a.begin(),a.end()),left)&&
-            GlassPackageRules::ParseVersion(std::string(b.begin(),b.end()),right)&&GlassPackageRules::Compare(left,right)==0;
+        return GlassPackageRules::ParseVersion(GlassPackageRules::ToAscii(a),left)&&
+            GlassPackageRules::ParseVersion(GlassPackageRules::ToAscii(b),right)&&GlassPackageRules::Compare(left,right)==0;
     }catch(...){return false;}
 }
 inline bool HasProduct() noexcept {Record record;std::wstring error;return !Query(record,error)||record.installed;}

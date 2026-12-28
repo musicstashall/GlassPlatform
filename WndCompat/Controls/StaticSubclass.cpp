@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "StaticSubclass.h"
 #include <WndCompat.h>
 #include <GlassControlKind.h>
@@ -16,11 +17,11 @@
 namespace
 {
     std::vector<HWND> g_staticWindows;
-    std::mutex        g_staticMutex;
+    GlassMutex        g_staticMutex;
 
     // ── Static c изображением (SS_BITMAP/SS_ICON): субкласс + STM_SETIMAGE ────
     std::vector<HWND> g_staticImageWindows;
-    std::mutex        g_staticImageMutex;
+    GlassMutex        g_staticImageMutex;
 
     // Защита от рекурсии, когда мы сами переустанавливаем сконвертированный битмап.
     thread_local HWND g_staticImageReentryGuard = nullptr;
@@ -122,7 +123,7 @@ namespace WndCompat
         WndCompat::TryRegisterTextGlowClientWithGlassCore(hWnd);
 
         {
-            std::lock_guard lock(g_staticMutex);
+            GlassLockGuard lock(g_staticMutex);
             g_staticWindows.push_back(hWnd);
         }
 
@@ -139,7 +140,7 @@ namespace WndCompat
         GlassShared::GlassUnmarkWindow(hWnd);
 
         {
-            std::lock_guard lock(g_staticMutex);
+            GlassLockGuard lock(g_staticMutex);
             auto it = std::find(g_staticWindows.begin(), g_staticWindows.end(), hWnd);
             if (it != g_staticWindows.end())
                 g_staticWindows.erase(it);
@@ -154,7 +155,7 @@ namespace WndCompat
 
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_staticMutex);
+            GlassLockGuard lock(g_staticMutex);
             windows.swap(g_staticWindows);
         }
 
@@ -183,7 +184,7 @@ namespace WndCompat
             return;
 
         {
-            std::lock_guard lock(g_staticImageMutex);
+            GlassLockGuard lock(g_staticImageMutex);
             if (std::find(g_staticImageWindows.begin(), g_staticImageWindows.end(), hWnd)
                 != g_staticImageWindows.end())
                 return;
@@ -196,7 +197,7 @@ namespace WndCompat
         }
 
         {
-            std::lock_guard lock(g_staticImageMutex);
+            GlassLockGuard lock(g_staticImageMutex);
             g_staticImageWindows.push_back(hWnd);
         }
 
@@ -219,7 +220,7 @@ namespace WndCompat
     void StaticImage_Detach(HWND hWnd)
     {
         {
-            std::lock_guard lock(g_staticImageMutex);
+            GlassLockGuard lock(g_staticImageMutex);
             auto it = std::find(g_staticImageWindows.begin(), g_staticImageWindows.end(), hWnd);
             if (it != g_staticImageWindows.end())
                 g_staticImageWindows.erase(it);
@@ -235,7 +236,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_staticImageMutex);
+            GlassLockGuard lock(g_staticImageMutex);
             windows.swap(g_staticImageWindows);
         }
 

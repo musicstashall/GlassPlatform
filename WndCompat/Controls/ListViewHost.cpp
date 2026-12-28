@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "ListViewHost.h"
 #include <WndCompat.h>
 #include <GlassControlKind.h>
@@ -14,7 +15,7 @@
 namespace
 {
     std::vector<HWND> g_listViewWindows;
-    std::mutex        g_listViewMutex;
+    GlassMutex        g_listViewMutex;
 
     // Десктопный ListView (иконки рабочего стола) — родитель SHELLDLL_DefView.
     // Его рендеринг идёт через DComp/DWM и несовместим с нашими PatBlt(BLACKNESS) хуками.
@@ -78,7 +79,7 @@ namespace WndCompat
         const auto existingKind = GlassGetWindowKind(hWnd);
         bool tracked = false;
         {
-            std::lock_guard lock(g_listViewMutex);
+            GlassLockGuard lock(g_listViewMutex);
             tracked = std::find(g_listViewWindows.begin(), g_listViewWindows.end(), hWnd)
                 != g_listViewWindows.end();
         }
@@ -95,7 +96,7 @@ namespace WndCompat
 
         if (!tracked)
         {
-            std::lock_guard lock(g_listViewMutex);
+            GlassLockGuard lock(g_listViewMutex);
             if (std::find(g_listViewWindows.begin(), g_listViewWindows.end(), hWnd)
                 == g_listViewWindows.end())
             {
@@ -117,7 +118,7 @@ namespace WndCompat
         GlassShared::GlassUnmarkWindow(hWnd);
 
         {
-            std::lock_guard lock(g_listViewMutex);
+            GlassLockGuard lock(g_listViewMutex);
             auto it = std::find(g_listViewWindows.begin(), g_listViewWindows.end(), hWnd);
             if (it != g_listViewWindows.end())
                 g_listViewWindows.erase(it);
@@ -128,7 +129,7 @@ namespace WndCompat
 
     bool ListView_IsTracked(HWND hWnd) noexcept
     {
-        std::lock_guard lock(g_listViewMutex);
+        GlassLockGuard lock(g_listViewMutex);
         return std::find(g_listViewWindows.begin(), g_listViewWindows.end(), hWnd)
             != g_listViewWindows.end();
     }
@@ -137,7 +138,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_listViewMutex);
+            GlassLockGuard lock(g_listViewMutex);
             windows.swap(g_listViewWindows);
         }
 
@@ -159,7 +160,7 @@ namespace WndCompat
 
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_listViewMutex);
+            GlassLockGuard lock(g_listViewMutex);
             windows = g_listViewWindows;
         }
 

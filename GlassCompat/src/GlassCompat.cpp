@@ -1,5 +1,6 @@
-﻿#include "CompatPch.h"
+#include "CompatPch.h"
 #include "GlassCompat.h"
+#include "GlassSync.h"
 #include "PatchStore.h"
 #include <windows.h>
 #include <dwmapi.h>
@@ -535,8 +536,8 @@ namespace
     // Заменяет старый ReadModeForPid, который зависел от GlassPlatform.
     static Shared::InjectionMode ReadModeFromRegistry()
     {
-        static std::once_flag s_initFlag;
-        std::call_once(s_initFlag, []() { AttachList::Initialize(); });
+        static GlassOnce s_initFlag;
+        GlassCallOnce(s_initFlag, []() { AttachList::Initialize(); });
 
         std::wstring processName = GetProcessNameLower();
         Shared::InjectionMode mode = AttachList::GetProcessMode(processName);
@@ -3486,8 +3487,8 @@ namespace
 
     void StartCwUnloadWatcher() noexcept
     {
-        static std::once_flag s_cwUnloadOnce;
-        std::call_once(s_cwUnloadOnce, []() noexcept
+        static GlassOnce s_cwUnloadOnce;
+        GlassCallOnce(s_cwUnloadOnce, []() noexcept
         {
             if (!Shared::RootBackdropPolicy::IsCoreWindowHostProcess())
                 return;
@@ -3708,7 +3709,7 @@ namespace
     void StartMinimalUnloadWatcher(ULONGLONG path) noexcept
     {
         // R12c: регистрация слота отделена от создания потока. Раньше всё лежало внутри
-        // std::call_once, и первый вызов (страховка path=4 из DllMain) навсегда «съедал»
+        // GlassCallOnce (INIT_ONCE), и первый вызов (страховка path=4 из DllMain) навсегда «съедал»
         // право записать более точный путь. Из-за этого процессы из ProcessBlockList и
         // Forbidden больше не помечались Rejected* и пропадали из списка «отвергнутых».
         // Теперь поток создаётся один раз, а слот уточняется при каждом обращении
@@ -3757,8 +3758,8 @@ namespace
             }
         }
 
-        static std::once_flag s_minimalUnloadOnce;
-        std::call_once(s_minimalUnloadOnce, [path]() noexcept
+        static GlassOnce s_minimalUnloadOnce;
+        GlassCallOnce(s_minimalUnloadOnce, [path]() noexcept
         {
             HMODULE hRef = nullptr;
             if (!GetModuleHandleExW(

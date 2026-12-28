@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Windows.h>
+#include "GlassSync.h"
 #include <atomic>
 #include <cstdint>
 #include <map>
@@ -115,7 +116,7 @@ namespace TaskbarCompat
 
         Registry::Settings m_settings;
         std::shared_ptr<RegistryState> m_state{ std::make_shared<RegistryState>() };
-        mutable std::mutex m_mx;
+        mutable GlassMutex m_mx;
         std::map<InstanceHandle, std::shared_ptr<PanelSlot>> m_panels;
         std::atomic<unsigned> m_unresolved{ 0 };
         // Theme Recapture при закрытых меню (пустой m_panels) — лог

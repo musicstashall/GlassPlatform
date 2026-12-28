@@ -1,6 +1,7 @@
 // Реестр: полупрозрачная отрисовка темы (DrawThemeBackgroundWithConstantAlpha).
 
 #include "CorePch.h"
+#include "GlassSync.h"
 #include <commctrl.h>
 #include <Subsystems/ThemePaintRegistry.h>
 #include <Subsystems/RenderText.h>
@@ -81,11 +82,11 @@ namespace GlassCore::ThemePaint
         std::atomic<std::uintptr_t> g_cachedForegroundHwnd{ 0 };
 
         // Состояние WM_NCACTIVATE по root — только в GlassCore.dll (не путать с RootNcActiveCache в других PE).
-        std::shared_mutex                       g_themeRootNcMutex;
+        GlassRWMutex                       g_themeRootNcMutex;
         std::unordered_map<std::uintptr_t, bool> g_themeRootNcActive;
 
         // Реестр HWND с theme-chrome (Button / Combo / Tab) по chrome-root (WinForms_Window или GA_ROOT).
-        std::mutex                                                       g_chromeByRootMutex;
+        GlassMutex                                                       g_chromeByRootMutex;
         std::unordered_map<std::uintptr_t, std::unordered_set<std::uintptr_t>> g_chromeHwndByRoot;
 
         void SoftInvalidateTabThemedChromeClient(HWND hTab) noexcept;
@@ -280,7 +281,7 @@ namespace GlassCore::ThemePaint
                 return true;
 
             {
-                std::shared_lock lk(g_themeRootNcMutex);
+                GlassSharedLock lk(g_themeRootNcMutex);
                 const auto it = g_themeRootNcActive.find(reinterpret_cast<std::uintptr_t>(rootChrome));
                 if (it != g_themeRootNcActive.end())
                     return it->second;
@@ -391,7 +392,7 @@ namespace GlassCore::ThemePaint
             if (!newBucket)
                 return;
 
-            std::lock_guard lock(g_chromeByRootMutex);
+            GlassLockGuard lock(g_chromeByRootMutex);
             const HWND oldBucket = FindThemedChromeClientBucketLocked(hControl);
             if (!oldBucket || oldBucket == newBucket)
                 return;
@@ -411,7 +412,7 @@ namespace GlassCore::ThemePaint
 
             std::vector<HWND> controls;
             {
-                std::lock_guard lock(g_chromeByRootMutex);
+                GlassLockGuard lock(g_chromeByRootMutex);
                 for (const auto& entry : g_chromeHwndByRoot)
                 {
                     for (const std::uintptr_t hKey : entry.second)
@@ -461,7 +462,7 @@ namespace GlassCore::ThemePaint
             const std::uintptr_t rootKey = reinterpret_cast<std::uintptr_t>(bucket);
             const std::uintptr_t hKey     = reinterpret_cast<std::uintptr_t>(hControl);
             {
-                std::lock_guard lock(g_chromeByRootMutex);
+                GlassLockGuard lock(g_chromeByRootMutex);
                 g_chromeHwndByRoot[rootKey].insert(hKey);
 
                 wchar_t cls[128]{};
@@ -482,7 +483,7 @@ namespace GlassCore::ThemePaint
         {
             if (!hControl)
                 return;
-            std::lock_guard lock(g_chromeByRootMutex);
+            GlassLockGuard lock(g_chromeByRootMutex);
             if (IsWindow(hControl))
             {
                 const HWND bucket = ResolveThemedChromeRegistryRoot(hControl);
@@ -514,13 +515,13 @@ namespace GlassCore::ThemePaint
         {
             if (!hRoot)
                 return;
-            std::lock_guard lock(g_chromeByRootMutex);
+            GlassLockGuard lock(g_chromeByRootMutex);
             (void)g_chromeHwndByRoot.erase(reinterpret_cast<std::uintptr_t>(hRoot));
         }
 
         void ClearThemedChromeRegistryImpl() noexcept
         {
-            std::lock_guard lock(g_chromeByRootMutex);
+            GlassLockGuard lock(g_chromeByRootMutex);
             g_chromeHwndByRoot.clear();
         }
 
@@ -532,7 +533,7 @@ namespace GlassCore::ThemePaint
                 return 0;
             std::vector<HWND> copy;
             {
-                std::lock_guard lock(g_chromeByRootMutex);
+                GlassLockGuard lock(g_chromeByRootMutex);
                 const auto it = g_chromeHwndByRoot.find(reinterpret_cast<std::uintptr_t>(hRoot));
                 if (it == g_chromeHwndByRoot.end())
                 {
@@ -580,7 +581,7 @@ namespace GlassCore::ThemePaint
                 buckets.push_back(hRoot);
 
             {
-                std::lock_guard lock(g_chromeByRootMutex);
+                GlassLockGuard lock(g_chromeByRootMutex);
                 for (const auto& entry : g_chromeHwndByRoot)
                 {
                     const HWND bucket = reinterpret_cast<HWND>(entry.first);
@@ -619,7 +620,7 @@ namespace GlassCore::ThemePaint
             std::size_t pass2Orphans = 0;
             std::vector<Pass2OrphanEntry> pass2OrphansList;
             {
-                std::lock_guard lock(g_chromeByRootMutex);
+                GlassLockGuard lock(g_chromeByRootMutex);
                 for (const auto& entry : g_chromeHwndByRoot)
                 {
                     const HWND bucketHwnd = reinterpret_cast<HWND>(entry.first);
@@ -1279,7 +1280,7 @@ namespace GlassCore::ThemePaint
         {
             if (const HWND a = GetAncestor(hRoot, GA_ROOT))
                 gaRoot = a;
-            std::unique_lock lk(g_themeRootNcMutex);
+            GlassUniqueLock lk(g_themeRootNcMutex);
             g_themeRootNcActive[reinterpret_cast<std::uintptr_t>(gaRoot)] = ncActivateFromWmNcActivate;
         }
 
@@ -1333,14 +1334,14 @@ namespace GlassCore::ThemePaint
     {
         if (!hRoot)
             return;
-        std::unique_lock lk(g_themeRootNcMutex);
+        GlassUniqueLock lk(g_themeRootNcMutex);
         (void)g_themeRootNcActive.erase(reinterpret_cast<std::uintptr_t>(hRoot));
         RemoveThemedChromeClientsForRootImpl(hRoot);
     }
 
     void ClearAllThemePaintRootNcState() noexcept
     {
-        std::unique_lock lk(g_themeRootNcMutex);
+        GlassUniqueLock lk(g_themeRootNcMutex);
         g_themeRootNcActive.clear();
         ClearThemedChromeRegistryImpl();
     }

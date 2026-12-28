@@ -1,4 +1,5 @@
 #include "UiPch.h"
+#include "GlassSync.h"
 #include "xaml/UiTapSite.hpp"
 #include "xaml/UiVisualTreeWatcher.hpp"
 #include "xaml/XamlComLifetime.hpp"
@@ -18,7 +19,7 @@ namespace UICompat
 {
     namespace
     {
-        std::mutex g_sessionMx;
+        GlassMutex g_sessionMx;
         UiVisualTreeWatcher* g_activeWatcher{ nullptr };
         IVisualTreeService3* g_activeVts{ nullptr };
         std::atomic<bool> g_setSiteBusy{ false };
@@ -61,7 +62,7 @@ namespace UICompat
 
             UiVisualTreeWatcher* watcher = nullptr;
             {
-                std::lock_guard lock(g_sessionMx);
+                GlassLockGuard lock(g_sessionMx);
                 watcher = g_activeWatcher;
                 if (watcher)
                     watcher->AddRef();
@@ -119,7 +120,7 @@ namespace UICompat
 
             UiVisualTreeWatcher* watcher = nullptr;
             {
-                std::lock_guard lock(g_sessionMx);
+                GlassLockGuard lock(g_sessionMx);
                 watcher = g_activeWatcher;
                 if (watcher)
                     watcher->AddRef();
@@ -171,7 +172,7 @@ namespace UICompat
                     return 0;
                 UiVisualTreeWatcher* watcher = nullptr;
                 {
-                    std::lock_guard lock(g_sessionMx);
+                    GlassLockGuard lock(g_sessionMx);
                     watcher = g_activeWatcher;
                     if (watcher)
                         watcher->AddRef();
@@ -197,7 +198,7 @@ namespace UICompat
                     return 0;
                 UiVisualTreeWatcher* watcher = nullptr;
                 {
-                    std::lock_guard lock(g_sessionMx);
+                    GlassLockGuard lock(g_sessionMx);
                     watcher = g_activeWatcher;
                     if (watcher)
                         watcher->AddRef();
@@ -378,7 +379,7 @@ namespace UICompat
         } busyGuard;
 
         {
-            std::lock_guard lock(g_sessionMx);
+            GlassLockGuard lock(g_sessionMx);
             if (g_activeWatcher)
                 return E_UNEXPECTED;
         }
@@ -459,7 +460,7 @@ namespace UICompat
                     if (SUCCEEDED(hr) && !IsTapShutdownRequested())
                     {
                         {
-                            std::lock_guard lock(g_sessionMx);
+                            GlassLockGuard lock(g_sessionMx);
                             g_activeWatcher = j->watcher;
                             g_activeVts = j->vts;
                         }
@@ -550,7 +551,7 @@ namespace UICompat
         }
 
         {
-            std::lock_guard lock(g_sessionMx);
+            GlassLockGuard lock(g_sessionMx);
             g_activeWatcher = watcher;
             g_activeVts = vts3;
         }
@@ -616,7 +617,7 @@ namespace UICompat
         UiVisualTreeWatcher* watcher = nullptr;
         IVisualTreeService3* vts = nullptr;
         {
-            std::lock_guard lock(g_sessionMx);
+            GlassLockGuard lock(g_sessionMx);
             watcher = g_activeWatcher;
             vts = g_activeVts;
             g_activeWatcher = nullptr;
@@ -819,7 +820,7 @@ namespace UICompat
             return;
         UiVisualTreeWatcher* watcher = nullptr;
         {
-            std::lock_guard lock(g_sessionMx);
+            GlassLockGuard lock(g_sessionMx);
             watcher = g_activeWatcher;
             if (watcher)
                 watcher->AddRef();

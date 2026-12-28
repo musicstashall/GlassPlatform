@@ -1,4 +1,5 @@
 #include "UiPch.h"
+#include "GlassSync.h"
 #include "xaml/ShellSurfacePanelRegistry.hpp"
 #include "xaml/UiTapSite.hpp"
 #include "xaml/brushes/XamlBackdropFactory.hpp"
@@ -91,7 +92,7 @@ namespace UICompat
 
     unsigned ShellSurfacePanelRegistry::PanelCount() const noexcept
     {
-        std::lock_guard lock(m_mx);
+        GlassLockGuard lock(m_mx);
         return static_cast<unsigned>(m_panels.size());
     }
 
@@ -540,7 +541,7 @@ namespace UICompat
         Registry::Settings settingsCopy{};
         std::vector<std::shared_ptr<PanelSlot>> pending;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             settingsCopy = m_settings;
             pending.reserve(m_panels.size());
             for (auto& [h, s] : m_panels)
@@ -603,7 +604,7 @@ namespace UICompat
         // После снятия flushing — один Post на оставшиеся fail (не storm из Prepare).
         bool needRepost = false;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             for (auto& [h, s] : m_panels)
             {
                 (void)h;
@@ -632,7 +633,7 @@ namespace UICompat
             // На стеке Advise/VTC — только сохранить Border. Никаких Name()/Background()/
             // EnsureMarshal/Composition: это может сорвать Advise через SEH.
             {
-                std::lock_guard lock(m_mx);
+                GlassLockGuard lock(m_mx);
                 auto& ref = m_panels[handle];
                 if (!ref)
                     ref = std::make_shared<PanelSlot>();
@@ -681,7 +682,7 @@ namespace UICompat
     {
         std::shared_ptr<PanelSlot> slot;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             const auto it = m_panels.find(handle);
             if (it == m_panels.end())
                 return;
@@ -698,7 +699,7 @@ namespace UICompat
 
         std::map<InstanceHandle, std::shared_ptr<PanelSlot>> copy;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             copy.swap(m_panels);
         }
 
@@ -722,7 +723,7 @@ namespace UICompat
         std::vector<std::shared_ptr<PanelSlot>> slots;
         Registry::Settings settings{};
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             settings = m_settings;
             slots.reserve(m_panels.size());
             for (auto& [h, s] : m_panels)
@@ -741,13 +742,13 @@ namespace UICompat
         if (m_state->shutdown.load(std::memory_order_acquire))
             return;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             m_settings = settings;
         }
 
         std::vector<std::shared_ptr<PanelSlot>> slots;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             slots.reserve(m_panels.size());
             for (auto& [h, s] : m_panels)
             {
@@ -798,7 +799,7 @@ namespace UICompat
         if (m_state->shutdown.load(std::memory_order_acquire))
             return;
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             m_settings = settings;
             for (auto& [h, s] : m_panels)
             {
@@ -818,7 +819,7 @@ namespace UICompat
     void ShellSurfacePanelRegistry::UpdateSettings(Registry::Settings settings) noexcept
     {
         {
-            std::lock_guard lock(m_mx);
+            GlassLockGuard lock(m_mx);
             m_settings = settings;
         }
         ReapplyPatchedBrushes();

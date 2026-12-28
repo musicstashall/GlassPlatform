@@ -15,6 +15,7 @@
 //   в themed-сессии подменяем на BLACK_BRUSH, иначе под полупрозрачными язычками проступает серая кисть.
 
 #include "CorePch.h"
+#include "GlassSync.h"
 
 #include <Hooks/Tab.h>
 #include <Subsystems/PaintDispatcher.h>
@@ -109,7 +110,7 @@ namespace GlassCore::TabControl
         }
 
         // Ленивый сэмпл при пустом кэше (Root шлёт Refresh через GlassCore::OnRootWmThemeChangedForTabChroma).
-        static std::mutex g_tabChromaLazyMutex;
+        static GlassMutex g_tabChromaLazyMutex;
 
         // true + outKey: есть реальный сэмпл. Нет сэмпла (и после lazy) — false, хрома не делаем.
         [[nodiscard]] bool TryGetTabChromaKeyForTis1Based(
@@ -151,7 +152,7 @@ namespace GlassCore::TabControl
             }
 
             {
-                std::lock_guard<std::mutex> lock(g_tabChromaLazyMutex);
+                GlassLockGuard<GlassMutex> lock(g_tabChromaLazyMutex);
                 if (readSlot(tis1Based) || (tis1Based != 1 && readSlot(1)))
                 {
                     logNewSerial(tis1Based);

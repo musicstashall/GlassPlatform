@@ -1441,6 +1441,7 @@
   <data name="Toast_CrashReportTitle" xml:space="preserve"><value>Crash report generated</value></data>
   <data name="Toast_CrashReportActionOpen" xml:space="preserve"><value>Open report</value></data>
   <data name="Toast_CrashReportActionFolder" xml:space="preserve"><value>Open folder</value></data>
+  <data name="Toast_CrashReportActionExclude" xml:space="preserve"><value>Exclude process from Glass</value></data>
   <data name="Toast_UpdateTitleFormat" xml:space="preserve"><value>{0} update available</value></data>
   <data name="Toast_UpdateBodySimpleFormat" xml:space="preserve"><value>New version {0} is available</value></data>
   <data name="Toast_UpdateActionOpenChangelog" xml:space="preserve"><value>Open changelog</value></data>

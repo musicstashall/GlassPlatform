@@ -1,4 +1,5 @@
 #include "TaskbarPch.h"
+#include "GlassSync.h"
 #include "xaml/TaskbarVisualTreeWatcher.hpp"
 #include "xaml/TaskbarBackgroundRegistry.hpp"
 #include "xaml/InputSwitchPanelRegistry.hpp"
@@ -217,7 +218,7 @@ namespace TaskbarCompat
         InstanceHandle elementHandle,
         bool isBackgroundFill) noexcept
     {
-        std::lock_guard lock(m_pendingMx);
+        GlassLockGuard lock(m_pendingMx);
         for (const PendingRectanglePatch& p : m_pendingRectangles)
         {
             if (p.element == elementHandle && p.isBackgroundFill == isBackgroundFill)
@@ -234,7 +235,7 @@ namespace TaskbarCompat
     {
         std::vector<PendingRectanglePatch> pending;
         {
-            std::lock_guard lock(m_pendingMx);
+            GlassLockGuard lock(m_pendingMx);
             pending.swap(m_pendingRectangles);
         }
         for (const PendingRectanglePatch& p : pending)

@@ -1,4 +1,5 @@
 #include "CompatPch.h"
+#include "GlassSync.h"
 
 #include "PatchStore.h"
 
@@ -16,7 +17,7 @@ namespace GlassCompat::PatchStore
 {
     namespace
     {
-        std::mutex g_mutex;
+        GlassMutex g_mutex;
         std::shared_ptr<const Snapshot> g_permanent; // из индекса хоста
         std::shared_ptr<const Snapshot> g_active;    // постоянный или временный
 
@@ -73,14 +74,14 @@ namespace GlassCompat::PatchStore
             // процесс работает штатно без патчей. Локального разбора нет.
             DebugLog(L"[GlassCompat][Patch] no valid host patch index — empty snapshot");
         }
-        std::lock_guard lock(g_mutex);
+        GlassLockGuard lock(g_mutex);
         g_permanent = snapshot;
         g_active = snapshot;
     }
 
     std::shared_ptr<const Snapshot> GetSnapshot() noexcept
     {
-        std::lock_guard lock(g_mutex);
+        GlassLockGuard lock(g_mutex);
         return g_active;
     }
 
@@ -98,20 +99,20 @@ namespace GlassCompat::PatchStore
         auto snapshot = std::make_shared<Snapshot>();
         snapshot->temp = true;
         snapshot->docs.push_back(std::move(doc));
-        std::lock_guard lock(g_mutex);
+        GlassLockGuard lock(g_mutex);
         g_active = snapshot;
         return true;
     }
 
     void ClearTemp()
     {
-        std::lock_guard lock(g_mutex);
+        GlassLockGuard lock(g_mutex);
         g_active = g_permanent;
     }
 
     bool ProcessMatches() noexcept
     {
-        std::lock_guard lock(g_mutex);
+        GlassLockGuard lock(g_mutex);
         return g_active && !g_active->docs.empty();
     }
 } // namespace GlassCompat::PatchStore

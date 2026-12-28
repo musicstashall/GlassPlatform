@@ -1,6 +1,7 @@
 // Keep the state independent of WinUI and compilable by the portable C# harness.
 #pragma warning disable 8600, 8601, 8602, 8603, 8604, 8618, 8625
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -201,6 +202,9 @@ namespace GlassSettings.Services
             return range != null && string.Equals(range.Unit, "bytes", StringComparison.OrdinalIgnoreCase);
         }
 
+        // [DoesNotReturn]: потоковый анализ после гарда знает, что ветка
+        // с Restart никогда не продолжается, и сужает long? через .Value.
+        [DoesNotReturn]
         private void Restart(string message)
         {
             Reset();

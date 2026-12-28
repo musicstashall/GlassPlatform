@@ -212,8 +212,8 @@ public:
             if(sid.rfind(L"S-1-5-21-",0)!=0&&sid.rfind(L"S-1-12-1-",0)!=0)continue;
             bool skipped=false;
             if(loadedUsersOnly_)for(const auto& entry:skippedProfiles_)if(entry.first==sid){
-                const LONG status=LoadedSidPresence(sid);
-                if(status!=ERROR_FILE_NOT_FOUND){detail=sid+L": previously missing HKEY_USERS key appeared or became inaccessible; rebuild the plan";return false;}
+                const LONG presence=LoadedSidPresence(sid);
+                if(presence!=ERROR_FILE_NOT_FOUND){detail=sid+L": previously missing HKEY_USERS key appeared or became inaccessible; rebuild the plan";return false;}
                 skipped=true;break;
             }
             if(skipped)continue;

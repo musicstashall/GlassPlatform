@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 
 #include "GlassPatchRegistry.h"
 
@@ -62,11 +63,11 @@ namespace WndCompat::GlassPatchRegistry
             bool hasGlobal = false;
         };
 
-        std::mutex g_snapshotMutex;
+        GlassMutex g_snapshotMutex;
         std::shared_ptr<const Snapshot> g_snapshot;
 
         // Предпросмотр студии по HWND (PatchSession): высший приоритет классификации.
-        std::mutex g_previewMutex;
+        GlassMutex g_previewMutex;
         std::shared_ptr<const Snapshot> g_previewSnapshot;
         HWND g_previewHwnd = nullptr;
         std::string g_previewJsonUtf8;
@@ -75,7 +76,7 @@ namespace WndCompat::GlassPatchRegistry
         ULONGLONG g_sessionOpenedTick = 0;
         bool g_sessionTimerRunning = false;
 
-        std::mutex g_infoMutex;
+        GlassMutex g_infoMutex;
         std::unordered_map<DWORD, ProcessInfo> g_info;
 
 
@@ -339,7 +340,7 @@ namespace WndCompat::GlassPatchRegistry
             std::shared_ptr<const Snapshot> preview;
             BuildPreviewSnapshot(doc, preview);
             {
-                std::lock_guard lock(g_previewMutex);
+                GlassLockGuard lock(g_previewMutex);
                 g_previewSnapshot = preview;
                 g_previewHwnd = hwnd;
                 g_previewJsonUtf8 = json;
@@ -352,7 +353,7 @@ namespace WndCompat::GlassPatchRegistry
             EnsureGetMsgHookForHwnd(hwnd);
             if (!PostMessageW(hwnd, WM_GLASS_FORCE_REATTACH, 0, 0))
             {
-                std::lock_guard lock(g_previewMutex);
+                GlassLockGuard lock(g_previewMutex);
                 g_previewSnapshot.reset();
                 g_previewHwnd = nullptr;
                 g_previewJsonUtf8.clear();
@@ -429,7 +430,7 @@ namespace WndCompat::GlassPatchRegistry
         {
             HWND hwnd = nullptr;
             {
-                std::lock_guard lock(g_previewMutex);
+                GlassLockGuard lock(g_previewMutex);
                 hwnd = g_previewHwnd;
                 g_previewSnapshot.reset();
                 g_previewHwnd = nullptr;
@@ -454,7 +455,7 @@ namespace WndCompat::GlassPatchRegistry
         ProcessInfo LookupInfo(DWORD pid)
         {
             {
-                std::lock_guard lock(g_infoMutex);
+                GlassLockGuard lock(g_infoMutex);
                 const auto it = g_info.find(pid);
                 if (it != g_info.end())
                     return it->second;
@@ -463,7 +464,7 @@ namespace WndCompat::GlassPatchRegistry
             std::wstring path;
             if (ProcessPath(pid, path))
                 info.exeLower = BaseLower(path);
-            std::lock_guard lock(g_infoMutex);
+            GlassLockGuard lock(g_infoMutex);
             if (g_info.size() > 2048)
                 g_info.clear();
             auto& slot = g_info[pid];
@@ -501,9 +502,9 @@ namespace WndCompat::GlassPatchRegistry
 
         void Publish(std::shared_ptr<const Snapshot> next)
         {
-            std::lock_guard lock(g_snapshotMutex);
+            GlassLockGuard lock(g_snapshotMutex);
             g_snapshot = std::move(next);
-            std::lock_guard infoLock(g_infoMutex);
+            GlassLockGuard infoLock(g_infoMutex);
             g_info.clear();
         }
 
@@ -694,7 +695,7 @@ namespace WndCompat::GlassPatchRegistry
 
         bool previewActive = false;
         {
-            std::lock_guard lock(g_previewMutex);
+            GlassLockGuard lock(g_previewMutex);
             previewActive = g_previewHwnd == hwnd && g_previewSnapshot != nullptr;
         }
 
@@ -770,7 +771,7 @@ namespace WndCompat::GlassPatchRegistry
     {
         try
         {
-            std::lock_guard lock(g_previewMutex);
+            GlassLockGuard lock(g_previewMutex);
             if (!hwnd || g_previewHwnd != hwnd || g_previewJsonUtf8.empty())
                 return false;
             outJson = g_previewJsonUtf8;
@@ -821,13 +822,13 @@ namespace WndCompat::GlassPatchRegistry
                 return result;
             auto snapshot = [&]()
             {
-                std::lock_guard lock(g_snapshotMutex);
+                GlassLockGuard lock(g_snapshotMutex);
                 return g_snapshot;
             }();
             const bool hasFileSnapshot = snapshot && !snapshot->entries.empty();
             bool hasPreview = false;
             {
-                std::lock_guard lock(g_previewMutex);
+                GlassLockGuard lock(g_previewMutex);
                 hasPreview = g_previewSnapshot != nullptr;
             }
             if (!hasFileSnapshot && !hasPreview)
@@ -847,7 +848,7 @@ namespace WndCompat::GlassPatchRegistry
             // PatchSession preview: самый высокий приоритет (выше файлового снапшота).
             // Привязан к конкретному HWND: другие окна preview не видят.
             {
-                std::lock_guard lock(g_previewMutex);
+                GlassLockGuard lock(g_previewMutex);
                 if (g_previewHwnd == hwnd && g_previewSnapshot)
                 {
                     for (const auto& e : g_previewSnapshot->entries)

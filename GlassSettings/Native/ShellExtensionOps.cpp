@@ -1,4 +1,5 @@
 #include <Windows.h>
+#include "GlassSync.h"
 
 #include <DebugLog.h>
 #include <GlassModulePath.h>
@@ -323,8 +324,8 @@ namespace
 
     void CleanupLegacySparseKnownFlags() noexcept
     {
-        static std::once_flag once;
-        std::call_once(once, []() noexcept
+        static GlassOnce once;
+        GlassCallOnce(once, []() noexcept
         {
             // Устаревший hive placement (Win32-конфигуратор); удаляем флаг sparse после миграции.
             static constexpr wchar_t kLegacyPlacementHive[] = L"Software\\GlassProject\\GlassConfig";

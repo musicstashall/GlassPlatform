@@ -1446,6 +1446,7 @@
   <data name="Toast_CrashReportTitle" xml:space="preserve"><value>Отчёт о падении сформирован</value></data>
   <data name="Toast_CrashReportActionOpen" xml:space="preserve"><value>Открыть отчёт</value></data>
   <data name="Toast_CrashReportActionFolder" xml:space="preserve"><value>Открыть папку</value></data>
+  <data name="Toast_CrashReportActionExclude" xml:space="preserve"><value>Исключить процесс из Glass</value></data>
   <data name="Toast_UpdateTitleFormat" xml:space="preserve"><value>Доступно обновление {0}</value></data>
   <data name="Toast_UpdateBodySimpleFormat" xml:space="preserve"><value>Вышла новая версия {0}</value></data>
   <data name="Toast_UpdateActionOpenChangelog" xml:space="preserve"><value>Открыть изменения</value></data>

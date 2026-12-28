@@ -1,6 +1,7 @@
 // Windows.UI.Composition.DesktopWindowContentBridge под Shell_TrayWnd: без субкласса HWND.
 // Уведомление TaskbarCompat (IXDE по событию), зеркало WinUiDesktopBridge → ExplorerCompat.
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "WinUiBridge/WinUiContentBridgeHost.h"
 
 #include <DebugLog.h>
@@ -18,7 +19,7 @@ namespace
 
     constexpr unsigned kMaxPendingBridges = 32;
 
-    std::mutex                          g_bridgeMutex;
+    GlassMutex                          g_bridgeMutex;
     std::vector<HWND>                   g_bridgeWindows;
     std::vector<HWND>                   g_pendingBridgeHwnds;
     TaskbarCompatNotifyContentBridgeFn  g_pfnNotifyTaskbarBridge = nullptr;
@@ -109,7 +110,7 @@ namespace WndCompat
 
     void WinUi_ResetTaskbarCompatNotifyProcCache() noexcept
     {
-        std::lock_guard lock(g_bridgeMutex);
+        GlassLockGuard lock(g_bridgeMutex);
         g_pfnNotifyTaskbarBridge     = nullptr;
         g_pfnNotifyTrayTrackBar      = nullptr;
         g_pfnReleaseInterest         = nullptr;
@@ -124,7 +125,7 @@ namespace WndCompat
 
         decltype(g_pfnNotifyTrayTrackBar) pfn = nullptr;
         {
-            std::lock_guard lock(g_bridgeMutex);
+            GlassLockGuard lock(g_bridgeMutex);
             RefreshTaskbarExportsUnlocked(/*forceReload=*/true);
             pfn = g_pfnNotifyTrayTrackBar;
         }
@@ -142,7 +143,7 @@ namespace WndCompat
     {
         if (!IsUnderShellTrayRoot(hWnd))
             return;
-        std::lock_guard lock(g_bridgeMutex);
+        GlassLockGuard lock(g_bridgeMutex);
         RefreshTaskbarExportsUnlocked(/*forceReload=*/false);
         CallReleaseTaskbarInterestUnlocked();
     }
@@ -163,7 +164,7 @@ namespace WndCompat
 
         std::vector<HWND> toReattach;
         {
-            std::lock_guard lock(g_bridgeMutex);
+            GlassLockGuard lock(g_bridgeMutex);
             RefreshTaskbarExportsUnlocked(/*forceReload=*/true);
             g_pendingBridgeHwnds.clear();
             g_bridgeWindows.swap(toReattach);
@@ -185,7 +186,7 @@ namespace WndCompat
 
         TaskbarCompatNotifyContentBridgeFn pfn = nullptr;
         {
-            std::lock_guard lock(g_bridgeMutex);
+            GlassLockGuard lock(g_bridgeMutex);
             RefreshTaskbarExportsUnlocked(/*forceReload=*/false);
 
             if (!g_pfnNotifyTaskbarBridge)
@@ -225,7 +226,7 @@ namespace WndCompat
 
         if (!notifyAccepted)
         {
-            std::lock_guard lock(g_bridgeMutex);
+            GlassLockGuard lock(g_bridgeMutex);
             RefreshTaskbarExportsUnlocked(/*forceReload=*/false);
             if (!g_pfnNotifyTaskbarBridge)
                 return;
@@ -251,7 +252,7 @@ namespace WndCompat
         }
 
         {
-            std::lock_guard lock(g_bridgeMutex);
+            GlassLockGuard lock(g_bridgeMutex);
             if (std::find(g_bridgeWindows.begin(), g_bridgeWindows.end(), hWnd) == g_bridgeWindows.end())
                 g_bridgeWindows.push_back(hWnd);
         }
@@ -300,7 +301,7 @@ namespace WndCompat
     {
         bool hadActiveBridge = false;
         {
-            std::lock_guard lock(g_bridgeMutex);
+            GlassLockGuard lock(g_bridgeMutex);
             const auto it = std::find(g_bridgeWindows.begin(), g_bridgeWindows.end(), hWnd);
             if (it != g_bridgeWindows.end())
             {
@@ -313,7 +314,7 @@ namespace WndCompat
         }
         if (hadActiveBridge && IsUnderShellTrayRoot(hWnd))
         {
-            std::lock_guard lock(g_bridgeMutex);
+            GlassLockGuard lock(g_bridgeMutex);
             CallReleaseTaskbarInterestUnlocked();
         }
     }
@@ -322,7 +323,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_bridgeMutex);
+            GlassLockGuard lock(g_bridgeMutex);
             windows.swap(g_bridgeWindows);
             g_pendingBridgeHwnds.clear();
         }
@@ -333,7 +334,7 @@ namespace WndCompat
         {
             if (w && IsUnderShellTrayRoot(w))
             {
-                std::lock_guard lock(g_bridgeMutex);
+                GlassLockGuard lock(g_bridgeMutex);
                 CallReleaseTaskbarInterestUnlocked();
             }
         }
@@ -352,7 +353,7 @@ namespace WndCompat
         TaskbarCompatNotifyContentBridgeFn pfn = nullptr;
 
         {
-            std::lock_guard lock(g_bridgeMutex);
+            GlassLockGuard lock(g_bridgeMutex);
             RefreshTaskbarExportsUnlocked(/*forceReload=*/true);
             pfn = g_pfnNotifyTaskbarBridge;
             pending.swap(g_pendingBridgeHwnds);
@@ -361,7 +362,7 @@ namespace WndCompat
         if (!pfn)
         {
             DebugLog(DBG_WARNING, L"[WndCompat][WinUiContentBridge] FlushPending: экспорт Notify недоступен");
-            std::lock_guard lock(g_bridgeMutex);
+            GlassLockGuard lock(g_bridgeMutex);
             for (HWND h : pending)
             {
                 if (std::find(g_pendingBridgeHwnds.begin(), g_pendingBridgeHwnds.end(), h) ==
@@ -378,7 +379,7 @@ namespace WndCompat
                 continue;
 
             {
-                std::lock_guard lock(g_bridgeMutex);
+                GlassLockGuard lock(g_bridgeMutex);
                 if (std::find(g_bridgeWindows.begin(), g_bridgeWindows.end(), h) != g_bridgeWindows.end())
                     continue;
             }
@@ -386,7 +387,7 @@ namespace WndCompat
             const BOOL notifyAccepted = pfn(h);
             if (!notifyAccepted)
             {
-                std::lock_guard lock(g_bridgeMutex);
+                GlassLockGuard lock(g_bridgeMutex);
                 if (std::find(g_bridgeWindows.begin(), g_bridgeWindows.end(), h) == g_bridgeWindows.end() &&
                     std::find(g_pendingBridgeHwnds.begin(), g_pendingBridgeHwnds.end(), h) ==
                         g_pendingBridgeHwnds.end() &&
@@ -398,7 +399,7 @@ namespace WndCompat
             }
 
             {
-                std::lock_guard lock(g_bridgeMutex);
+                GlassLockGuard lock(g_bridgeMutex);
                 if (std::find(g_bridgeWindows.begin(), g_bridgeWindows.end(), h) == g_bridgeWindows.end())
                     g_bridgeWindows.push_back(h);
             }

@@ -50,6 +50,7 @@ public sealed partial class ProcessesPage : Page
     private CrashDumpFolderWatcher? _systemCrashDumpWatcher;
     private CrashDumpFolderWatcher? _crashReportWatcher;
     private CrashDumpFolderWatcher? _ignoreFileWatcher;
+    private CrashAutoReportNotifyService? _crashAutoReportNotifyService;
     private IReadOnlyList<CrashDumpEntry> _platformCrashDumps = Array.Empty<CrashDumpEntry>();
     private IReadOnlyList<CrashDumpEntry> _systemCrashDumps = Array.Empty<CrashDumpEntry>();
     private IReadOnlyList<CrashReportEntry> _crashReports = Array.Empty<CrashReportEntry>();
@@ -452,6 +453,12 @@ public sealed partial class ProcessesPage : Page
             _ignoreFileWatcher.Changed += OnCrashIgnoreListChanged;
             _ignoreFileWatcher.Start(platformFolder, CrashDumpIgnoreList.IgnoreFileName);
         }
+
+        if (_crashAutoReportNotifyService is null)
+        {
+            _crashAutoReportNotifyService = new CrashAutoReportNotifyService();
+            _crashAutoReportNotifyService.Start(DispatcherQueue);
+        }
     }
 
     private void StopCrashDumpWatcher()
@@ -483,6 +490,9 @@ public sealed partial class ProcessesPage : Page
             _ignoreFileWatcher.Dispose();
             _ignoreFileWatcher = null;
         }
+
+        _crashAutoReportNotifyService?.Dispose();
+        _crashAutoReportNotifyService = null;
     }
 
     private void OnCrashReportFolderChanged(object? sender, EventArgs e)

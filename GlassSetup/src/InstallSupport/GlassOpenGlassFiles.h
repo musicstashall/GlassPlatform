@@ -136,7 +136,7 @@ public:
     bool Apply(const std::wstring& version,bool milComp,const std::array<std::wstring,3>& sources,std::wstring& error) noexcept {
         try {
             Require(slots_.size()==4,"OpenGlass transaction not prepared");std::array<Bytes,3> bytes;
-            nlohmann::json receipt={{"format","GlassPlatform.OpenGlass"},{"schema",1},{"version",std::string(version.begin(),version.end())},{"milComp",milComp}};
+            nlohmann::json receipt={{"format","GlassPlatform.OpenGlass"},{"schema",1},{"version",GlassPackageRules::ToAscii(version)},{"milComp",milComp}};
             for(unsigned i=0;i<3;++i){bytes[i]=Read(sources[i]);receipt["sha256"][Ids[i]]=Digest(bytes[i]);}
             const auto text=receipt.dump();
             for(unsigned i=0;i<4;++i) {

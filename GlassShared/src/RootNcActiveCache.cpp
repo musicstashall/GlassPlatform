@@ -1,13 +1,14 @@
 // Кэш визуальной активности заголовка (WM_NCACTIVATE) по HWND root.
 
 #include "SharedPch.h"
+#include "GlassSync.h"
 #include <Helpers/RootNcActiveCache.h>
 
 namespace Shared::RootNcActiveCache
 {
     namespace
     {
-        std::shared_mutex     g_mutex;
+        GlassRWMutex     g_mutex;
         std::unordered_map<HWND, bool> g_map;
     }
 
@@ -15,7 +16,7 @@ namespace Shared::RootNcActiveCache
     {
         if (!root || root == INVALID_HANDLE_VALUE)
             return;
-        std::unique_lock lk(g_mutex);
+        GlassUniqueLock lk(g_mutex);
         g_map[root] = ncActive;
     }
 
@@ -23,7 +24,7 @@ namespace Shared::RootNcActiveCache
     {
         if (!root || root == INVALID_HANDLE_VALUE)
             return true;
-        std::shared_lock lk(g_mutex);
+        GlassSharedLock lk(g_mutex);
         const auto it = g_map.find(root);
         if (it == g_map.end())
             return true;
@@ -34,7 +35,7 @@ namespace Shared::RootNcActiveCache
     {
         if (!root || root == INVALID_HANDLE_VALUE)
             return;
-        std::unique_lock lk(g_mutex);
+        GlassUniqueLock lk(g_mutex);
         (void)g_map.erase(root);
     }
 } // namespace Shared::RootNcActiveCache

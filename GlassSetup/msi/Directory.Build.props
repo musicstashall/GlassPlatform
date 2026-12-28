@@ -21,6 +21,13 @@
     <IntermediateOutputPath>$(BaseIntermediateOutputPath)$(Platform)\$(Configuration)\</IntermediateOutputPath>
   </PropertyGroup>
 
+  <!-- ICE61: шаблоны пакетов намеренно ставят AllowSameVersionUpgrades="yes"
+       (чистая переустановка той же версии), поэтому MaximumVersion равен
+       версии продукта — это не ошибка, подавляем только ICE61. -->
+  <PropertyGroup Condition="'$(GlassWixLockedPlatform)' != ''">
+    <SuppressIces>ICE61</SuppressIces>
+  </PropertyGroup>
+
   <PropertyGroup Condition="'$(GlassWixLockedPlatform)' != ''">
     <Platforms>$(GlassWixLockedPlatform)</Platforms>
     <InstallerPlatform>$(GlassWixLockedPlatform)</InstallerPlatform>

@@ -1,6 +1,7 @@
 // ScrollBar (класс окна ScrollBar): без субкласса — только маркер GlassControlKind::ScrollBar
 // для GlassCore: фильтр хостов и standalone-полосы (BitBlt-кадр темы + маска трека + GdiAlphaBlend).
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "ScrollBarHost.h"
 
 #include <GlassControlKind.h>
@@ -12,7 +13,7 @@
 
 namespace
 {
-    std::mutex        g_sbMutex;
+    GlassMutex        g_sbMutex;
     std::vector<HWND> g_sbWindows;
 }
 
@@ -30,7 +31,7 @@ namespace WndCompat
             return;
 
         {
-            std::lock_guard lock(g_sbMutex);
+            GlassLockGuard lock(g_sbMutex);
             if (std::find(g_sbWindows.begin(), g_sbWindows.end(), hWnd) != g_sbWindows.end())
                 return;
             g_sbWindows.push_back(hWnd);
@@ -42,7 +43,7 @@ namespace WndCompat
     void ScrollBar_Detach(HWND hWnd)
     {
         {
-            std::lock_guard lock(g_sbMutex);
+            GlassLockGuard lock(g_sbMutex);
             const auto it = std::find(g_sbWindows.begin(), g_sbWindows.end(), hWnd);
             if (it != g_sbWindows.end())
                 g_sbWindows.erase(it);
@@ -55,7 +56,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_sbMutex);
+            GlassLockGuard lock(g_sbMutex);
             windows.swap(g_sbWindows);
         }
         for (HWND hWnd : windows)
@@ -69,7 +70,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_sbMutex);
+            GlassLockGuard lock(g_sbMutex);
             windows = g_sbWindows;
         }
 

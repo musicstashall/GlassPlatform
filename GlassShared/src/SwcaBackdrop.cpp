@@ -1,4 +1,5 @@
 #include "SharedPch.h"
+#include "GlassSync.h"
 #include <Helpers/SwcaBackdrop.h>
 #include <RootSwcaRegistryQuery.h>
 #include <EffectTypeQuery.h>
@@ -427,9 +428,9 @@ namespace Shared::SwcaBackdrop
             return rcBlur;
         }
 
-        std::mutex g_win10AcrylicPrimedMutex;
+        GlassMutex g_win10AcrylicPrimedMutex;
         std::unordered_set<HWND> g_win10AcrylicPrimed;
-        std::mutex g_win10BlurRectCacheMutex;
+        GlassMutex g_win10BlurRectCacheMutex;
         std::unordered_map<HWND, RECT> g_win10BlurRectCache;
 
         constexpr UINT kWin10AcrylicKickSwpFlags =
@@ -1704,7 +1705,7 @@ namespace Shared::SwcaBackdrop
             {
                 bool alreadyPrimed = false;
                 {
-                    std::lock_guard lock(g_win10AcrylicPrimedMutex);
+                    GlassLockGuard lock(g_win10AcrylicPrimedMutex);
                     alreadyPrimed = (g_win10AcrylicPrimed.find(hwnd) != g_win10AcrylicPrimed.end());
                 }
                 // На Win10 18363 GetWindowCompositionAttribute(WCA_ACCENT_POLICY) возвращает FALSE:
@@ -1765,7 +1766,7 @@ namespace Shared::SwcaBackdrop
                 }
 
                 {
-                    std::lock_guard lock(g_win10AcrylicPrimedMutex);
+                    GlassLockGuard lock(g_win10AcrylicPrimedMutex);
                     if (g_win10AcrylicPrimed.size() > 256)
                     {
                         for (auto it = g_win10AcrylicPrimed.begin(); it != g_win10AcrylicPrimed.end(); )
@@ -1801,7 +1802,7 @@ namespace Shared::SwcaBackdrop
                     kickWin10AcrylicFlush = false;
                 }
                 {
-                    std::lock_guard lock(g_win10AcrylicPrimedMutex);
+                    GlassLockGuard lock(g_win10AcrylicPrimedMutex);
                     g_win10AcrylicPrimed.erase(hwnd);
                 }
             }
@@ -2124,7 +2125,7 @@ namespace Shared::SwcaBackdrop
 
         bool primed = false;
         {
-            std::lock_guard lock(g_win10AcrylicPrimedMutex);
+            GlassLockGuard lock(g_win10AcrylicPrimedMutex);
             primed = (g_win10AcrylicPrimed.find(hwnd) != g_win10AcrylicPrimed.end());
         }
         if (!primed)
@@ -2166,7 +2167,7 @@ namespace Shared::SwcaBackdrop
             {
                 if (hasProp)
                     RemovePropW(hwnd, kWin10BlurRectActiveProp);
-                std::lock_guard lock(g_win10BlurRectCacheMutex);
+                GlassLockGuard lock(g_win10BlurRectCacheMutex);
                 g_win10BlurRectCache.erase(hwnd);
             };
             if (!preserveOnResetFailure)
@@ -2209,7 +2210,7 @@ namespace Shared::SwcaBackdrop
 
         if (!force)
         {
-            std::lock_guard lock(g_win10BlurRectCacheMutex);
+            GlassLockGuard lock(g_win10BlurRectCacheMutex);
             const auto it = g_win10BlurRectCache.find(hwnd);
             if (it != g_win10BlurRectCache.end() && EqualRect(&it->second, &rcBlur))
                 return S_FALSE;
@@ -2218,7 +2219,7 @@ namespace Shared::SwcaBackdrop
         const HRESULT hr = fn(hwnd, &rcBlur);
         if (SUCCEEDED(hr))
         {
-            std::lock_guard lock(g_win10BlurRectCacheMutex);
+            GlassLockGuard lock(g_win10BlurRectCacheMutex);
             if (g_win10BlurRectCache.size() > 256)
             {
                 for (auto it = g_win10BlurRectCache.begin(); it != g_win10BlurRectCache.end(); )
@@ -2298,7 +2299,7 @@ namespace Shared::SwcaBackdrop
         RemovePropW(hwnd, kWin10InAcrylicKickProp);
         RemovePropW(hwnd, kWin10AcrylicHeightShrunkProp);
         RemovePropW(hwnd, kWin10AcrylicEverProp);
-        std::lock_guard lock(g_win10BlurRectCacheMutex);
+        GlassLockGuard lock(g_win10BlurRectCacheMutex);
         g_win10BlurRectCache.erase(hwnd);
     }
 } // namespace Shared::SwcaBackdrop

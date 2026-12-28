@@ -1,4 +1,5 @@
 #include "ExplorerPch.h"
+#include "GlassSync.h"
 #include "xaml/Patcher/XamlHostBarPatcher.h"
 #include "xaml/Patcher/XamlHostBarPatcherState.h"
 #include "xaml/Patcher/XamlHostBarPatcherInternals.h"
@@ -52,7 +53,7 @@ namespace XamlHostBarPatcher::Internal
     {
         snap = {};
         {
-            std::lock_guard lock(g_xamlMutex);
+            GlassLockGuard lock(g_xamlMutex);
             snap.nameOf = g_nameOf;
             snap.typeOf = g_typeOf;
             snap.parentOf = g_parentOf;
@@ -723,7 +724,7 @@ namespace XamlHostBarPatcher::Internal
 
         size_t patchRegistrySize = 0;
         {
-            std::lock_guard lock(g_xamlMutex);
+            GlassLockGuard lock(g_xamlMutex);
             patchRegistrySize = g_hostBarPropertyPatches.size();
         }
         if (g_replayRestoreAfterOff.exchange(false, std::memory_order_acq_rel) && patchRegistrySize > 0)
@@ -826,7 +827,7 @@ namespace XamlHostBarPatcher::Internal
 
         size_t patchRegistrySize = 0;
         {
-            std::lock_guard lock(g_xamlMutex);
+            GlassLockGuard lock(g_xamlMutex);
             patchRegistrySize = g_hostBarPropertyPatches.size();
         }
 
@@ -992,7 +993,7 @@ namespace XamlHostBarPatcher::Internal
                 if (!resolved.empty())
                 {
                     nameStr = std::move(resolved);
-                    std::lock_guard lock(g_xamlMutex);
+                    GlassLockGuard lock(g_xamlMutex);
                     g_nameOf[cur] = nameStr;
                 }
             }
@@ -1051,7 +1052,7 @@ namespace XamlHostBarPatcher::Internal
 
         size_t patchRegistrySize = 0;
         {
-            std::lock_guard lock(g_xamlMutex);
+            GlassLockGuard lock(g_xamlMutex);
             patchRegistrySize = g_hostBarPropertyPatches.size();
         }
         if (g_replayRestoreAfterOff.exchange(false, std::memory_order_acq_rel) && patchRegistrySize > 0)
@@ -1096,7 +1097,7 @@ namespace XamlHostBarPatcher::Internal
         std::unordered_map<UINT64, std::wstring> typeSnapshot;
         std::unordered_map<UINT64, UINT64> parentSnapshot;
         {
-            std::lock_guard lock(g_xamlMutex);
+            GlassLockGuard lock(g_xamlMutex);
             nameSnapshot = g_nameOf;
             typeSnapshot = g_typeOf;
             parentSnapshot = g_parentOf;

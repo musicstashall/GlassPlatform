@@ -1,4 +1,5 @@
 #include "ExplorerPch.h"
+#include "GlassSync.h"
 #include "xaml/Patcher/XamlHostBarPatcherState.h"
 #include <RootPolicyQuery.h>
 
@@ -6,7 +7,7 @@
 
 std::atomic<ULONGLONG> g_explorerStartupGateUntilTick{ 0 };
 std::atomic<bool> g_startupGateLogPrinted{ false };
-std::mutex g_xamlMutex;
+GlassMutex g_xamlMutex;
 std::atomic<bool> g_disableHostBarPatching{ false };
 std::atomic<DWORD> g_vtcCallbackTid{ 0 };
 std::atomic<bool> g_pendingApplyHostBarChrome{ false };

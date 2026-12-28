@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include "GlassSync.h"
 #include <memory>
 #include <mutex>
 #include <unknwn.h>
@@ -125,7 +126,7 @@ namespace TaskbarCompat
         std::unique_ptr<TrayHoverFlyoutPanelRegistry> m_hoverFlyoutRegistry;
         std::unique_ptr<TrayTooltipPanelRegistry> m_tooltipRegistry;
         std::unique_ptr<TrayMenuFlyoutPanelRegistry> m_menuFlyoutRegistry;
-        std::mutex m_pendingMx;
+        GlassMutex m_pendingMx;
         std::vector<PendingRectanglePatch> m_pendingRectangles;
         // TaskListButton handles whose icon-effect registration is deferred;
         // flushed by RetryPendingIconButtons on subsequent VTC Adds.

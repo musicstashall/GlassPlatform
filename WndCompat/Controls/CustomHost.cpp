@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "CustomHost.h"
 #include <WndCompat.h>
 #include <GlassControlKind.h>
@@ -11,7 +12,7 @@
 namespace
 {
     std::vector<HWND> g_customWindows;
-    std::mutex g_customMutex;
+    GlassMutex g_customMutex;
 }
 
 namespace WndCompat
@@ -22,7 +23,7 @@ namespace WndCompat
             return; // PopupOnly: Custom только для popup (D8)
         GlassShared::GlassMarkWindow(hWnd, GlassShared::GlassControlKind::Custom);
         {
-            std::lock_guard lock(g_customMutex);
+            GlassLockGuard lock(g_customMutex);
             if (std::find(g_customWindows.begin(), g_customWindows.end(), hWnd) != g_customWindows.end())
                 return;
             g_customWindows.push_back(hWnd);
@@ -34,14 +35,14 @@ namespace WndCompat
 
     void Custom_Detach(HWND hWnd)
     {
-        std::lock_guard lock(g_customMutex);
+        GlassLockGuard lock(g_customMutex);
         g_customWindows.erase(std::remove(g_customWindows.begin(), g_customWindows.end(), hWnd),
                               g_customWindows.end());
     }
 
     bool Custom_IsTracked(HWND hWnd) noexcept
     {
-        std::lock_guard lock(g_customMutex);
+        GlassLockGuard lock(g_customMutex);
         return std::find(g_customWindows.begin(), g_customWindows.end(), hWnd) != g_customWindows.end();
     }
 }

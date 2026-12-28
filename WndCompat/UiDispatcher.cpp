@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "WndCompat.h"
 #include "UiDispatcher.h"
 #include "Root/RootSubclass.h"
@@ -37,7 +38,7 @@ namespace
     };
 
     static ThreadContext g_context;
-    static std::mutex    g_mutex;
+    static GlassMutex    g_mutex;
     static bool          g_dispatcherInitialized = false;
 }
 
@@ -45,7 +46,7 @@ namespace UiDispatcher
 {
     void Initialize()
     {
-        std::lock_guard<std::mutex> lock(g_mutex);
+        GlassLockGuard<GlassMutex> lock(g_mutex);
 
         if (g_dispatcherInitialized)
         {
@@ -62,7 +63,7 @@ namespace UiDispatcher
 
     void Shutdown()
     {
-        std::lock_guard<std::mutex> lock(g_mutex);
+        GlassLockGuard<GlassMutex> lock(g_mutex);
 
         if (!g_dispatcherInitialized)
             return;
@@ -86,7 +87,7 @@ namespace UiDispatcher
 
     void ShutdownHostExit() noexcept
     {
-        std::lock_guard<std::mutex> lock(g_mutex);
+        GlassLockGuard<GlassMutex> lock(g_mutex);
 
         if (!g_dispatcherInitialized)
             return;

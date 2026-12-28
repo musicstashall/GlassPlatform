@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "Root/RootBackdropRefreshThrottle.h"
 
 #include <mutex>
@@ -6,7 +7,7 @@
 
 namespace
 {
-    std::mutex g_mutex;
+    GlassMutex g_mutex;
     std::unordered_map<HWND, DWORD> g_lastApplyTick;
 }
 
@@ -16,7 +17,7 @@ namespace WndCompat::RootBackdropRefreshThrottle
     {
         if (!hRoot)
             return;
-        std::lock_guard lock(g_mutex);
+        GlassLockGuard lock(g_mutex);
         (void)g_lastApplyTick.erase(hRoot);
     }
 
@@ -26,7 +27,7 @@ namespace WndCompat::RootBackdropRefreshThrottle
             return false;
 
         const DWORD now = GetTickCount();
-        std::lock_guard lock(g_mutex);
+        GlassLockGuard lock(g_mutex);
         const auto it = g_lastApplyTick.find(hRoot);
         if (it != g_lastApplyTick.end())
         {
@@ -42,7 +43,7 @@ namespace WndCompat::RootBackdropRefreshThrottle
     {
         if (!hRoot)
             return;
-        std::lock_guard lock(g_mutex);
+        GlassLockGuard lock(g_mutex);
         g_lastApplyTick[hRoot] = GetTickCount();
     }
 

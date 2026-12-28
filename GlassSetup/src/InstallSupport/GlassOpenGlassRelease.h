@@ -8,8 +8,8 @@ namespace GlassOpenGlassRelease {
 inline bool PayloadUpdateAvailable(const std::wstring& installed,const std::wstring& offered) {
     for(const auto* text:{&installed,&offered})for(wchar_t c:*text)if(static_cast<unsigned>(c)>127)return false;
     GlassPackageRules::Version current{},target{};
-    return GlassPackageRules::ParseVersion(std::string(installed.begin(),installed.end()),current)&&
-        GlassPackageRules::ParseVersion(std::string(offered.begin(),offered.end()),target)&&
+    return GlassPackageRules::ParseVersion(GlassPackageRules::ToAscii(installed),current)&&
+        GlassPackageRules::ParseVersion(GlassPackageRules::ToAscii(offered),target)&&
         GlassPackageRules::Compare(current,target)<0;
 }
 // Planning is not authorization to install. Discovery is best-effort; Next
@@ -36,7 +36,7 @@ inline bool KnownPublishedReleaseRisk(unsigned windowsBuild,const std::wstring& 
     if(windowsBuild!=26300&&windowsBuild!=26200)return false;
     GlassPackageRules::Version version{},affected{};
     for(wchar_t c:offered)if(static_cast<unsigned>(c)>127)return false;
-    return GlassPackageRules::ParseVersion(std::string(offered.begin(),offered.end()),version)&&
+    return GlassPackageRules::ParseVersion(GlassPackageRules::ToAscii(offered),version)&&
         GlassPackageRules::ParseVersion("3.0.2.3749",affected)&&GlassPackageRules::Compare(version,affected)==0;
 }
 // With no known remote or verified-local offer, retain the reviewed fallback

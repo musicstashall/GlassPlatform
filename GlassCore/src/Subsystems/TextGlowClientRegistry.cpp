@@ -1,6 +1,7 @@
 // Реестр InkGlow-клиентов: register на attach, glow только для hwnd в реестре; soft-invalidate при reload.
 
 #include "CorePch.h"
+#include "GlassSync.h"
 #include <Subsystems/TextGlowClientRegistry.h>
 #include <Subsystems/RenderText.h>
 #include <Hooks/Static.h>
@@ -16,7 +17,7 @@ namespace GlassCore::TextGlow
 {
     namespace
     {
-        std::mutex g_glowMutex;
+        GlassMutex g_glowMutex;
         std::unordered_map<std::uintptr_t, TextGlowSpreadCategory> g_categoryByHwnd;
         std::unordered_map<std::uintptr_t, TextGlowClientRole>   g_roleByHwnd;
         std::unordered_map<std::uintptr_t, std::unordered_set<std::uintptr_t>> g_glowHwndByRoot;
@@ -299,7 +300,7 @@ namespace GlassCore::TextGlow
             return ResolveTextGlowSpreadCategory(hWnd, kind);
 
         {
-            std::lock_guard lock(g_glowMutex);
+            GlassLockGuard lock(g_glowMutex);
             const auto it = g_categoryByHwnd.find(reinterpret_cast<std::uintptr_t>(hWnd));
             if (it != g_categoryByHwnd.end())
                 return it->second;
@@ -328,7 +329,7 @@ namespace GlassCore::TextGlow
         const std::uintptr_t rootKey = reinterpret_cast<std::uintptr_t>(hRoot);
         const std::uintptr_t hKey    = reinterpret_cast<std::uintptr_t>(hControl);
 
-        std::lock_guard lock(g_glowMutex);
+        GlassLockGuard lock(g_glowMutex);
         if (!IsCategoryAllowedBySpreadMode(category))
         {
             EraseHwndFromMaps(hControl);
@@ -351,7 +352,7 @@ namespace GlassCore::TextGlow
     {
         if (!hControl)
             return;
-        std::lock_guard lock(g_glowMutex);
+        GlassLockGuard lock(g_glowMutex);
         EraseHwndFromMaps(hControl);
         DebugLog(DBG_IMPORTANT, L"[GlassCore][TextGlow] Unregister hCtrl=0x%p", hControl);
     }
@@ -388,7 +389,7 @@ namespace GlassCore::TextGlow
             return;
         }
         {
-            std::lock_guard lock(g_glowMutex);
+            GlassLockGuard lock(g_glowMutex);
             const auto it = g_categoryByHwnd.find(reinterpret_cast<std::uintptr_t>(hControl));
             if (it != g_categoryByHwnd.end() && it->second == effective)
                 return;
@@ -428,7 +429,7 @@ namespace GlassCore::TextGlow
     {
         if (!hWnd || !IsWindow(hWnd))
             return false;
-        std::lock_guard lock(g_glowMutex);
+        GlassLockGuard lock(g_glowMutex);
         return g_categoryByHwnd.find(reinterpret_cast<std::uintptr_t>(hWnd)) != g_categoryByHwnd.end();
     }
 
@@ -456,7 +457,7 @@ namespace GlassCore::TextGlow
 
         std::vector<HWND> copy;
         {
-            std::lock_guard lock(g_glowMutex);
+            GlassLockGuard lock(g_glowMutex);
             const auto it = g_glowHwndByRoot.find(reinterpret_cast<std::uintptr_t>(hRoot));
             if (it == g_glowHwndByRoot.end())
                 return;
@@ -474,7 +475,7 @@ namespace GlassCore::TextGlow
             TextGlowSpreadCategory category = TextGlowSpreadCategory::Minimal;
             TextGlowClientRole role         = TextGlowClientRole::Control;
             {
-                std::lock_guard lock(g_glowMutex);
+                GlassLockGuard lock(g_glowMutex);
                 const std::uintptr_t hKey = reinterpret_cast<std::uintptr_t>(h);
                 const auto catIt = g_categoryByHwnd.find(hKey);
                 if (catIt == g_categoryByHwnd.end())
@@ -519,7 +520,7 @@ namespace GlassCore::TextGlow
     void RebindTextGlowClientsFromMarkedWindows() noexcept
     {
         {
-            std::lock_guard lock(g_glowMutex);
+            GlassLockGuard lock(g_glowMutex);
             PurgeRegistryClientsAboveSpreadLocked();
         }
         EnumWindows(EnumTopLevelRebindProc,
@@ -545,7 +546,7 @@ namespace GlassCore::TextGlow
 
         std::vector<Target> targets;
         {
-            std::lock_guard lock(g_glowMutex);
+            GlassLockGuard lock(g_glowMutex);
             targets.reserve(g_categoryByHwnd.size());
             for (const auto& entry : g_categoryByHwnd)
             {
@@ -578,7 +579,7 @@ namespace GlassCore::TextGlow
     {
         if (!hRoot)
             return;
-        std::lock_guard lock(g_glowMutex);
+        GlassLockGuard lock(g_glowMutex);
         const auto it = g_glowHwndByRoot.find(reinterpret_cast<std::uintptr_t>(hRoot));
         if (it == g_glowHwndByRoot.end())
             return;
@@ -592,7 +593,7 @@ namespace GlassCore::TextGlow
 
     void ClearAllTextGlowClients() noexcept
     {
-        std::lock_guard lock(g_glowMutex);
+        GlassLockGuard lock(g_glowMutex);
         g_categoryByHwnd.clear();
         g_roleByHwnd.clear();
         g_glowHwndByRoot.clear();

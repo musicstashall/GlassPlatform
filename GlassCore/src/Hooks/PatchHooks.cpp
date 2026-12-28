@@ -1,4 +1,5 @@
 #include "CorePch.h"
+#include "GlassSync.h"
 
 #include <Hooks/PatchHooks.h>
 
@@ -62,11 +63,11 @@ namespace GlassCore::PatchHooks
             GlassShared::GlassPatchHookConditions conditions;
         };
 
-        std::mutex g_snapshotMutex;
+        GlassMutex g_snapshotMutex;
         Snapshot g_snapshot;
         bool g_loaded = false;
 
-        std::mutex g_infoMutex;
+        GlassMutex g_infoMutex;
         std::unordered_map<DWORD, ProcessInfo> g_info;
 
         SRWLOCK g_activeLock = SRWLOCK_INIT;
@@ -125,7 +126,7 @@ namespace GlassCore::PatchHooks
         ProcessInfo LookupInfo(DWORD pid)
         {
             {
-                std::lock_guard lock(g_infoMutex);
+                GlassLockGuard lock(g_infoMutex);
                 const auto it = g_info.find(pid);
                 if (it != g_info.end())
                     return it->second;
@@ -134,7 +135,7 @@ namespace GlassCore::PatchHooks
             std::wstring path;
             if (ProcessPath(pid, path))
                 info.exeLower = BaseNameLower(path);
-            std::lock_guard lock(g_infoMutex);
+            GlassLockGuard lock(g_infoMutex);
             if (g_info.size() > 2048)
                 g_info.clear();
             auto& slot = g_info[pid];
@@ -211,11 +212,11 @@ namespace GlassCore::PatchHooks
                 }
             }
             {
-                std::lock_guard lock(g_snapshotMutex);
+                GlassLockGuard lock(g_snapshotMutex);
                 g_snapshot = std::move(snapshot);
             }
             {
-                std::lock_guard lock(g_infoMutex);
+                GlassLockGuard lock(g_infoMutex);
                 g_info.clear();
             }
             DebugLog(DBG_IMPORTANT, L"[GlassCore][Patch][Hooks] loaded rules with hooks: %u",
@@ -387,7 +388,7 @@ namespace GlassCore::PatchHooks
             if (s_jsonBuffer.empty())
                 return false;
 
-            static std::mutex s_previewMutex;
+            static GlassMutex s_previewMutex;
             static std::string s_previewJson;
             static GlassShared::GlassPatchDocument s_previewDoc;
             static bool s_previewValid = false;
@@ -396,7 +397,7 @@ namespace GlassCore::PatchHooks
             std::string json = s_jsonBuffer;
             GlassShared::GlassPatchDocument doc;
             {
-                std::lock_guard lock(s_previewMutex);
+                GlassLockGuard lock(s_previewMutex);
                 if (s_previewValid && s_previewJson == json)
                 {
                     doc = s_previewDoc;
@@ -489,7 +490,7 @@ namespace GlassCore::PatchHooks
             LoadFromCompat();
             Snapshot snapshot;
             {
-                std::lock_guard lock(g_snapshotMutex);
+                GlassLockGuard lock(g_snapshotMutex);
                 if (g_snapshot.rules.empty())
                     return false;
                 snapshot = g_snapshot;

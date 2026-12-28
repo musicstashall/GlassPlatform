@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Windows.h>
+#include "GlassSync.h"
 #include <atomic>
 #include <cstdint>
 #include <map>
@@ -59,7 +60,7 @@ namespace UICompat
         Registry::Settings m_settings;
         std::shared_ptr<std::atomic<bool>> m_shutdown{
             std::make_shared<std::atomic<bool>>(false) };
-        mutable std::mutex m_mx;
+        mutable GlassMutex m_mx;
         std::map<InstanceHandle, std::shared_ptr<PanelSlot>> m_panels;
     };
 }

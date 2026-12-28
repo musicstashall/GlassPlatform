@@ -2,6 +2,7 @@
 // Паттерн: Button, Static, ListView, TreeView — только GlassMarkWindow + вектор HWND.
 
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "EditHost.h"
 #include <GlassControlKind.h>
 #include <GlassDelphiMemoBackground.h>
@@ -17,8 +18,8 @@ namespace
 {
     std::vector<HWND> g_editWindows;
     std::vector<HWND> g_richEditWindows;
-    std::mutex        g_editMutex;
-    std::mutex        g_richEditMutex;
+    GlassMutex        g_editMutex;
+    GlassMutex        g_richEditMutex;
 }
 
 namespace WndCompat
@@ -59,7 +60,7 @@ namespace WndCompat
         DebugLog(DBG_IMPORTANT, L"[WndCompat][Edit][Trace] Edit_Attach: after GlassMarkWindow");
 
         {
-            std::lock_guard lock(g_editMutex);
+            GlassLockGuard lock(g_editMutex);
             g_editWindows.push_back(hWnd);
         }
         DebugLog(DBG_IMPORTANT, L"[WndCompat][Edit][Trace] Edit_Attach: after push_back");
@@ -74,7 +75,7 @@ namespace WndCompat
         GlassShared::GlassUnmarkWindow(hWnd);
 
         {
-            std::lock_guard lock(g_editMutex);
+            GlassLockGuard lock(g_editMutex);
             auto it = std::find(g_editWindows.begin(), g_editWindows.end(), hWnd);
             if (it != g_editWindows.end())
                 g_editWindows.erase(it);
@@ -87,7 +88,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_editMutex);
+            GlassLockGuard lock(g_editMutex);
             windows.swap(g_editWindows);
         }
 
@@ -121,7 +122,7 @@ namespace WndCompat
         GlassMarkWindow(hWnd, kind);
 
         {
-            std::lock_guard lock(g_richEditMutex);
+            GlassLockGuard lock(g_richEditMutex);
             g_richEditWindows.push_back(hWnd);
         }
 
@@ -134,7 +135,7 @@ namespace WndCompat
         GlassShared::GlassUnmarkWindow(hWnd);
 
         {
-            std::lock_guard lock(g_richEditMutex);
+            GlassLockGuard lock(g_richEditMutex);
             auto it = std::find(g_richEditWindows.begin(), g_richEditWindows.end(), hWnd);
             if (it != g_richEditWindows.end())
                 g_richEditWindows.erase(it);
@@ -147,7 +148,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_richEditMutex);
+            GlassLockGuard lock(g_richEditMutex);
             windows.swap(g_richEditWindows);
         }
 
