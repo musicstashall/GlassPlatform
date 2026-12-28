@@ -121,11 +121,13 @@
                 </TitleBar>
                 <!-- CommandBar под заголовком: Открыть | Сохранить, Применить.
                      Обработчики пока только журналируют (полоса для оценки гармоничности). -->
-                <CommandBar DefaultLabelPosition="Right" IsDynamicOverflow="False" Background="Transparent">
-                    <AppBarButton x:Name="CommandOpenButton" Icon="OpenFile" Click="CommandBar_Open_Click" />
-                    <AppBarSeparator />
-                    <AppBarButton x:Name="CommandSaveButton" Icon="Save" Click="CommandBar_Save_Click" />
-                    <AppBarButton x:Name="CommandApplyButton" Icon="Accept" Click="CommandBar_Apply_Click" />
+                <CommandBar DefaultLabelPosition="Right" Background="Transparent">
+                    <CommandBar.PrimaryCommands>
+                        <AppBarButton x:Name="CommandOpenButton" Icon="OpenFile" Click="CommandBar_Open_Click" />
+                        <AppBarSeparator />
+                        <AppBarButton x:Name="CommandSaveButton" Icon="Save" Click="CommandBar_Save_Click" />
+                        <AppBarButton x:Name="CommandApplyButton" Icon="Accept" Click="CommandBar_Apply_Click" />
+                    </CommandBar.PrimaryCommands>
                 </CommandBar>
             </StackPanel>
         </Border>
