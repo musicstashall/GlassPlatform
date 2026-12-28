@@ -49,6 +49,12 @@ namespace
     std::unordered_map<DWORD, HANDLE> g_cwForceEvents; // host→SEH: Stop в AC не будит Wait
     // Stop hang: Refresh блокировался на Wait(8s)×failed SEH/SearchHost и не видел StopEvent.
     std::unordered_map<DWORD, ULONGLONG> g_remoteLoadFailUntilMs; // pid → GetTickCount64 cooldown
+    // Windhawk (dll_inject.cpp): инжект в frozen-процесс — асинхронная очередь.
+    // Remote-thread LoadLibrary не выполняется до PLM thaw, поэтому буфер с путём
+    // обязан жить до его старта; таких pid держим по одному (повторы не плодим).
+    struct RemoteLoadPending { void* remote = nullptr; ULONGLONG queuedMs = 0; };
+    std::unordered_map<DWORD, RemoteLoadPending> g_remoteLoadPending; // pid → queued LoadLibrary
+    enum class RemoteLoadOutcome { Loaded, Queued, Failed };
     // HR18: пакеты, для которых мы вызвали EnableDebugging (нужен парный DisableDebugging).
     std::unordered_set<std::wstring> g_sehPlmDebugPkgs;
     bool g_aclDone = false;
@@ -546,20 +552,49 @@ namespace
     }
 
     // Remote LoadLibrary произвольного peer DLL (GlassCompat / UICompat / …).
-    bool TryRemoteLoadLibrary(
+    // Windhawk (engine/dll_inject.cpp): NtCreateThreadEx без ожидания завершения,
+    // remote-память инжектор не освобождает — поток выполнится когда ОС даст CPU.
+    // Frozen SEH: WAIT_TIMEOUT = Queued (поток ждёт thaw), а не Failed: буфер с путём
+    // НЕ освобождаем (иначе поток проснётся в unmapped память) и cooldown не ставим.
+    RemoteLoadOutcome TryRemoteLoadLibrary(
         DWORD pid,
         const std::wstring& dllPath,
         const wchar_t* loadedLeafName) noexcept
     {
         if (dllPath.empty() || !loadedLeafName || !loadedLeafName[0])
-            return false;
-        const bool already = ModuleLoadedInProcess(pid, loadedLeafName);
-        if (already)
+            return RemoteLoadOutcome::Failed;
+        if (ModuleLoadedInProcess(pid, loadedLeafName))
         {
-            return true;
+            GlassLockGuard lock(g_mx);
+            g_remoteLoadPending.erase(pid); // буфер не трогаем: поток мог ещё не стартовать
+            return RemoteLoadOutcome::Loaded;
         }
         if (IsPlatformStopSignaled())
-            return false;
+            return RemoteLoadOutcome::Failed;
+
+        // Уже висит очередь в (возможно frozen) процесс — второй поток не плодим,
+        // пока первый не получил шанс выполниться после thaw.
+        {
+            GlassLockGuard lock(g_mx);
+            const auto pit = g_remoteLoadPending.find(pid);
+            if (pit != g_remoteLoadPending.end())
+            {
+                const ULONGLONG queuedMs = pit->second.queuedMs;
+                const ULONGLONG ageMs = GetTickCount64() - queuedMs;
+                const bool dueRetry = ageMs >= 5000 && IsRemoteProcessSchedulable(pid);
+                if (!dueRetry)
+                    return RemoteLoadOutcome::Queued;
+                // Процесс планируется, модуля нет: очередь выполнилась без загрузки.
+                // Буфер НЕ освобождаем (поток мог ещё читать путь) — просто забываем
+                // запись и повторяем свежим буфером ниже.
+                g_remoteLoadPending.erase(pid);
+                DebugLog(
+                    DBG_WARNING,
+                    L"[GlassCompat][CWInject] remote LoadLibrary queued but module absent pid=%u leaf=%s ageMs=%llu — retry",
+                    static_cast<unsigned>(pid), loadedLeafName,
+                    static_cast<unsigned long long>(ageMs));
+            }
+        }
 
         HANDLE hProcess = OpenProcess(
             PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION
@@ -567,44 +602,99 @@ namespace
             FALSE,
             pid);
         if (!hProcess)
-            return false;
+        {
+            const DWORD gle = GetLastError();
+            DebugLog(
+                DBG_WARNING,
+                L"[GlassCompat][CWInject] remote LoadLibrary OpenProcess failed pid=%u leaf=%s gle=%u",
+                static_cast<unsigned>(pid), loadedLeafName, gle);
+            return RemoteLoadOutcome::Failed;
+        }
 
         const SIZE_T bytes = (dllPath.size() + 1) * sizeof(wchar_t);
         void* remote = VirtualAllocEx(hProcess, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         if (!remote)
         {
+            const DWORD gle = GetLastError();
+            DebugLog(
+                DBG_WARNING,
+                L"[GlassCompat][CWInject] remote LoadLibrary VirtualAllocEx failed pid=%u leaf=%s gle=%u",
+                static_cast<unsigned>(pid), loadedLeafName, gle);
             CloseHandle(hProcess);
-            return false;
+            return RemoteLoadOutcome::Failed;
         }
 
-        bool ok = false;
-        if (WriteProcessMemory(hProcess, remote, dllPath.c_str(), bytes, nullptr))
+        if (!WriteProcessMemory(hProcess, remote, dllPath.c_str(), bytes, nullptr))
         {
-            HMODULE hKernel = GetModuleHandleW(L"kernel32.dll");
-            auto* pLoad = hKernel
-                ? reinterpret_cast<LPTHREAD_START_ROUTINE>(GetProcAddress(hKernel, "LoadLibraryW"))
-                : nullptr;
-            if (pLoad)
-            {
-                HANDLE hThread = CreateRemoteThread(hProcess, nullptr, 0, pLoad, remote, 0, nullptr);
-                if (hThread)
-                {
-                    // ≤2s: иначе Refresh блокирует MsgWait хоста → /stop «не останавливается».
-                    WaitForSingleObject(hThread, 2000);
-                    CloseHandle(hThread);
-                    ok = ModuleLoadedInProcess(pid, loadedLeafName);
-                }
-            }
+            const DWORD gle = GetLastError();
+            DebugLog(
+                DBG_WARNING,
+                L"[GlassCompat][CWInject] remote LoadLibrary WriteProcessMemory failed pid=%u leaf=%s gle=%u",
+                static_cast<unsigned>(pid), loadedLeafName, gle);
+            VirtualFreeEx(hProcess, remote, 0, MEM_RELEASE);
+            CloseHandle(hProcess);
+            return RemoteLoadOutcome::Failed;
         }
 
+        HMODULE hKernel = GetModuleHandleW(L"kernel32.dll");
+        auto* pLoad = hKernel
+            ? reinterpret_cast<LPTHREAD_START_ROUTINE>(GetProcAddress(hKernel, "LoadLibraryW"))
+            : nullptr;
+        HANDLE hThread = pLoad
+            ? CreateRemoteThread(hProcess, nullptr, 0, pLoad, remote, 0, nullptr)
+            : nullptr;
+        if (!hThread)
+        {
+            const DWORD gle = GetLastError();
+            DebugLog(
+                DBG_WARNING,
+                L"[GlassCompat][CWInject] remote LoadLibrary CreateRemoteThread failed pid=%u leaf=%s gle=%u",
+                static_cast<unsigned>(pid), loadedLeafName, gle);
+            VirtualFreeEx(hProcess, remote, 0, MEM_RELEASE);
+            CloseHandle(hProcess);
+            return RemoteLoadOutcome::Failed;
+        }
+
+        // ≤2s: иначе Refresh блокирует MsgWait хоста → /stop «не останавливается».
+        const DWORD wr = WaitForSingleObject(hThread, 2000);
+        DWORD exitCode = 0;
+        if (wr == WAIT_OBJECT_0)
+            (void)GetExitCodeThread(hThread, &exitCode);
+        CloseHandle(hThread);
+
+        if (wr == WAIT_TIMEOUT)
+        {
+            // Frozen/занятый процесс: remote-thread выполнится при thaw (как APC/поток
+            // у Windhawk). Буфер с путём остаётся в целевом процессе до его старта.
+            {
+                GlassLockGuard lock(g_mx);
+                g_remoteLoadPending[pid] = { remote, GetTickCount64() };
+            }
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassCompat][CWInject] remote LoadLibrary queued pid=%u leaf=%s (waits for thaw)",
+                static_cast<unsigned>(pid), loadedLeafName);
+            CloseHandle(hProcess);
+            return RemoteLoadOutcome::Queued;
+        }
+
+        const bool ok = ModuleLoadedInProcess(pid, loadedLeafName);
         VirtualFreeEx(hProcess, remote, 0, MEM_RELEASE);
         CloseHandle(hProcess);
-        if (ok && _wcsicmp(loadedLeafName, L"GlassCompat.dll") == 0)
+        if (!ok)
+        {
+            DebugLog(
+                DBG_WARNING,
+                L"[GlassCompat][CWInject] remote LoadLibrary finished without module pid=%u leaf=%s exit=%u",
+                static_cast<unsigned>(pid), loadedLeafName, exitCode);
+            return RemoteLoadOutcome::Failed;
+        }
+        if (_wcsicmp(loadedLeafName, L"GlassCompat.dll") == 0)
         {
             GlassLockGuard lock(g_mx);
             g_remoteLoadPids.insert(pid);
         }
-        return ok;
+        return RemoteLoadOutcome::Loaded;
     }
 
     bool TryRemoteBootstrap(DWORD pid) noexcept
@@ -1476,26 +1566,32 @@ namespace GlassCompat::CoreWindowHostInject
                     // (HR14 skip_seh_crt сломал NC custom; @85242 freeze→WerFault).
                     // HR18: перед skip — PLM thaw (IPackageDebugSettings EnableDebugging+Resume).
                     // Start/Search — тот же job freeze, что SEH.
+                    // Windhawk frozen-процесс не гейтит и насильно не будит: очередь
+                    // remote-thread выполнится при естественном thaw (клику NC).
+                    // TrySehPlmWake остаётся best-effort ускорителем первого показа,
+                    // но его провал больше не означает «никогда не инжектим».
                     if (IsPlmFreezableCwHostExe(pe.szExeFile)
                         && !IsRemoteProcessSchedulable(pid))
                     {
-                        if (!(TrySehPlmWake(pid) && IsRemoteProcessSchedulable(pid)))
-                        {
-                            InstallProcessHook(hSelf, pid);
-                            continue;
-                        }
+                        (void)TrySehPlmWake(pid);
                     }
                     if (IsRemoteLoadCoolingDown(pid))
                         continue;
                     // H46: не erase g_bootstrappedPids на Toolhelp false-negative —
                     // иначе лишний LoadLibrary pin + повторный bootstrap.
-                    const bool remOk = TryRemoteLoadLibrary(pid, compatPath, L"GlassCompat.dll");
-                    if (!remOk)
+                    const RemoteLoadOutcome outcome = TryRemoteLoadLibrary(pid, compatPath, L"GlassCompat.dll");
+                    if (outcome == RemoteLoadOutcome::Loaded)
+                    {
+                        ClearRemoteLoadFail(pid);
+                    }
+                    else if (outcome == RemoteLoadOutcome::Failed)
                     {
                         MarkRemoteLoadFailed(pid);
                         continue;
                     }
-                    ClearRemoteLoadFail(pid);
+                    // Queued: поток LoadLibrary ждёт thaw в целевом процессе; буфер
+                    // с путём не освобождён, cooldown НЕ ставим (иначе пропустим
+                    // естественный thaw ровно на открытии NC).
                 }
 
                 // S1 ui_remote_load UICompat ОТКАТАН → 0947: UICompat грузится
@@ -1582,8 +1678,8 @@ namespace GlassCompat::CoreWindowHostInject
         {
             const HMODULE hSelf = GetModuleHandleW(L"GlassCompat.dll");
             const std::wstring compatPath = PeerDllPath(hSelf, L"GlassCompat.dll");
-            if (!TryRemoteLoadLibrary(pid, compatPath, L"GlassCompat.dll"))
-                return;
+            if (TryRemoteLoadLibrary(pid, compatPath, L"GlassCompat.dll") == RemoteLoadOutcome::Failed)
+                return; // Queued: модуль ещё не загружен — bootstrap ниже сам пропустит
         }
         // S1 remote UICompat здесь ОТКАТАН (0947: только GlassCompat + bootstrap).
         if (ModuleLoadedInProcess(pid, L"GlassCompat.dll"))
