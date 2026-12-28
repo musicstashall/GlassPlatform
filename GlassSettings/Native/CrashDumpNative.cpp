@@ -3,6 +3,7 @@
 #endif
 
 #include "NativeHost.h"
+#include "GlassSync.h"
 
 #include <DbgHelp.h>
 #include <Softpub.h>
@@ -260,7 +261,7 @@ namespace
         }
     };
 
-    std::mutex g_dbgHelpMutex;
+    GlassMutex g_dbgHelpMutex;
     DumpAnalysisContext* g_activeCtx = nullptr;
 
     void EmitNativeProgress(const DumpAnalysisContext& ctx, GlassSettingsCrashProgressKind kind,
@@ -1867,7 +1868,7 @@ extern "C"
         *outByteLen = 0;
         if (!dumpPath || !dumpPath[0])
             return E_INVALIDARG;
-        std::lock_guard<std::mutex> lock(g_dbgHelpMutex);
+        GlassLockGuard<GlassMutex> lock(g_dbgHelpMutex);
         return AnalyzeDumpSehGuarded(dumpPath, symbolPath, allowRemoteSymbols, {}, outUtf8Json, outByteLen);
     }
 
@@ -1886,7 +1887,7 @@ extern "C"
         *outByteLen = 0;
         if (!dumpPath || !dumpPath[0])
             return E_INVALIDARG;
-        std::lock_guard<std::mutex> lock(g_dbgHelpMutex);
+        GlassLockGuard<GlassMutex> lock(g_dbgHelpMutex);
         return AnalyzeDumpSehGuarded(dumpPath, symbolPath, allowRemoteSymbols, {progress, progressContext}, outUtf8Json, outByteLen);
     }
 
@@ -2100,7 +2101,7 @@ extern "C"
         DWORD jsonLen = 0;
         HRESULT hr = E_FAIL;
         {
-            std::lock_guard<std::mutex> lock(g_dbgHelpMutex);
+            GlassLockGuard<GlassMutex> lock(g_dbgHelpMutex);
             hr = AnalyzeDumpSehGuarded(dumpPath, symbolPath.c_str(),
                 allowRemote ? TRUE : FALSE, {}, &jsonPtr, &jsonLen);
         }

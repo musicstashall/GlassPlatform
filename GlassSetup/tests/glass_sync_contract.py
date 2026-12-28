@@ -9,8 +9,9 @@ process loaded first (e.g. CapCut's bundled 14.28) — layout mismatch
 against our headers crashed mtx_do_lock (field report, Dec 2026).
 
 GlassSync.h itself is exempt (its comments name the replaced types).
-Own-process binaries (GlassSettings.Native, LogViewer, GlassSetup) are
-out of scope by design.
+GlassSettings.Native and LogViewer (own-process binaries) were migrated
+for uniformity and are covered by the same gate. The installer
+(GlassSetup) remains exempt by design: short-lived own process.
 
 Usage: python glass_sync_contract.py   (exit 0 = PASS)
 """
@@ -24,6 +25,7 @@ root = Path(__file__).resolve().parents[2]
 DIRS = [
     "WndCompat", "GlassCompat", "GlassCore", "ExplorerCompat",
     "TaskbarCompat", "UICompat", "GlassShared",
+    "GlassSettings/Native", "LogViewer",
 ]
 EXTS = {".cpp", ".h", ".hpp", ".inl"}
 EXEMPT = {"GlassSync.h"}

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Windows.h>
+#include "GlassSync.h"
 #include <atomic>
 #include <cstdint>
 #include <string>
@@ -59,12 +60,12 @@ namespace Shared::Log
         std::atomic<bool>        m_running;
         std::atomic<bool>        m_ready;
         HANDLE                   m_pipe;
-        std::mutex               m_pipeMutex;
+        GlassMutex               m_pipeMutex;
 
         // Очередь для неблокирующей передачи логов в flush-поток (deque — возврат batch при отсутствии пайпа)
         std::deque<LogEntry>     m_queue;
-        std::mutex               m_queueMutex;
-        std::condition_variable  m_queueCv;
+        GlassMutex               m_queueMutex;
+        GlassConditionVariable  m_queueCv;
 
         static constexpr std::size_t kMaxQueueSize = 20'000;
     };
