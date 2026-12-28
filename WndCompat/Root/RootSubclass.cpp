@@ -1,5 +1,6 @@
 // WndCompat/Root/RootSubclass.cpp
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "Root/RootSubclass.h"
 #include "Root/Win32ChromeRestore.h"
 #include "Root/CustomHost.h"
@@ -170,7 +171,7 @@ namespace
 // Состояние Root_Attach: общее для обычного root и Explorer shell-root (отдельный subclass proc).
 static std::vector<HWND> g_rootWindows;
 static std::vector<HWND> g_dropDownNotifyWindows;
-static std::mutex        g_rootWindowsMutex;
+static GlassMutex        g_rootWindowsMutex;
 
 [[nodiscard]] std::size_t CountLiveRootWindowsUnlocked() noexcept
 {
@@ -188,7 +189,7 @@ static std::mutex        g_rootWindowsMutex;
     std::size_t live = 0;
     std::size_t raw = 0;
     {
-        std::lock_guard lock(g_rootWindowsMutex);
+        GlassLockGuard lock(g_rootWindowsMutex);
         raw = g_rootWindows.size();
         g_rootWindows.erase(
             std::remove_if(
@@ -238,7 +239,7 @@ namespace
 
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_rootWindowsMutex);
+            GlassLockGuard lock(g_rootWindowsMutex);
             windows = g_rootWindows;
         }
 
@@ -493,7 +494,7 @@ static void RootHandleRootAttachedWndNcDestroy(HWND hWnd)
 {
     bool found = false;
     {
-        std::lock_guard lock(g_rootWindowsMutex);
+        GlassLockGuard lock(g_rootWindowsMutex);
         auto it = std::find(g_rootWindows.begin(), g_rootWindows.end(), hWnd);
         if (it != g_rootWindows.end())
         {
@@ -549,7 +550,7 @@ namespace WndCompat::Root::ExplorerBridge
     bool TryRegisterRootWindowForAttach(HWND hWnd)
     {
         {
-            std::lock_guard lock(g_rootWindowsMutex);
+            GlassLockGuard lock(g_rootWindowsMutex);
             if (IsRootAttachedInternal(hWnd))
                 return false;
             g_rootWindows.push_back(hWnd);
@@ -561,7 +562,7 @@ namespace WndCompat::Root::ExplorerBridge
     void UnregisterRootWindowAfterSubclassFailed(HWND hWnd)
     {
         {
-            std::lock_guard lock(g_rootWindowsMutex);
+            GlassLockGuard lock(g_rootWindowsMutex);
             auto it = std::find(g_rootWindows.begin(), g_rootWindows.end(), hWnd);
             if (it != g_rootWindows.end())
                 g_rootWindows.erase(it);
@@ -578,7 +579,7 @@ namespace WndCompat::Root::ExplorerBridge
         // Паттерн Root GA_ROOT: усиливаем перерисовку класса, чтобы фон стабильно
         // пересчитывался при изменениях размеров/рамки.
         SetClassLongPtr(hWnd, GCL_STYLE, prevClassStyle | CS_HREDRAW | CS_VREDRAW);
-        std::lock_guard lock(g_rootWindowsMutex);
+        GlassLockGuard lock(g_rootWindowsMutex);
         auto [it, inserted] = g_classBrushes.try_emplace(
             classAtom,
             ClassBrushEntry{ hPrevBrush, prevClassStyle, 1 });
@@ -595,7 +596,7 @@ namespace WndCompat::Root::ExplorerBridge
         if (!classAtom)
             return;
 
-        std::lock_guard lock(g_rootWindowsMutex);
+        GlassLockGuard lock(g_rootWindowsMutex);
         const auto brushIt = g_classBrushes.find(classAtom);
         if (brushIt == g_classBrushes.end())
             return;
@@ -621,7 +622,7 @@ namespace WndCompat::Root::ExplorerBridge
     {
         bool removed = false;
         {
-            std::lock_guard lock(g_rootWindowsMutex);
+            GlassLockGuard lock(g_rootWindowsMutex);
             auto it = std::find(g_rootWindows.begin(), g_rootWindows.end(), hWnd);
             if (it == g_rootWindows.end())
                 return false;
@@ -967,7 +968,7 @@ namespace
 
     static void DropDownNotifyUnregister(HWND hWnd) noexcept
     {
-        std::lock_guard lock(g_rootWindowsMutex);
+        GlassLockGuard lock(g_rootWindowsMutex);
         auto it = std::find(g_dropDownNotifyWindows.begin(), g_dropDownNotifyWindows.end(), hWnd);
         if (it != g_dropDownNotifyWindows.end())
             g_dropDownNotifyWindows.erase(it);
@@ -1871,7 +1872,7 @@ namespace
 
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_rootWindowsMutex);
+            GlassLockGuard lock(g_rootWindowsMutex);
             windows = g_rootWindows;
         }
 
@@ -2026,7 +2027,7 @@ namespace WndCompat
             return;
         {
             // push под тем же локом, что и проверка — двойная регистрация исключена.
-            std::lock_guard lock(g_rootWindowsMutex);
+            GlassLockGuard lock(g_rootWindowsMutex);
             if (std::find(g_dropDownNotifyWindows.begin(), g_dropDownNotifyWindows.end(), hWnd)
                 != g_dropDownNotifyWindows.end())
                 return;
@@ -2051,20 +2052,20 @@ namespace WndCompat
     {
         if (!hWnd)
             return false;
-        std::lock_guard lock(g_rootWindowsMutex);
+        GlassLockGuard lock(g_rootWindowsMutex);
         return std::find(g_dropDownNotifyWindows.begin(), g_dropDownNotifyWindows.end(), hWnd)
             != g_dropDownNotifyWindows.end();
     }
 
     bool WINAPI Root_IsAttached(HWND hRoot) noexcept
     {
-        std::lock_guard lock(g_rootWindowsMutex);
+        GlassLockGuard lock(g_rootWindowsMutex);
         return IsRootAttachedInternal(hRoot);
     }
 
     void Root_CopyTrackedRoots(std::vector<HWND>& out) noexcept
     {
-        std::lock_guard lock(g_rootWindowsMutex);
+        GlassLockGuard lock(g_rootWindowsMutex);
         out = g_rootWindows;
     }
 
@@ -2311,13 +2312,13 @@ namespace WndCompat
         std::vector<HWND> windows;
         std::unordered_map<ATOM, WndCompat::Root::ExplorerBridge::ClassBrushEntry> classBrushes;
         {
-            std::lock_guard lock(g_rootWindowsMutex);
+            GlassLockGuard lock(g_rootWindowsMutex);
             windows = std::move(g_rootWindows);
             classBrushes = std::move(g_classBrushes);
         }
         std::vector<HWND> notifyWindows;
         {
-            std::lock_guard lock(g_rootWindowsMutex);
+            GlassLockGuard lock(g_rootWindowsMutex);
             notifyWindows = std::move(g_dropDownNotifyWindows);
         }
         SubclassDiag::PublishKindCount(GlassShared::GlassControlKind::Root, 0);

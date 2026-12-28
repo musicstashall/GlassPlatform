@@ -1,5 +1,6 @@
 ﻿// Shell_TrayWnd / Shell_SecondaryTrayWnd: backdrop через RootEventProvider, без RootSubclassProc (*Host).
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "Root/TaskbarHost.h"
 
 #include <WndCompat.h>
@@ -24,7 +25,7 @@
 
 namespace
 {
-    std::mutex        g_taskbarTrayMx;
+    GlassMutex        g_taskbarTrayMx;
     std::vector<HWND> g_taskbarTrayHwnds;
 
     [[nodiscard]] bool IsShellTrayTopLevelClass(HWND hWnd, wchar_t* outClassFirst,
@@ -115,7 +116,7 @@ namespace WndCompat
     {
         if (!hTrayRoot)
             return false;
-        std::lock_guard lock(g_taskbarTrayMx);
+        GlassLockGuard lock(g_taskbarTrayMx);
         return std::find(g_taskbarTrayHwnds.begin(), g_taskbarTrayHwnds.end(), hTrayRoot)
             != g_taskbarTrayHwnds.end();
     }
@@ -173,7 +174,7 @@ namespace WndCompat
         }
 
         {
-            std::lock_guard lock(g_taskbarTrayMx);
+            GlassLockGuard lock(g_taskbarTrayMx);
             if (std::find(g_taskbarTrayHwnds.begin(), g_taskbarTrayHwnds.end(), hTrayRoot)
                 != g_taskbarTrayHwnds.end())
                 return;
@@ -203,7 +204,7 @@ namespace WndCompat
     {
         bool hadTracked = false;
         {
-            std::lock_guard lock(g_taskbarTrayMx);
+            GlassLockGuard lock(g_taskbarTrayMx);
             const auto it =
                 std::find(g_taskbarTrayHwnds.begin(), g_taskbarTrayHwnds.end(), hTrayRoot);
             if (it != g_taskbarTrayHwnds.end())
@@ -228,7 +229,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_taskbarTrayMx);
+            GlassLockGuard lock(g_taskbarTrayMx);
             windows.swap(g_taskbarTrayHwnds);
         }
 
@@ -249,7 +250,7 @@ namespace WndCompat
 
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_taskbarTrayMx);
+            GlassLockGuard lock(g_taskbarTrayMx);
             windows = g_taskbarTrayHwnds;
         }
 

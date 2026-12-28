@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "WndCompat.h"
 
 #include "KbxLabelSubclass.h"
@@ -17,12 +18,12 @@
 
 namespace
 {
-    std::mutex g_kbxMutex;
+    GlassMutex g_kbxMutex;
     std::vector<HWND> g_kbxWindows;
 
     void KbxLabel_RemoveFromList(HWND hWnd)
     {
-        std::lock_guard lock(g_kbxMutex);
+        GlassLockGuard lock(g_kbxMutex);
         g_kbxWindows.erase(
             std::remove(g_kbxWindows.begin(), g_kbxWindows.end(), hWnd),
             g_kbxWindows.end());
@@ -30,7 +31,7 @@ namespace
 
     [[nodiscard]] bool KbxLabel_IsTrackedInternal(HWND hWnd)
     {
-        std::lock_guard lock(g_kbxMutex);
+        GlassLockGuard lock(g_kbxMutex);
         return std::find(g_kbxWindows.begin(), g_kbxWindows.end(), hWnd) != g_kbxWindows.end();
     }
 
@@ -137,7 +138,7 @@ namespace WndCompat
             return;
 
         {
-            std::lock_guard lock(g_kbxMutex);
+            GlassLockGuard lock(g_kbxMutex);
             if (std::find(g_kbxWindows.begin(), g_kbxWindows.end(), hWnd) != g_kbxWindows.end())
                 return;
         }
@@ -146,7 +147,7 @@ namespace WndCompat
             return;
 
         {
-            std::lock_guard lock(g_kbxMutex);
+            GlassLockGuard lock(g_kbxMutex);
             g_kbxWindows.push_back(hWnd);
         }
 
@@ -179,7 +180,7 @@ namespace WndCompat
     {
         std::vector<HWND> copy;
         {
-            std::lock_guard lock(g_kbxMutex);
+            GlassLockGuard lock(g_kbxMutex);
             copy.swap(g_kbxWindows);
         }
 

@@ -1,6 +1,7 @@
 // Microsoft.UI.Content.DesktopChildSiteBridge: учёт HWND + ранний триггер XAML TAP (ExplorerCompat).
 // Субкласс не используется.
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "WinUiBridge/WinUiDesktopBridgeHost.h"
 
 #include <DebugLog.h>
@@ -16,7 +17,7 @@ namespace
 
     constexpr unsigned kMaxPendingBridges = 32;
 
-    std::mutex                        g_bridgeMutex;
+    GlassMutex                        g_bridgeMutex;
     std::vector<HWND>                 g_bridgeWindows;
     std::vector<HWND>                 g_pendingBridgeHwnds;
     ExplorerCompatNotifyDesktopBridgeFn g_pfnNotifyBridge = nullptr;
@@ -72,7 +73,7 @@ namespace WndCompat
         auto* pfn = ResolveNotifyProc();
         if (!pfn)
         {
-            std::lock_guard lock(g_bridgeMutex);
+            GlassLockGuard lock(g_bridgeMutex);
             if (std::find(g_bridgeWindows.begin(), g_bridgeWindows.end(), hWnd) != g_bridgeWindows.end())
                 return;
             if (std::find(g_pendingBridgeHwnds.begin(), g_pendingBridgeHwnds.end(), hWnd) !=
@@ -97,7 +98,7 @@ namespace WndCompat
         }
 
         {
-            std::lock_guard lock(g_bridgeMutex);
+            GlassLockGuard lock(g_bridgeMutex);
             if (std::find(g_bridgeWindows.begin(), g_bridgeWindows.end(), hWnd) != g_bridgeWindows.end())
                 return;
             g_bridgeWindows.push_back(hWnd);
@@ -110,7 +111,7 @@ namespace WndCompat
     void WinUiDesktopBridge_Detach(HWND hWnd) noexcept
     {
         {
-            std::lock_guard lock(g_bridgeMutex);
+            GlassLockGuard lock(g_bridgeMutex);
             const auto it = std::find(g_bridgeWindows.begin(), g_bridgeWindows.end(), hWnd);
             if (it != g_bridgeWindows.end())
                 g_bridgeWindows.erase(it);
@@ -125,7 +126,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_bridgeMutex);
+            GlassLockGuard lock(g_bridgeMutex);
             windows.swap(g_bridgeWindows);
             g_pendingBridgeHwnds.clear();
         }
@@ -143,7 +144,7 @@ namespace WndCompat
 
         std::vector<HWND> pending;
         {
-            std::lock_guard lock(g_bridgeMutex);
+            GlassLockGuard lock(g_bridgeMutex);
             pending.swap(g_pendingBridgeHwnds);
         }
 
@@ -158,7 +159,7 @@ namespace WndCompat
 
             bool shouldNotify = false;
             {
-                std::lock_guard lock(g_bridgeMutex);
+                GlassLockGuard lock(g_bridgeMutex);
                 if (std::find(g_bridgeWindows.begin(), g_bridgeWindows.end(), h) != g_bridgeWindows.end())
                     continue;
                 g_bridgeWindows.push_back(h);

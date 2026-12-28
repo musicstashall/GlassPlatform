@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "ButtonHost.h"
 #include <WndCompat.h>
 #include <GlassControlKind.h>
@@ -14,7 +15,7 @@
 namespace
 {
     std::vector<HWND> g_buttonWindows;
-    std::mutex        g_buttonMutex;
+    GlassMutex        g_buttonMutex;
 }
 
 namespace WndCompat
@@ -35,7 +36,7 @@ namespace WndCompat
         if (GlassGetWindowKind(hWnd) == GlassControlKind::Button
          || GlassGetWindowKind(hWnd) == GlassControlKind::WinForms_Button)
         {
-            std::lock_guard lock(g_buttonMutex);
+            GlassLockGuard lock(g_buttonMutex);
             if (std::find(g_buttonWindows.begin(), g_buttonWindows.end(), hWnd) != g_buttonWindows.end())
                 return;
         }
@@ -43,7 +44,7 @@ namespace WndCompat
         GlassMarkWindow(hWnd, kind);
         std::size_t n = 0;
         {
-            std::lock_guard lock(g_buttonMutex);
+            GlassLockGuard lock(g_buttonMutex);
             g_buttonWindows.push_back(hWnd);
             n = g_buttonWindows.size();
         }
@@ -67,7 +68,7 @@ namespace WndCompat
             GlassShared::GlassUnmarkWindow(hWnd);
 
         {
-            std::lock_guard lock(g_buttonMutex);
+            GlassLockGuard lock(g_buttonMutex);
             auto it = std::find(g_buttonWindows.begin(), g_buttonWindows.end(), hWnd);
             if (it != g_buttonWindows.end())
                 g_buttonWindows.erase(it);
@@ -80,7 +81,7 @@ namespace WndCompat
 
     bool Button_IsTracked(HWND hWnd) noexcept
     {
-        std::lock_guard lock(g_buttonMutex);
+        GlassLockGuard lock(g_buttonMutex);
         return std::find(g_buttonWindows.begin(), g_buttonWindows.end(), hWnd)
             != g_buttonWindows.end();
     }
@@ -89,7 +90,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_buttonMutex);
+            GlassLockGuard lock(g_buttonMutex);
             windows.swap(g_buttonWindows);
         }
         SubclassDiag::PublishKindCount(GlassShared::GlassControlKind::Button, 0);
@@ -114,7 +115,7 @@ namespace WndCompat
 
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_buttonMutex);
+            GlassLockGuard lock(g_buttonMutex);
             windows = g_buttonWindows;
         }
 

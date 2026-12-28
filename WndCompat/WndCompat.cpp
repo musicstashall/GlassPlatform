@@ -1,4 +1,5 @@
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "WndCompat.h"
 #include <GlassMessages.h>
 #include <GlassControlKind.h>
@@ -173,8 +174,8 @@ namespace WndCompat
             HINSTANCE hInst = reinterpret_cast<HINSTANCE>(
                 GetModuleHandleW(L"WndCompat.dll"));
 
-            static std::once_flag s_regFlag;
-            std::call_once(s_regFlag, [hInst]()
+            static GlassOnce s_regFlag;
+            GlassCallOnce(s_regFlag, [hInst]()
                 {
                     WNDCLASSEXW wc{};
                     wc.cbSize = sizeof(wc);

@@ -1,6 +1,7 @@
 // InternetExplorer_Server: только маркер GlassMarkWindow для GlassCore (IAT StretchBlt).
 // Субкласс и WM_APP не используются; очистка маркера в EVENT_OBJECT_DESTROY и DetachAll.
 #include "WndPch.h"
+#include "GlassSync.h"
 #include "Mshtml/IeServerHost.h"
 
 #include <GlassControlKind.h>
@@ -12,7 +13,7 @@
 
 namespace
 {
-    std::mutex        g_ieMutex;
+    GlassMutex        g_ieMutex;
     std::vector<HWND> g_ieWindows;
 }
 
@@ -32,7 +33,7 @@ namespace WndCompat
             return;
 
         {
-            std::lock_guard lock(g_ieMutex);
+            GlassLockGuard lock(g_ieMutex);
             if (std::find(g_ieWindows.begin(), g_ieWindows.end(), hWnd) != g_ieWindows.end())
                 return;
             g_ieWindows.push_back(hWnd);
@@ -44,7 +45,7 @@ namespace WndCompat
     void IeServer_Detach(HWND hWnd)
     {
         {
-            std::lock_guard lock(g_ieMutex);
+            GlassLockGuard lock(g_ieMutex);
             const auto it = std::find(g_ieWindows.begin(), g_ieWindows.end(), hWnd);
             if (it != g_ieWindows.end())
                 g_ieWindows.erase(it);
@@ -57,7 +58,7 @@ namespace WndCompat
     {
         std::vector<HWND> windows;
         {
-            std::lock_guard lock(g_ieMutex);
+            GlassLockGuard lock(g_ieMutex);
             windows.swap(g_ieWindows);
         }
 
