@@ -995,9 +995,16 @@ public sealed class InjectRuntimeMonitor
         // слоты перешли в Unloading/Unloaded, либо рабочих слотов нет в
         // принципе (только отвергнутые). По нему неподтверждённые
         // отвергнутые строки не удерживаем жёлтыми до выхода хоста.
-        var sweepAfterStop = residualSweep && slots.Length > 0 && (
-            slots.Any(static s => s.State is NativeHostInterop.InjectState.Unloading
-                or NativeHostInterop.InjectState.Unloaded)
+        // Stop-evidence по состояниям слотов: пока жив InstanceMutex хоста
+        // (~20 с ForceUnloadResiduals), platformRunning ещё true и
+        // residualSweep не активен — но watcher уже пишет Unloading/Unloaded.
+        // По нему отвергнутые строки со скан-подтверждёнными DLL сразу
+        // уходят в Residual (красный «не выгружен»), а неподтверждённые
+        // не удерживаются жёлтыми до выхода хоста (sweepAfterStop).
+        var anySlotUnloading = slots.Any(static s => s.State is NativeHostInterop.InjectState.Unloading
+            or NativeHostInterop.InjectState.Unloaded);
+        var sweepAfterStop = (residualSweep || anySlotUnloading) && slots.Length > 0 && (
+            anySlotUnloading
             || slots.All(static s => s.Kind is NativeHostInterop.InjectKind.RejectedBlockList
                 or NativeHostInterop.InjectKind.RejectedForbidden));
 
@@ -1048,7 +1055,7 @@ public sealed class InjectRuntimeMonitor
                     // идёт residual-sweep (слот опаздывает с очисткой).
                     bool stateResidual = slot.State is NativeHostInterop.InjectState.Unloading
                         or NativeHostInterop.InjectState.Unloaded;
-                    if (stateResidual || (scanHit && residualSweep))
+                    if (stateResidual || (scanHit && (residualSweep || anySlotUnloading)))
                         beacon = InjectRuntimeBeacon.Residual;
                     else
                         beacon = InjectRuntimeBeacon.Rejected;
@@ -1114,7 +1121,7 @@ public sealed class InjectRuntimeMonitor
                 // CFG-fix: residualSweep — sweep уже активен (мьютекс жив, но слоты пустеют),
                 // scan-only процессы должны быть Residual (иначе зелёный flicker после stop).
                 bool slotsEmpty = slots.Length == 0;
-                var scanBeacon = (platformRunning && !slotsEmpty && !residualSweep)
+                var scanBeacon = (platformRunning && !slotsEmpty && !residualSweep && !anySlotUnloading)
                     ? InjectRuntimeBeacon.Active
                     : InjectRuntimeBeacon.Residual;
 

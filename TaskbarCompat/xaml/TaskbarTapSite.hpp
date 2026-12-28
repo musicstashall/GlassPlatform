@@ -41,6 +41,10 @@ namespace TaskbarCompat
         // used to republish diagnostics after map upsert.
         static DWORD GetXamlVisualTreeDiagState() noexcept;
 
+        // True while the async Advise worker is running (bit 33 of
+        // TaskbarCompat_DebugComState: module code still executing).
+        [[nodiscard]] static bool IsAdviseWorkerActive() noexcept;
+
         // Сброс бюджета session-escape циклов (новый платформенный цикл /
         // внешний триггер трея после исчерпания).
         static void ResetAdviseCycleBudget() noexcept;

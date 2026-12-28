@@ -1714,17 +1714,32 @@ namespace
                 if (hCheckTaskbar)
                 {
                     forcedUnloadMask |= 0x4ULL;
-                    CoFreeUnusedLibraries();
-                    HMODULE hCheckTaskbar2 = GetModuleHandleW(L"TaskbarCompat.dll");
+                    // IXDE host may hold several LoadLibrary references to the
+                    // image (one per diagnostics connection / fresh burst), and
+                    // a single residual drop only decrements one of them —
+                    // field log: dropped=1 yet STILL LOADED. Repeat the safe
+                    // drop (TryDropIxdeResidualModule re-checks COM counters
+                    // and module-thread liveness before every decrement) until
+                    // the image is gone or the bounded budget expires.
+                    constexpr int kTaskbarResidualReclaimMs = 10000;
+                    int residualWaitedMs = 0;
+                    int residualDrops = 0;
                     unsigned long long comState = 0xFFFFFFFFFFFFFFFFULL;
-                    bool residualDropped = false;
-                    if (hCheckTaskbar2)
+                    HMODULE hCheckTaskbar2 = GetModuleHandleW(L"TaskbarCompat.dll");
+                    while (hCheckTaskbar2 && residualWaitedMs < kTaskbarResidualReclaimMs)
                     {
-                        residualDropped = TryDropIxdeResidualModule(
-                            hCheckTaskbar2, "TaskbarCompat_DebugComState", comState);
-                        if (residualDropped)
+                        CoFreeUnusedLibraries();
+                        if (TryDropIxdeResidualModule(
+                                hCheckTaskbar2, "TaskbarCompat_DebugComState", comState))
+                        {
+                            ++residualDrops;
                             forcedUnloadMask |= 0x20ULL;
+                        }
                         hCheckTaskbar2 = GetModuleHandleW(L"TaskbarCompat.dll");
+                        if (!hCheckTaskbar2)
+                            break;
+                        Sleep(50);
+                        residualWaitedMs += 50;
                     }
                     if (hCheckTaskbar2)
                     {
@@ -1736,9 +1751,11 @@ namespace
                     }
                     DebugLog(
                         DBG_IMPORTANT,
-                        L"[GlassCompat][Core] [Shutdown] TaskbarCompat after residual reclaim: %s (dropped=%d)",
+                        L"[GlassCompat][Core] [Shutdown] TaskbarCompat after residual reclaim: %s (drops=%d waitedMs=%d comState=0x%016llX)",
                         hCheckTaskbar2 ? L"STILL LOADED" : L"unloaded OK",
-                        residualDropped ? 1 : 0);
+                        residualDrops,
+                        residualWaitedMs,
+                        comState);
                 }
                 else
                 {
@@ -1889,16 +1906,23 @@ namespace
             }
         }
 
-        // 5. Фаза CompatDone = «ExecuteShutdown завершился целиком, все решения
-        // «оставить модуль» приняты» — единственный сигнал, после которого
-        // слепой ForceUnload снаружи снова разрешён (гейт в
-        // ForceUnloadGlassModules). Если что-то оставили — фазу не публикуем:
-        // оставленный код нельзя выгружать извне (дамп 17.11).
+        // 5. Терминальные фазы ExecuteShutdown: CompatDone (все выгружены) или
+        // CompatKept (что-то удержано LoadLibrary-ссылками после полного
+        // внутрипроцессного shutdown). Только после этих фаз явный
+        // ForceUnload снаружи разрешён (гейт в ForceUnloadGlassModules;
+        // дамп SEH 17.11 — про слепой force во время фаз 1..6).
         if (anyModuleKept)
         {
+            // Shutdown выполнен целиком, код остановлен, но образы удержаны
+            // LoadLibrary-ссылками (IXDE-пины): публикуем терминальную фазу
+            // CompatKept — явный ForceUnload из GlassSettings после этого
+            // разрешён (Unlocker-стиль, успех только по исчезновению модулей);
+            // фазы 1..6 по-прежнему блокируют слепой force (дамп 17.11).
+            (void)Shared::InjectProcessMap::TrySetShutdownPhase(
+                pid, Shared::InjectProcessMap::ShutdownPhaseCompatKept);
             DebugLog(
                 DBG_IMPORTANT,
-                L"[GlassCompat][Core] [Shutdown] CompatDone NOT published: modules kept (force-unload stays blocked)");
+                L"[GlassCompat][Core] [Shutdown] CompatKept published: modules kept (explicit force-unload allowed)");
         }
         else
         {

@@ -225,7 +225,8 @@ extern "C" __declspec(dllexport) BOOL WINAPI TaskbarCompat_IsLogWorkerAlive()
 }
 
 // COM-счётчики для residual FreeLibrary в GlassCompat (IXDE LoadLibrary-pin вне free-list).
-// bits 0-15: objectCount, bits 16-31: serverLocks, bit 32: shutdownDone.
+// bits 0-15: objectCount, bits 16-31: serverLocks, bit 32: shutdownDone,
+// bit 33: moduleThreadsAlive (IXDE install thread / Advise worker / log worker).
 extern "C" __declspec(dllexport) unsigned long long WINAPI TaskbarCompat_DebugComState() noexcept
 {
     const unsigned long long oc =
@@ -234,7 +235,13 @@ extern "C" __declspec(dllexport) unsigned long long WINAPI TaskbarCompat_DebugCo
         static_cast<unsigned long long>(TaskbarCompatCom::g_serverLocks.load(std::memory_order_acquire)) & 0xFFFFULL;
     const unsigned long long sd =
         TaskbarCompatCom::g_shutdownDone.load(std::memory_order_acquire) ? 1ULL : 0ULL;
-    return oc | (sl << 16) | (sd << 32);
+    bool threadsAlive = TaskbarCompat_IsIxdeInstallThreadActive()
+        || TaskbarCompat::TaskbarTapSite::IsAdviseWorkerActive();
+#if defined(_DEBUG) && defined(GLASS_ENABLE_LOGGING)
+    threadsAlive = threadsAlive || Shared::Log::GlassLogClient::Instance().IsWorkerAlive();
+#endif
+    const unsigned long long th = threadsAlive ? 1ULL : 0ULL;
+    return oc | (sl << 16) | (sd << 32) | (th << 33);
 }
 
 extern "C" __declspec(dllexport) void WINAPI TaskbarCompat_HandleWinEvent(
