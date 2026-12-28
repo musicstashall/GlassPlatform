@@ -73,6 +73,10 @@ namespace TaskbarCompat
         // Повторно выставить кисти (ручной вызов; обычно не нужно — см. callbacks Fill на Rectangle).
         void ReapplyPatchedBrushes() noexcept;
 
+        // True when every registered frame already carries the target border
+        // stroke (OG reassert timer early-stop confirmation).
+        [[nodiscard]] bool IsBorderStrokeApplied() noexcept;
+
         /// Theme/visual style: ClearValue → re-sample originals → Apply (не stale original*).
         void RecaptureAfterThemeChange(Registry::Settings barSettings) noexcept;
 

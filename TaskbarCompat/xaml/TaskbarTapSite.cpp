@@ -56,6 +56,10 @@ namespace TaskbarCompat
         HWND s_marshalHwnd{};
         constexpr unsigned kPatchReassertRoundCount       = 12;
         unsigned           s_patchReassertRoundsRemaining = 0;
+        // Consecutive confirmed-applied passes after which the reassert timer
+        // stops early instead of burning all 12 rounds on a stable patch.
+        constexpr unsigned kPatchReassertConfirmedRounds    = 2;
+        unsigned           s_patchReassertConfirmedCleanRounds = 0;
         constexpr UINT_PTR kTrayIxdeRetryTimerId          = 0x5487;
         constexpr unsigned kTrayIxdeRetryIntervalMs       = 20000; // потолок бэкоффа повтора Advise/IXDE
         constexpr unsigned kIxdeRetryInitialMs            = 2000;  // первый повтор — быстро (гонка XAML-хоста рассасывается за секунды)
@@ -221,6 +225,7 @@ namespace TaskbarCompat
             KillTimer(hwnd, kTrayPatchReassertTimerId);
             KillTimer(hwnd, kTrayIxdeRetryTimerId);
             s_patchReassertRoundsRemaining = 0;
+            s_patchReassertConfirmedCleanRounds = 0;
             s_ixdeRetryDelayMs             = kIxdeRetryInitialMs;
         }
 
@@ -335,10 +340,12 @@ namespace TaskbarCompat
             if (!reassertSettings.patchBorderStroke || !IsOpenGlassAffectingTrayBorders())
             {
                 s_patchReassertRoundsRemaining = 0;
+                s_patchReassertConfirmedCleanRounds = 0;
                 return;
             }
 
             s_patchReassertRoundsRemaining = kPatchReassertRoundCount;
+            s_patchReassertConfirmedCleanRounds = 0;
             if (SetTimer(s_marshalHwnd, kTrayPatchReassertTimerId, 4000, nullptr) == 0)
             {
                 DebugLog(
@@ -346,6 +353,7 @@ namespace TaskbarCompat
                     L"[TaskbarCompat][TapSite] SetTimer(PatchReassert) failed GLE=%u",
                     static_cast<unsigned>(GetLastError()));
                 s_patchReassertRoundsRemaining = 0;
+                s_patchReassertConfirmedCleanRounds = 0;
             }
             else
             {
@@ -731,6 +739,24 @@ namespace TaskbarCompat
             watcher->Release();
         }
 
+        // True when the active watcher's registered frames already carry the
+        // target border stroke (checked at the start of a reassert pass).
+        [[nodiscard]] bool IsActiveWatcherBorderStrokeApplied() noexcept
+        {
+            TaskbarVisualTreeWatcher* watcher = nullptr;
+            {
+                GlassLockGuard lock(g_sessionMx);
+                watcher = g_activeWatcher;
+                if (watcher)
+                    watcher->AddRef();
+            }
+            if (!watcher)
+                return false;
+            const bool applied = watcher->IsBorderStrokeApplied();
+            watcher->Release();
+            return applied;
+        }
+
         LRESULT CALLBACK TaskbarXamlMarshalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) noexcept
         {
             if (msg == TaskbarCompatMsg::WM_GLASS_TASKBAR_CANCEL_TIMERS)
@@ -874,23 +900,53 @@ namespace TaskbarCompat
                 if (!settings.patchBorderStroke)
                 {
                     s_patchReassertRoundsRemaining = 0;
+                    s_patchReassertConfirmedCleanRounds = 0;
                     return 0;
                 }
-
-                InvokeActiveWatcherReapplyPatchedBrushes();
-                RedrawShellTraysAfterTaskbarXamlPatch();
 
                 const unsigned remainingBeforeTick = s_patchReassertRoundsRemaining;
                 if (remainingBeforeTick == 0)
                     return 0;
 
+                const unsigned passNumber =
+                    kPatchReassertRoundCount - remainingBeforeTick + 1;
                 DebugLog(
                     DBG_IMPORTANT,
                     L"[TaskbarCompat][TapSite] Reassert XAML brush: проход %u/%u",
-                    kPatchReassertRoundCount - remainingBeforeTick + 1,
+                    passNumber,
                     kPatchReassertRoundCount);
 
                 --s_patchReassertRoundsRemaining;
+
+                // Confirm before repairing: a pass that finds the target stroke
+                // already applied needs no reapply at all. Two consecutive
+                // confirmed passes stop the timer early; a pass that finds
+                // drift (OG override, frame not registered yet) re-applies and
+                // resets the streak, so overrides landing inside the window
+                // are still repaired within the remaining rounds.
+                if (IsActiveWatcherBorderStrokeApplied())
+                {
+                    ++s_patchReassertConfirmedCleanRounds;
+                }
+                else
+                {
+                    s_patchReassertConfirmedCleanRounds = 0;
+                    InvokeActiveWatcherReapplyPatchedBrushes();
+                    RedrawShellTraysAfterTaskbarXamlPatch();
+                }
+
+                if (s_patchReassertConfirmedCleanRounds >= kPatchReassertConfirmedRounds)
+                {
+                    DebugLog(
+                        DBG_IMPORTANT,
+                        L"[TaskbarCompat][TapSite] Reassert stopped early: border stroke confirmed applied (pass %u/%u)",
+                        passNumber,
+                        kPatchReassertRoundCount);
+                    s_patchReassertRoundsRemaining = 0;
+                    s_patchReassertConfirmedCleanRounds = 0;
+                    return 0;
+                }
+
                 if (s_patchReassertRoundsRemaining > 0)
                 {
                     if (SetTimer(hwnd, kTrayPatchReassertTimerId, 4000, nullptr) == 0)
@@ -900,7 +956,12 @@ namespace TaskbarCompat
                             L"[TaskbarCompat][TapSite] SetTimer(ReassertPatches) failed GLE=%u",
                             static_cast<unsigned>(GetLastError()));
                         s_patchReassertRoundsRemaining = 0;
+                        s_patchReassertConfirmedCleanRounds = 0;
                     }
+                }
+                else
+                {
+                    s_patchReassertConfirmedCleanRounds = 0;
                 }
                 return 0;
             }

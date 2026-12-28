@@ -63,7 +63,8 @@ namespace TaskbarCompat
         // реэнтрантно входит в XAML core и рушит его CValue (краш explorer 13.08).
         static void RequestReloadSettingsAndReapply() noexcept;
 
-        // Reassert 12×4s при OG (Task Scheduler или OpenGlass.dll в dwm.exe).
+        // Reassert up to 12x4s while OG affects tray borders; stops early after
+        // 2 consecutive passes confirm the border stroke is applied.
         static void StartOgPatchReassertIfNeeded() noexcept;
 
         // Запуск таймера повторной установки IXDE/TAP после неудачного

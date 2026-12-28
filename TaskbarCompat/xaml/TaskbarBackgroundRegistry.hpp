@@ -49,6 +49,10 @@ namespace TaskbarCompat
 
         void ReapplyPatchedBrushes() noexcept;
 
+        // True when every registered frame already carries the target border
+        // stroke. Used by the OG reassert timer to stop once confirmed.
+        [[nodiscard]] bool IsBorderStrokeApplied() noexcept;
+
         /// Theme/visual style: ClearValue → re-sample system brushes → Apply (не stale original*).
         void RecaptureAfterThemeChange(Registry::Settings settings) noexcept;
 
