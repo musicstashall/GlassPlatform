@@ -241,7 +241,7 @@ public sealed partial class MainWindow : Window
     // элемент как системный title bar (drag-зона и системные кнопки окна
     // у правого края), до этого заголовок работает как обычная панель.
     // Паттерн GlassSettings (ApplyDeferredWindowChrome).
-    private void OnWindowActivatedApplyTitleBar(Window sender, WindowActivatedEventArgs args)
+    private void OnWindowActivatedApplyTitleBar(object sender, WindowActivatedEventArgs args)
     {
         if (_titleBarAttached)
             return;
