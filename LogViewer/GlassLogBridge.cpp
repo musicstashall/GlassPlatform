@@ -3,6 +3,7 @@
 #include "framework.h"
 #include "GlassLogBridge.h"
 #include <GlassLogProtocol.h>
+#include <sddl.h>
 #include "GlassLogServer.h"
 #include <vector>
 
@@ -182,18 +183,14 @@ namespace Shared::Log
             sa.nLength = sizeof(sa);
             sa.bInheritHandle = FALSE;
 
-            PSECURITY_DESCRIPTOR sd =
-                (PSECURITY_DESCRIPTOR)LocalAlloc(LPTR, SECURITY_DESCRIPTOR_MIN_LENGTH);
-            if (!sd)
+            // Пустой DACL закрывал пайп для AppContainer-клиентов (SEH/Start/Search):
+            // их строки копились в GlassLogClient и LogViewer никогда не видел SEH.
+            // Тот же SD, что и для peer-DLL (WD + ALL_APPLICATION_PACKAGES).
+            PSECURITY_DESCRIPTOR sd = nullptr;
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    L"D:(A;;GA;;;WD)(A;;GA;;;AC)",
+                    SDDL_REVISION_1, &sd, nullptr) || !sd)
             {
-                Sleep(500);
-                continue;
-            }
-
-            if (!InitializeSecurityDescriptor(sd, SECURITY_DESCRIPTOR_REVISION) ||
-                !SetSecurityDescriptorDacl(sd, TRUE, nullptr, FALSE))
-            {
-                LocalFree(sd);
                 Sleep(500);
                 continue;
             }
