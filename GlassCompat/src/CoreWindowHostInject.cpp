@@ -54,6 +54,7 @@ namespace
     // обязан жить до его старта; таких pid держим по одному (повторы не плодим).
     struct RemoteLoadPending { void* remote = nullptr; ULONGLONG queuedMs = 0; };
     std::unordered_map<DWORD, RemoteLoadPending> g_remoteLoadPending; // pid → queued LoadLibrary
+    std::unordered_set<DWORD> g_cwHostSeenPids; // CW-хосты, уже залогированные в Refresh
     enum class RemoteLoadOutcome { Loaded, Queued, Failed };
     // HR18: пакеты, для которых мы вызвали EnableDebugging (нужен парный DisableDebugging).
     std::unordered_set<std::wstring> g_sehPlmDebugPkgs;
@@ -423,6 +424,60 @@ namespace
         return ok;
     }
 
+    // Windhawk IsProcessFrozen (app/process_state.cpp): PROCESS_EXTENDED_BASIC_INFORMATION
+    // через NtQueryInformationProcess(ProcessBasicInformation). Быстрый локальный запрос —
+    // в отличие от Sleep-probe не создаёт remote-thread и не ждёт.
+    [[nodiscard]] bool IsRemoteProcessFrozen(DWORD pid) noexcept
+    {
+        struct ProcessBasicInformation
+        {
+            LONG ExitStatus;
+            void* PebBaseAddress;
+            ULONG_PTR AffinityMask;
+            LONG BasePriority;
+            ULONG_PTR UniqueProcessId;
+            ULONG_PTR InheritedFromUniqueProcessId;
+        };
+        struct ProcessExtendedBasicInformation
+        {
+            SIZE_T Size;
+            ProcessBasicInformation BasicInfo;
+            union
+            {
+                ULONG Flags;
+                struct
+                {
+                    ULONG IsProtectedProcess : 1;
+                    ULONG IsWow64Process : 1;
+                    ULONG IsProcessDeleting : 1;
+                    ULONG IsCrossSessionCreate : 1;
+                    ULONG IsFrozen : 1;
+                    ULONG IsBackground : 1;
+                };
+            };
+        };
+        using NtQueryInformationProcess_t = LONG(NTAPI*)(HANDLE, DWORD, void*, ULONG, ULONG*);
+        static NtQueryInformationProcess_t pNtQuery = []() noexcept
+        {
+            HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+            return ntdll ? reinterpret_cast<NtQueryInformationProcess_t>(
+                               GetProcAddress(ntdll, "NtQueryInformationProcess"))
+                         : nullptr;
+        }();
+        if (!pNtQuery)
+            return false;
+
+        HANDLE hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!hProcess)
+            return false;
+        ProcessExtendedBasicInformation info{};
+        info.Size = sizeof(info);
+        const LONG status = pNtQuery(hProcess, 0 /*ProcessBasicInformation*/, &info,
+                                     sizeof(info), nullptr);
+        CloseHandle(hProcess);
+        return status >= 0 && info.Size >= sizeof(info) && info.IsFrozen != 0;
+    }
+
     // HR18: «Paused» в Task Manager у SEH = PLM suspend (не NtSuspend; HR13 resumedThr:0).
     // Microsoft: IPackageDebugSettings (PLMDebug) — EnableDebugging отключает auto-suspend,
     // Resume явно будит; Suspend+DisableDebugging возвращает управление PLM.
@@ -559,7 +614,8 @@ namespace
     RemoteLoadOutcome TryRemoteLoadLibrary(
         DWORD pid,
         const std::wstring& dllPath,
-        const wchar_t* loadedLeafName) noexcept
+        const wchar_t* loadedLeafName,
+        DWORD waitMs = 2000) noexcept
     {
         if (dllPath.empty() || !loadedLeafName || !loadedLeafName[0])
             return RemoteLoadOutcome::Failed;
@@ -656,7 +712,9 @@ namespace
         }
 
         // ≤2s: иначе Refresh блокирует MsgWait хоста → /stop «не останавливается».
-        const DWORD wr = WaitForSingleObject(hThread, 2000);
+        // waitMs==0 (frozen PLM-хост): не ждём вообще — поток выполнится при thaw,
+        // как у Windhawk; ветка WAIT_TIMEOUT ниже оформит его как Queued.
+        const DWORD wr = waitMs == 0 ? WAIT_TIMEOUT : WaitForSingleObject(hThread, waitMs);
         DWORD exitCode = 0;
         if (wr == WAIT_OBJECT_0)
             (void)GetExitCodeThread(hThread, &exitCode);
@@ -1558,6 +1616,21 @@ namespace GlassCompat::CoreWindowHostInject
 
                 const DWORD pid = pe.th32ProcessID;
                 const bool loaded = ModuleLoadedInProcess(pid, L"GlassCompat.dll");
+                {
+                    const bool firstSeen = [&]() noexcept
+                    {
+                        GlassLockGuard lock(g_mx);
+                        return g_cwHostSeenPids.insert(pid).second;
+                    }();
+                    if (firstSeen)
+                    {
+                        DebugLog(
+                            DBG_IMPORTANT,
+                            L"[GlassCompat][CWInject] CW host seen pid=%u exe=%s loaded=%d frozen=%d",
+                            static_cast<unsigned>(pid), pe.szExeFile, loaded ? 1 : 0,
+                            IsRemoteProcessFrozen(pid) ? 1 : 0);
+                    }
+                }
 
                 if (!loaded)
                 {
@@ -1566,20 +1639,19 @@ namespace GlassCompat::CoreWindowHostInject
                     // (HR14 skip_seh_crt сломал NC custom; @85242 freeze→WerFault).
                     // HR18: перед skip — PLM thaw (IPackageDebugSettings EnableDebugging+Resume).
                     // Start/Search — тот же job freeze, что SEH.
-                    // Windhawk frozen-процесс не гейтит и насильно не будит: очередь
-                    // remote-thread выполнится при естественном thaw (клику NC).
-                    // TrySehPlmWake остаётся best-effort ускорителем первого показа,
-                    // но его провал больше не означает «никогда не инжектим».
-                    if (IsPlmFreezableCwHostExe(pe.szExeFile)
-                        && !IsRemoteProcessSchedulable(pid))
-                    {
-                        (void)TrySehPlmWake(pid);
-                    }
+                    // Windhawk: frozen-процесс не гейтится, не будится (никаких
+                    // probe/wake COM-вызовов в скан-пути — они блокировали host-поток
+                    // на секунды, прямо через клик NC) и не ждётся: remote-thread
+                    // ставится в очередь с waitMs=0 и выполнится при естественном
+                    // thaw. TrySehPlmWake остался только в shutdown-путях.
                     if (IsRemoteLoadCoolingDown(pid))
                         continue;
+                    const DWORD loadWaitMs =
+                        (IsPlmFreezableCwHostExe(pe.szExeFile) && IsRemoteProcessFrozen(pid))
+                            ? 0u : 2000u;
                     // H46: не erase g_bootstrappedPids на Toolhelp false-negative —
                     // иначе лишний LoadLibrary pin + повторный bootstrap.
-                    const RemoteLoadOutcome outcome = TryRemoteLoadLibrary(pid, compatPath, L"GlassCompat.dll");
+                    const RemoteLoadOutcome outcome = TryRemoteLoadLibrary(pid, compatPath, L"GlassCompat.dll", loadWaitMs);
                     if (outcome == RemoteLoadOutcome::Loaded)
                     {
                         ClearRemoteLoadFail(pid);
@@ -1601,7 +1673,15 @@ namespace GlassCompat::CoreWindowHostInject
                 // (иначе нет патча и нет FreeSelf после stop).
                 bool bootOk = false;
                 if (ModuleLoadedInProcess(pid, L"GlassCompat.dll"))
-                    bootOk = TryRemoteBootstrap(pid);
+                {
+                    // Frozen PLM-хост: bootstrap-thread до thaw не выполнится, а Wait
+                    // внутри съест до 15 с host-потока (лог 19:50: хост молчал 7.9 с
+                    // через клик NC). Пропускаем цикл — bootstrap на следующем thaw.
+                    const bool frozenPlm = IsPlmFreezableCwHostExe(pe.szExeFile)
+                        && IsRemoteProcessFrozen(pid);
+                    if (!frozenPlm)
+                        bootOk = TryRemoteBootstrap(pid);
+                }
 
                 InstallProcessHook(hSelf, pid);
 
