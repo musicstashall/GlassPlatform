@@ -82,7 +82,7 @@
   <data name="Status_ProbeErrorFormat" xml:space="preserve"><value>Ошибка Probe: {0}</value></data>
   <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>Этот HWND больше не существует; дерево — снимок последнего состояния цели.</value></data>
   <data name="Tree_Title" xml:space="preserve"><value>Окна</value></data>
-  <data name="Tree_EmptyHint" xml:space="preserve"><value>Дерево пока пусто. С помощью HUB курсора (Ctrl+Alt+Shift+P), наведите на окно и зафиксируйте элемент — здесь появится иерархия окон.</value></data>
+  <data name="Tree_EmptyHintFormat" xml:space="preserve"><value>Дерево пока пусто. С помощью HUB курсора ({0}), наведите на окно и зафиксируйте элемент — здесь появится иерархия окон.</value></data>
   <data name="Tree_PathPlaceholder" xml:space="preserve"><value>корень › … › элемент</value></data>
   <data name="Error_CallerInvalid" xml:space="preserve"><value>Некорректный вызывающий модуль (нужно имя файла вроде app.exe).</value></data>
   <data name="PatchState_Enabled" xml:space="preserve"><value>включён</value></data>
@@ -130,7 +130,7 @@
   <data name="ApiTree_FilterHint" xml:space="preserve"><value>Фильтр дерева: модуль или API</value></data>
   <data name="ApiTree_FilterEmptyHint" xml:space="preserve"><value>По фильтру ничего не найдено.</value></data>
   <data name="Log_Title" xml:space="preserve"><value>Снимок трассы</value></data>
-  <data name="Trace_EmptyInstruction" xml:space="preserve"><value>Выполните захват цели с помощью HUB курсора (Ctrl+Alt+Shift+P), затем инициируйте трассировку автоматически при захвате цели, либо вручную.</value></data>
+  <data name="Trace_EmptyInstructionFormat" xml:space="preserve"><value>Выполните захват цели с помощью HUB курсора ({0}), затем инициируйте трассировку автоматически при захвате цели, либо вручную.</value></data>
   <data name="Log_ColNumber" xml:space="preserve"><value>№</value></data>
   <data name="Log_ColTime" xml:space="preserve"><value>Время</value></data>
   <data name="Log_ColModule" xml:space="preserve"><value>Модуль</value></data>

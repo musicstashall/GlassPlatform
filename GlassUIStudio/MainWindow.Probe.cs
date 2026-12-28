@@ -35,9 +35,8 @@ public sealed partial class MainWindow : Window
             RefreshThemeHeaderCombo();
 
             TreeTitleText.Text = T("Tree_Title");
-            TreeEmptyHintText.Text = T("Tree_EmptyHint");
+            RefreshEmptyTexts();
             ApiTreeEmptyText.Text = T(_apiTreeFilter.Length == 0 ? "ApiTree_EmptyHint" : "ApiTree_FilterEmptyHint");
-            TraceEmptyText.Text = T("Trace_EmptyInstruction");
             // Смена языка не сбрасывает текущий путь: классы не локализуются,
             // а плейсхолдер применится, только если путь ещё не задан.
             RefreshPathTextTrim();

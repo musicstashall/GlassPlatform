@@ -442,8 +442,16 @@ public sealed partial class MainWindow : Window
             ? T("Settings_HotkeyNone")
             : StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk);
 
-    // Регистрация горячей клавиши изменилась: панель настроек
-    // показывает подсказку о занятости комбинации.
+    // Подсказки пустых полей («Окно», «Снимок трассы»): комбинация в них —
+    // та же переменная ProbeHotkeyText(), чтобы всегда совпадала с настройкой.
+    private void RefreshEmptyTexts()
+    {
+        TreeEmptyHintText.Text = F("Tree_EmptyHintFormat", ProbeHotkeyText());
+        TraceEmptyText.Text = F("Trace_EmptyInstructionFormat", ProbeHotkeyText());
+    }
+
+    // Регистрация/комбинация горячей клавиши изменилась: панель настроек
+    // показывает подсказку о занятости, пустые поля перечитывают комбинацию.
     private void RefreshHotkeyTexts()
     {
         if (!DispatcherQueue.HasThreadAccess)
@@ -452,6 +460,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         SettingsPanel.SetProbeHotkeyRegistered(_probe.HotkeyRegistered);
+        RefreshEmptyTexts();
     }
 
 }
