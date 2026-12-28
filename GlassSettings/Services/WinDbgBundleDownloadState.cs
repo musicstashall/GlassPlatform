@@ -73,14 +73,15 @@ namespace GlassSettings.Services
             var range = headers.ContentRange;
             if (range != null)
             {
-                if (!IsByteRange(range) || !range.From.HasValue || range.From.Value != 0 ||
-                    !range.To.HasValue || !range.Length.HasValue || range.Length.Value <= range.To.Value ||
-                    range.To.Value != range.Length.Value - 1 ||
-                    (headers.ContentLength.HasValue && headers.ContentLength.Value != range.Length.Value))
+                // Паттерн-локали вместо .Value: компилятор не знает, что Restart всегда бросает.
+                if (!IsByteRange(range) || range.From is not { } from || from != 0 ||
+                    range.To is not { } to || range.Length is not { } length || length <= to ||
+                    to != length - 1 ||
+                    (headers.ContentLength.HasValue && headers.ContentLength.Value != length))
                 {
                     Restart("WinDbg server returned a partial Content-Range with HTTP 200.");
                 }
-                GuardSize(range.Length.Value, "reported");
+                GuardSize(length, "reported");
             }
 
             var contentLength = headers.ContentLength;
@@ -105,31 +106,32 @@ namespace GlassSettings.Services
         {
             var headers = response.Content.Headers;
             var range = headers.ContentRange;
-            if (!IsByteRange(range) || !range.From.HasValue || !range.To.HasValue || range.To.Value < range.From.Value)
+            // Паттерн-локали вместо .Value: компилятор не знает, что Restart всегда бросает.
+            if (!IsByteRange(range) || range.From is not { } from || range.To is not { } to || to < from)
             {
                 Restart("WinDbg server returned HTTP 206 without a valid byte range.");
             }
 
-            if (range.From.Value != Downloaded)
+            if (from != Downloaded)
             {
-                Restart("WinDbg server returned range offset " + range.From.Value + "; expected " + Downloaded + ".");
+                Restart("WinDbg server returned range offset " + from + "; expected " + Downloaded + ".");
             }
             if (Downloaded == 0)
                 Reset();
 
-            if (range.To.Value >= MaxBundleSizeBytes)
-                GuardSize(range.To.Value == long.MaxValue ? long.MaxValue : range.To.Value + 1, "reported");
+            if (to >= MaxBundleSizeBytes)
+                GuardSize(to == long.MaxValue ? long.MaxValue : to + 1, "reported");
 
             if (range.Length.HasValue)
             {
                 GuardSize(range.Length.Value, "reported");
-                if (range.Length.Value <= range.To.Value)
+                if (range.Length.Value <= to)
                     Restart("WinDbg server returned a byte range beyond its reported package size.");
                 if (TotalBytes.HasValue && TotalBytes.Value != range.Length.Value)
                     Restart("WinDbg package size changed while resuming the download.");
                 TotalBytes = range.Length.Value;
             }
-            else if (TotalBytes.HasValue && range.To.Value >= TotalBytes.Value)
+            else if (TotalBytes.HasValue && to >= TotalBytes.Value)
             {
                 Restart("WinDbg server returned a byte range beyond the previously reported package size.");
             }
