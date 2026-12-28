@@ -191,9 +191,9 @@ namespace WndCompat
             if (g_monthCalSavedColors.find(hWnd) == g_monthCalSavedColors.end())
             {
                 SavedMonthCalColors orig{};
-                orig.background = MonthCal_GetColor(hWnd, MCSC_BACKGROUND);
-                orig.titleBk    = MonthCal_GetColor(hWnd, MCSC_TITLEBK);
-                orig.monthBk    = MonthCal_GetColor(hWnd, MCSC_MONTHBK);
+                orig.background = static_cast<COLORREF>(MonthCal_GetColor(hWnd, MCSC_BACKGROUND));
+                orig.titleBk    = static_cast<COLORREF>(MonthCal_GetColor(hWnd, MCSC_TITLEBK));
+                orig.monthBk    = static_cast<COLORREF>(MonthCal_GetColor(hWnd, MCSC_MONTHBK));
                 g_monthCalSavedColors.emplace(hWnd, orig);
             }
         }

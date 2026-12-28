@@ -7,8 +7,12 @@ struct LogPacket
     uint32_t processId;   // PID клиентского процесса
     uint32_t threadId;    // TID клиентского потока
     uint32_t length;      // длина text в wchar_t включая нулевой терминатор
-    wchar_t  text[];
 };
+
+// Variable-length wchar_t payload follows this fixed header immediately.
+// Keep the four-field header size unchanged for pipe compatibility.
+static_assert(sizeof(LogPacket) == 4 * sizeof(uint32_t),
+    "LogPacket header layout must remain unchanged");
 
 #define DBG_NORMAL      0
 #define DBG_IMPORTANT   1

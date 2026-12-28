@@ -243,6 +243,7 @@ DWORD WINAPI LogClientThread(LPVOID)
             if (bytesRead < minSize || src->length == 0)
                 continue;
 
+            const wchar_t* text = reinterpret_cast<const wchar_t*>(src + 1);
             LogEntry e{};
             e.processId = src->processId;
             e.threadId = src->threadId;
@@ -256,7 +257,7 @@ DWORD WINAPI LogClientThread(LPVOID)
             {
                 e.level = src->level < 5 ? src->level : 0;
                 if (src->length > 1)
-                    e.text.assign(src->text, src->length - 1);
+                    e.text.assign(text, src->length - 1);
                 ParseLogTags(e.text, e.module, e.subsystem);
             }
 

@@ -269,7 +269,7 @@ namespace Shared::Log
                 packet->processId = e.processId;
                 packet->threadId  = e.threadId;
                 packet->length    = static_cast<std::uint32_t>(len);
-                memcpy(packet->text, e.text.c_str(), len * sizeof(wchar_t));
+                memcpy(packet + 1, e.text.c_str(), len * sizeof(wchar_t));
 
                 DWORD written = 0;
                 BOOL ok = ::WriteFile(

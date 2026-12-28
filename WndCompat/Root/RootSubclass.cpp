@@ -339,7 +339,7 @@ void MarshalApplyRootBackdropReapplyForHwnd(HWND hRoot) noexcept
     }
 
     DWORD_PTR sendResult = 0;
-    const BOOL sent = SendMessageTimeoutW(
+    const LRESULT sent = SendMessageTimeoutW(
         hRoot,
         WndCompat::WM_GLASS_REAPPLY_ROOT_BACKDROP,
         0,
