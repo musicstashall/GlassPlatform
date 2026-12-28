@@ -475,14 +475,10 @@ namespace
         return hr;
     }
 
-    // ShellHost: источник IXDE — UI-поток ControlCenterWindow при ЛЮБОМ размере.
-    // Раньше IXDE откладывался до sized CC (лог H12/H14: sibling CoreWindow 1×1
-    // крал CAS → Advise на пустом дереве), но NC по клику на часы CC не надувает:
-    // в полном цикле 19:11 CC оставался 0×0 на обоих AttachExisting, и IXDE за
-    // сессию не встал ни разу (стоп: «IXDE не поднят»). Размер CC для установки
-    // не нужен: sized-показ QS догонит CatchUp повторным Notify после успеха
-    // (Init при g_ixdeSucceeded), а NC-панель приходит VTC после Advise.
-    // CoreWindow-sibling по-прежнему defer.
+    // ShellHost QS (лог H12/H14): ControlCenter SHOW при cx=cy=0; sibling CoreWindow 1×1
+    // раньше крал CAS IXDE → Advise на пустом дереве. IXDE только с sized ControlCenterWindow.
+    // (Откат 0x0-исключения: ранний IXDE-burst на dormant CC блокировал UI-поток
+    // посреди открытия QS — лог 19:30: gap 07.549→08.283 на tid 36384.)
     [[nodiscard]] bool ShouldDeferShellHostIxde(HWND hwnd) noexcept
     {
         if (!hwnd || !IsWindow(hwnd))
@@ -501,8 +497,12 @@ namespace
         if (_wcsicmp(cls, L"ControlCenterWindow") != 0)
             return true;
 
-        // CC при 0×0 — валидный источник IXDE: поток тот же, что у sized CC.
-        return false;
+        RECT rc{};
+        if (!GetClientRect(hwnd, &rc))
+            return true;
+        const int cx = rc.right - rc.left;
+        const int cy = rc.bottom - rc.top;
+        return cx <= 0 || cy <= 0;
     }
 
     // SEH: IXDE только с высокой панели NC (~360×1032).
@@ -625,9 +625,7 @@ namespace
             g_sehTallIxdeRetryArmed.store(false, std::memory_order_release);
     }
 
-    // Любой ControlCenterWindow (в т.ч. 0×0): источник IXDE — поток CC, не размер;
-    // sized-вариант предпочитается по площади.
-    [[nodiscard]] HWND FindControlCenterWindowHwnd() noexcept
+    [[nodiscard]] HWND FindSizedControlCenterWindowHwnd() noexcept
     {
         if (!Shared::RootBackdropPolicy::IsShellHostProcess())
             return nullptr;
@@ -637,7 +635,7 @@ namespace
             DWORD pid;
             HWND best;
             int bestArea;
-        } ctx{ GetCurrentProcessId(), nullptr, -1 };
+        } ctx{ GetCurrentProcessId(), nullptr, 0 };
 
         EnumWindows(
             [](HWND hwnd, LPARAM lp) noexcept -> BOOL {
@@ -656,6 +654,8 @@ namespace
                     return TRUE;
                 const int cx = rc.right - rc.left;
                 const int cy = rc.bottom - rc.top;
+                if (cx <= 1 || cy <= 1)
+                    return TRUE;
                 const int area = cx * cy;
                 if (area > c->bestArea)
                 {
@@ -677,7 +677,7 @@ namespace
             if (ShouldAbortInstall()
                 || g_ixdeSucceeded.load(std::memory_order_acquire))
                 break;
-            const HWND sized = FindControlCenterWindowHwnd();
+            const HWND sized = FindSizedControlCenterWindowHwnd();
             if (!sized || ShouldAbortInstall())
                 continue;
             (void)RunFromWindowThread(
