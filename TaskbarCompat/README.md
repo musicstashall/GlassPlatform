@@ -51,9 +51,10 @@ the bar's `TaskbarBackgroundRegistry` for these related-surface cases.
 
 ## Unload
 
-`TaskbarCompat_Shutdown` → `ShutdownActiveWatcher` → `RestoreAllFills` (tray +
-InputSwitch + Overflow + HoverFlyout + Tooltip + MenuFlyout) → Unadvise. Do not add
-separate waits for related surfaces.
+`TaskbarCompat_Shutdown` → `ShutdownActiveWatcher` → Unadvise → `RestoreAllFills`
+(tray + InputSwitch + Overflow + HoverFlyout + Tooltip + MenuFlyout) → bounded
+in-flight callback drain (at most 5 seconds) → release. Do not add separate waits
+for related surfaces.
 
 `ShutdownActiveWatcher` cleans up both the active session (`g_activeWatcher`) and
 any pending session (`g_pending*`). On Stop,
@@ -62,12 +63,54 @@ any pending session (`g_pending*`). On Stop,
 to about 2.5 s. Otherwise GlassCompat's `TryDropIxdeResidualModule` can observe
 `objectCount == 1` and leave `TaskbarCompat.dll` loaded in Explorer.
 
-## TAP/Advise retry after an unsuccessful start
+## TAP/Advise failure at cold start: session escape
 
-If `AdviseVisualTreeChange` fails or SEH occurs during `SetSite`, the visual-tree
+At platform cold start, `AdviseVisualTreeChange` can fail with `E_UNEXPECTED`
+because the IXDE/TAP session is poisoned by a race with the Explorer XAML host.
+Repeating `Advise` on the same session is futile (observed: 40 attempts over
+12 minutes, all `E_UNEXPECTED`), so escalation is a full session reset, never a
+same-session retry:
+
+- **Advise runs on a dedicated worker thread without waiting** (Windhawk /
+  UICompat-shell pattern): calling it on the `SetSite` thread can hang in
+  `Advising::RunOnUIThread`, and blocking that thread (the Explorer UI thread)
+  even with a message pump breaks the host's UI-thread dispatch — observed as
+  instant `E_UNEXPECTED` on every cycle and as a 30-second hang. So `SetSite`
+  returns `S_OK` immediately after spawning the worker; the worker owns
+  `g_setSiteBusy` until the outcome is known and performs publication or session
+  escape itself. SEH on the worker means the outcome is unknown: creator
+  references stay retained in the stash and the callback barrier is closed. Only
+  the short intra-session burst is kept: 8 attempts with
+  `Sleep(20 + attempt * 25)` ms for the seconds-scale race. The IXDE STA thread
+  stays alive (`g_ixdeStaMayExit`) until TAP shutdown or an explicit restart
+  request.
+- **Readiness gate:** the first `Advise` runs only after IXDE succeeded
+  (`g_ixdeSucceeded`) or when `SetSite` is synchronous inside
+  `InitializeXamlDiagnosticsEx` on the same thread, with a short bounded settle.
+- **Session escape:** after a confirmed `UnadviseVisualTreeChange`
+  (`g_pendingUnadviseConfirmed`), the poisoned session is fully reset —
+  `RestoreAllFills` (rolls back partial walk patches and closes the callback
+  barrier), a bounded drain of in-flight `OnVisualTreeChange` callbacks (at most
+  5 seconds), then release of the creator references. If `Unadvise` is not
+  confirmed or the drain times out, references remain in the pending stash, the
+  DLL stays mapped, and no new callback is created on top of the unknown old one.
+- **Fresh IXDE burst:** `TaskbarCompat_RequestFreshIxdeBurst` resets IXDE
+  scheduling and wakes the IXDE STA thread (generation counter), which exits and
+  lets a new thread run a fresh `RunIxdeDonorStyleBurst` → `SetSite` → new watcher
+  + new `IVisualTreeService3` + new `Advise`. Cycles are separated by the backoff
+  timer (2, 4, 8, 16, 20 seconds) and hard-capped (`kMaxSessionEscapeCycles = 3`
+  fresh bursts). Each fresh-burst launch is accounted at the launch point, so the
+  pre-stash SEH path shares the same budget. On exhaustion the path stops until
+  the next external trigger (new tray interest, platform restart), which revives
+  IXDE scheduling and resets the budget. On success the session is published and
+  patch timers are scheduled at 1.2, 2.8, and 5.2 seconds.
+
+If `AdviseVisualTreeChange` or SEH occurs during `SetSite`, the visual-tree
 walk may already have patched MenuFlyout/HoverFlyout while the Advise session has
 not been published as active. The watcher and VTS3 are retained in a pending slot
-so later retry or Stop can unadvise and restore the partial session.
+(`g_pendingWatcher` / `g_pendingVts`) so Stop or a later `SetSite` can unadvise and
+restore the partial session; a failed `Unadvise` does not prove that LVT released
+the callback.
 
 - **Pending session (`g_pendingWatcher` / `g_pendingVts`):** the watcher and VTS3
   are retained from creation. Failure paths do not lose the objects. Existing
@@ -76,17 +119,16 @@ so later retry or Stop can unadvise and restore the partial session.
   `ShutdownActiveWatcher`. Failure paths issue a defensive
   `UnadviseVisualTreeChange` to clear any partial registration; if that call
   fails, the result does not prove that LVT released the callback.
-- **Advise retry:** `TaskbarTapSite::RetryPendingSession` is SEH-protected and runs
-  from `WM_TIMER(kTrayIxdeRetryTimerId)` or `WM_GLASS_TASKBAR_IXDE_RETRY`. Backoff
-  is 2, 4, 8, 16, then 20 seconds; delayed retries continue at the capped interval
-  until `Advise` succeeds or shutdown begins. Each failed `Advise` must be followed
-  by a successful `Unadvise` before another attempt is scheduled. If `Unadvise`
-  fails, retries stop and retained references prevent unsafe unload. On success, the
-  session is published and patch timers are scheduled at 1.2, 2.8, and 5.2 seconds
-  to catch pending rectangles and reapply patches. Without a pending session, the
-  existing IXDE burst retry is scheduled through `TaskbarCompat_ScheduleIxdeRetry`.
+- **Retry timer:** `TaskbarTapSite::RetryPendingSession` is SEH-protected and runs
+  from `WM_TIMER(kTrayIxdeRetryTimerId)` or `WM_GLASS_TASKBAR_IXDE_RETRY`. It never
+  re-advises the same session: a pending session is escaped first, then a fresh
+  IXDE burst is requested. Without a pending session (successful escape), the
+  fresh burst is requested directly.
 - **Diagnostics:** `DiagTaskbar` means the TaskbarCompat module is loaded;
   `DiagTaskbarVisualTree` is set only after successful `Advise` and publication.
+  Internal diag state `3` (escape cycles exhausted or unknown outcome) is
+  published as inactive — never as running — so GlassSettings shows the module
+  warning dot instead of a false green.
   `DiagTaskbarIconEffects` is published by `TaskbarIconAnimationRegistry` itself:
   set when any icon effect is enabled and at least one taskbar button is
   registered, with `DiagLifecycleTaskbarIconEffects` marking the enabled-but-

@@ -58,8 +58,17 @@ namespace TaskbarCompat
             LPCWSTR context) noexcept override;
 
         // Восстановить все оригинальные кисти — вызывается перед UnadviseVisualTreeChange
-        // (TaskbarTapSite::ShutdownWatcher).
+        // (TaskbarTapSite::ShutdownWatcher). Также закрывает callback-barrier:
+        // последующие OnVisualTreeChange сразу возвращают S_OK.
         void RestoreAllFills() noexcept;
+
+        // Закрыть barrier новых callback'ов (in-flight не прерываются).
+        void CloseCallbacks() noexcept;
+
+        // Дождаться завершения in-flight OnVisualTreeChange/OnElementStateChanged
+        // не дольше timeoutMs (Windhawk pattern, бюджет ≤5 с). false — таймаут
+        // либо вызов с потока, уже находящегося внутри callback.
+        [[nodiscard]] bool DrainInFlightCallbacks(DWORD timeoutMs) noexcept;
 
         // Повторно выставить кисти (ручной вызов; обычно не нужно — см. callbacks Fill на Rectangle).
         void ReapplyPatchedBrushes() noexcept;
@@ -116,6 +125,12 @@ namespace TaskbarCompat
             winrt::Windows::UI::Xaml::FrameworkElement element) noexcept;
 
         std::atomic<ULONG> m_ref{ 1 };
+        // In-flight callback'и VTC (подсчёт — только plain atomic inc/dec вокруг
+        // SEH-обёртки, без RAII-объектов: деструкторы не обязаны выполниться при
+        // SEH-unwind). Barrier закрывается перед Release creator-ссылок при сбросе
+        // сессии, чтобы не отпустить объект под ногами у активного callback'а.
+        std::atomic<long> m_inFlightCallbacks{ 0 };
+        std::atomic<bool> m_callbacksClosed{ false };
         // false после SEH/AV на IXamlDiagnostics — дальше FromHandle no-op (не ронять explorer).
         std::atomic<bool> m_diagUsable{ true };
         IXamlDiagnostics* m_xamlDiagnostics{ nullptr };

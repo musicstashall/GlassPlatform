@@ -45,6 +45,13 @@ namespace
     std::atomic<bool>               g_ixdeStaMayExit{ true };
 
     std::atomic<int32_t>            g_ixdeSurfaceInterestOrKick{ 0 };
+    // Поколение IXDE STA-потока: ++ означает «заверши ожидание и перезапусти бёрст
+    // свежим потоком» (session escape после отравленной TAP-сессии). Поток снимает
+    // поколение перед бёрстом; ожидание и хвостовая логика сравнивают с ним.
+    std::atomic<long>               g_ixdeRestartGeneration{ 0 };
+    // true на потоке, который прямо сейчас внутри InitializeXamlDiagnosticsEx:
+    // синхронный SetSite на этом же стеке не должен ждать g_ixdeSucceeded (сам себе дедлок).
+    thread_local bool               g_tlsInIxdeCall{ false };
 
     std::atomic<std::uintptr_t>     g_windowsUIXamlDllFromHandler{ 0 }; // только наблюдаемое Ldr-событие, без FreeLibrary
 
@@ -174,8 +181,28 @@ namespace
         if (!g_tapPathReady.load(std::memory_order_acquire))
             return;
 
-        if (ShouldAbortInstall() || g_ixdeSucceeded.load(std::memory_order_acquire))
+        if (ShouldAbortInstall())
             return;
+
+        if (g_ixdeSucceeded.load(std::memory_order_acquire))
+        {
+            // Бюджет Advise-циклов исчерпан (diag state=3): этот вызов пришёл по
+            // внешнему триггеру (новый интерес трея). Оживляем путь: сбрасываем
+            // успех IXDE и будим STA-поток сменой поколения — он выйдет из ожидания,
+            // а его хвостовая логика поставит новый поток со свежим бёрстом.
+            if (TaskbarCompat::TaskbarTapSite::GetXamlVisualTreeDiagState() == 3
+                && (g_ixdeSurfaceInterestOrKick.load(std::memory_order_acquire) > 0
+                    || g_ixdeKickRequested.load(std::memory_order_acquire)))
+            {
+                g_ixdeSucceeded.store(false, std::memory_order_release);
+                g_diagRunning.store(false, std::memory_order_release);
+                g_ixdeRestartGeneration.fetch_add(1, std::memory_order_acq_rel);
+                TaskbarCompat::TaskbarTapSite::ResetAdviseCycleBudget();
+                DebugLog(DBG_IMPORTANT,
+                    L"[TaskbarCompat][XamlDiag] IXDE: внешний триггер оживил путь после исчерпания Advise-циклов");
+            }
+            return;
+        }
 
         if (g_ixdeSurfaceInterestOrKick.load(std::memory_order_acquire) <= 0)
             return;
@@ -226,6 +253,8 @@ namespace
             }
 
             // InitializeXamlDiagnosticsEx на том же STA, что и IxdeInstallThreadProc (без временного thread).
+            // TLS-флаг: синхронный SetSite на этом стеке — легальное состояние для readiness gate.
+            g_tlsInIxdeCall = true;
             hr = ixde(
                 kEndpointName,
                 pid,
@@ -233,6 +262,7 @@ namespace
                 g_tapDllFullPath,
                 CLSID_GlassTaskbarTapSite,
                 nullptr);
+            g_tlsInIxdeCall = false;
 
             if (SUCCEEDED(hr))
             {
@@ -301,6 +331,7 @@ namespace
         }
 
         HRESULT lastHrAllBursts = E_FAIL;
+        long restartGenerationAtBurst = g_ixdeRestartGeneration.load(std::memory_order_acquire);
 
         // Один установленный поток может выполнять несколько «бёрстов» при повторном kick после ошибки —
         // без второго параллельного CreateThread.
@@ -376,6 +407,9 @@ namespace
                 continue;
             }
 
+            // Поколение снимаем ПЕРЕД бёрстом: смена во время бёрста тоже должна
+            // разбудить ожидание ниже (RequestFresh мог прийти до g_ixdeSucceeded).
+            restartGenerationAtBurst = g_ixdeRestartGeneration.load(std::memory_order_acquire);
             const DWORD pid             = GetCurrentProcessId();
             const HRESULT burstHr       = RunIxdeDonorStyleBurst(ixde, pid);
 
@@ -420,14 +454,23 @@ namespace
         const bool ixdeSucceeded = g_ixdeSucceeded.load(std::memory_order_acquire);
 
         // После успешного IXDE STA этого потока должна жить до Stop: иначе CoUninitialize до SetSite TAP
-        // даёт гонку с AdviseVisualTreeChange (E_UNEXPECTED).
+        // даёт гонку с AdviseVisualTreeChange (E_UNEXPECTED). Исключение — смена поколения
+        // (session escape / оживление после исчерпания): поток выходит, а хвост ниже
+        // ставит новый поток со свежим бёрстом.
         if (SUCCEEDED(lastHrAllBursts) && ixdeSucceeded)
         {
             DebugLog(
                 DBG_IMPORTANT,
                 L"[TaskbarCompat][XamlDiag] IXDE STA-поток: ожидание Shutdown TAP и разрешения CoUninitialize");
-            while (!g_ixdeStaMayExit.load(std::memory_order_acquire))
+            while (!g_ixdeStaMayExit.load(std::memory_order_acquire)
+                && g_ixdeRestartGeneration.load(std::memory_order_acquire) == restartGenerationAtBurst)
                 InterruptibleSleepMs(50);
+            if (g_ixdeRestartGeneration.load(std::memory_order_acquire) != restartGenerationAtBurst)
+            {
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[TaskbarCompat][XamlDiag] IXDE STA-поток: запрошен свежий бёрст (session escape) — перезапуск");
+            }
 
             CoFreeUnusedLibraries();
             for (int i = 0; i < 3; ++i)
@@ -443,9 +486,15 @@ namespace
         g_installThreadPosted.store(false, std::memory_order_release);
 
         // Если уже пришёл новый kick/интерес — поднимем следующий установленный раунд.
-        if (!ShouldAbortInstall() && !ixdeSucceeded &&
-            (g_ixdeKickRequested.exchange(false, std::memory_order_acq_rel) ||
-             g_ixdeSurfaceInterestOrKick.load(std::memory_order_acquire) > 0))
+        // Смена поколения (session escape) — тоже триггер: даже при ixdeSucceeded=true
+        // локально (g_ixdeSucceeded глобально уже сброшен RequestFresh) нужен новый поток.
+        const bool restartRequested =
+            g_ixdeRestartGeneration.load(std::memory_order_acquire) != restartGenerationAtBurst;
+        const bool kickRequested = g_ixdeKickRequested.exchange(false, std::memory_order_acq_rel);
+        if (!ShouldAbortInstall()
+            && (!ixdeSucceeded || restartRequested)
+            && (restartRequested || kickRequested
+                || g_ixdeSurfaceInterestOrKick.load(std::memory_order_acquire) > 0))
         {
             ScheduleIxdeThreadIfPossible();
         }
@@ -466,6 +515,10 @@ HRESULT TaskbarCompat_PrepareXamlDiagnostics() noexcept
     g_diagRunning.store(false, std::memory_order_release);
     g_ixdeKickRequested.store(false, std::memory_order_release);
     g_ixdeStaMayExit.store(false, std::memory_order_release);
+    // Новый платформенный цикл: бёрст-поток прошлого цикла обязан завершиться,
+    // бюджет Advise-циклов (session escape) начинается заново.
+    g_ixdeRestartGeneration.fetch_add(1, std::memory_order_acq_rel);
+    TaskbarCompat::TaskbarTapSite::ResetAdviseCycleBudget();
 
     // TAP / IXDE / VTC — только Windows 11; backdrop трея (TaskbarHost) остаётся на Win10 через WndCompat.
     if (Shared::SystemHelper::g_buildNumber < 22000)
@@ -512,7 +565,10 @@ __declspec(dllexport) BOOL WINAPI TaskbarCompat_NotifyTrayTrackBarHwnd(HWND hwnd
     // без патчей до следующего цикла платформы (древний баг «панели не получил патчи
     // при старте»). Интерес набивается независимо от готовности TAP; Prepare запустит
     // IXDE-поток, как только g_tapPathReady станет true.
-    if (g_ixdeSucceeded.load(std::memory_order_acquire))
+    // Исключение: бюджет Advise-циклов исчерпан (state=3) — этот интерес и есть
+    // внешний триггер оживления, его нельзя отбрасывать по g_ixdeSucceeded.
+    if (g_ixdeSucceeded.load(std::memory_order_acquire)
+        && TaskbarCompat::TaskbarTapSite::GetXamlVisualTreeDiagState() != 3)
         return TRUE;
 
     if (ShouldAbortInstall())
@@ -524,7 +580,10 @@ __declspec(dllexport) BOOL WINAPI TaskbarCompat_NotifyTrayTrackBarHwnd(HWND hwnd
 
 __declspec(dllexport) BOOL WINAPI TaskbarCompat_NotifyContentBridgeWindow(HWND hwnd) noexcept
 {
-    if (g_ixdeSucceeded.load(std::memory_order_acquire))
+    // state=3 (бюджет Advise исчерпан): интерес обязан дойти до BumpSurfaceInterest —
+    // это внешний триггер оживления (см. ScheduleIxdeThreadIfPossible).
+    if (g_ixdeSucceeded.load(std::memory_order_acquire)
+        && TaskbarCompat::TaskbarTapSite::GetXamlVisualTreeDiagState() != 3)
         return TRUE;
 
     if (ShouldAbortInstall())
@@ -569,6 +628,41 @@ __declspec(dllexport) void WINAPI TaskbarCompat_ScheduleIxdeRetry() noexcept
 
     g_ixdeSurfaceInterestOrKick.store(1, std::memory_order_release);
     ScheduleIxdeThreadIfPossible();
+}
+
+void TaskbarCompat_RequestFreshIxdeBurst() noexcept
+{
+    if (ShouldAbortInstall())
+        return;
+    if (!g_tapPathReady.load(std::memory_order_acquire))
+        return;
+    if (TaskbarCompatCom::g_shutdownDone.load(std::memory_order_acquire))
+        return;
+
+    g_ixdeSurfaceInterestOrKick.store(1, std::memory_order_release);
+    g_ixdeKickRequested.store(true, std::memory_order_release);
+    g_ixdeSucceeded.store(false, std::memory_order_release);
+    g_diagRunning.store(false, std::memory_order_release);
+    // Поколение++: ожидающий STA-поток выходит из ожидания, делает CoUninitialize,
+    // и его хвостовая логика ставит новый IXDE-поток со свежим бёрстом. Если поток
+    // уже мёртв — Schedule создаст его сразу; если ещё в бёрсте — смена поколения
+    // заметится в его wait-секции. Старая сессия к этому моменту уже сброшена
+    // (Unadvise подтверждён, Restore+drain+Release в TaskbarTapSite).
+    g_ixdeRestartGeneration.fetch_add(1, std::memory_order_acq_rel);
+    ScheduleIxdeThreadIfPossible();
+
+    DebugLog(DBG_IMPORTANT,
+        L"[TaskbarCompat][XamlDiag] Запрошен свежий IXDE-бёрст (session escape)");
+}
+
+bool TaskbarCompat_IsIxdeSucceeded() noexcept
+{
+    return g_ixdeSucceeded.load(std::memory_order_acquire);
+}
+
+bool TaskbarCompat_IsIxdeCallActiveOnThisThread() noexcept
+{
+    return g_tlsInIxdeCall;
 }
 
 void TaskbarCompat_StopXamlDiagnostics() noexcept

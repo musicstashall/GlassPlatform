@@ -36,12 +36,19 @@ namespace TaskbarCompat
         // применёнными, а watcher — в LVT без Unadvise (модуль не выгружается).
         static void ShutdownActiveWatcher() noexcept;
 
-        // 0=inactive, 1=starting, 2=active; used to republish diagnostics after map upsert.
+        // 0=inactive, 1=starting, 2=active, 3=exhausted (циклы исчерпаны / исход
+        // неизвестен — в карту пишется Inactive, GlassSettings показывает warning);
+        // used to republish diagnostics after map upsert.
         static DWORD GetXamlVisualTreeDiagState() noexcept;
 
-        // Повтор AdviseVisualTreeChange брошенной сессии (g_pending*, таймер
-        // kTrayIxdeRetryTimerId); без stash — TaskbarCompat_ScheduleIxdeRetry
-        // (перезапуск бёрста IXDE). SEH-обёртка: вызывается из marshal-wndproc.
+        // Сброс бюджета session-escape циклов (новый платформенный цикл /
+        // внешний триггер трея после исчерпания).
+        static void ResetAdviseCycleBudget() noexcept;
+
+        // Таймер kTrayIxdeRetryTimerId: НЕТ повторного Advise той же сессии.
+        // Pending-сессия сбрасывается полностью (Unadvise -> Restore -> drain ->
+        // Release), затем запрашивается свежий IXDE-бёрст; без stash — сразу свежий
+        // бёрст. SEH-обёртка: вызывается из marshal-wndproc.
         static void RetryPendingSession() noexcept;
 
         // Переутверждение BackgroundFill/Stroke после SWCA ApplyEffect на Shell_*Tray*.

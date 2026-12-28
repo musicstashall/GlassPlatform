@@ -31,6 +31,9 @@ namespace TaskbarCompat
         IVisualTreeService3*      g_activeVts{ nullptr };
         // Защита от реентерабельного SetSite (Sleep/Advise + marshal HWND).
         std::atomic<bool> g_setSiteBusy{ false };
+        // Advise-воркер владеет g_setSiteBusy после асинхронного SetSite:
+        // SEH-обёртка SetSite в этом окне busy НЕ отпускает (отпустит воркер).
+        std::atomic<bool> g_adviseWorkerActive{ false };
 
         // Брошенная TAP-сессия: watcher+vts3 созданы, VTC-walk мог уже запатчить
         // панели (ход walk-а идёт внутри Advise), но g_activeWatcher не опубликован —
@@ -57,7 +60,13 @@ namespace TaskbarCompat
         constexpr unsigned kTrayIxdeRetryIntervalMs       = 20000; // потолок бэкоффа повтора Advise/IXDE
         constexpr unsigned kIxdeRetryInitialMs            = 2000;  // первый повтор — быстро (гонка XAML-хоста рассасывается за секунды)
         unsigned           s_ixdeRetryDelayMs             = kIxdeRetryInitialMs;
-        unsigned           s_scheduledAdviseRetries       = 0;     // защищён g_setSiteBusy
+        // Session-escape циклы: каждая полностью сброшенная (после Advise fail)
+        // сессия = +1. Повтор того же Advise на той же сессии запрещён — только
+        // свежий IXDE-бёрст (новый watcher/VTS3). Потолок — жёсткий: после
+        // исчерпания стоп до внешнего триггера (интерес трея/Prepare сбрасывает).
+        constexpr unsigned kMaxSessionEscapeCycles        = 3;
+        std::atomic<unsigned> s_adviseSessionCycles{ 0 };
+        constexpr DWORD    kCallbackDrainMs               = 5000;  // бюджет drain in-flight VTC (Windhawk pattern)
         // 0=inactive, 1=starting, 2=active; GlassCompat reads this during map republish.
         std::atomic<DWORD> g_taskbarVisualTreeDiagState{ 0 };
 
@@ -84,6 +93,21 @@ namespace TaskbarCompat
         void SetTaskbarVisualTreeInactive() noexcept
         {
             g_taskbarVisualTreeDiagState.store(0, std::memory_order_release);
+            const DWORD pid = GetCurrentProcessId();
+            (void)Shared::InjectProcessMap::TrySetDiagFlag(
+                pid, Shared::InjectProcessMap::DiagTaskbarVisualTree, false);
+            (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
+                pid, Shared::InjectProcessMap::DiagLifecycleTaskbarVisualTree, false);
+        }
+
+        // 3=exhausted: бюджет Advise-циклов исчерпан либо исход сессии неизвестен.
+        // В карту пишется то же, что Inactive (DiagTaskbarVisualTree=false —
+        // GlassSettings покажет warning-точку модуля TaskbarCompat, а НЕ вечный
+        // «Starting»: lifecycle специально НЕ выставляем). Отличие от 0 — только
+        // внутренний atomic: по нему XamlDiagInit оживляет путь внешним триггером.
+        void SetTaskbarVisualTreeExhausted() noexcept
+        {
+            g_taskbarVisualTreeDiagState.store(3, std::memory_order_release);
             const DWORD pid = GetCurrentProcessId();
             (void)Shared::InjectProcessMap::TrySetDiagFlag(
                 pid, Shared::InjectProcessMap::DiagTaskbarVisualTree, false);
@@ -131,6 +155,62 @@ namespace TaskbarCompat
             }
         }
 
+        // Бюджет циклов исчерпан: честный Inactive (+warning в GlassSettings),
+        // DBG_CRITICAL с HRESULT. IXDE-scheduling не трогаем: путь оживит следующий
+        // внешний триггер (интерес трея -> ScheduleIxdeThreadIfPossible revival).
+        void ExhaustAdviseCycleBudget(HRESULT lastHrAdvise) noexcept
+        {
+            SetTaskbarVisualTreeExhausted();
+            SafeDebugLog(
+                DBG_CRITICAL,
+                L"[TaskbarCompat][TapSite] Advise: циклы пересоздания TAP-сессии исчерпаны "
+                L"(последний hr=0x%08X) — вероятен конфликт другого TAP/XAML Diagnostics "
+                L"клиента либо XAML-хост не готов; панель без патчей до внешнего триггера "
+                L"или рестарта Explorer (без зависания и без небезопасной выгрузки)",
+                static_cast<unsigned>(lastHrAdvise));
+        }
+
+        // Readiness gate (шаг 5): первый Advise — только после успешного IXDE.
+        // Синхронный SetSite внутри InitializeXamlDiagnosticsEx на ЭТОМ потоке —
+        // тоже «успешно»: ждать g_ixdeSucceeded тут нельзя (сам себе дедлок).
+        // Таймаут — proceeding: burst + session escape закроют гонку дальше.
+        void WaitForIxdeReadinessBeforeAdvise() noexcept
+        {
+            for (int i = 0; i < 40; ++i)
+            {
+                if (TaskbarCompat_IsIxdeSucceeded()
+                    || TaskbarCompat_IsIxdeCallActiveOnThisThread())
+                    return;
+                if (IsTapShutdownRequested())
+                    return;
+                Sleep(50);
+            }
+            SafeDebugLog(
+                DBG_WARNING,
+                L"[TaskbarCompat][TapSite] IXDE readiness gate: таймаут 2 с без g_ixdeSucceeded — Advise выполняется");
+        }
+
+        // Короткий внутрисессионный burst (шаг 2): только от транзиентной гонки
+        // на секунды. Дальше та же сессия не повторяется — эскалация в escape.
+        constexpr int kAdviseBurstMaxAttempts = 8;
+
+        HRESULT AdviseBurstInline(
+            IVisualTreeService3*        vts,
+            IVisualTreeServiceCallback* callback) noexcept
+        {
+            HRESULT hr = E_UNEXPECTED;
+            for (int attempt = 0; attempt < kAdviseBurstMaxAttempts; ++attempt)
+            {
+                hr = vts->AdviseVisualTreeChange(callback);
+                if (SUCCEEDED(hr) || hr != E_UNEXPECTED)
+                    break;
+                if (IsTapShutdownRequested())
+                    break;
+                Sleep(20u + static_cast<DWORD>(attempt) * 25u);
+            }
+            return hr;
+        }
+
         void CancelMarshalTimers(HWND hwnd) noexcept
         {
             if (!hwnd || !IsWindow(hwnd))
@@ -160,13 +240,18 @@ namespace TaskbarCompat
             (void)SendMessageW(hwnd, TaskbarCompatMsg::WM_GLASS_TASKBAR_CANCEL_TIMERS, 0, 0);
         }
 
-        // Таймер повтора Advise запускается из TaskbarCompat_ResetIxdeSchedulingAfterFailure только после
-        // успешного Unadvise; pending session продолжает повторяться с ограниченным сверху интервалом,
-        // пока Advise не удастся или shutdown не начнётся. Для случая без stash сохраняется прежний
-        // сценарий повторного IXDE-бёрста, если пришёл новый триггер.
+        // Таймер запускается из TaskbarCompat_ResetIxdeSchedulingAfterFailure только после
+        // подтверждённого Unadvise и полного сброса сессии (escape). По истечении
+        // RetryPendingSession НЕ повторяет Advise той же сессии — запрашивает свежий
+        // IXDE-бёрст с новым watcher/VTS3. Бэкофф 2/4/8/16/20 с между циклами;
+        // число циклов ограничено (kMaxSessionEscapeCycles), дальше — стоп (state=3).
         void StartIxdeRetryTimerImpl() noexcept
         {
             if (IsTapShutdownRequested())
+                return;
+            // Бюджет Advise-циклов исчерпан (3): таймер не ставим — стоп до
+            // следующего внешнего триггера, иначе это снова бесконечный цикл.
+            if (g_taskbarVisualTreeDiagState.load(std::memory_order_acquire) == 3)
                 return;
             if (!s_marshalHwnd || !IsWindow(s_marshalHwnd))
             {
@@ -359,43 +444,67 @@ namespace TaskbarCompat
             return true;
         }
 
+        // Полный сброс сессии (шаг 3): сначала Unadvise (если ещё не подтверждён),
+        // затем RestoreAllFills (закрывает callback-barrier и откатывает патчи walk-а),
+        // drain in-flight callback'ов ≤5 с, и только потом Release creator-ссылок.
+        // Любой неподтверждённый этап → false: caller удерживает refs в stash
+        // (DLL остаётся mapped, новый callback поверх старого не создаётся).
         bool RunShutdownSession(
             TaskbarVisualTreeWatcher* watcher,
             IVisualTreeService3* vts,
             bool unadviseAlreadyConfirmed = false) noexcept
         {
-            if (watcher)
-                watcher->RestoreAllFills();
+            if (!watcher)
+            {
+                if (vts)
+                    vts->Release();
+                return true;
+            }
 
-            if (watcher && !vts && !unadviseAlreadyConfirmed)
+            bool unadviseConfirmed = unadviseAlreadyConfirmed;
+            if (!unadviseConfirmed && vts)
+            {
+                const HRESULT hrUnadvise =
+                    vts->UnadviseVisualTreeChange(static_cast<IVisualTreeServiceCallback*>(watcher));
+                if (SUCCEEDED(hrUnadvise))
+                {
+                    unadviseConfirmed = true;
+                }
+                else
+                {
+                    // Не подтверждено, что LVT перестал вызывать callback.
+                    DebugLog(
+                        DBG_CRITICAL,
+                        L"[TaskbarCompat][TapSite] UnadviseVisualTreeChange hr=0x%08X — session refs удержаны, модуль не выгружаем",
+                        static_cast<unsigned>(hrUnadvise));
+                }
+            }
+            if (!vts && !unadviseConfirmed)
             {
                 // Без VTS нельзя подтвердить Unadvise. Намеренно удерживаем creator-ref:
                 // g_objectCount не даст выгрузить образ, пока callback может быть вызван.
                 DebugLog(DBG_CRITICAL,
                     L"[TaskbarCompat][TapSite] Shutdown без VTS — watcher/ref удержан, модуль не выгружаем");
+            }
+
+            // Restore даже при неподтверждённом Unadvise: откатывает частичные патчи
+            // walk-а и закрывает barrier (дальше callback'и — no-op S_OK).
+            watcher->RestoreAllFills();
+            if (!watcher->DrainInFlightCallbacks(kCallbackDrainMs))
+            {
+                DebugLog(
+                    DBG_CRITICAL,
+                    L"[TaskbarCompat][TapSite] drain in-flight VTC callbacks >%u мс — session refs удержаны, модуль не выгружаем",
+                    static_cast<unsigned>(kCallbackDrainMs));
                 return false;
             }
 
-            if (vts && watcher && !unadviseAlreadyConfirmed)
-            {
-                const HRESULT hrUnadvise =
-                    vts->UnadviseVisualTreeChange(static_cast<IVisualTreeServiceCallback*>(watcher));
-                if (FAILED(hrUnadvise))
-                {
-                    // Не подтверждено, что LVT перестал вызывать callback. Не Release-им
-                    // creator refs: это гарантирует живой watcher и удерживает DLL mapped.
-                    DebugLog(
-                        DBG_CRITICAL,
-                        L"[TaskbarCompat][TapSite] UnadviseVisualTreeChange hr=0x%08X — session refs удержаны, модуль не выгружаем",
-                        static_cast<unsigned>(hrUnadvise));
-                    return false;
-                }
-            }
+            if (!unadviseConfirmed)
+                return false; // refs удерживает caller (stash)
 
             if (vts)
                 vts->Release();
-            if (watcher)
-                watcher->Release();
+            watcher->Release();
             return true;
         }
 
@@ -454,6 +563,47 @@ namespace TaskbarCompat
             GlassLockGuard lock(g_sessionMx);
             if (g_pendingWatcher == watcher && g_pendingVts == vts)
                 g_pendingUnadviseConfirmed = confirmed;
+        }
+
+        // Session escape после подтверждённого Unadvise: забрать сессию из stash
+        // и полностью сбросить (Restore -> drain -> Release creator-refs).
+        // true — refs отпущены, можно свежий IXDE-бёрст. false — drain/гонка:
+        // сессия возвращена в stash с подтверждённым Unadvise, refs удержаны.
+        [[nodiscard]] bool ReleaseEscapedSessionAfterConfirmedUnadvise(
+            TaskbarVisualTreeWatcher* watcher,
+            IVisualTreeService3*      vts) noexcept
+        {
+            TaskbarVisualTreeWatcher* wDrop = nullptr;
+            IVisualTreeService3*      vDrop = nullptr;
+            bool                      confirmed = false;
+            TakePendingSession(wDrop, vDrop, &confirmed);
+            if (wDrop != watcher || vDrop != vts)
+            {
+                // Stash уже не наш (Stop/параллельный путь забрал): вернуть как было.
+                if (wDrop || vDrop)
+                {
+                    GlassLockGuard lock(g_sessionMx);
+                    if (!g_pendingWatcher && !g_pendingVts)
+                    {
+                        g_pendingWatcher             = wDrop;
+                        g_pendingVts                 = vDrop;
+                        g_pendingUnadviseConfirmed   = confirmed;
+                    }
+                }
+                return false;
+            }
+
+            if (RunShutdownSession(watcher, vts, true))
+                return true;
+
+            GlassLockGuard lock(g_sessionMx);
+            if (!g_pendingWatcher && !g_pendingVts)
+            {
+                g_pendingWatcher           = watcher;
+                g_pendingVts               = vts;
+                g_pendingUnadviseConfirmed = true;
+            }
+            return false;
         }
 
         // Закрыть гонку «Stop прошёл, пока сессия жила в stash»: store-then-check —
@@ -659,10 +809,9 @@ namespace TaskbarCompat
             if (msg == TaskbarCompatMsg::WM_GLASS_TASKBAR_IXDE_RETRY)
             {
                 KillTimer(hwnd, kTrayIxdeRetryTimerId);
-                // Back-off повтор установки TAP: AdviseVisualTreeChange мог не
-                // удаться из-за расы с XAML-хостом (E_UNEXPECTED) — пробуем ещё раз.
-                // Сначала повтор Advise брошенной сессии (stash), иначе — перезапуск
-                // бёрста IXDE (гейты fStop/успех — внутри).
+                // Back-off после сброса отравленной TAP-сессии: RetryPendingSession
+                // НЕ повторяет Advise той же сессии — сбрасывает pending (если есть)
+                // и запрашивает свежий IXDE-бёрст с новым watcher/VTS3.
                 TaskbarTapSite::RetryPendingSession();
                 return 0;
             }
@@ -844,12 +993,14 @@ namespace TaskbarCompat
                 static_cast<unsigned>(GetCurrentThreadId()));
         }
 
-        // Повтор AdviseVisualTreeChange брошенной сессии (g_pending*) после расы с
-        // XAML-хостом при старте (E_UNEXPECTED). Раньше повтор был мёртв: у таймера
-        // kTrayIxdeRetryTimerId не было WM_TIMER-обработчика, а ScheduleIxdeRetry рано
-        // выходил по g_ixdeSucceeded — «панель задач без патчей при старте» не
-        // самоисцелялась до следующего цикла платформы. Без stash (IXDE/TAP не
-        // поднимались вовсе) — прежний перезапуск бёрста IXDE.
+        // Эскалация после неудачного Advise (шаги 3-4): та же сессия НЕ повторяется
+        // никогда — «отравленная» гонкой старта explorer сессия бесполезна для
+        // повторов (40 попыток за 12 минут дали тот же E_UNEXPECTED). Вместо этого:
+        // pending-сессия полностью сбрасывается (Unadvise -> Restore -> drain ->
+        // Release), затем запрашивается свежий IXDE-бёрст (новый watcher/VTS3/Advise).
+        // Бэкофф 2/4/8/16/20 с между циклами выдерживает таймер kTrayIxdeRetryTimerId
+        // (SetSite fail-ветка ставит его после escape); здесь, в таймерном обработчике,
+        // бэкофф уже истёк. Циклы ограничены kMaxSessionEscapeCycles.
         void RetryPendingSessionImpl() noexcept
         {
             if (IsTapShutdownRequested())
@@ -864,8 +1015,10 @@ namespace TaskbarCompat
             if (!g_setSiteBusy.compare_exchange_strong(
                     expectedBusy, true, std::memory_order_acq_rel, std::memory_order_acquire))
             {
-                // Параллельный SetSite/Retry — переставить таймер и выйти.
-                TaskbarTapSite::StartIxdeRetryTimer();
+                // Параллельный SetSite/Retry — переставить таймер и выйти
+                // (но не при исчерпанном бюджете: там стоп до внешнего триггера).
+                if (g_taskbarVisualTreeDiagState.load(std::memory_order_acquire) != 3)
+                    TaskbarTapSite::StartIxdeRetryTimer();
                 return;
             }
 
@@ -879,89 +1032,188 @@ namespace TaskbarCompat
 
             TaskbarVisualTreeWatcher* w = nullptr;
             IVisualTreeService3*      v = nullptr;
+            bool                      hasActive = false;
             {
                 GlassLockGuard lock(g_sessionMx);
-                w = g_pendingWatcher;
-                v = g_pendingVts;
-                if (w && v && !IsTapShutdownRequested())
-                    SetTaskbarVisualTreeStarting();
+                w         = g_pendingWatcher;
+                v         = g_pendingVts;
+                hasActive = g_activeWatcher != nullptr;
             }
             if (IsTapShutdownRequested())
             {
                 ResolvePendingSessionIfStopping();
                 return;
             }
-            if (!w || !v)
-            {
-                // Брошенной сессии нет: TAP/IXDE не поднимались — прежний сценарий
-                // перезапуска бёрста (гейты fStop/успех — внутри ScheduleIxdeRetry).
-                TaskbarCompat_ScheduleIxdeRetry();
-                return;
-            }
+            if (hasActive)
+                return; // сессия уже опубликована — таймер устарел
 
-            bool stopBeforeRetry = false;
+            if (!w && !v)
             {
-                GlassLockGuard lock(g_sessionMx);
-                stopBeforeRetry = IsTapShutdownRequested();
-                if (!stopBeforeRetry && g_pendingWatcher == w && g_pendingVts == v)
-                    g_pendingUnadviseConfirmed = false;
-            }
-            if (stopBeforeRetry)
-            {
-                ResolvePendingSessionIfStopping();
-                return;
-            }
-
-            constexpr int kAdviseMaxAttempts = 8;
-            HRESULT       hrAdvise           = E_UNEXPECTED;
-            for (int attempt = 0; attempt < kAdviseMaxAttempts; ++attempt)
-            {
-                hrAdvise = v->AdviseVisualTreeChange(w);
-                if (SUCCEEDED(hrAdvise) || hrAdvise != E_UNEXPECTED)
-                    break;
-                Sleep(20u + static_cast<DWORD>(attempt) * 25u);
-            }
-
-            if (FAILED(hrAdvise))
-            {
-                const HRESULT hrUnadvise = v->UnadviseVisualTreeChange(
-                    static_cast<IVisualTreeServiceCallback*>(w));
-                SetPendingUnadviseConfirmed(w, v, SUCCEEDED(hrUnadvise));
-                if (FAILED(hrUnadvise))
+                // Брошенной сессии нет (успешный escape в SetSite fail-ветке отпустил
+                // refs): свежий IXDE-бёрст вместо повтора старой сессии. Цикл
+                // учитываем ЗДЕСЬ, в точке запуска: один таймер = один свежий бёрст,
+                // поэтому и SEH-до-stash путь ограничен тем же бюджетом.
+                if (g_taskbarVisualTreeDiagState.load(std::memory_order_acquire) == 3)
+                    return; // бюджет исчерпан — стоп до внешнего триггера
+                const unsigned cycle = s_adviseSessionCycles.fetch_add(1, std::memory_order_acq_rel) + 1;
+                if (cycle > kMaxSessionEscapeCycles)
                 {
-                    SetTaskbarVisualTreeInactive();
-                    SafeDebugLog(
-                        DBG_CRITICAL,
-                        L"[TaskbarCompat][TapSite] Retry Advise hr=0x%08X; Unadvise hr=0x%08X — "
-                        L"больше не повторяем, refs сохранены",
-                        static_cast<unsigned>(hrAdvise),
-                        static_cast<unsigned>(hrUnadvise));
-                    ResolvePendingSessionIfStopping();
+                    ExhaustAdviseCycleBudget(E_UNEXPECTED);
                     return;
                 }
-
-                ++s_scheduledAdviseRetries;
                 SafeDebugLog(
                     DBG_WARNING,
-                    L"[TaskbarCompat][TapSite] Retry Advise failed hr=0x%08X; Unadvise hr=0x%08X — "
-                    L"retry %u; следующий повтор через %u мс",
-                    static_cast<unsigned>(hrAdvise),
-                    static_cast<unsigned>(hrUnadvise),
-                    s_scheduledAdviseRetries,
-                    s_ixdeRetryDelayMs);
-                ResolvePendingSessionIfStopping();
-                if (!IsTapShutdownRequested())
-                    TaskbarTapSite::StartIxdeRetryTimer();
+                    L"[TaskbarCompat][TapSite] Retry: свежий IXDE-бёрст (цикл %u/%u)",
+                    cycle,
+                    kMaxSessionEscapeCycles);
+                SetTaskbarVisualTreeStarting();
+                TaskbarCompat_RequestFreshIxdeBurst();
                 return;
+            }
+
+            // Есть pending-сессия (SEH-пути, легаси stash): НЕ Advise её снова —
+            // сначала полный сброс. Забираем фактический stash (гонки возможны).
+            TaskbarVisualTreeWatcher* wTake = nullptr;
+            IVisualTreeService3*      vTake = nullptr;
+            bool                      confTake = false;
+            TakePendingSession(wTake, vTake, &confTake);
+            if (!wTake && !vTake)
+                return; // уже прибрана параллельным путём
+
+            HRESULT hrUnadvise = S_OK;
+            if (!confTake && wTake && vTake)
+            {
+                hrUnadvise = vTake->UnadviseVisualTreeChange(
+                    static_cast<IVisualTreeServiceCallback*>(wTake));
+                confTake = SUCCEEDED(hrUnadvise);
+            }
+            if (!confTake)
+            {
+                // Unadvise не подтверждён: новый callback поверх неизвестного старого
+                // запрещён, refs остаются в stash до Stop/SetSite stale-cleanup.
+                GlassLockGuard lock(g_sessionMx);
+                if (!g_pendingWatcher && !g_pendingVts)
+                {
+                    g_pendingWatcher           = wTake;
+                    g_pendingVts               = vTake;
+                    g_pendingUnadviseConfirmed = false;
+                }
+                SetTaskbarVisualTreeExhausted();
+                SafeDebugLog(
+                    DBG_CRITICAL,
+                    L"[TaskbarCompat][TapSite] Retry escape: Unadvise hr=0x%08X не подтверждён — refs удержаны, повтор остановлен",
+                    static_cast<unsigned>(hrUnadvise));
+                return;
+            }
+
+            if (!RunShutdownSession(wTake, vTake, true))
+            {
+                // Drain timeout: Restore уже выполнен, barrier закрыт, но in-flight
+                // callback не завершился за бюджет — refs удерживаем в stash.
+                GlassLockGuard lock(g_sessionMx);
+                if (!g_pendingWatcher && !g_pendingVts)
+                {
+                    g_pendingWatcher           = wTake;
+                    g_pendingVts               = vTake;
+                    g_pendingUnadviseConfirmed = true;
+                }
+                SetTaskbarVisualTreeExhausted();
+                SafeDebugLog(
+                    DBG_CRITICAL,
+                    L"[TaskbarCompat][TapSite] Retry escape: drain не завершил сброс сессии — refs удержаны");
+                return;
+            }
+
+            const unsigned cycle = s_adviseSessionCycles.fetch_add(1, std::memory_order_acq_rel) + 1;
+            if (cycle > kMaxSessionEscapeCycles)
+            {
+                ExhaustAdviseCycleBudget(E_UNEXPECTED);
+                return;
+            }
+
+            SafeDebugLog(
+                DBG_WARNING,
+                L"[TaskbarCompat][TapSite] Retry escape: TAP-сессия полностью сброшена (цикл %u/%u) — свежий IXDE-бёрст",
+                cycle,
+                kMaxSessionEscapeCycles);
+            SetTaskbarVisualTreeStarting();
+            TaskbarCompat_RequestFreshIxdeBurst();
+        }
+
+        // Завершение Advise-исхода: публикация активной сессии либо session escape.
+        // Выполняется на Advise-воркере (основной async-путь) или inline на потоке
+        // SetSite (fallback при недоступности CreateThread). g_setSiteBusy к этому
+        // моменту удерживает вызывающий — здесь его НЕ отпускаем.
+        HRESULT CompleteAdviseOutcome(
+            TaskbarVisualTreeWatcher* watcher,
+            IVisualTreeService3*      vts3,
+            HRESULT                   hrAdvise) noexcept
+        {
+            if (FAILED(hrAdvise))
+            {
+                const HRESULT hrUnadvise = vts3->UnadviseVisualTreeChange(
+                    static_cast<IVisualTreeServiceCallback*>(watcher));
+                SetPendingUnadviseConfirmed(watcher, vts3, SUCCEEDED(hrUnadvise));
+                SafeDebugLog(
+                    FAILED(hrUnadvise) ? DBG_CRITICAL : DBG_WARNING,
+                    L"[TaskbarCompat][TapSite] Advise failed hr=0x%08X; Unadvise hr=0x%08X",
+                    static_cast<unsigned>(hrAdvise),
+                    static_cast<unsigned>(hrUnadvise));
+
+                if (FAILED(hrUnadvise))
+                {
+                    // Не запускаем ещё один Advise, пока неизвестно, удерживает ли LVT
+                    // callback. Сохраняем pending refs до Stop; состояние — честный
+                    // exhausted (Inactive в карте + warning в GlassSettings).
+                    SetTaskbarVisualTreeExhausted();
+                    SafeDebugLog(
+                        DBG_CRITICAL,
+                        L"[TaskbarCompat][TapSite] Retry остановлен: Unadvise не подтвердил снятие callback; "
+                        L"проверьте конфликт XAML Diagnostics / перезапустите Explorer");
+                    ResolvePendingSessionIfStopping();
+                    return hrAdvise;
+                }
+
+                // Шаг 3: Unadvise подтверждён — полный сброс именно этой отравленной
+                // сессии (Restore -> drain <=5с -> Release). Повтор на ней запрещён.
+                if (!ReleaseEscapedSessionAfterConfirmedUnadvise(watcher, vts3))
+                {
+                    SetTaskbarVisualTreeExhausted();
+                    SafeDebugLog(
+                        DBG_CRITICAL,
+                        L"[TaskbarCompat][TapSite] Session escape: drain/Restore не завершили сброс — refs удержаны в stash");
+                    ResolvePendingSessionIfStopping();
+                    return hrAdvise;
+                }
+
+                // Шаг 4: свежий IXDE-бёрст через backoff-таймер. Цикл учитывает
+                // RetryPendingSession при фактическом запуске бёрста (единая точка:
+                // и этот путь, и SEH-до-stash ограничены одним бюджетом).
+                SafeDebugLog(
+                    DBG_WARNING,
+                    L"[TaskbarCompat][TapSite] TAP-сессия сброшена после Advise fail — свежий IXDE-бёрст через %u мс",
+                    s_ixdeRetryDelayMs);
+                SetTaskbarVisualTreeStarting();
+                // Ставит backoff-таймер (2/4/8/16/20 с): по истечении
+                // RetryPendingSession запросит свежий IXDE-бёрст (stash уже пуст).
+                TaskbarCompat_ResetIxdeSchedulingAfterFailure();
+
+                // Stop мог пройти во время Advise — прибрать stash сейчас, иначе его
+                // заберёт ShutdownActiveWatcher (store-then-check гонки).
+                ResolvePendingSessionIfStopping();
+                return hrAdvise;
             }
 
             bool published = false;
             {
                 GlassLockGuard lock(g_sessionMx);
-                if (g_pendingWatcher == w && !g_activeWatcher && !IsTapShutdownRequested())
+                // IsTapShutdownRequested: Stop мог пройти, пока воркер был в Advise.
+                // Публиковать g_activeWatcher после ShutdownActiveWatcher нельзя — сессию
+                // уже никто не снимет, и LVT останется с callback в выгружаемом образе.
+                if (g_pendingWatcher == watcher && !g_activeWatcher && !IsTapShutdownRequested())
                 {
-                    g_activeWatcher  = w;
-                    g_activeVts      = v;
+                    g_activeWatcher  = watcher;
+                    g_activeVts      = vts3;
                     g_pendingWatcher = nullptr;
                     g_pendingVts     = nullptr;
                     g_pendingUnadviseConfirmed = false;
@@ -969,31 +1221,169 @@ namespace TaskbarCompat
                     published        = true;
                 }
             }
-
-            if (published)
-            {
-                s_ixdeRetryDelayMs = kIxdeRetryInitialMs;
-                s_scheduledAdviseRetries = 0;
-                ArmSessionPatchTimers();
-                SafeDebugLog(
-                    DBG_IMPORTANT,
-                    L"[TaskbarCompat][TapSite] Retry Advise OK — сессия опубликована "
-                    L"(таймеры патча возобновлены)");
-                return;
-            }
-
-            // Поздняя гонка (стоп/другая сессия) — прибрать stash, если он ещё наш.
-            TaskbarVisualTreeWatcher* wDrop = nullptr;
-            IVisualTreeService3*      vDrop = nullptr;
-            bool                      unadviseConfirmed = false;
-            TakePendingSession(wDrop, vDrop, &unadviseConfirmed);
-            if (wDrop == w && vDrop == v)
+            if (!published)
             {
                 SafeDebugLog(
                     DBG_WARNING,
-                    L"[TaskbarCompat][TapSite] Retry Advise OK, но сессия уже не нужна — сброс");
-                RunShutdownSessionOrRetain(wDrop, vDrop, unadviseConfirmed);
+                    L"[TaskbarCompat][TapSite] race: active watcher/shutdown during Advise — сброс сессии");
+                // Прибрать stash, только если он всё ещё наш (Stop мог унести уже).
+                TaskbarVisualTreeWatcher* w = nullptr;
+                IVisualTreeService3*      v = nullptr;
+                TakePendingSession(w, v);
+                if (w == watcher && v == vts3)
+                    RunShutdownSessionOrRetain(w, v);
+                return E_UNEXPECTED;
             }
+
+            s_ixdeRetryDelayMs = kIxdeRetryInitialMs;
+            s_adviseSessionCycles.store(0, std::memory_order_release);
+            ArmSessionPatchTimers();
+            SafeDebugLog(
+                DBG_IMPORTANT,
+                L"[TaskbarCompat][TapSite] AdviseVisualTreeChange OK — сессия опубликована tid=%u",
+                static_cast<unsigned>(GetCurrentThreadId()));
+
+            return S_OK;
+        }
+
+        // C++-исключение из completion (WinRT вызовы с воркера) не должно
+        // вылетать через noexcept AdviseWorkerProc в std::terminate:
+        // ловим здесь, SEH/AV пробрасываем в __except воркера как раньше.
+        [[nodiscard]] bool CompleteAdviseOutcomeGuarded(
+            TaskbarVisualTreeWatcher* watcher,
+            IVisualTreeService3*      vts,
+            HRESULT                   hrAdvise) noexcept
+        {
+            try
+            {
+                (void)CompleteAdviseOutcome(watcher, vts, hrAdvise);
+                return true;
+            }
+            catch (...)
+            {
+                SafeOutputDebugStringW(
+                    L"[TaskbarCompat][TapSite] C++ exception in Advise completion (worker)\n");
+                return false;
+            }
+        }
+
+        [[nodiscard]] bool IsWatcherPublishedAsActive(TaskbarVisualTreeWatcher* watcher) noexcept
+        {
+            GlassLockGuard lock(g_sessionMx);
+            return g_activeWatcher == watcher;
+        }
+
+        struct AdviseWorkerContext
+        {
+            TaskbarVisualTreeWatcher* watcher{};
+            IVisualTreeService3*      vts{};
+        };
+
+        DWORD WINAPI AdviseWorkerProc(LPVOID param) noexcept
+        {
+            auto* ctx = static_cast<AdviseWorkerContext*>(param);
+            const HRESULT coHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            const bool coDidInit = (coHr == S_OK || coHr == S_FALSE);
+
+            bool outcomeKnown = true;
+            HRESULT hrAdvise = E_UNEXPECTED;
+            __try
+            {
+                hrAdvise = AdviseBurstInline(ctx->vts, static_cast<IVisualTreeServiceCallback*>(ctx->watcher));
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                outcomeKnown = false;
+                SafeOutputDebugStringW(
+                    L"[TaskbarCompat][TapSite] SEH in Advise worker thread (burst)\n");
+            }
+
+            if (outcomeKnown)
+            {
+                __try
+                {
+                    outcomeKnown = CompleteAdviseOutcomeGuarded(ctx->watcher, ctx->vts, hrAdvise);
+                }
+                __except (EXCEPTION_EXECUTE_HANDLER)
+                {
+                    outcomeKnown = false;
+                    SafeOutputDebugStringW(
+                        L"[TaskbarCompat][TapSite] SEH in Advise worker thread (completion)\n");
+                }
+            }
+
+            if (!outcomeKnown)
+            {
+                // Исход неизвестен (SEH в burst или в completion): refs остаются в
+                // stash, нового Advise поверх — нет. Если completion успела
+                // опубликовать активную сессию до SEH — diag не трогаем.
+                __try
+                {
+                    if (!IsWatcherPublishedAsActive(ctx->watcher))
+                    {
+                        SetTaskbarVisualTreeExhausted();
+                        SafeDebugLog(
+                            DBG_CRITICAL,
+                            L"[TaskbarCompat][TapSite] Advise исход неизвестен (worker SEH) — refs удержаны; "
+                            L"проверьте конфликт XAML Diagnostics / перезапустите Explorer");
+                    }
+                    ResolvePendingSessionIfStopping();
+                }
+                __except (EXCEPTION_EXECUTE_HANDLER)
+                {
+                }
+            }
+
+            if (coDidInit)
+                CoUninitialize();
+
+            // Ctx-ссылки (AddRef при старте) — после completion: creator-ссылки
+            // stash/active этим не затрагиваются. Затем отпускаем busy-токен,
+            // переданный воркеру из SetSite.
+            ctx->vts->Release();
+            ctx->watcher->Release();
+            delete ctx;
+            g_adviseWorkerActive.store(false, std::memory_order_release);
+            g_setSiteBusy.store(false, std::memory_order_release);
+            return 0;
+        }
+
+        // Advise на выделенном worker-потоке БЕЗ ожидания на потоке SetSite
+        // (Windhawk / UICompat-shell pattern): поток SetSite — UI-поток explorer,
+        // и блокировка его (даже с пампом) ломает Advising::RunOnUIThread внутри
+        // Advise: наблюдается либо мгновенный E_UNEXPECTED, либо зависание (логи
+        // 15:50 / 15:56). SetSite возвращает S_OK сразу; воркер владеет
+        // g_setSiteBusy до известного исхода и завершает публикацию/escape сам.
+        [[nodiscard]] bool StartAdviseWorkerThread(
+            TaskbarVisualTreeWatcher* watcher,
+            IVisualTreeService3*      vts) noexcept
+        {
+            auto* ctx = new (std::nothrow) AdviseWorkerContext{ watcher, vts };
+            if (!ctx)
+            {
+                SafeDebugLog(DBG_CRITICAL,
+                    L"[TaskbarCompat][TapSite] Advise worker: OOM контекста — inline fallback");
+                return false;
+            }
+            // Ctx-ссылки удерживают объекты (и образ) живыми, пока воркер работает:
+            // Stop в это время видит stashBusy и обязанность прибрать — на воркере.
+            watcher->AddRef();
+            vts->AddRef();
+            g_adviseWorkerActive.store(true, std::memory_order_release);
+
+            const HANDLE thread = CreateThread(nullptr, 0, AdviseWorkerProc, ctx, 0, nullptr);
+            if (!thread)
+            {
+                SafeDebugLog(DBG_CRITICAL,
+                    L"[TaskbarCompat][TapSite] Advise worker: CreateThread failed — inline fallback");
+                g_adviseWorkerActive.store(false, std::memory_order_release);
+                watcher->Release();
+                vts->Release();
+                delete ctx;
+                return false;
+            }
+            CloseHandle(thread);
+            return true;
         }
     }
 
@@ -1001,6 +1391,13 @@ namespace TaskbarCompat
     {
         g_pendingSettings = settings;
         g_pendingSettingsValid.store(true, std::memory_order_release);
+    }
+
+    void TaskbarTapSite::ResetAdviseCycleBudget() noexcept
+    {
+        s_adviseSessionCycles.store(0, std::memory_order_release);
+        GlassLockGuard lock(g_sessionMx);
+        s_ixdeRetryDelayMs = kIxdeRetryInitialMs;
     }
 
     void TaskbarTapSite::StartIxdeRetryTimer() noexcept
@@ -1035,7 +1432,7 @@ namespace TaskbarCompat
             {
                 if (HasPendingSession())
                 {
-                    SetTaskbarVisualTreeInactive();
+                    SetTaskbarVisualTreeExhausted();
                     SafeOutputDebugStringW(
                         L"[TaskbarCompat][TapSite] Retry stopped after SEH; pending refs retained\n");
                     ResolvePendingSessionIfStopping();
@@ -1115,7 +1512,7 @@ namespace TaskbarCompat
                 {
                     // SEH может оборвать Advise после частичной регистрации. Не повторяем
                     // операцию, пока Unadvise не подтверждён; удерживаем stash до Stop.
-                    SetTaskbarVisualTreeInactive();
+                    SetTaskbarVisualTreeExhausted();
                     SafeOutputDebugStringW(
                         L"[TaskbarCompat][TapSite] Retry disabled after SEH with pending session; "
                         L"callback lifetime is unconfirmed\n");
@@ -1132,7 +1529,9 @@ namespace TaskbarCompat
                 SafeOutputDebugStringW(
                     L"[TaskbarCompat][TapSite] SEH in SetSite cleanup — stash отложен\n");
             }
-            g_setSiteBusy.store(false, std::memory_order_release);
+            // Async-воркер мог успеть стартовать до SEH: busy тогда отпускает он.
+            if (!g_adviseWorkerActive.load(std::memory_order_acquire))
+                g_setSiteBusy.store(false, std::memory_order_release);
             return E_FAIL;
         }
     }
@@ -1192,8 +1591,14 @@ namespace TaskbarCompat
         {
             ~BusyGuard() noexcept
             {
-                g_setSiteBusy.store(false, std::memory_order_release);
+                if (!m_dismissed)
+                    g_setSiteBusy.store(false, std::memory_order_release);
             }
+            void Dismiss() noexcept
+            {
+                m_dismissed = true;
+            }
+            bool m_dismissed{ false };
         } busyGuard;
 
         // Только одна активная сессия (как в TranslucentTB).
@@ -1307,8 +1712,9 @@ namespace TaskbarCompat
                 g_pendingWatcher = watcher;
                 g_pendingVts     = vts3;
                 g_pendingUnadviseConfirmed = false;
-                s_scheduledAdviseRetries = 0;
-                s_ixdeRetryDelayMs = kIxdeRetryInitialMs;
+                // Бюджет escape-циклов и бэкофф НЕ сбрасываем: эта сессия может быть
+                // свежим циклом после отравленной — прогрессия 2/4/8/16/20 обязана
+                // сохраняться между циклами. Сброс — только публикация/Prepare/триггер.
                 SetTaskbarVisualTreeStarting();
             }
         }
@@ -1320,100 +1726,32 @@ namespace TaskbarCompat
             return E_UNEXPECTED;
         }
 
-        constexpr int kAdviseMaxAttempts = 8;
-        HRESULT       hrAdvise           = E_UNEXPECTED;
-
-        for (int attempt = 0; attempt < kAdviseMaxAttempts; ++attempt)
+        // Шаг 5: не дёргать Advise в момент гонки старта explorer.
+        WaitForIxdeReadinessBeforeAdvise();
+        if (IsTapShutdownRequested())
         {
-            hrAdvise = vts3->AdviseVisualTreeChange(watcher);
-            if (SUCCEEDED(hrAdvise))
-            {
-                break;
-            }
-            if (hrAdvise != E_UNEXPECTED)
-            {
-                break;
-            }
-
-            const DWORD backoffMs = 20u + static_cast<DWORD>(attempt) * 25u;
-            Sleep(backoffMs);
-        }
-
-        if (FAILED(hrAdvise))
-        {
-            const HRESULT hrUnadvise = vts3->UnadviseVisualTreeChange(
-                static_cast<IVisualTreeServiceCallback*>(watcher));
-            SetPendingUnadviseConfirmed(watcher, vts3, SUCCEEDED(hrUnadvise));
-            SafeDebugLog(
-                FAILED(hrUnadvise) ? DBG_CRITICAL : DBG_WARNING,
-                L"[TaskbarCompat][TapSite] Advise failed hr=0x%08X; Unadvise hr=0x%08X",
-                static_cast<unsigned>(hrAdvise),
-                static_cast<unsigned>(hrUnadvise));
-
-            if (SUCCEEDED(hrUnadvise))
-            {
-                // Повтор разрешён только после подтверждённого Unadvise.
-                TaskbarCompat_ResetIxdeSchedulingAfterFailure();
-            }
-            else
-            {
-                // Не запускаем ещё один Advise, пока неизвестно, удерживает ли LVT
-                // callback. Сохраняем pending refs до Stop и показываем неактивное состояние.
-                SetTaskbarVisualTreeInactive();
-                SafeDebugLog(
-                    DBG_CRITICAL,
-                    L"[TaskbarCompat][TapSite] Retry остановлен: Unadvise не подтвердил снятие callback; "
-                    L"проверьте конфликт XAML Diagnostics / перезапустите Explorer");
-            }
-
-            // Stop мог пройти во время ретраев — прибрать stash сейчас, иначе его
-            // заберёт ShutdownActiveWatcher (store-then-check гонки).
+            // Stop прошёл во время gate — Advise ещё не было, прибираем stash сразу.
             ResolvePendingSessionIfStopping();
-            return hrAdvise;
+            return E_UNEXPECTED;
         }
 
+        // Шаг 1: Advise — на выделенном worker-потоке БЕЗ ожидания на потоке SetSite.
+        // Поток SetSite — UI-поток explorer: блокировка его (даже с пампом сообщений)
+        // ломает Advising::RunOnUIThread внутри Advise (наблюдалось: мгновенный
+        // E_UNEXPECTED на всех циклах и зависание на 30 с — оба варианта в логах).
+        // SetSite возвращает S_OK сразу (Windhawk / UICompat-shell pattern);
+        // воркер владеет g_setSiteBusy до известного исхода и сам завершает
+        // публикацию сессии либо escape (CompleteAdviseOutcome).
+        if (StartAdviseWorkerThread(watcher, vts3))
         {
-            bool published = false;
-            {
-                GlassLockGuard lock(g_sessionMx);
-                // IsTapShutdownRequested: Stop мог пройти, пока мы спали в ретраях Advise.
-                // Публиковать g_activeWatcher после ShutdownActiveWatcher нельзя — сессию
-                // уже никто не снимет, и LVT останется с callback в выгружаемом образе.
-                if (g_pendingWatcher == watcher && !g_activeWatcher && !IsTapShutdownRequested())
-                {
-                    g_activeWatcher  = watcher;
-                    g_activeVts      = vts3;
-                    g_pendingWatcher = nullptr;
-                    g_pendingVts     = nullptr;
-                    g_pendingUnadviseConfirmed = false;
-                    SetTaskbarVisualTreeActive();
-                    published        = true;
-                }
-            }
-            if (!published)
-            {
-                SafeDebugLog(
-                    DBG_WARNING,
-                    L"[TaskbarCompat][TapSite] race: active watcher/shutdown during Advise — сброс сессии");
-                // Прибрать stash, только если он всё ещё наш (Stop мог унести уже).
-                TaskbarVisualTreeWatcher* w = nullptr;
-                IVisualTreeService3*      v = nullptr;
-                TakePendingSession(w, v);
-                if (w == watcher && v == vts3)
-                    RunShutdownSessionOrRetain(w, v);
-                return E_UNEXPECTED;
-            }
+            busyGuard.Dismiss(); // busy теперь отпускает воркер
+            return S_OK;
         }
 
-        s_ixdeRetryDelayMs = kIxdeRetryInitialMs;
-        s_scheduledAdviseRetries = 0;
-        ArmSessionPatchTimers();
-        SafeDebugLog(
-            DBG_IMPORTANT,
-            L"[TaskbarCompat][TapSite] AdviseVisualTreeChange OK — сессия опубликована tid=%u",
-            static_cast<unsigned>(GetCurrentThreadId()));
-
-        return S_OK;
+        // Fallback (CreateThread недоступен): burst+completion inline на этом потоке.
+        const HRESULT hrAdvise = AdviseBurstInline(
+            vts3, static_cast<IVisualTreeServiceCallback*>(watcher));
+        return CompleteAdviseOutcome(watcher, vts3, hrAdvise);
     }
 
     HRESULT STDMETHODCALLTYPE TaskbarTapSite::GetSite(REFIID riid, void** ppvSite) noexcept
