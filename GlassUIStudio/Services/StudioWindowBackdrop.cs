@@ -36,21 +36,50 @@ public sealed class StudioWindowBackdrop : SystemBackdrop
 
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop connectedTarget, XamlRoot xamlRoot)
     {
-        base.OnTargetConnected(connectedTarget, xamlRoot);
-        _target = connectedTarget;
-        _configuration = GetDefaultSystemBackdropConfiguration(connectedTarget, xamlRoot);
-        SynchronizeConfigurationTheme();
-        RebuildController();
+        // Подключение цели — единственный незащищённый путь с параметром
+        // "target" (E_INVALIDARG при реконнекте цели фреймворком): сбой
+        // материала окна не должен ронять студию.
+        try
+        {
+            base.OnTargetConnected(connectedTarget, xamlRoot);
+            _target = connectedTarget;
+            _configuration = GetDefaultSystemBackdropConfiguration(connectedTarget, xamlRoot);
+            if (_themeRoot is not null)
+            {
+                // После дисконнекта подписка на тему снята (см. ниже) —
+                // при реконнекте возвращаем её идемпотентно.
+                _themeRoot.ActualThemeChanged -= OnThemeRootActualThemeChanged;
+                _themeRoot.ActualThemeChanged += OnThemeRootActualThemeChanged;
+            }
+            SynchronizeConfigurationTheme();
+            RebuildController();
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio backdrop connect failed: " + ex);
+            ReleaseController();
+            _target = null;
+            _configuration = null;
+        }
     }
 
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop disconnectedTarget)
     {
-        ReleaseController();
-        if (_themeRoot is not null)
-            _themeRoot.ActualThemeChanged -= OnThemeRootActualThemeChanged;
-        _target = null;
-        _configuration = null;
-        base.OnTargetDisconnected(disconnectedTarget);
+        try
+        {
+            ReleaseController();
+            if (_themeRoot is not null)
+                _themeRoot.ActualThemeChanged -= OnThemeRootActualThemeChanged;
+            _target = null;
+            _configuration = null;
+            base.OnTargetDisconnected(disconnectedTarget);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio backdrop disconnect failed: " + ex);
+            _target = null;
+            _configuration = null;
+        }
     }
 
     private bool ResolveMaterialDarkTheme()
