@@ -21,6 +21,7 @@
 
 #include <windows.h>
 
+#include <chrono>
 #include <exception>
 #include <type_traits>
 #include <utility>
@@ -261,6 +262,40 @@ public:
         {
             (void)SleepConditionVariableSRW(&cv_, lock.native_handle(), INFINITE, 0);
         }
+    }
+
+    // dwMilliseconds=0 у SleepConditionVariableSRW — это INFINITE, поэтому
+    // остаток таймаута клампим снизу в 1 мс (зерно сайтов — 8/200 мс).
+    template <class Rep, class Period, class Predicate>
+    bool wait_for(GlassUniqueLock<GlassMutex>& lock,
+                  const std::chrono::duration<Rep, Period>& relTime,
+                  Predicate pred)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + relTime;
+        while (!pred())
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline)
+                break;
+            auto remainingMs = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+            if (remainingMs < 1)
+                remainingMs = 1;
+            (void)SleepConditionVariableSRW(
+                &cv_, lock.native_handle(), static_cast<DWORD>(remainingMs), 0);
+        }
+        return pred();
+    }
+
+    template <class Rep, class Period>
+    void wait_for(GlassUniqueLock<GlassMutex>& lock,
+                  const std::chrono::duration<Rep, Period>& relTime)
+    {
+        auto remainingMs =
+            std::chrono::duration_cast<std::chrono::milliseconds>(relTime).count();
+        if (remainingMs < 1)
+            remainingMs = 1;
+        (void)SleepConditionVariableSRW(
+            &cv_, lock.native_handle(), static_cast<DWORD>(remainingMs), 0);
     }
 
 private:
