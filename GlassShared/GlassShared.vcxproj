@@ -147,6 +147,7 @@
     <ClInclude Include="include\dx.h" />
     <ClInclude Include="include\framework.h" />
     <ClInclude Include="include\GlassLogClient.h" />
+    <ClInclude Include="include\GlassSync.h" />
     <ClInclude Include="include\GlassLogProtocol.h" />
     <ClInclude Include="include\GlassMessages.h" />
     <ClInclude Include="include\GlassPatch.h" />
