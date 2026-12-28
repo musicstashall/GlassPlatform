@@ -31,6 +31,9 @@ void TaskbarCompat_RequestFreshIxdeBurst() noexcept;
 // (синхронный SetSite внутри InitializeXamlDiagnosticsEx — ждать себя нельзя).
 [[nodiscard]] bool TaskbarCompat_IsIxdeSucceeded() noexcept;
 [[nodiscard]] bool TaskbarCompat_IsIxdeCallActiveOnThisThread() noexcept;
+// True while the IXDE install/STA thread is alive (bit 33 of
+// TaskbarCompat_DebugComState: module code still executing).
+[[nodiscard]] bool TaskbarCompat_IsIxdeInstallThreadActive() noexcept;
 
 void TaskbarCompat_StopXamlDiagnostics() noexcept;
 

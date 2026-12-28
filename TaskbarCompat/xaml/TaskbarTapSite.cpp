@@ -1471,6 +1471,11 @@ namespace TaskbarCompat
         return g_taskbarVisualTreeDiagState.load(std::memory_order_acquire);
     }
 
+    bool TaskbarTapSite::IsAdviseWorkerActive() noexcept
+    {
+        return g_adviseWorkerActive.load(std::memory_order_acquire);
+    }
+
     void TaskbarTapSite::RetryPendingSession() noexcept
     {
         // SEH снаружи: вызывается из marshal-wndproc (WM_TIMER / IXDE_RETRY) —

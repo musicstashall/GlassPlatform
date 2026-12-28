@@ -665,6 +665,11 @@ bool TaskbarCompat_IsIxdeCallActiveOnThisThread() noexcept
     return g_tlsInIxdeCall;
 }
 
+bool TaskbarCompat_IsIxdeInstallThreadActive() noexcept
+{
+    return g_installThreadActive.load(std::memory_order_acquire);
+}
+
 void TaskbarCompat_StopXamlDiagnostics() noexcept
 {
     UnregisterGlassCoreXamlDllNotifyFromTaskbarCompat();
