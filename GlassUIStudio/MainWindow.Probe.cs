@@ -71,6 +71,10 @@ public sealed partial class MainWindow : Window
             TreeFilterBox.PlaceholderText = T("Tree_FilterHint");
             InspectorToggleButton.Content = T("Btn_InspectorToggle");
             DrawingHooksTitleText.Text = T("Trace_Title");
+            PatchConstructorHintText.Text = T("Trace_PatchConstructorHint");
+            CommandOpenButton.Label = T("Command_Open");
+            CommandSaveButton.Label = T("Command_Save");
+            CommandApplyButton.Label = T("Command_Apply");
             TraceSearchHintText.Text = T("Trace_SearchHotHint");
             TraceButton.Content = T("Btn_Trace");
             if (TraceSearchBox is not null)

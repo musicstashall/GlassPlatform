@@ -1208,6 +1208,95 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"eye toggled hwnd=0x{node.Hwnd.ToInt64():X} nowVisible={nowVisible}");
     }
 
+    // Контекстное меню узла дерева окна: Перерисовать / Скрыть-Отобразить /
+    // разделитель / Задать правило. Логика подключена у всех пунктов, кроме
+    // «Задать правило» (реализуется позже). Узел под курсором ищем обходом
+    // визуального дерева, как кнопку-глаз: шаблон помечает PointerPressed
+    // handled, поэтому обработчик висит на самом TreeView.
+    private void WindowTreeView_ContextRequested(object sender, ContextRequestedEventArgs e)
+    {
+        if (sender is not TreeView treeView)
+            return;
+        var item = FindTreeItemAtPoint(treeView, e);
+        var node = item is null ? null : ResolveWindowNode(item);
+        if (node is null || node.Hwnd == IntPtr.Zero || !NativeMethods.IsWindow(node.Hwnd))
+            return;
+
+        var flyout = new MenuFlyout();
+
+        var redraw = new MenuFlyoutItem { Text = T("TreeMenu_Redraw"), Tag = node };
+        redraw.Click += (s, _) =>
+        {
+            if (s is MenuFlyoutItem { Tag: WindowNode n })
+                WindowProbe.Repaint(n.Hwnd);
+        };
+        flyout.Items.Add(redraw);
+
+        // Пункт следует фактической видимости окна; заблокированный скрытым
+        // родителем узел глазом не переключается — пункт недоступен.
+        var visible = NativeMethods.IsWindowVisible(node.Hwnd);
+        var toggle = new MenuFlyoutItem
+        {
+            Text = T(visible ? "TreeMenu_Hide" : "TreeMenu_Show"),
+            Tag = node,
+            IsEnabled = !node.EyeBlocked,
+        };
+        toggle.Click += (s, _) =>
+        {
+            if (s is MenuFlyoutItem { Tag: WindowNode n })
+                ToggleEyeVisibility(n);
+        };
+        flyout.Items.Add(toggle);
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        var setRule = new MenuFlyoutItem { Text = T("TreeMenu_SetRule"), Tag = node };
+        setRule.Click += (s, _) =>
+            StudioLog.Info("tree menu: set rule (not implemented yet)");
+        flyout.Items.Add(setRule);
+
+        if (e.TryGetPosition(treeView, out var position))
+            flyout.ShowAt(treeView, position);
+        else
+            flyout.ShowAt(treeView);
+        e.Handled = true;
+    }
+
+    private static TreeViewItem? FindTreeItemAtPoint(TreeView treeView, ContextRequestedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(treeView).Position;
+        TreeViewItem? best = null;
+        double bestArea = double.MaxValue;
+        var stack = new Stack<DependencyObject>();
+        stack.Push(treeView);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is TreeViewItem item && BoundsContain(item, treeView, point))
+            {
+                var area = item.ActualWidth * item.ActualHeight;
+                if (area < bestArea)
+                {
+                    bestArea = area;
+                    best = item;
+                }
+            }
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return best;
+    }
+
+    private static WindowNode? ResolveWindowNode(TreeViewItem item)
+    {
+        if (item.Content is TreeViewNode treeNode)
+            return treeNode.Content as WindowNode;
+        if (item.DataContext is TreeViewNode node)
+            return node.Content as WindowNode;
+        return item.DataContext as WindowNode;
+    }
+
     private void WindowTreeView_ItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
     {
         WindowNode? node = args.InvokedItem as WindowNode;

@@ -211,6 +211,10 @@ public sealed partial class MainWindow : Window
             new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTreeViewPointerMoved), true);
         WindowTreeView.AddHandler(UIElement.PointerExitedEvent,
             new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTreeViewPointerExited), true);
+        // Контекстное меню узла дерева окна: шаблон TreeViewItem помечает
+        // PointerPressed handled, ContextRequested ловим на самом TreeView.
+        WindowTreeView.AddHandler(UIElement.ContextRequestedEvent,
+            new Microsoft.UI.Xaml.Input.ContextRequestedEventHandler(WindowTreeView_ContextRequested), true);
         // Шапка: ToggleButton платформы актуален без перезапуска студии —
         // внешняя остановка (Планировщик/LogViewer) видна в течение 2 с.
         _platformTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -274,6 +278,17 @@ public sealed partial class MainWindow : Window
                 stack.Push(VisualTreeHelper.GetChild(current, k));
         }
     }
+
+    // Кнопки CommandBar под заголовком: полоса добавлена для оценки
+    // гармоничности; логика команд подключается отдельно.
+    private void CommandBar_Open_Click(object sender, RoutedEventArgs e) =>
+        StudioLog.Info("command bar: open (not wired yet)");
+
+    private void CommandBar_Save_Click(object sender, RoutedEventArgs e) =>
+        StudioLog.Info("command bar: save (not wired yet)");
+
+    private void CommandBar_Apply_Click(object sender, RoutedEventArgs e) =>
+        StudioLog.Info("command bar: apply (not wired yet)");
 
     private void InitializeStudioWindow()
     {

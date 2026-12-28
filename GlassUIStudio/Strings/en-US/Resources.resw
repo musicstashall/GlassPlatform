@@ -153,4 +153,12 @@
   <data name="Settings_BusyOverlayDescription" xml:space="preserve"><value>Window appearance when unavailable, for example under a dialog</value></data>
   <data name="Settings_BusyOverlayModeAcrylic" xml:space="preserve"><value>Acrylic</value></data>
   <data name="Settings_BusyOverlayModeDim" xml:space="preserve"><value>Dim</value></data>
+  <data name="Command_Open" xml:space="preserve"><value>Open</value></data>
+  <data name="Command_Save" xml:space="preserve"><value>Save</value></data>
+  <data name="Command_Apply" xml:space="preserve"><value>Apply</value></data>
+  <data name="Trace_PatchConstructorHint" xml:space="preserve"><value>To create a patch, go to a window element and choose “Set rule” in its menu.</value></data>
+  <data name="TreeMenu_Redraw" xml:space="preserve"><value>Redraw</value></data>
+  <data name="TreeMenu_Hide" xml:space="preserve"><value>Hide</value></data>
+  <data name="TreeMenu_Show" xml:space="preserve"><value>Show</value></data>
+  <data name="TreeMenu_SetRule" xml:space="preserve"><value>Set rule</value></data>
 </root>
