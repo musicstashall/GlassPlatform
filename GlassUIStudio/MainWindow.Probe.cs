@@ -28,10 +28,11 @@ public sealed partial class MainWindow : Window
             AppTitleText.Text = T("App_Title");
             StudioSubtitleText.Text = T("App_Subtitle");
             RefreshHotkeyTexts();
-            SettingsButtonText.Text = T("Settings_Title");
+            ToolTipService.SetToolTip(SettingsButton, T("Settings_Title"));
             SettingsDialogTitleText.Text = T("Settings_Title");
             SettingsDialogPrimaryButton.Content = T("Settings_Close");
             SettingsPanel.RefreshLocalizedContent();
+            RefreshThemeHeaderCombo();
 
             TreeTitleText.Text = T("Tree_Title");
             TreeEmptyHintText.Text = T("Tree_EmptyHint");

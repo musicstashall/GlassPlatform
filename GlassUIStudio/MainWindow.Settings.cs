@@ -13,6 +13,9 @@ namespace GlassUIStudio;
 // Панель — StudioSettingsPanel (наследница AppSettingsPanel GlassSettings).
 public sealed partial class MainWindow : Window
 {
+    // Дублирующий комбобокс темы в шапке: программные выборы идут под этим guard.
+    private bool _syncingThemeCombo;
+
     // Подписка на события панели — один раз из конструктора главного окна.
     private void WireSettingsPanel()
     {
@@ -20,6 +23,12 @@ public sealed partial class MainWindow : Window
         {
             RootGrid.RequestedTheme = theme;
             ApplyBusyOverlayFills();
+            SyncThemeHeaderCombo(theme switch
+            {
+                ElementTheme.Light => 1,
+                ElementTheme.Dark => 2,
+                _ => 0,
+            });
         };
         SettingsPanel.BackdropChanged += ApplyStudioBackdrop;
         SettingsPanel.BusyOverlayChanged += _ => ApplyBusyOverlayFills();
@@ -32,6 +41,59 @@ public sealed partial class MainWindow : Window
             _probe.SetHotkey(modifiers, vk);
             RefreshHotkeyTexts();
         };
+    }
+
+    // Дубль комбобокса темы слева от кнопки настроек: те же значения
+    // (0/1/2), что в StudioSettingsPanel.ThemeCombo. Выбор делегируется
+    // панели — она сохранит значение и вернёт ThemeChanged единым путём,
+    // а синхронизация обратно сюда идёт под _syncingThemeCombo.
+    private void RefreshThemeHeaderCombo()
+    {
+        _syncingThemeCombo = true;
+        try
+        {
+            ThemeHeaderCombo.Items.Clear();
+            ThemeHeaderCombo.Items.Add(new ComboBoxItem { Content = T("Settings_ThemeSystem"), Tag = 0 });
+            ThemeHeaderCombo.Items.Add(new ComboBoxItem { Content = T("Settings_ThemeLight"), Tag = 1 });
+            ThemeHeaderCombo.Items.Add(new ComboBoxItem { Content = T("Settings_ThemeDark"), Tag = 2 });
+            SelectThemeHeaderCombo(StudioTheme.Load());
+        }
+        finally
+        {
+            _syncingThemeCombo = false;
+        }
+    }
+
+    private void SyncThemeHeaderCombo(int mode)
+    {
+        _syncingThemeCombo = true;
+        try
+        {
+            SelectThemeHeaderCombo(mode);
+        }
+        finally
+        {
+            _syncingThemeCombo = false;
+        }
+    }
+
+    private void SelectThemeHeaderCombo(int mode)
+    {
+        foreach (var item in ThemeHeaderCombo.Items)
+        {
+            if (item is ComboBoxItem { Tag: int tag } && tag == mode)
+            {
+                ThemeHeaderCombo.SelectedItem = item;
+                return;
+            }
+        }
+    }
+
+    private void ThemeHeaderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingThemeCombo || ThemeHeaderCombo.SelectedItem is not ComboBoxItem { Tag: int mode })
+            return;
+        SettingsPanel.SyncThemeSelection(mode);
     }
 
     // Backdrop окна студии: System — без эффекта (обычный фон), далее акрил/mica.

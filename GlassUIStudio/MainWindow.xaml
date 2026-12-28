@@ -107,26 +107,30 @@
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                 <TextBlock x:Name="ShortcutHintText" Style="{StaticResource HintStyle}"
                                            VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <ComboBox x:Name="ThemeHeaderCombo" MinWidth="140" VerticalAlignment="Center"
+                                          SelectionChanged="ThemeHeaderCombo_SelectionChanged" />
                                 <Button x:Name="SettingsButton" Click="Settings_Click" VerticalAlignment="Center">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon Glyph="&#xE713;" FontSize="14" VerticalAlignment="Center" />
-                                        <TextBlock x:Name="SettingsButtonText" VerticalAlignment="Center" />
-                                    </StackPanel>
+                                    <FontIcon Glyph="&#xE713;" FontSize="14" VerticalAlignment="Center" />
                                 </Button>
-                                <ToggleButton x:Name="PlatformToggleButton"
-                                              Checked="PlatformToggle_Checked" Unchecked="PlatformToggle_Unchecked" />
                             </StackPanel>
                         </Grid>
                     </TitleBar.Content>
                 </TitleBar>
-                <!-- CommandBar под заголовком: Открыть | Сохранить, Применить.
-                     Обработчики пока только журналируют (полоса для оценки гармоничности). -->
+                <!-- CommandBar под заголовком: слева Открыть | Сохранить, Применить
+                     (Content прижимает к левому краю — PrimaryCommands всегда справа),
+                     справа кнопка платформы. Обработчики команд пока только журналируют. -->
                 <CommandBar DefaultLabelPosition="Right" Background="Transparent">
+                    <CommandBar.Content>
+                        <StackPanel Orientation="Horizontal">
+                            <AppBarButton x:Name="CommandOpenButton" Icon="OpenFile" LabelPosition="Right" Click="CommandBar_Open_Click" />
+                            <AppBarSeparator />
+                            <AppBarButton x:Name="CommandSaveButton" Icon="Save" LabelPosition="Right" Click="CommandBar_Save_Click" />
+                            <AppBarButton x:Name="CommandApplyButton" Icon="Accept" LabelPosition="Right" Click="CommandBar_Apply_Click" />
+                        </StackPanel>
+                    </CommandBar.Content>
                     <CommandBar.PrimaryCommands>
-                        <AppBarButton x:Name="CommandOpenButton" Icon="OpenFile" Click="CommandBar_Open_Click" />
-                        <AppBarSeparator />
-                        <AppBarButton x:Name="CommandSaveButton" Icon="Save" Click="CommandBar_Save_Click" />
-                        <AppBarButton x:Name="CommandApplyButton" Icon="Accept" Click="CommandBar_Apply_Click" />
+                        <AppBarToggleButton x:Name="PlatformToggleButton" Icon="Play"
+                                            Checked="PlatformToggle_Checked" Unchecked="PlatformToggle_Unchecked" />
                     </CommandBar.PrimaryCommands>
                 </CommandBar>
             </StackPanel>

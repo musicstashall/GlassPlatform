@@ -208,6 +208,10 @@ public sealed partial class StudioSettingsPanel : UserControl
         ApplyHotkey(StudioHotkey.DefaultModifiers, StudioHotkey.DefaultVk);
     }
 
+    /// <summary>Синхронизация извне (дубль комбобокса темы в шапке главного окна):
+    /// без _loading — обработчик панели сохранит значение и вызовет ThemeChanged общим путём.</summary>
+    public void SyncThemeSelection(int mode) => SelectTheme(mode);
+
     private void SelectTheme(int mode)
     {
         foreach (var item in ThemeCombo.Items)

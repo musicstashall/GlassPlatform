@@ -632,7 +632,7 @@ assert "RDW_UPDATENOW" not in window_probe
 paint_trace = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encoding="utf-8")
 assert "DebugLog(" not in paint_trace.split("void Record(")[1].split("void RecordForDc")[0]
 
-# Платформа: ToggleButton в шапке студии, состояние по HostAlive-мьютексу
+# Платформа: AppBarToggleButton в командной строке студии, состояние по HostAlive-мьютексу
 main_xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
 main_xaml_low = main_xaml.lower()
 tab_host_xaml = (root / "GlassUIStudio/ThreadTabHost.xaml").read_text(encoding="utf-8")
@@ -828,7 +828,7 @@ assert "CaptureThumbAsync" not in main_cs
 assert "ApplyInspectorWidth" in main_cs and "width < 1000" in main_cs
 launcher_cs = (root / "GlassUIStudio/Services/PlatformLauncher.cs").read_text(encoding="utf-8")
 assert "GlassCompat.dll" in launcher_cs and "Main /start" in launcher_cs  # запуск платформы как в LogViewer
-assert "PlatformToggleButton" in xaml and "HasControlWindow" in launcher_cs  # платформа — тоггл в шапке
+assert "PlatformToggleButton" in xaml and "HasControlWindow" in launcher_cs  # платформа — тоггл в командной строке
 assert "ComputeNodeGlyphs" in main_cs and "RunTraceAsync" in main_cs
 # Паритет хардблок-списка студии с платформенным (RootBackdropPolicy kHardList).
 policy_cpp = (root / "GlassShared/src/RootBackdropPolicy.cpp").read_text(encoding="utf-8", errors="ignore")

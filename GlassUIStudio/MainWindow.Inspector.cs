@@ -192,6 +192,10 @@ public sealed partial class MainWindow : Window
     private string PlatformArchForToggle() =>
         _selected?.ProcessArch ?? (Environment.Is64BitProcess ? "x64" : "x86");
 
+    // Иконка кнопки платформы в командной строке: Play — запуск, Stop — остановка.
+    private void SetPlatformToggleIcon(bool running) =>
+        PlatformToggleButton.Icon = new FontIcon { Glyph = running ? "\uE71A" : "\uE768" };
+
     private void RefreshPlatformToggle()
     {
         if (_platformBusy)
@@ -214,7 +218,8 @@ public sealed partial class MainWindow : Window
         try
         {
             PlatformToggleButton.IsChecked = running; // IsOn есть только у ToggleSwitch
-            PlatformToggleButton.Content = F(running ? "Btn_StopPlatformFormat" : "Btn_StartPlatformFormat", arch);
+            PlatformToggleButton.Label = F(running ? "Btn_StopPlatformFormat" : "Btn_StartPlatformFormat", arch);
+            SetPlatformToggleIcon(running);
         }
         finally
         {
@@ -228,7 +233,8 @@ public sealed partial class MainWindow : Window
             return;
         // Надпись меняется сразу по клику, не дожидаясь подтверждения
         // состоянием; финальный RefreshPlatformToggle сверит с фактом.
-        PlatformToggleButton.Content = F("Btn_StopPlatformFormat", PlatformArchForToggle());
+        PlatformToggleButton.Label = F("Btn_StopPlatformFormat", PlatformArchForToggle());
+        SetPlatformToggleIcon(running: true);
         _ = SetPlatformAsync(start: true);
     }
 
@@ -236,7 +242,8 @@ public sealed partial class MainWindow : Window
     {
         if (_syncingPlatformToggle)
             return;
-        PlatformToggleButton.Content = F("Btn_StartPlatformFormat", PlatformArchForToggle());
+        PlatformToggleButton.Label = F("Btn_StartPlatformFormat", PlatformArchForToggle());
+        SetPlatformToggleIcon(running: false);
         _ = SetPlatformAsync(start: false);
     }
 
