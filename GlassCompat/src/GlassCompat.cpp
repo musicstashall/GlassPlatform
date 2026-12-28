@@ -458,6 +458,8 @@ namespace
             const auto getVisualTreeState = reinterpret_cast<GetTaskbarVisualTreeDiagStateFn>(
                 GetProcAddress(g_hTaskbar, "TaskbarCompat_GetXamlVisualTreeDiagState"));
             const DWORD visualTreeState = getVisualTreeState ? getVisualTreeState() : 0;
+            // 3=exhausted: оба бита false (Inactive + warning-точка в GlassSettings) —
+            // намеренно НЕ lifecycle, иначе вечный «Starting» в матрице подсистем.
             (void)Shared::InjectProcessMap::TrySetDiagFlag(
                 pid,
                 Shared::InjectProcessMap::DiagTaskbarVisualTree,

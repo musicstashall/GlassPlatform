@@ -32,6 +32,9 @@ namespace
 {
     // Для лога при SEH (не ловится catch (...)).
     thread_local const wchar_t* g_vtcStage = L"(none)";
+    // Глубина вложенности callback на текущем потоке: DrainInFlightCallbacks
+    // с этого потока дождаться себя не может — обязан вернуть false сразу.
+    thread_local int g_vtcCallbackDepth = 0;
 
 
     // AV на освобождённом IXamlDiagnostics не ловится C++ catch — только SEH.
@@ -365,9 +368,24 @@ namespace TaskbarCompat
         VisualElement element,
         VisualMutationType mutationType) noexcept
     {
+        // Callback-barrier (session escape / shutdown): после CloseCallbacks новые
+        // вызовы не трогают registries. In-flight подсчёт — plain inc/dec вокруг
+        // __try: RAII-объект здесь нельзя (C2712), а его деструктор при SEH-unwind
+        // не обязан выполниться.
+        if (m_callbacksClosed.load(std::memory_order_acquire))
+            return S_OK;
+        m_inFlightCallbacks.fetch_add(1, std::memory_order_acq_rel);
+        if (m_callbacksClosed.load(std::memory_order_acquire))
+        {
+            m_inFlightCallbacks.fetch_sub(1, std::memory_order_acq_rel);
+            return S_OK;
+        }
+
+        ++g_vtcCallbackDepth;
+        HRESULT hrResult = E_FAIL;
         __try
         {
-            return OnVisualTreeChangeImpl(relation, element, mutationType);
+            hrResult = OnVisualTreeChangeImpl(relation, element, mutationType);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
@@ -389,8 +407,11 @@ namespace TaskbarCompat
                 L"[TaskbarCompat][VTC] SEH in OnVisualTreeChange code=0x%08X stage=%ls",
                 static_cast<unsigned>(code),
                 stage);
-            return E_FAIL;
+            hrResult = E_FAIL;
         }
+        --g_vtcCallbackDepth;
+        m_inFlightCallbacks.fetch_sub(1, std::memory_order_acq_rel);
+        return hrResult;
     }
 
     HRESULT TaskbarVisualTreeWatcher::OnVisualTreeChangeImpl(
@@ -715,11 +736,42 @@ namespace TaskbarCompat
         VisualElementState /*elementState*/,
         LPCWSTR /*context*/) noexcept
     {
+        // Тот же in-flight учёт, что у OnVisualTreeChange: drain при сбросе сессии
+        // обязан видеть и этот callback, пока он выполняется.
+        if (m_callbacksClosed.load(std::memory_order_acquire))
+            return S_OK;
+        m_inFlightCallbacks.fetch_add(1, std::memory_order_acq_rel);
+        ++g_vtcCallbackDepth;
+        --g_vtcCallbackDepth;
+        m_inFlightCallbacks.fetch_sub(1, std::memory_order_acq_rel);
         return S_OK;
+    }
+
+    void TaskbarVisualTreeWatcher::CloseCallbacks() noexcept
+    {
+        m_callbacksClosed.store(true, std::memory_order_release);
+    }
+
+    bool TaskbarVisualTreeWatcher::DrainInFlightCallbacks(DWORD timeoutMs) noexcept
+    {
+        CloseCallbacks();
+        if (g_vtcCallbackDepth > 0)
+            return false; // ждать самого себя нельзя
+
+        const ULONGLONG deadline = GetTickCount64() + static_cast<ULONGLONG>(timeoutMs);
+        while (m_inFlightCallbacks.load(std::memory_order_acquire) > 0)
+        {
+            if (GetTickCount64() >= deadline)
+                return false;
+            Sleep(10);
+        }
+        return true;
     }
 
     void TaskbarVisualTreeWatcher::RestoreAllFills() noexcept
     {
+        // Barrier: после Restore callback'и не должны патчить заново.
+        CloseCallbacks();
         // IXDE/diagnostics на shutdown могут быть уже невалидны — не трогаем FromHandle.
         m_diagUsable.store(false, std::memory_order_release);
         if (m_registry)

@@ -126,6 +126,8 @@ extern "C" __declspec(dllexport) BOOL WINAPI TaskbarCompat_Initialize(HMODULE)
     return TRUE;
 }
 
+// 0=inactive, 1=starting, 2=active, 3=exhausted (Advise-циклы исчерпаны —
+// в InjectMap пишется Inactive: warning-точка модуля, не ложное «работает»).
 extern "C" __declspec(dllexport) DWORD WINAPI TaskbarCompat_GetXamlVisualTreeDiagState() noexcept
 {
     return TaskbarCompat::TaskbarTapSite::GetXamlVisualTreeDiagState();
