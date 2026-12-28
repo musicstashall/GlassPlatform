@@ -6,6 +6,14 @@
     Счётчик сборки — BuildNumber.txt в каталоге каждого проекта.
   -->
   <!-- До GlassBundleBuild.targets: fallback GlassBundleVersionCommaEffective читает GlassProductVersionComma. -->
+  <!-- PlatformShortName приходит из C++-пропсов VS и может плавать между
+       Win32/x86 в зависимости от точки входа сборки — тогда IntDir «прыгает»
+       и линкер не находит IPDB («Previous IPDB not found»). Закрепляем. -->
+  <PropertyGroup>
+    <PlatformShortName Condition="'$(Platform)' == 'x64'">x64</PlatformShortName>
+    <PlatformShortName Condition="'$(Platform)' == 'Win32' or '$(Platform)' == 'x86'">x86</PlatformShortName>
+  </PropertyGroup>
+
   <PropertyGroup>
     <GlassProductVersionBase3>$([System.Text.RegularExpressions.Regex]::Match('$(GlassProductVersion)', '^\d+\.\d+\.\d+').Value)</GlassProductVersionBase3>
     <GlassProductVersionComma>$(GlassProductVersion.Replace('.', ','))</GlassProductVersionComma>

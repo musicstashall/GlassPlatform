@@ -1594,9 +1594,6 @@ bool InstallEngine::RunOneMsi(const std::wstring& msiPath, const std::wstring& i
 
     if (!RecheckRelatedProducts(productCode.c_str()) || !targetSafe()) { MsiEnableLogW(0,nullptr,0);return false; }
     std::wstring props = GlassInstallMsi::BuildInstallPropertyString(installDir, false);
-    const wchar_t* msiName=PathFindFileNameW(msiPath.c_str());
-    const bool secureUxThemeMsi=msiName &&
-        (_wcsicmp(msiName,L"SecureUxTheme-x64.msi")==0 || _wcsicmp(msiName,L"SecureUxTheme-x86.msi")==0);
     InstallLog::LineFormat(L"MsiInstallProduct %s", msiPath.c_str());
     InstallLog::LineFormat(L"  %s", props.c_str());
 

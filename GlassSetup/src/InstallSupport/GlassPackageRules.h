@@ -42,11 +42,19 @@ inline bool ParseVersion(const std::string& text, Version& out) noexcept {
     return false;
 }
 inline std::optional<int> CompareVersionText(const std::wstring& installed, const std::wstring& target) {
+    // Сужение wchar_t→char помечаем явно: проверка ASCII ниже гарантирует
+    // диапазон ≤127, неявный конструктор string давал C4244 в STL.
+    auto toAscii = [](const std::wstring& ws) {
+        std::string s;
+        s.reserve(ws.size());
+        for (wchar_t c : ws) s.push_back(static_cast<char>(c));
+        return s;
+    };
     for (const auto* text : {&installed, &target})
         for (wchar_t c : *text) if (static_cast<unsigned>(c) > 127) return std::nullopt;
     Version a{}, b{};
-    if (!ParseVersion(std::string(installed.begin(), installed.end()), a) ||
-        !ParseVersion(std::string(target.begin(), target.end()), b)) return std::nullopt;
+    if (!ParseVersion(toAscii(installed), a) ||
+        !ParseVersion(toAscii(target), b)) return std::nullopt;
     return Compare(a, b);
 }
 enum class Source { Current, LocalPackages, LocalAdjacent, Release, Prepared };

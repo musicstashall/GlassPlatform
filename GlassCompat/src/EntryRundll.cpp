@@ -986,7 +986,12 @@ void CALLBACK Main(HWND, HINSTANCE hInstance, LPSTR lpszCmdLine, int)
     // строит индекс в общей памяти. Процессы читают только индекс.
     {
         std::wstring indexError;
-        GlassShared::GlassPatchIndexBuild(GlassShared::GlassPatchEnabledDirectory(), &indexError);
+        if (!GlassShared::GlassPatchIndexBuild(GlassShared::GlassPatchEnabledDirectory(), &indexError))
+        {
+#if defined(GLASS_ENABLE_LOGGING) && !defined(GLASS_LOG_SERVER)
+            DebugLog(DBG_WARNING, L"[GlassCompat][Host] GlassPatchIndexBuild failed: %s", indexError.c_str());
+#endif
+        }
     }
 
     // Хост не проходит GlassCompat::Initialize (WinEventProc → HostProcess).
