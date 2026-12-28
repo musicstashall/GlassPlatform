@@ -12,7 +12,6 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
@@ -258,7 +257,15 @@ public sealed partial class MainWindow : Window
     // Полоска-ручка посредине сплиттера: в покое — короткий отрезок
     // (44 px), при наведении на зону сплиттера плавно вытягивается во
     // всю длину полосы, при уходе курсора так же плавно возвращается.
-    // Сам сплиттер прозрачен — видна только полоска.
+    // Сам сплиттер прозрачен — видна только полоска. Анимация —
+    // покадровая интерполяция длины в Rendering-цикле (тот же приём,
+    // что у перетаскивания): прямой шаг к цели каждый кадр надёжно
+    // двигает Height/Width полоски без Storyboard из кода.
+    private readonly Dictionary<string, Border> _gripByKind = [];
+    private readonly Dictionary<string, double> _gripCurrent = [];
+    private readonly Dictionary<string, double> _gripTarget = [];
+    private bool _gripAnimationRunning;
+
     private void AnimateSplitterGrip(Border grip, string kind, bool hover)
     {
         try
@@ -270,20 +277,55 @@ public sealed partial class MainWindow : Window
                 : 44;
             if (target <= 0)
                 return;
-            var animation = new DoubleAnimation
+            _gripByKind[kind] = grip;
+            if (!_gripCurrent.TryGetValue(kind, out var current))
             {
-                To = target,
-                Duration = TimeSpan.FromMilliseconds(180),
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            };
-            var storyboard = new Storyboard();
-            storyboard.Children.Add(animation);
-            Storyboard.SetTarget(animation, grip);
-            Storyboard.SetTargetProperty(animation, vertical ? "Height" : "Width");
-            storyboard.Begin();
+                current = vertical ? grip.ActualHeight : grip.ActualWidth;
+                if (current <= 0)
+                    current = 44;
+                _gripCurrent[kind] = current;
+            }
+            _gripTarget[kind] = target;
+            if (!_gripAnimationRunning)
+            {
+                _gripAnimationRunning = true;
+                CompositionTarget.Rendering += OnSplitterGripRendering;
+            }
         }
         catch
         {
+        }
+    }
+
+    private void OnSplitterGripRendering(object? sender, object? e)
+    {
+        var finished = true;
+        foreach (var kind in _gripTarget.Keys.ToList())
+        {
+            if (!_gripByKind.TryGetValue(kind, out var grip))
+            {
+                _gripTarget.Remove(kind);
+                continue;
+            }
+            var target = _gripTarget[kind];
+            var current = _gripCurrent.TryGetValue(kind, out var value) ? value : 44;
+            var next = current + (target - current) * 0.35;
+            if (Math.Abs(target - next) < 0.75)
+                next = target;
+            _gripCurrent[kind] = next;
+            if (kind is "left" or "right")
+                grip.Height = next;
+            else
+                grip.Width = next;
+            if (next != target)
+                finished = false;
+            else
+                _gripTarget.Remove(kind);
+        }
+        if (finished)
+        {
+            _gripAnimationRunning = false;
+            CompositionTarget.Rendering -= OnSplitterGripRendering;
         }
     }
 
