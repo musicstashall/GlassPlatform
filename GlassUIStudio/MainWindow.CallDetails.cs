@@ -340,8 +340,16 @@ public sealed partial class MainWindow : Window
             if (tabView.SelectedItem is TraceThreadLogViewModel selectedThread)
                 return selectedThread;
         }
-        if (GetActiveTraceLogTree() is { } tree)
-            return TraceThreadForTree(tree);
+        // Фолбэк по последнему выбранному дереву — напрямую по полю:
+        // GetActiveTraceLogTree() сам зовёт GetActiveTraceThread(), и при
+        // отсутствии активной вкладки (SelectedIndex=-1, например после
+        // закрытия последней вкладки потока) это была взаимная рекурсия
+        // до переполнения стека. Владельца валидируем по TraceThreads:
+        // презентер закрытого потока уже убран из хоста.
+        if (_selectedTraceLogTree is { } tree &&
+            TraceThreadForTree(tree) is { } owner &&
+            TraceThreads.Contains(owner))
+            return owner;
         return _selectedTraceLogRow?.Owner;
     }
 
@@ -1265,27 +1273,6 @@ public sealed partial class MainWindow : Window
             ShowTraceLogRow(row);
     }
 
-    private async void TraceLogTree_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
-    {
-        if (sender is not TreeView tree)
-            return;
-        var row = TraceRowFromTreeSource(tree, e.OriginalSource as DependencyObject) ??
-                  tree.SelectedNode?.Content as TraceLogRowViewModel;
-        if (row is not null)
-        {
-            SetSelectedTraceLogRow(tree, row);
-            await ShowCallDetailsDialogAsync(row);
-        }
-    }
-
-    private static TraceLogRowViewModel? TraceRowFromTreeSource(TreeView tree, DependencyObject? source)
-    {
-        var item = source as TreeViewItem ?? (source is null ? null : FindAncestor<TreeViewItem>(source));
-        if (item is not null && tree.NodeFromContainer(item) is { } node)
-            return node.Content as TraceLogRowViewModel;
-        return null;
-    }
-
     private void ShowTraceLogRow(TraceLogRowViewModel row)
     {
         UpdateTraceUiState(row);
@@ -1463,64 +1450,6 @@ public sealed partial class MainWindow : Window
     // «Параметры API», в диалоге «Выбранный вызов» (патч-конструктор
     // открывается из верхнего списка трассы, а не из снимка трассы).
 
-    private async Task ShowCallDetailsDialogAsync(TraceLogRowViewModel logRow)
-    {
-        var entry = logRow.Raw;
-        // Та же таблица, что в карточке «Параметры API»: строки
-        // «имя — значение» строим кодом (без DataTemplate и без
-        // Application.Current.Resources: стили живут в Grid.Resources
-        // корня окна, lookup оттуда возвращает null и ронял студию).
-        var panel = new StackPanel { Spacing = 2 };
-        foreach (var param in BuildCallParamRows(entry))
-        {
-            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 2, 0, 2) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var nameText = new TextBlock
-            {
-                Text = param.Name,
-                FontSize = 12,
-                Opacity = 0.7,
-            };
-            nameText.SetValue(Grid.ColumnProperty, 0);
-            nameText.VerticalAlignment = VerticalAlignment.Center;
-            var valueText = new TextBlock
-            {
-                Text = param.Value,
-                FontSize = 12,
-                FontFamily = new FontFamily("Cascadia Mono, Consolas"),
-                TextWrapping = TextWrapping.Wrap,
-            };
-            valueText.SetValue(Grid.ColumnProperty, 1);
-            valueText.VerticalAlignment = VerticalAlignment.Center;
-            row.Children.Add(nameText);
-            row.Children.Add(valueText);
-            panel.Children.Add(row);
-        }
-        var dialog = new ContentDialog
-        {
-            Title = T("Call_Title"),
-            Content = panel,
-            PrimaryButtonText = T("Dlg_Close"),
-            XamlRoot = Content.XamlRoot,
-        };
-        await dialog.ShowAsync();
-    }
-
-    // Параметры записи кольца по сигнатуре API: имена и число строк — как у
-    // выбранного вызова (DrawTextW — hdc/lprc/format, а не generic Part/State
-    // из слотов записи). Значения берутся из тех же полей, что разбирает
-    // FormatTraceLogApi; слоты Part/State/Color у разных API несут разные
-    // параметры (format у DrawText*, fuOptions у ExtTextOut*, rop у BitBlt,
-    // nIndex у GetSysColor*, ...), поэтому строки строятся switch'ем по API,
-    // а не дампом ненулевых полей. Параметры, которых нет в записи (текст,
-    // hTheme, dwTime, ...), строк не получают. Финальная строка «return» —
-    // значение возврата, не параметр. Нулевые слоты пропускаются (как в
-    // строке лога), кроме return.
-    // Table captions are deliberately hardcoded English, independent of the
-    // Studio language selected by the user.
-    // Именованные значения индексов (как в API Monitor): список показывает
-    // имя, карточка — имя с числовым индексом в скобках.
     private static string? ColorIndexName(int index) => index switch
     {
         0 => "COLOR_SCROLLBAR", 1 => "COLOR_BACKGROUND", 2 => "COLOR_ACTIVECAPTION",
@@ -2356,44 +2285,5 @@ public sealed partial class MainWindow : Window
         for (var i = 0; i < rows.Count; i++)
             rows[i].IsAltRow = i % 2 == 1;
         return rows;
-    }
-
-    private async Task ShowHookEditDialogAsync(TraceEventViewModel vm)
-    {
-        var spec = GlassPatchCatalog.FindHook(vm.Api);
-        var panel = new StackPanel { Spacing = 10 };
-        panel.Children.Add(new TextBlock { Text = vm.Api, FontFamily = new FontFamily("Cascadia Mono, Consolas") });
-        panel.Children.Add(new TextBlock { Text = vm.Caller, Opacity = 0.8 });
-        ComboBox? modeBox = null;
-        if (spec?.Kind == "fill")
-        {
-            modeBox = new ComboBox
-            {
-                ItemsSource = vm.BackgroundModes,
-                SelectedItem = vm.Mode ?? SelectedText(TraceModeCombo) ?? "black",
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-            };
-            panel.Children.Add(modeBox);
-        }
-        CheckBox? alphaBox = null;
-        if (vm.ShowAlphaToggle)
-        {
-            alphaBox = new CheckBox { Content = "alphaText", IsChecked = vm.AlphaText };
-            panel.Children.Add(alphaBox);
-        }
-        var dialog = new ContentDialog
-        {
-            Title = T("Trace_HookEditTitle"),
-            Content = panel,
-            PrimaryButtonText = T("Dlg_Save"),
-            CloseButtonText = T("Dlg_Cancel"),
-            XamlRoot = Content.XamlRoot,
-        };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-            return;
-        if (modeBox?.SelectedItem is string mode)
-            vm.Mode = mode;
-        if (alphaBox is not null)
-            vm.AlphaText = alphaBox.IsChecked == true;
     }
 }

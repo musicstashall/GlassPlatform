@@ -20,24 +20,7 @@ namespace GlassUIStudio;
 
 public sealed partial class MainWindow : Window
 {
-    public ObservableCollection<LocalPatchInfo> LocalPatches { get; } = [];
-    public ObservableCollection<PatchCatalogEntry> CatalogItems { get; } = [];
-    public ObservableCollection<TraceEventViewModel> TraceEvents { get; } = [];
     public ObservableCollection<TraceThreadLogViewModel> TraceThreads { get; } = [];
-
-    private sealed class KindOption
-    {
-        public string Value { get; init; } = "";
-        public string Label { get; init; } = "";
-        public override string ToString() => Label;
-    }
-
-    private sealed class RoleOption
-    {
-        public string Value { get; init; } = "";
-        public string Label { get; init; } = "";
-        public override string ToString() => Label;
-    }
 
     private readonly ProbeService _probe;
     private readonly ProbeTraceClient _traceClient = new();
@@ -55,8 +38,6 @@ public sealed partial class MainWindow : Window
     private uint _currentTraceTargetPid;
     private long _currentTraceTargetHwnd;
     private string _currentTraceTargetClass = "";
-    private PatchSessionClient? _sessionPreview;
-    private bool _previewSucceeded;
     private string _treeFilter = "";
     private bool _inspectorShownNarrow;
     // Draggable panel layout (persisted in registry, см. StudioLayout).
@@ -68,10 +49,11 @@ public sealed partial class MainWindow : Window
     private int _dragStartRight;
     private double _dragStartCenterTop;
     private double _dragStartLeftTop;
-    private List<KindOption> _kindOptions = [];
-    private List<RoleOption> _roleOptions = [];
+    // Последняя позиция указателя при перетаскивании сплиттера: размер
+    // применяется в реальном времени, но не чаще раза за кадр.
+    private Windows.Foundation.Point _dragLastPos;
+    private bool _splitterFramePending;
 
-    private GlassPatchDocument? _doc;
     private WindowElement? _selected;
     private WindowNode? _selectedNode;
     private WindowNode? _treeRoot;
@@ -82,22 +64,14 @@ public sealed partial class MainWindow : Window
     // Полный текст строки пути над деревом окна; отображаемый вариант —
     // с сокращением по середине под фактическую ширину панели.
     private string _pathTextFull = "";
+    // Кэш замеров ширин текста строки пути: шрифт строки фиксирован,
+    // а во время drag’а левого сплиттера одна строка пути меряется
+    // десятками раз за событие (бинарный поиск сокращений).
+    private readonly Dictionary<string, double> _pathTextWidthCache = [];
     // Курсор «палец» над глазом дерева (состояние для SetProtectedCursor).
     private bool _eyeHover;
-    private bool _loadingInspector;
-    private bool _loadingLanguage;
-    private bool _loaded;
     private ProbeService.ProbeState _probeState = ProbeService.ProbeState.Idle;
     private WindowElement? _archMismatchInfo;
-    private bool _catalogBusy;
-    private bool _catalogLoaded;
-    private bool _refreshingLists;
-    private readonly Stack<string> _undoSnapshots = new();
-    private readonly Stack<string> _redoSnapshots = new();
-    private ProcessStateInfo? _processState;
-    private int _whyQuerySerial;
-    private string _whyAction = "";
-    private string _whyExe = "";
     private DispatcherTimer? _platformTimer;
     private DispatcherTimer? _captureAvailabilityTimer;
     private WindowElement? _capturedElement;
@@ -118,12 +92,29 @@ public sealed partial class MainWindow : Window
     private bool _activateWindowBeforeTrace = true;
     private int _activateWindowDwellMs = 1000;
     private bool _syncingActivateWindow;
+    // Опции зонда ещё грузятся из реестра: парсер XAML ставит IsOn="True"
+    // внутри InitializeComponent, и Toggled-сейвы затирали сохранённые
+    // значения дефолтами до их загрузки в конструкторе.
+    private bool _probeOptionsReady;
+    // Горячая клавиша зонда (настраивается в окне настроек).
+    private uint _hotkeyModifiers;
+    private uint _hotkeyVk;
+    // Закрытие студии с выгрузкой зонда: шторка уже показана и выгрузка
+    // идёт в фоне (повторный Closing не должен стартовать вторую).
+    private bool _shutdownUnloadStarted;
+    private bool _probeUnloadedOnClose;
     private bool _platformRunningShown;
     private static readonly bool StudioElevated = ProcessStateQuery.IsCurrentProcessElevated();
 
     public MainWindow()
     {
         InitializeComponent();
+        try { ExtendsContentIntoTitleBar = true; }
+        catch { /* TitleBar API может быть недоступен */ }
+        WireSettingsPanel();
+        ApplyStudioTheme(StudioTheme.Load());
+        ApplyStudioBackdrop(StudioBackdrop.Load());
+        ApplyBusyOverlayFills();
         RestoreLayout();
         _autoProbe = StudioAutoProbe.Load();
         AutoProbeToggle.IsOn = _autoProbe;
@@ -149,7 +140,6 @@ public sealed partial class MainWindow : Window
         TraceThreadTabView.TraceTreePreviewKeyDown += (s, a) => TraceLogTree_KeyDown(s, (KeyRoutedEventArgs)a);
         TraceThreadTabView.TraceTreeNodeSelectionChanged += TraceLogTree_SelectionChanged;
         TraceThreadTabView.TraceTreeContextRequested += (s, a) => TraceList_ContextRequested(s, (ContextRequestedEventArgs)a);
-        TraceThreadTabView.TraceTreeDoubleTapped += (s, a) => TraceLogTree_DoubleTapped(s, (DoubleTappedRoutedEventArgs)a);
         TraceThreadTabView.TraceLogExpanderClick += TraceLogExpander_Click;
         TraceThreadTabView.TraceTreeExpanding += TraceLogTree_Expanding;
         TraceThreadTabView.TraceTreeCollapsed += TraceLogTree_Collapsed;
@@ -163,21 +153,26 @@ public sealed partial class MainWindow : Window
         RefreshHookBlockedState();
         Title = "GlassUI Studio";
         InitializeStudioWindow();
+        // HWND студии кэшируем здесь: активация после трассы идёт с
+        // рабочего потока зонда, куда WinRT-интероп окна не ходит.
+        try
+        {
+            _studioHwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        }
+        catch
+        {
+        }
 
-        TraceModeCombo.ItemsSource = new[] { "black", "opaqueBrush" };
-        TraceModeCombo.SelectedIndex = 0;
+        Activated += OnWindowActivatedApplyTitleBar;
+
         BuildApiTree();
-
-        _loadingLanguage = true;
-        LanguageCombo.ItemsSource = StudioResources.Languages;
-        LanguageCombo.DisplayMemberPath = "DisplayName";
-        SelectLanguageOption(StudioResources.CurrentLanguageTag);
-        _loadingLanguage = false;
 
         // Reply-окно для WM_COPYDATA-ответов WndCompat должно жить на UI-потоке.
         ProcessStateQuery.EnsureReplyWindow();
 
-        _probe = new ProbeService(DispatcherQueue);
+        StudioHotkey.Load(out _hotkeyModifiers, out _hotkeyVk);
+        _probe = new ProbeService(DispatcherQueue, _hotkeyModifiers, _hotkeyVk);
+        _probe.HotkeyChanged += RefreshHotkeyTexts;
         _probe.StateChanged += OnProbeStateChanged;
         _probe.HoverChanged += OnProbeHoverChanged;
         _probe.Locked += OnProbeLocked;
@@ -187,22 +182,20 @@ public sealed partial class MainWindow : Window
         _probe.MoveCursorAwayOnLock = _autoProbe;
         _probe.ActivateWindowOnDwell = _activateWindowBeforeTrace;
         _probe.ActivateWindowDwellMs = _activateWindowDwellMs;
+        _probeOptionsReady = true;
         StudioLog.Info($"trace stimulus initial mode={_traceStimulusMode} cursorAwayOnLock={_probe.MoveCursorAwayOnLock}");
         _traceClient.MouseMoveBlockChanged = blocked => _probe.SetMouseMoveBlocked(blocked);
+        _traceClient.TraceSnapshotReady += OnProbeTraceSnapshotReady;
         Closed += (_, _) =>
         {
-            // Temp предпросмотра не должен переживать студию: иначе платформа
-            // применит его при рескане в следующий запуск цели молча.
-            if (_doc is not null && PatchStore.HasTemp(_doc.Id))
-                PatchStore.DiscardTemp(_doc.Id, out _);
             StopCaptureAvailabilityMonitoring();
-            _sessionPreview?.Dispose();
-            _sessionPreview = null;
             _probe.Dispose();
-            _traceClient.Dispose();
+            // Выгрузка при закрытии уже выполнена под шторкой (см.
+            // OnAppWindowClosing): повторный Dispose только задержит выход.
+            if (!_probeUnloadedOnClose)
+                _traceClient.Dispose();
         };
 
-        _loaded = true;
         ApplyLanguage(resetStatus: true);
         StudioLog.Info($"MainWindow initialized (lang={StudioResources.CurrentLanguageTag}, " +
                        $"resources='{StudioResources.Get("App_Title")}')");
@@ -218,10 +211,11 @@ public sealed partial class MainWindow : Window
             new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTreeViewPointerMoved), true);
         WindowTreeView.AddHandler(UIElement.PointerExitedEvent,
             new Microsoft.UI.Xaml.Input.PointerEventHandler(OnTreeViewPointerExited), true);
-        RefreshLocalLibrary();
-        UpdateProbeStateUi();
-        UpdateTempButtons();
-        // Шапка: ToggleButton платформы актуален без перезапуска студии —
+        // Контекстное меню узла дерева окна: шаблон TreeViewItem помечает
+        // PointerPressed handled, ContextRequested ловим на самом TreeView.
+        WindowTreeView.AddHandler(UIElement.ContextRequestedEvent,
+            new Windows.Foundation.TypedEventHandler<UIElement, ContextRequestedEventArgs>(WindowTreeView_ContextRequested), true);
+        // Командная строка: кнопка платформы актуальна без перезапуска студии —
         // внешняя остановка (Планировщик/LogViewer) видна в течение 2 с.
         _platformTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _platformTimer.Tick += (_, _) =>
@@ -238,28 +232,70 @@ public sealed partial class MainWindow : Window
         };
         _platformTimer.Start();
         RefreshPlatformToggle();
-        // Startup review: open every patch from the library for editing; temp.*
-        // files are opened the same way and wait for Accept/Discard.
-        StudioLog.Info($"startup patch scan: {LocalPatches.Count} item(s) in library");
-        if (LocalList.Items.Count > 0)
-            LocalList.SelectedIndex = 0;
-        if (!_probe.HotkeyRegistered)
-            StudioLog.Warn("global hotkey Ctrl+Alt+Shift+P was not registered; HUD only");
+        if (_hotkeyVk != 0 && !_probe.HotkeyRegistered)
+            StudioLog.Warn($"global hotkey {StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk)} was not registered; HUD only");
     }
 
     private static string T(string key) => StudioResources.Get(key);
     private static string F(string key, params object?[] args) => StudioResources.Format(key, args);
 
-    private void InitializeStudioWindow()
+    private bool _titleBarAttached;
+
+    // TitleBar как заголовок окна: после первого показа окна подключаем
+    // элемент как системный title bar (drag-зона и системные кнопки окна
+    // у правого края), до этого заголовок работает как обычная панель.
+    // Паттерн GlassSettings (ApplyDeferredWindowChrome).
+    private void OnWindowActivatedApplyTitleBar(object sender, WindowActivatedEventArgs args)
     {
+        if (_titleBarAttached)
+            return;
+        _titleBarAttached = true;
         try
         {
-            SystemBackdrop = new MicaBackdrop();
+            SetTitleBar(AppTitleBar);
         }
-        catch (Exception ex)
+        catch { return; }
+        HideTitleBarSearchField();
+    }
+
+    // Поля поиска в заголовке студии нет и не добавляем (поиск по трассе —
+    // Ctrl+F, фильтры деревьев — в карточках); если шаблон TitleBar
+    // принесёт собственное поле поиска, прячем его.
+    private void HideTitleBarSearchField()
+    {
+        if (AppTitleBar is null)
+            return;
+        var stack = new Stack<DependencyObject>();
+        stack.Push(AppTitleBar);
+        while (stack.Count > 0)
         {
-            StudioLog.Warn("Mica backdrop unavailable: " + ex.Message);
+            var current = stack.Pop();
+            if (current is FrameworkElement fe &&
+                fe.Name.Contains("Search", StringComparison.OrdinalIgnoreCase))
+                fe.Visibility = Visibility.Collapsed;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var k = count - 1; k >= 0; --k)
+                stack.Push(VisualTreeHelper.GetChild(current, k));
         }
+    }
+
+    // Кнопки CommandBar под заголовком: полоса добавлена для оценки
+    // гармоничности; логика команд подключается отдельно.
+    private void CommandBar_Open_Click(object sender, RoutedEventArgs e) =>
+        StudioLog.Info("command bar: open (not wired yet)");
+
+    private void CommandBar_Save_Click(object sender, RoutedEventArgs e) =>
+        StudioLog.Info("command bar: save (not wired yet)");
+
+    private void CommandBar_Apply_Click(object sender, RoutedEventArgs e) =>
+        StudioLog.Info("command bar: apply (not wired yet)");
+
+    private void InitializeStudioWindow()
+    {
+        // SystemBackdrop назначает только ApplyStudioBackdrop (конструктор,
+        // по реестру). Повторное назначение здесь отсоединяло кастомный
+        // backdrop от цели, и первая же смена темы падала с
+        // E_INVALIDARG ("target") в базовом обработчике конфигурации.
         try
         {
             var (showCmd, left, top, width, height) = StudioWindowPlacement.LoadOrDefault();
@@ -308,6 +344,24 @@ public sealed partial class MainWindow : Window
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        // Выгрузка зонда при закрытии студии может занимать секунды
+        // (ожидание _gate + снятие GlassCore.dll из цели): отменяем
+        // закрытие, показываем шторку «Завершение работы...» (клики по
+        // окну блокируются) и выгружаем в фоне, затем закрываемся
+        // повторно уже без отмены. Пока выгрузка идёт, повторные
+        // закрытия тоже отменяются — окно доживёт до конца выгрузки.
+        if (_shutdownUnloadStarted && !_probeUnloadedOnClose)
+        {
+            args.Cancel = true;
+            return;
+        }
+        if (!_probeUnloadedOnClose && _traceClient.HasProbeLoaded)
+        {
+            _shutdownUnloadStarted = true;
+            args.Cancel = true;
+            _ = ShutdownUnloadAndCloseAsync();
+            return;
+        }
         try
         {
             var presenter = sender.Presenter as OverlappedPresenter;
@@ -331,114 +385,82 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // ── Localization ─────────────────────────────────────────────────────────
-    private void SelectLanguageOption(string tag)
+    // Фоновая выгрузка зонда при закрытии студии под шторкой: Dispose
+    // ждёт освобождения _gate и снимает GlassCore.dll из цели — UI-поток
+    // при этом свободен, ввод блокирует ShutdownOverlay.
+    private async Task ShutdownUnloadAndCloseAsync()
     {
-        foreach (var option in StudioResources.Languages)
+        try
         {
-            if (string.Equals(option.Tag, tag, StringComparison.OrdinalIgnoreCase))
-            {
-                LanguageCombo.SelectedItem = option;
-                return;
-            }
+            ShowShutdownOverlay();
+            // Дать шторке отрисоваться перед блокирующей выгрузкой.
+            await Task.Yield();
+            await Task.Run(() => _traceClient.Dispose());
         }
-        LanguageCombo.SelectedIndex = 0;
-    }
-
-    private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_loadingLanguage || LanguageCombo.SelectedItem is not StudioResources.LanguageOption option)
-            return;
-        if (string.Equals(option.Tag, StudioResources.CurrentLanguageTag, StringComparison.OrdinalIgnoreCase))
-            return;
-        StudioResources.SetLanguage(option.Tag, persist: true);
-        StudioLog.Info("language changed to " + StudioResources.CurrentLanguageTag);
-        ApplyLanguage(resetStatus: true);
-    }
-
-    private List<RoleOption> BuildRoleOptions()
-    {
-        var options = new List<RoleOption>();
-        foreach (var role in GlassPatchCatalog.Roles)
-            options.Add(new RoleOption { Value = role, Label = T("Role_" + role) });
-        return options;
-    }
-
-    private List<KindOption> BuildKindOptions()
-    {
-        var options = new List<KindOption>();
-        var added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        void Add(string value, string label)
+        catch (Exception ex)
         {
-            if (!added.Add(value))
-                return;
-            options.Add(new KindOption { Value = value, Label = label });
+            StudioLog.Warn("probe unload on close failed: " + ex.Message);
         }
-
-        // Containers first so an unclassified WS_CHILD container is easy to find.
-        Add("Unknown", T("Kind_Unknown"));
-        Add("GenericContainer", T("Kind_ContainerGeneric"));
-        Add("DelphiContainer", T("Kind_ContainerDelphi"));
-        Add("WinForms_Window", T("Kind_ContainerWinForms"));
-        Add("PopupMenu", T("Kind_PopupMenu"));
-        Add("PopupTooltip", T("Kind_PopupTooltip"));
-        Add("PopupGeneric", T("Kind_PopupGeneric"));
-        foreach (var kind in GlassPatchCatalog.Kinds)
-            Add(kind, kind);
-        return options;
+        finally
+        {
+            // Даже при сбое закрытие не должно заклинить: повторный
+            // Closing пройдёт как обычный.
+            _probeUnloadedOnClose = true;
+        }
+        Close();
     }
 
-    private void PopulateKindTiles()
+    private void ShowShutdownOverlay()
     {
-        KindTiles.Children.Clear();
-        var tiles = new (string Role, string Kind)[]
+        try
         {
-            ("Control", "GenericContainer"), ("Control", "Button"), ("Control", "Static"),
-            ("Control", "Edit"), ("Control", "ListBox"), ("Control", "ComboBox"),
-            ("Control", "ListView"), ("Control", "TreeView"), ("Control", "TabControl"),
-            ("Control", "ToolBar"), ("Control", "ProgressBar"),
-            ("Popup", "PopupMenu"), ("Popup", "PopupTooltip"), ("Popup", "PopupGeneric"),
-            ("Ignored", "Unknown"),
+            ShutdownProgressText.Text = T("Shutdown_InProgress");
+            ShutdownProgressRing.IsActive = true;
+            ShutdownOverlay.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("shutdown overlay show failed: " + ex.Message);
+        }
+    }
+
+    // ── Localization / theme / hotkeys (окно настроек) ───────────────────────
+    private void ApplyStudioTheme(int mode)
+    {
+        RootGrid.RequestedTheme = mode switch
+        {
+            1 => ElementTheme.Light,
+            2 => ElementTheme.Dark,
+            _ => ElementTheme.Default,
         };
-        foreach (var (role, kind) in tiles)
+    }
+
+    // Текст назначенной комбинации для статусных строк футера:
+    // подсказка в заголовке убрана как дубль футера.
+    private string ProbeHotkeyText() =>
+        _hotkeyVk == 0
+            ? T("Settings_HotkeyNone")
+            : StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk);
+
+    // Подсказки пустых полей («Окно», «Снимок трассы»): комбинация в них —
+    // та же переменная ProbeHotkeyText(), чтобы всегда совпадала с настройкой.
+    private void RefreshEmptyTexts()
+    {
+        TreeEmptyHintText.Text = F("Tree_EmptyHintFormat", ProbeHotkeyText());
+        TraceEmptyText.Text = F("Trace_EmptyInstructionFormat", ProbeHotkeyText());
+    }
+
+    // Регистрация/комбинация горячей клавиши изменилась: панель настроек
+    // показывает подсказку о занятости, пустые поля перечитывают комбинацию.
+    private void RefreshHotkeyTexts()
+    {
+        if (!DispatcherQueue.HasThreadAccess)
         {
-            var option = _kindOptions.FirstOrDefault(o => string.Equals(o.Value, kind, StringComparison.OrdinalIgnoreCase));
-            var button = new Button
-            {
-                Content = role == "Ignored" ? T("Role_Ignored") : (option?.Label ?? kind),
-                Tag = (role, kind),
-                Padding = new Thickness(8, 4, 8, 4),
-                FontSize = 12,
-            };
-            button.Click += KindTile_Click;
-            KindTiles.Children.Add(button);
-        }
-    }
-
-    private void KindTile_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: ValueTuple<string, string> target })
+            DispatcherQueue.TryEnqueue(RefreshHotkeyTexts);
             return;
-        SelectRole(target.Item1);
-        SelectKind(target.Item2);
-        StudioLog.Info($"kind tile selected: role={target.Item1} kind={target.Item2}");
+        }
+        SettingsPanel.SetProbeHotkeyRegistered(_probe.HotkeyRegistered);
+        RefreshEmptyTexts();
     }
 
-    private string SelectedRole() => (RoleCombo.SelectedItem as RoleOption)?.Value ?? "";
-
-    private void SelectRole(string? role)
-    {
-        var index = _roleOptions.FindIndex(o => string.Equals(o.Value, role, StringComparison.OrdinalIgnoreCase));
-        RoleCombo.SelectedIndex = index >= 0 ? index : 0;
-    }
-
-    private string SelectedKind() => (KindCombo.SelectedItem as KindOption)?.Value ?? "";
-
-    private void SelectKind(string? kind)
-    {
-        var index = _kindOptions.FindIndex(o => string.Equals(o.Value, kind, StringComparison.OrdinalIgnoreCase));
-        if (index < 0)
-            index = _kindOptions.FindIndex(o => o.Value == "Unknown");
-        KindCombo.SelectedIndex = index >= 0 ? index : 0;
-    }
 }

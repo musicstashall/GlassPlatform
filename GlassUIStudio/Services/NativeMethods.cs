@@ -23,6 +23,7 @@ public static class NativeMethods
     public const uint GW_HWNDPREV = 3;
     public const int SW_HIDE = 0;
     public const int SW_SHOWNOACTIVATE = 4;
+    public const int SW_RESTORE = 9;
     public const uint SWP_NOSIZE = 0x0001;
     public const uint SWP_NOMOVE = 0x0002;
     public const uint SWP_NOZORDER = 0x0004;
@@ -63,6 +64,7 @@ public static class NativeMethods
     public const uint MOD_ALT = 0x0001;
     public const uint MOD_CONTROL = 0x0002;
     public const uint MOD_SHIFT = 0x0004;
+    public const uint MOD_WIN = 0x0008;
     public const uint MOD_NOREPEAT = 0x4000;
     public const int WH_KEYBOARD_LL = 13;
     public const int WH_MOUSE_LL = 14;
@@ -261,6 +263,12 @@ public static class NativeMethods
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hwnd);
 
+    private const byte VK_MENU = 0x12;
+    private const uint KEYEVENTF_KEYUP = 0x0002;
+
+    [DllImport("user32.dll")]
+    public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
     [DllImport("user32.dll")]
     public static extern bool BringWindowToTop(IntPtr hwnd);
 
@@ -287,6 +295,15 @@ public static class NativeMethods
         if (foregroundThread != 0 && foregroundThread != ownThread)
             attached = AttachThreadInput(ownThread, foregroundThread, true);
         var activated = SetForegroundWindow(hwnd);
+        if (!activated || GetForegroundWindow() != hwnd)
+        {
+            // Foreground-lock не снялся attach-ом (поток foreground — чужой
+            // процесс, зонд держит хоткей у себя: последнего input у студии нет).
+            // Синтетический Alt — классический сброс блокировки foreground.
+            keybd_event(VK_MENU, 0, 0, UIntPtr.Zero);
+            activated = SetForegroundWindow(hwnd);
+            keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        }
         if (attached)
             AttachThreadInput(ownThread, foregroundThread, false);
         return activated || GetForegroundWindow() == hwnd;

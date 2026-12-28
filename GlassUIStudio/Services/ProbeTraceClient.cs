@@ -765,8 +765,8 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
     // Блокировка физического движения мыши на время активации зонда и
     // сбора при любом режиме (ProbeService LL-хук): ставит
-    // ProbeTraceClient в начале TraceCore, снимает сразу после конца
-    // окна сбора, до снапшота/анализа.
+    // ProbeTraceClient в начале TraceCore, снимает после снапшота
+    // трассы — параллельно с активацией окна студии и до разбора.
     public Action<bool>? MouseMoveBlockChanged { get; set; }
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -786,6 +786,20 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     // Нагрузка — свежий анализ исправленного снапшота; подписчик сам
     // маршалит вызов на UI-поток.
     public event Action<long, TraceAnalysisResult>? TraceCorrected;
+
+    // Поднимается на рабочем потоке в конце окна сбора, сразу после
+    // выключения записи и до снапшота кольца/разбора: подписчик выводит
+    // окно студии в foreground штатными средствами на этом же рабочем
+    // потоке — раньше стабильного ожидания, снапшота и разморозки мыши.
+    // UI-поток в этот момент занят продолжением работы и активацию
+    // не блокирует.
+    public event Action? TraceSnapshotReady;
+
+    // Нужна ли выгрузка зонда при закрытии студии: последний зонд ещё
+    // загружен в цель и платформа (владелец того же образа GlassCore.dll)
+    // не запущена — иначе выгрузка мгновенна и шторка не нужна.
+    public bool HasProbeLoaded =>
+        _lastProbePid != 0 && !PlatformLauncher.HasControlWindow(_lastProbePid);
 
     public async Task<TraceResult> TraceAsync(uint pid, string arch, IntPtr hwnd, int durationMs = 3000,
         IReadOnlyList<uint>? apiFilter = null, CancellationToken ct = default, IProgress<double>? progress = null,
@@ -1056,13 +1070,20 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             // после StopProbe сверяет курсоры ещё раз и при расхождении
             // публикует исправленный анализ (TraceCorrected).
             session.SetTraceEnabled(false);
+            // Сбор завершён и запись выключена — окно студии в foreground
+            // сразу, синхронно на этом рабочем потоке (TraceSnapshotReady),
+            // до стабильного ожидания и копии кольца. Разморозка мыши —
+            // после снапшота ниже; разбор и UI-поток ходом не участвуют и
+            // продолжат работу, когда окно уже наверху. Запись уже
+            // выключена, поэтому смена фокуса в трассу не попадает.
+            TraceSnapshotReady?.Invoke();
+            WaitForStableRingCounters(session);
+            var snapshot = session.CaptureTraceSnapshot();
             if (mouseBlocked)
             {
                 MouseMoveBlockChanged?.Invoke(false);
                 mouseBlocked = false;
             }
-            WaitForStableRingCounters(session);
-            var snapshot = session.CaptureTraceSnapshot();
             progress?.Report(0.40);
             StudioLog.Info($"probe stage=snapshot pid={pid} elapsedMs={stageTimer.ElapsedMilliseconds} " +
                            $"entries={snapshot.Entries.Count}");
@@ -1189,6 +1210,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                      snapshot.Head != session.TraceHeadRaw || snapshot.Total != session.TraceCountRaw)
             {
                 var corrected = session.CaptureTraceSnapshot();
+                TraceSnapshotReady?.Invoke();
                 var correctedAnalysis = session.AnalyzeTraceSnapshot(pid, corrected);
                 StudioLog.Info($"probe stage=snapshot-corrected pid={pid} entries={corrected.Entries.Count}");
                 if (generation == Interlocked.Read(ref _traceGeneration))

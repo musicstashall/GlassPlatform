@@ -23,8 +23,7 @@ public sealed partial class MainWindow : Window
 
 
     // ── API перехватов (левая колонка, верх) ────────────────────────────────
-    // Каталог 16 API сгруппирован по DLL; чекбокс листа синхронизируется
-    // с выбранными строками TraceList (Selected -> UpdateTracePreview).
+    // Каталог 16 API сгруппирован по DLL; чекбокс листа задаёт фильтр зонда.
     private sealed class ApiTreeNode : INotifyPropertyChanged
     {
         private bool _isChecked;
@@ -489,12 +488,6 @@ public sealed partial class MainWindow : Window
         node.IsChecked = isChecked;
         if (node.Box is { } box && box.IsChecked != isChecked)
             box.IsChecked = isChecked;
-        foreach (var vm in TraceEvents.Where(v => !v.IsSessionHeader &&
-                     string.Equals(v.Api, node.Api, StringComparison.OrdinalIgnoreCase)))
-        {
-            vm.Selected = isChecked;
-        }
-        // Selected -> NotifyEdited -> UpdateTracePreview
     }
 
     private void UpdateApiGroupCheckState(ApiGroupState? state)

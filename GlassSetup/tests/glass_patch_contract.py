@@ -131,11 +131,10 @@ for table in (res_en, res_ru):
         assert value.strip(), f"empty resource {key}"
 used_keys = set(re.findall(r'\b(?:T|F|Get)\("([A-Za-z0-9_]+)"', main_cs))
 used_keys |= set(re.findall(r'StudioResources\.(?:Get|Format)\("([A-Za-z0-9_]+)"', probe + catalog + main_cs))
-used_keys |= {"Role_" + r for r in ["Root", "Popup", "Control", "Special", "Other"]}
+used_keys |= {"Role_" + r for r in ["Control"]}
 used_keys |= {"PatchState_Enabled", "PatchState_Disabled", "PatchState_Cached", "PatchState_NotDownloaded",
               "Scope_AllProcesses", "Scope_ThisProcess",
-              "Inspector_AutoHint", "Inspector_ManualHint", "Probe_ReadyHotkey", "Probe_ReadyHudOnly",
-              "Btn_Probe", "Btn_InteractMode", "Btn_AimMode"}
+              "Btn_Probe"}
 used_keys = {k for k in used_keys if not k.endswith("_")}
 missing_en = sorted(k for k in used_keys if k not in res_en)
 missing_ru = sorted(k for k in used_keys if k not in res_ru)
@@ -258,7 +257,6 @@ assert "RegSetKeyValueW" in state_cs and "AttachList" in state_cs
 assert "WM_COPYDATA" in wndcompat_cpp and "FillProcessState" in wndcompat_cpp
 assert "FillProcessState" in registry
 assert "TryEnableFullForExe" in state_cs
-assert "WhyAction_Click" in main_cs
 
 VALID = {
     "schema": "glasspatch/2",
@@ -459,8 +457,6 @@ assert "DbgInc(kGlassPatchTraceDbgHwndMismatch)" in _paint_trace_src
 assert "DbgInc(kGlassPatchTraceDbgThreadMismatch)" in _paint_trace_src
 assert "DbgInc(kGlassPatchTraceDbgNoDcOwner)" in _paint_trace_src
 assert "TraceDbgOffset" in session_cs and "ResetTraceDbg" in session_cs and "TraceDbgValues" in session_cs
-assert "Trace_ReasonHwnd" in main_cs and "Trace_ReasonNoRepaint" in main_cs
-assert "TraceApiFilterCombo" in main_cs and "TraceRect_Click" in main_cs
 assert "SetRectHighlight" in probe and "WM_PROBE_SET_RECT" in probe
 
 # Этапы 4+5: формат схема+1 (alphaText/conditions) и BWM-эквивалент PropertyGrid.
@@ -595,16 +591,8 @@ main_cs = "\n".join((root / f"GlassUIStudio/{_part}").read_text(encoding="utf-8"
     "MainWindow.xaml.cs", "MainWindow.ApiTree.cs", "MainWindow.TraceLog.cs",
     "MainWindow.CallDetails.cs", "MainWindow.Probe.cs", "MainWindow.WindowTree.cs",
     "MainWindow.Inspector.cs", "MainWindow.TraceRun.cs", "MainWindow.Patch.cs"))
-auto_click = main_cs[main_cs.index("AutoPreview_Click"):]
-assert auto_click.index("PatchSessionClient") < auto_click.index("PatchStore.SaveTemp"), \
-    "session preview must be tried before temp file"
-assert "_sessionPreview.ClearPreviewAsync()" in main_cs  # Discard temp снимает сессию
-# Stage 2: «Авто» — только для Unknown; ручное правило с хуками не затирается молча.
-assert 'kind != "Unknown"' in main_cs
-assert "Auto_ConfirmReplaceTitle" in main_cs
 
 # Stage 3: Manual preview via session; runtime after attach; scoped text hooks.
-assert "ApplyPreviewAsync" in main_cs  # TestTemp: ручное правило через сессию
 assert "GlassPatchRegistry::ApplyPaintRuntime(hWnd)" in win_event  # после *_Attach (Control CREATE)
 control_reattach = (root / "WndCompat/Tracker/ControlReattach.cpp").read_text(encoding="utf-8")
 assert "GlassPatchRegistry::ReleasePaintRuntime(hWnd)" in control_reattach
@@ -618,7 +606,6 @@ assert 'new("uxtheme!DrawThemeBackground", "fill", "paint", true, true' in catal
 assert 'new("gdi32!TextOutW"' in catalog_cs and 'new("msimg32!GradientFill"' in catalog_cs
 assert "Wtl_PropertyGrid" not in catalog_cs
 assert "callerModuleBase" in session_h and "callerModuleBase" in paint_trace
-assert "CanSelect" in main_cs  # без настоящего вызывателя строку в правило нельзя
 probe = (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
 assert probe.count("_ReturnAddress()") >= 11  # адрес берёт каждый детур
 # Общий матчер GlassShared принят обоими модулями.
@@ -645,7 +632,7 @@ assert "RDW_UPDATENOW" not in window_probe
 paint_trace = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encoding="utf-8")
 assert "DebugLog(" not in paint_trace.split("void Record(")[1].split("void RecordForDc")[0]
 
-# Платформа: ToggleButton в шапке студии, состояние по HostAlive-мьютексу
+# Платформа: AppBarToggleButton в командной строке студии, состояние по HostAlive-мьютексу
 main_xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
 main_xaml_low = main_xaml.lower()
 tab_host_xaml = (root / "GlassUIStudio/ThreadTabHost.xaml").read_text(encoding="utf-8")
@@ -656,7 +643,6 @@ assert "GlassPlatform.Instance.Mutex." in launcher_cs and "GlassPlatform.HostAli
 assert ",Main /stop" in launcher_cs
 # Трасса: карточка на виду в инспекторе и прокрутка к ней после захвата
 assert 'x:Name="TraceCard"' in main_xaml and 'x:Name="InspectorScroll"' in main_xaml
-assert "ScrollToTraceCard" in main_cs
 # Трасса не врёт успехом: attach отказал — EnsureSession возвращает false,
 # студия получает конкретный текст, а не пустую трассу.
 assert "PaintTrace attach failed" in registry
@@ -815,7 +801,7 @@ assert "remoteMayBeInUse" in trace_client
 # is present; Probe fallback only without it.
 assert "PlatformLauncher.HasControlWindow(info.ProcessId)" in main_cs
 assert "session trace empty, Probe fallback" not in main_cs
-assert "RunSessionTraceAsync" in main_cs and "Trace_StatusSessionEmpty" in main_cs
+assert "RunSessionTraceAsync" in main_cs
 assert "CleanupDetached" in trace_client and "CleanupProbeAfterSnapshot" in trace_client
 assert "TraceCorrected" in trace_client and "_activeProbeGeneration" in main_cs
 assert "WaitForStableRingCounters" in trace_client and "CurrentTraceGeneration" in trace_client
@@ -826,7 +812,7 @@ assert "InstallAll updateThreadsMs" in _probe_src and "UninstallAll updateThread
 # --- Этап 3: окно студии (2 колонки, библиотека в меню) + Probe drag ---
 xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
 assert 'Width="310"' not in xaml  # третьей колонки библиотеки больше нет
-for token in ["PatchFlyout", "PatchMenuButton", "WorkspaceGrid", "TreeFilterBox",
+for token in ["WorkspaceGrid", "TreeFilterBox",
               "InspectorToggleButton", "RootGrid_SizeChanged"]:
     assert token in xaml, token
 probe_service = (root / "GlassUIStudio/Services/ProbeService.cs").read_text(encoding="utf-8")
@@ -842,7 +828,7 @@ assert "CaptureThumbAsync" not in main_cs
 assert "ApplyInspectorWidth" in main_cs and "width < 1000" in main_cs
 launcher_cs = (root / "GlassUIStudio/Services/PlatformLauncher.cs").read_text(encoding="utf-8")
 assert "GlassCompat.dll" in launcher_cs and "Main /start" in launcher_cs  # запуск платформы как в LogViewer
-assert "PlatformToggleButton" in xaml and "HasControlWindow" in launcher_cs  # платформа — тоггл в шапке
+assert "PlatformToggleButton" in xaml and "HasControlWindow" in launcher_cs  # платформа — тоггл в командной строке
 assert "ComputeNodeGlyphs" in main_cs and "RunTraceAsync" in main_cs
 # Паритет хардблок-списка студии с платформенным (RootBackdropPolicy kHardList).
 policy_cpp = (root / "GlassShared/src/RootBackdropPolicy.cpp").read_text(encoding="utf-8", errors="ignore")
@@ -868,8 +854,6 @@ shutdown_body = engine_cpp[engine_cpp.index("    void Shutdown()"):]
 assert shutdown_body.index("PaintTrace::DetachAll") < shutdown_body.index("PaintDispatcher::Shutdown")
 assert "PatchPaintRuntime::ReleaseAll" not in shutdown_body
 assert "ApplyPaintRuntime" in registry and "ReleasePaintRuntime" in registry
-assert "_previewSucceeded" in main_cs and "IsPrimaryButtonEnabled" in main_cs
-assert "Verify_Title" in main_cs
 
 # --- Студийное зеркало стадий платформы (карточка трассы) -------------------
 # ApiProbe пишет только в кольцо GlassPatchSession, без файлового журнала.
@@ -878,7 +862,6 @@ assert "AgentLog" not in probe_cpp and "CreateFile" not in probe_cpp
 # Группировка по paint-сессиям + роли текст/фон + цвет + alphaText/alphaBrush.
 # BuildTraceList was intentionally removed with automatic constructor filling;
 # the raw call log and the saved-rule projection are the remaining paths.
-assert "IsSessionHeader" in main_cs and "RebuildTraceView" in main_cs
 assert "RefreshTraceLog(raw," in main_cs and "BuildTraceList" not in main_cs
 # Trace capture is a stable memory snapshot before stop; module resolution,
 # grouping, and the plain call-tree projection run on worker threads.
@@ -1019,7 +1002,6 @@ assert "0x{entry.Hwnd:X}" not in main_cs and "0x{entry.Hdc:X}" not in main_cs
 assert "BuildCallParamRows(row.Raw, map)" in main_cs
 assert "BuildCallParamRows(entry)" in main_cs
 _call_params = main_cs[main_cs.index("private static List<CallParamRow> BuildCallParamRows"):]
-_call_params = _call_params[:_call_params.index("private async Task ShowHookEditDialogAsync")]
 assert "Call_Param_Api" not in _call_params and "Call_Param_Time" not in _call_params
 assert 'Handle("hWnd", entry.Hwnd)' in _call_params and 'Name = "return"' in _call_params
 assert "_sessionPreview.ReadTrace()" not in main_cs and "previewSession.ReadTrace()" not in main_cs
@@ -1030,7 +1012,6 @@ assert "Trace_AnalysisRunning" in main_cs
 for _lang, _expected in (("ru-RU", "Выполняется анализ..."), ("en-US", "Analysis in progress...")):
     _resources = (root / f"GlassUIStudio/Strings/{_lang}/Resources.resw").read_text(encoding="utf-8")
     assert _expected in _resources
-assert "TraceRoleFilter" in main_cs and "BuildConditions" in main_cs
 # Пресета PropertyGrid в карточке трассы нет: условия собирает пользователь
 # инструментами (флаги по именам, заливка, clip, part/state).
 assert "TracePresetBwm" not in main_cs
@@ -1044,15 +1025,13 @@ assert "static_cast<LONG>(opt)" in paint_trace and "static_cast<LONG>(format)" i
 trace_client = (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert "opaqueBrush" in trace_client and "SupportsAlphaText" in trace_client
 xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
-assert "TraceRoleTextRadio" in xaml and "CondEditorVisibility" in xaml
 assert "TracePresetBwm" not in xaml and "TraceRowCond" not in xaml and "TraceRowSelect_Click" not in xaml
-assert "Converter=" not in xaml and "HeaderVisibility" in xaml
+assert "Converter=" not in xaml
 assert "CondEditorVisibility" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 for resw in ("GlassUIStudio/Strings/en-US/Resources.resw",
              "GlassUIStudio/Strings/ru-RU/Resources.resw"):
     text = (root / resw).read_text(encoding="utf-8")
-    for key in ("Trace_RoleText", "Trace_RoleBackground", "Trace_SessionHeaderFormat",
-                "Trace_ThreadHeaderFormat", "Trace_LogUnmatchedCloser", "Trace_LogUnclosedSession",
+    for key in ("Trace_ThreadHeaderFormat", "Trace_LogUnmatchedCloser", "Trace_LogUnclosedSession",
                 "Trace_CondForbid", "Trace_CondNone", "Trace_CondGlyph"):
         assert f'name="{key}"' in text, (resw, key)
 _ru_resources = ET.fromstring(
@@ -1068,10 +1047,9 @@ assert _ru_values["Trace_LogUnmatchedCloser"] == "сессия открыта в
 # источник сохраняется в метаданных, но отдельного session-filter нет.
 assert "g_sessionFromGetDc" in paint_trace
 # Фильтр по источнику paint-сессии удалён; LibraryPivot и API/role-фильтры
-# остаются. Нижний лог разбит на независимые вкладки ThreadId.
+# удалены вместе с конструктором патчей. Нижний лог разбит на независимые вкладки ThreadId.
 assert "TraceSessionPivot" not in xaml and "TraceSessionCompatDcPivotItem" not in xaml
 assert "TraceSessionPivot_SelectionChanged" not in main_cs
-assert "LibraryPivot" in xaml and "TraceRoleFilter" in main_cs
 assert "TraceThreadTabView" in xaml and "ThreadTabHost" in xaml
 _tab_host_cs = (root / "GlassUIStudio/ThreadTabHost.xaml.cs").read_text(encoding="utf-8")
 assert "TraceThreadContentTemplate" in _tab_host_cs and "ContentPresenter" in _tab_host_cs
@@ -1140,7 +1118,7 @@ assert "native.Children.Add(BuildTraceNativeNode(child));" in main_cs
 assert "FlattenTraceLogNode" not in main_cs
 assert "FindHiddenClosers" not in main_cs
 assert "AnimateTraceLogToggleAsync" in main_cs and "SetTraceNodeExpanded" in main_cs
-assert "TraceLogTree_SelectionChanged" in main_cs and "TraceLogTree_DoubleTapped" in main_cs
+assert "TraceLogTree_SelectionChanged" in main_cs
 # Expander clicks must not clear/rebuild the flat Rows collection. Rows.Clear
 # is allowed only for a new raw capture in RebuildTraceLogRows.
 _expander_click = main_cs[main_cs.index("private async void TraceLogExpander_Click"):]

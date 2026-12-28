@@ -94,12 +94,24 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    // Перетаскивание сплиттеров — в реальном времени, как разделители
+    // колонок лога: ширина/высота меняется сразу, текст в панелях
+    // смещается в процессе перетаскивания. Оптимизация без призраков и
+    // без откладывания на отпускание: PointerMoved только запоминает
+    // последнюю позицию, а применение — не чаще раза за кадр
+    // (CompositionTarget.Rendering) и только если округлённое значение
+    // реально изменилось. Иначе каждое событие мыши (сотни в секунду)
+    // запускало полный layout рабочей области с переизмерением дерева
+    // трассы, и сплиттеры двигались с трудом. Финальная позиция на
+    // отпускании применяется сразу; отрисовка трассы не меняется.
     private void Splitter_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         if (sender is not Border { Tag: string kind })
             return;
         _dragSplitter = kind;
         _dragStart = e.GetCurrentPoint(RootGrid).Position;
+        _dragLastPos = _dragStart;
+        _splitterFramePending = false;
         // Базовые размеры — фактические (не кэшированные), иначе первый drag
         // «прыгает» от угаданного значения к реальному размеру.
         _dragStartLeft = WorkspaceGrid.ColumnDefinitions[0].ActualWidth > 0
@@ -110,6 +122,10 @@ public sealed partial class MainWindow : Window
             ? CenterGrid.RowDefinitions[0].ActualHeight : 240;
         _dragStartLeftTop = LeftGrid.RowDefinitions[0].ActualHeight > 0
             ? LeftGrid.RowDefinitions[0].ActualHeight : 240;
+        CompositionTarget.Rendering -= OnSplitterDragRendering;
+        CompositionTarget.Rendering += OnSplitterDragRendering;
+        if (sender is Border { Child: Border grip })
+            AnimateSplitterGrip(grip, kind, hover: true);
         (sender as UIElement)?.CapturePointer(e.Pointer);
         SetSplitterCursor(sender as UIElement, kind);
         e.Handled = true;
@@ -119,41 +135,96 @@ public sealed partial class MainWindow : Window
     {
         if (_dragSplitter is null)
             return;
-        var pos = e.GetCurrentPoint(RootGrid).Position;
-        var dx = pos.X - _dragStart.X;
-        var dy = pos.Y - _dragStart.Y;
-        switch (_dragSplitter)
-        {
-            case "left":
-                _leftWidth = (int)Math.Clamp(_dragStartLeft + dx, 220, 480);
-                WorkspaceGrid.ColumnDefinitions[0].Width = new GridLength(_leftWidth);
-                break;
-            case "right":
-                _rightWidth = (int)Math.Clamp(_dragStartRight - dx, 240, 520);
-                WorkspaceGrid.ColumnDefinitions[4].Width = new GridLength(_rightWidth);
-                WorkspaceGrid.ColumnDefinitions[4].MinWidth = Math.Min(_rightWidth, 300);
-                break;
-            case "center":
-                var max = Math.Max(120, CenterGrid.ActualHeight - 140);
-                CenterGrid.RowDefinitions[0].Height =
-                    new GridLength(Math.Clamp(_dragStartCenterTop + dy, 120, max));
-                break;
-            case "leftTop":
-                var leftMax = Math.Max(120, LeftGrid.ActualHeight - 140);
-                LeftGrid.RowDefinitions[0].Height =
-                    new GridLength(Math.Clamp(_dragStartLeftTop + dy, 120, leftMax));
-                break;
-        }
+        // Layout здесь не запускаем: позицию применит ближайший кадр.
+        _dragLastPos = e.GetCurrentPoint(RootGrid).Position;
+        _splitterFramePending = true;
         e.Handled = true;
     }
 
-    private void Splitter_PointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    private void OnSplitterDragRendering(object? sender, object? e)
+    {
+        if (_dragSplitter is null || !_splitterFramePending)
+            return;
+        _splitterFramePending = false;
+        ApplySplitterFromPoint(_dragSplitter, _dragLastPos);
+    }
+
+    private void ApplySplitterFromPoint(string kind, Windows.Foundation.Point pos)
+    {
+        var dx = pos.X - _dragStart.X;
+        var dy = pos.Y - _dragStart.Y;
+        switch (kind)
+        {
+            case "left":
+            {
+                var width = (int)Math.Clamp(_dragStartLeft + dx, 220, 480);
+                var column = WorkspaceGrid.ColumnDefinitions[0];
+                if (!column.Width.IsAbsolute || (int)column.Width.Value != width)
+                {
+                    _leftWidth = width;
+                    column.Width = new GridLength(width);
+                }
+                break;
+            }
+            case "right":
+            {
+                var width = (int)Math.Clamp(_dragStartRight - dx, 240, 520);
+                var column = WorkspaceGrid.ColumnDefinitions[4];
+                var minWidth = Math.Min(width, 300);
+                if (!column.Width.IsAbsolute || (int)column.Width.Value != width || column.MinWidth != minWidth)
+                {
+                    _rightWidth = width;
+                    column.Width = new GridLength(width);
+                    column.MinWidth = minWidth;
+                }
+                break;
+            }
+            case "center":
+            {
+                var max = Math.Max(120, CenterGrid.ActualHeight - 140);
+                var height = Math.Clamp(_dragStartCenterTop + dy, 120, max);
+                var row = CenterGrid.RowDefinitions[0];
+                if (!row.Height.IsAbsolute || row.Height.Value != height)
+                    row.Height = new GridLength(height);
+                break;
+            }
+            case "leftTop":
+            {
+                var leftMax = Math.Max(120, LeftGrid.ActualHeight - 140);
+                var height = Math.Clamp(_dragStartLeftTop + dy, 120, leftMax);
+                var row = LeftGrid.RowDefinitions[0];
+                if (!row.Height.IsAbsolute || row.Height.Value != height)
+                    row.Height = new GridLength(height);
+                break;
+            }
+        }
+    }
+
+    private void Splitter_PointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) =>
+        EndSplitterDrag(sender, e, applyFinal: true);
+
+    private void Splitter_PointerCanceled(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) =>
+        EndSplitterDrag(sender, e, applyFinal: false);
+
+    private void EndSplitterDrag(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, bool applyFinal)
     {
         if (_dragSplitter is null)
             return;
+        var kind = _dragSplitter;
         _dragSplitter = null;
-        (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
+        _splitterFramePending = false;
+        CompositionTarget.Rendering -= OnSplitterDragRendering;
+        try
+        {
+            (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
+        }
+        catch
+        {
+        }
         SetSplitterCursor(sender as UIElement, null);
+        if (applyFinal)
+            ApplySplitterFromPoint(kind, e.GetCurrentPoint(RootGrid).Position);
+        // Размеры уже применены в реальном времени; здесь только сохранение.
         var centerTop = CenterGrid.RowDefinitions[0].Height.IsAbsolute
             ? (int)CenterGrid.RowDefinitions[0].Height.Value : 0;
         var leftTop = LeftGrid.RowDefinitions[0].Height.IsAbsolute
@@ -164,24 +235,117 @@ public sealed partial class MainWindow : Window
 
     private void Splitter_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is Border { Tag: string kind })
-            SetSplitterCursor(sender as UIElement, kind);
-        if (sender is Border { Child: Border grip })
-            grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5B, 0x6B, 0x7A));
+        if (sender is not Border { Tag: string kind, Child: Border grip })
+            return;
+        SetSplitterCursor(sender as UIElement, kind);
+        grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x80, 0x5B, 0x6B, 0x7A));
+        AnimateSplitterGrip(grip, kind, hover: true);
     }
 
     private void Splitter_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
+        if (sender is not Border { Tag: string kind, Child: Border grip })
+            return;
         if (_dragSplitter is null)
+        {
             SetSplitterCursor(sender as UIElement, null);
-        if (sender is Border { Child: Border grip })
-            grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9A, 0xA8, 0xB8));
+            AnimateSplitterGrip(grip, kind, hover: false);
+        }
+        grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9A, 0xA8, 0xB8));
+    }
+
+    // Полоска-ручка посредине сплиттера: в покое — короткий отрезок
+    // (44 px), при наведении на зону сплиттера плавно вытягивается во
+    // всю длину полосы, при уходе курсора так же плавно возвращается.
+    // Сам сплиттер прозрачен — видна только полоска. Анимация —
+    // покадровая интерполяция длины в Rendering-цикле (тот же приём,
+    // что у перетаскивания): прямой шаг к цели каждый кадр надёжно
+    // двигает Height/Width полоски без Storyboard из кода.
+    private readonly Dictionary<string, Border> _gripByKind = [];
+    private readonly Dictionary<string, double> _gripCurrent = [];
+    private readonly Dictionary<string, double> _gripTarget = [];
+    private bool _gripAnimationRunning;
+
+    private void AnimateSplitterGrip(Border grip, string kind, bool hover)
+    {
+        try
+        {
+            var vertical = kind is "left" or "right";
+            var band = grip.Parent as FrameworkElement;
+            var target = hover
+                ? (vertical
+                    ? band?.ActualHeight ?? 0
+                    // Левый горизонтальный сплиттер: вытянутая полоска не
+                    // касается левого края окна (отступ по 8 px с краёв,
+                    // полоска по центру полосы сплиттера).
+                    : (band?.ActualWidth ?? 0) - (kind == "leftTop" ? 16 : 0))
+                : 44;
+            if (target <= 0)
+                return;
+            _gripByKind[kind] = grip;
+            if (!_gripCurrent.TryGetValue(kind, out var current))
+            {
+                current = vertical ? grip.ActualHeight : grip.ActualWidth;
+                if (current <= 0)
+                    current = 44;
+                _gripCurrent[kind] = current;
+            }
+            _gripTarget[kind] = target;
+            if (!_gripAnimationRunning)
+            {
+                _gripAnimationRunning = true;
+                CompositionTarget.Rendering += OnSplitterGripRendering;
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private void OnSplitterGripRendering(object? sender, object? e)
+    {
+        var finished = true;
+        foreach (var kind in _gripTarget.Keys.ToList())
+        {
+            if (!_gripByKind.TryGetValue(kind, out var grip))
+            {
+                _gripTarget.Remove(kind);
+                continue;
+            }
+            var target = _gripTarget[kind];
+            var current = _gripCurrent.TryGetValue(kind, out var value) ? value : 44;
+            var next = current + (target - current) * 0.35;
+            if (Math.Abs(target - next) < 0.75)
+                next = target;
+            _gripCurrent[kind] = next;
+            if (kind is "left" or "right")
+                grip.Height = next;
+            else
+                grip.Width = next;
+            if (next != target)
+                finished = false;
+            else
+                _gripTarget.Remove(kind);
+        }
+        if (finished)
+        {
+            _gripAnimationRunning = false;
+            CompositionTarget.Rendering -= OnSplitterGripRendering;
+        }
     }
 
     // Резервный выход из захвата: ESC в UI-потоке (если фокус на окне студии),
     // когда глобальный клавиатурный хук не сработал.
     private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == VirtualKey.Escape &&
+            SettingsDialogHost.Visibility == Visibility.Visible &&
+            !SettingsPanel.IsCapturingHotkey)
+        {
+            e.Handled = true;
+            HideSettingsDialog();
+            return;
+        }
         // Ctrl+F — только когда фокус в списке трассы (дерево снимка или
         // его строки): при фокусе в других полях сочетание не перехватываем.
         // Общий VirtualKey.Control через GetKeyStateForCurrentThread
@@ -270,11 +434,9 @@ public sealed partial class MainWindow : Window
         WindowTreeView.RootNodes.Clear();
         UpdateWindowTreeEmptyState();
         SetPathText("");
-        HoverText.Text = T("Hover_None");
         TargetPillText.Text = T("Top_NoTarget");
         StatusText.Text = T("Status_ProbeExited");
         _probe.SetHighlight(IntPtr.Zero);
-        ResetInspector();
         StudioLog.Info("captured process not found; window tree cleared");
     }
 
@@ -616,16 +778,6 @@ public sealed partial class MainWindow : Window
     {
         var exact = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var prefixes = new List<string>();
-        if (_doc is not null)
-        {
-            foreach (var rule in _doc.Rules)
-            {
-                var cls = rule.Match.Class ?? "";
-                if (cls.Length == 0)
-                    continue;
-                exact.Add(cls); // v2: только точное совпадение
-            }
-        }
         ApplyGlyphs(root, exact, prefixes);
     }
 
@@ -718,14 +870,14 @@ public sealed partial class MainWindow : Window
     // Ширину строки пути берём от левой колонки целиком (не от самого
     // TextBlock): перетаскивание сплиттера меняет колонку, и путь сразу
     // перекомпоновывается под её фактическую ширину минус отступы сетки
-    // (12+12) и рамки строки пути (10+10).
+    // (12+2.5) и рамки строки пути (10+10).
     private void LeftGrid_SizeChanged(object sender, SizeChangedEventArgs e) =>
-        RefreshPathTextTrim(Math.Max(0, e.NewSize.Width - 44));
+        RefreshPathTextTrim(Math.Max(0, e.NewSize.Width - 34.5));
 
     // Без явной ширины берём её от левой колонки (не от самого TextBlock,
     // чья ActualWidth в момент пересчёта может отставать от колонки).
     private void RefreshPathTextTrim() =>
-        RefreshPathTextTrim(Math.Max(0, (LeftGrid?.ActualWidth ?? 0) - 44));
+        RefreshPathTextTrim(Math.Max(0, (LeftGrid?.ActualWidth ?? 0) - 34.5));
 
     private void RefreshPathTextTrim(double available)
     {
@@ -876,9 +1028,18 @@ public sealed partial class MainWindow : Window
     // ширину, и путь урезался до одного символа с многоточием.
     private double MeasurePathTextWidth(string text)
     {
+        // Кэш по строке: ширина детерминирована фиксированным шрифтом
+        // строки пути, а при перетаскивании левого сплиттера одни и те
+        // же варианты меряются на каждое движение.
+        if (_pathTextWidthCache.TryGetValue(text, out var cached))
+            return cached;
         PathText.Text = text;
         PathText.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-        return PathText.DesiredSize.Width;
+        var width = PathText.DesiredSize.Width;
+        if (_pathTextWidthCache.Count > 4096)
+            _pathTextWidthCache.Clear();
+        _pathTextWidthCache[text] = width;
+        return width;
     }
 
     // Глаз узла дерева. События кнопки в шаблоне TreeViewItem в WinUI 3
@@ -1047,6 +1208,97 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"eye toggled hwnd=0x{node.Hwnd.ToInt64():X} nowVisible={nowVisible}");
     }
 
+    // Контекстное меню узла дерева окна: Перерисовать / Скрыть-Отобразить /
+    // разделитель / Задать правило. Логика подключена у всех пунктов, кроме
+    // «Задать правило» (реализуется позже). Узел под курсором ищем обходом
+    // визуального дерева, как кнопку-глаз: шаблон помечает PointerPressed
+    // handled, поэтому обработчик висит на самом TreeView.
+    private void WindowTreeView_ContextRequested(UIElement sender, ContextRequestedEventArgs e)
+    {
+        if (sender is not TreeView treeView)
+            return;
+        var item = FindTreeItemAtPoint(treeView, e);
+        var node = item is null ? null : ResolveWindowNode(item);
+        if (node is null || node.Hwnd == IntPtr.Zero || !NativeMethods.IsWindow(node.Hwnd))
+            return;
+
+        var flyout = new MenuFlyout();
+
+        var redraw = new MenuFlyoutItem { Text = T("TreeMenu_Redraw"), Tag = node };
+        redraw.Click += (s, _) =>
+        {
+            if (s is MenuFlyoutItem { Tag: WindowNode n })
+                WindowProbe.Repaint(n.Hwnd);
+        };
+        flyout.Items.Add(redraw);
+
+        // Пункт следует фактической видимости окна; заблокированный скрытым
+        // родителем узел глазом не переключается — пункт недоступен.
+        var visible = NativeMethods.IsWindowVisible(node.Hwnd);
+        var toggle = new MenuFlyoutItem
+        {
+            Text = T(visible ? "TreeMenu_Hide" : "TreeMenu_Show"),
+            Tag = node,
+            IsEnabled = !node.EyeBlocked,
+        };
+        toggle.Click += (s, _) =>
+        {
+            if (s is MenuFlyoutItem { Tag: WindowNode n })
+                ToggleEyeVisibility(n);
+        };
+        flyout.Items.Add(toggle);
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        var setRule = new MenuFlyoutItem { Text = T("TreeMenu_SetRule"), Tag = node };
+        setRule.Click += (s, _) =>
+            StudioLog.Info("tree menu: set rule (not implemented yet)");
+        flyout.Items.Add(setRule);
+
+        if (e.TryGetPosition(treeView, out var position))
+            flyout.ShowAt(treeView, position);
+        else
+            flyout.ShowAt(treeView);
+        e.Handled = true;
+    }
+
+    private static TreeViewItem? FindTreeItemAtPoint(TreeView treeView, ContextRequestedEventArgs e)
+    {
+        // У ContextRequestedEventArgs нет GetCurrentPoint: позиция — TryGetPosition.
+        if (!e.TryGetPosition(treeView, out var point))
+            return null;
+        TreeViewItem? best = null;
+        double bestArea = double.MaxValue;
+        var stack = new Stack<DependencyObject>();
+        stack.Push(treeView);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is TreeViewItem item && BoundsContain(item, treeView, point))
+            {
+                var area = item.ActualWidth * item.ActualHeight;
+                if (area < bestArea)
+                {
+                    bestArea = area;
+                    best = item;
+                }
+            }
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return best;
+    }
+
+    private static WindowNode? ResolveWindowNode(TreeViewItem item)
+    {
+        if (item.Content is TreeViewNode treeNode)
+            return treeNode.Content as WindowNode;
+        if (item.DataContext is TreeViewNode node)
+            return node.Content as WindowNode;
+        return item.DataContext as WindowNode;
+    }
+
     private void WindowTreeView_ItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
     {
         WindowNode? node = args.InvokedItem as WindowNode;
@@ -1083,38 +1335,5 @@ public sealed partial class MainWindow : Window
         SetPathText(BuildPathText(node));
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
 
-        if (DocMatchesInfo(_doc, info))
-        {
-            LoadInspector(info);
-            ApplyRuleButton.IsEnabled = true;
-        }
-        else
-        {
-            ApplyRuleButton.IsEnabled = false;
-            PatchSummaryText.Text = _doc is null
-                ? T("Inspector_ApplyNeedsLock")
-                : F("Inspector_LoadedOtherProcessFormat", _doc.Id);
-        }
-        SaveEnableButton.IsEnabled = _doc is not null && _doc.Rules.Count > 0;
-        SaveTopButton.IsEnabled = SaveEnableButton.IsEnabled;
-        UpdateTempButtons();
-    }
-
-    private void UpdateTempButtons()
-    {
-        var hasTemp = _doc is not null && PatchStore.HasTemp(_doc.Id) || _sessionPreview is not null;
-        TestTempButton.IsEnabled = _doc is not null && _doc.Rules.Count > 0;
-        AcceptTempButton.IsEnabled = hasTemp;
-        DiscardTempButton.IsEnabled = hasTemp;
-    }
-
-    private static bool DocMatchesInfo(GlassPatchDocument? doc, WindowElement info)
-    {
-        if (doc is null)
-            return false;
-        if (doc.Scope == "all")
-            return true;
-        return doc.Process is not null &&
-               string.Equals(doc.Process.Exe, info.ExeName, StringComparison.OrdinalIgnoreCase);
     }
 }

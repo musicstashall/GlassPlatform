@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
+using Windows.System;
 
 namespace GlassUIStudio.Services;
 
@@ -20,6 +21,11 @@ public static class StudioRegistry
     // Маска выбранных API зонда: один QWord, бит i — ProbeApis[i] включён.
     // Отсутствует — все включены (как по умолчанию).
     public const string ProbeApisMaskValue = "ProbeApisMask";
+    public const string ThemeValue = "StudioTheme";
+    public const string WindowBackdropValue = "WindowBackdrop";
+    public const string WindowBusyOverlayModeValue = "WindowBusyOverlayMode";
+    public const string ProbeHotkeyModifiersValue = "ProbeHotkeyModifiers";
+    public const string ProbeHotkeyVkValue = "ProbeHotkeyVk";
 }
 
 /// <summary>Draggable panel layout (splitters) in HKCU, mirroring the preview mockup's localStorage.</summary>
@@ -362,4 +368,205 @@ public static class StudioProbeApis
             StudioLog.Warn("probe apis mask save failed: " + ex.Message);
         }
     }
+}
+
+/// <summary>Тема оформления студии: 0 — системная, 1 — светлая, 2 — тёмная
+/// (по образцу AppTheme из GlassSettings).</summary>
+public static class StudioTheme
+{
+    public static int Load()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            return key?.GetValue(StudioRegistry.ThemeValue) is int v ? Math.Clamp(v, 0, 2) : 0;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio theme load failed: " + ex.Message);
+            return 0;
+        }
+    }
+
+    public static void Save(int mode)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.ThemeValue, Math.Clamp(mode, 0, 2), RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio theme save failed: " + ex.Message);
+        }
+    }
+}
+
+/// <summary>Backdrop окна студии (реестр WindowBackdrop) — зеркало
+/// AppWindowBackdropMode из GlassSettings без Blur: SWCA-движка в студии нет.
+/// Mica/MicaAlt существуют только с Windows 11 и на Windows 10 деградируют
+/// до Acrylic — как NormalizeForCurrentOs в GlassSettings.</summary>
+public enum StudioBackdropMode : uint
+{
+    System = 0,
+    Acrylic = 1,
+    Mica = 2,
+    MicaAlt = 3,
+}
+
+public static class StudioBackdrop
+{
+    public static bool IsWindows11OrGreater() =>
+        Environment.OSVersion.Version.Build >= 22000;
+
+    public static StudioBackdropMode Load()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            // Дефолт без сохранённого выбора — Mica (прежний стартовый вид со
+            // штатным MicaBackdrop); Normalize ниже уведёт её в Acrylic на Win10.
+            var mode = key?.GetValue(StudioRegistry.WindowBackdropValue) is int v && v >= 0 && v <= 3
+                ? (StudioBackdropMode)(uint)v
+                : StudioBackdropMode.Mica;
+            return Normalize(mode);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio backdrop load failed: " + ex.Message);
+            return StudioBackdropMode.System;
+        }
+    }
+
+    public static void Save(StudioBackdropMode mode)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.WindowBackdropValue, unchecked((int)mode), RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio backdrop save failed: " + ex.Message);
+        }
+    }
+
+    public static StudioBackdropMode Normalize(StudioBackdropMode mode) =>
+        !IsWindows11OrGreater() && mode is StudioBackdropMode.Mica or StudioBackdropMode.MicaAlt
+            ? StudioBackdropMode.Acrylic
+            : mode;
+}
+
+/// <summary>Стиль шторки окна (реестр WindowBusyOverlayMode) — зеркало
+/// WindowBusyOverlayMode из GlassSettings: одна шторка на все поверхности.
+/// AcrylicChrome — акриловая заливка, Dim — затенение (Opacity 0.58).</summary>
+public enum StudioBusyOverlayMode : uint
+{
+    AcrylicChrome = 0,
+    Dim = 1,
+}
+
+public static class StudioBusyOverlay
+{
+    public static StudioBusyOverlayMode Load()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            return key?.GetValue(StudioRegistry.WindowBusyOverlayModeValue) is int v && v >= 0 && v <= 1
+                ? (StudioBusyOverlayMode)(uint)v
+                : StudioBusyOverlayMode.AcrylicChrome;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio busy overlay load failed: " + ex.Message);
+            return StudioBusyOverlayMode.AcrylicChrome;
+        }
+    }
+
+    public static void Save(StudioBusyOverlayMode mode)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.WindowBusyOverlayModeValue, unchecked((int)mode), RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio busy overlay save failed: " + ex.Message);
+        }
+    }
+}
+
+/// <summary>Горячая клавиша зонда (смена фаз прицеливания): модификаторы
+/// (без MOD_NOREPEAT) и виртуальный код клавиши. vk=0 — клавиша не
+/// назначена. По умолчанию Ctrl+Alt+Shift+T: прежнее Ctrl+Alt+Shift+P
+/// занято сторонними приложениями (например, Kaspersky).</summary>
+public static class StudioHotkey
+{
+    public const uint ModAlt = 0x0001;
+    public const uint ModControl = 0x0002;
+    public const uint ModShift = 0x0004;
+    public const uint ModWin = 0x0008;
+    public const uint DefaultModifiers = ModAlt | ModControl | ModShift;
+    public const uint DefaultVk = 0x54; // T
+
+    public static void Load(out uint modifiers, out uint vk)
+    {
+        modifiers = DefaultModifiers;
+        vk = DefaultVk;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            if (key?.GetValue(StudioRegistry.ProbeHotkeyVkValue) is int v)
+            {
+                vk = unchecked((uint)v);
+                if (key.GetValue(StudioRegistry.ProbeHotkeyModifiersValue) is int m)
+                    modifiers = unchecked((uint)m);
+            }
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("probe hotkey load failed: " + ex.Message);
+        }
+    }
+
+    public static void Save(uint modifiers, uint vk)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key.SetValue(StudioRegistry.ProbeHotkeyModifiersValue, unchecked((int)modifiers), RegistryValueKind.DWord);
+            key.SetValue(StudioRegistry.ProbeHotkeyVkValue, unchecked((int)vk), RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("probe hotkey save failed: " + ex.Message);
+        }
+    }
+
+    // Человекочитаемое имя комбинации: «Ctrl+Alt+Shift+T».
+    public static string Describe(uint modifiers, uint vk)
+    {
+        if (vk == 0)
+            return "";
+        var parts = new List<string>();
+        if ((modifiers & ModControl) != 0)
+            parts.Add("Ctrl");
+        if ((modifiers & ModAlt) != 0)
+            parts.Add("Alt");
+        if ((modifiers & ModShift) != 0)
+            parts.Add("Shift");
+        if ((modifiers & ModWin) != 0)
+            parts.Add("Win");
+        parts.Add(KeyName(vk));
+        return string.Join("+", parts);
+    }
+
+    private static string KeyName(uint vk) => vk switch
+    {
+        >= 0x30 and <= 0x39 => ((char)vk).ToString(),
+        >= 0x70 and <= 0x7B => "F" + (vk - 0x6F),
+        _ => ((VirtualKey)vk).ToString(),
+    };
 }

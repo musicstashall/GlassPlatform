@@ -22,8 +22,13 @@ public sealed class ProbeService : IDisposable
     private const uint WM_PROBE_SET_RECT = 0x8000 + 11; // rect из _pendingRect (этап 3)
     private const uint WM_PROBE_POLL = 0x8000 + 12; // полл по WM_MOUSEMOVE из хука
     private const uint WM_PROBE_SET_MOUSE_BLOCKED = 0x8000 + 13; // блокировка движения на время трассы (любой режим)
+    private const uint WM_PROBE_SET_HOTKEY = 0x8000 + 14; // смена горячей клавиши зонда из настроек
 
     private const int HotkeyId = 1;
+    // Назначенная горячая клавиша зонда (реестр студии); модификаторы
+    // хранятся без MOD_NOREPEAT — он добавляется при регистрации.
+    private uint _hotkeyModifiers;
+    private uint _hotkeyVk;
     private static readonly UIntPtr PollTimerId = new(1);
     private const string WindowClassName = "GlassUIStudio.ProbeOverlay";
     private const int HudSize = 54;
@@ -88,13 +93,17 @@ public sealed class ProbeService : IDisposable
     public event Action? Cancelled;
     public event Action<string>? Faulted;
     public event Action<WindowElement?>? ArchMismatchChanged;
+    // Горячая клавиша перерегистрирована (или не удалось): UI обновляет тексты.
+    public event Action? HotkeyChanged;
 
     public bool HotkeyRegistered => _hotkeyRegistered;
     public ProbeState State => _state;
 
-    public ProbeService(DispatcherQueue dispatcher)
+    public ProbeService(DispatcherQueue dispatcher, uint hotkeyModifiers, uint hotkeyVk)
     {
         _dispatcher = dispatcher;
+        _hotkeyModifiers = hotkeyModifiers;
+        _hotkeyVk = hotkeyVk;
         _wndProcDelegate = StaticWndProc;
         _mouseProc = MouseHookCallback;
         _keyboardProc = KeyboardHookCallback;
@@ -114,6 +123,33 @@ public sealed class ProbeService : IDisposable
     {
         if (_hidden != IntPtr.Zero)
             NativeMethods.PostMessageW(_hidden, WM_PROBE_TOGGLE, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    // Смена горячей клавиши зонда из настроек студии: применяется на
+    // потоке оверлея (там живут hidden-окно и регистрация).
+    public void SetHotkey(uint modifiers, uint vk)
+    {
+        _hotkeyModifiers = modifiers;
+        _hotkeyVk = vk;
+        if (_hidden != IntPtr.Zero)
+            NativeMethods.PostMessageW(_hidden, WM_PROBE_SET_HOTKEY, (IntPtr)modifiers, (IntPtr)vk);
+        else
+            PostToUi(() => HotkeyChanged?.Invoke());
+    }
+
+    private void HandleSetHotkey(uint modifiers, uint vk)
+    {
+        if (_hotkeyRegistered)
+        {
+            NativeMethods.UnregisterHotKey(_hidden, HotkeyId);
+            _hotkeyRegistered = false;
+        }
+        _hotkeyModifiers = modifiers;
+        _hotkeyVk = vk;
+        _hotkeyRegistered = vk != 0 && NativeMethods.RegisterHotKey(
+            _hidden, HotkeyId, modifiers | NativeMethods.MOD_NOREPEAT, vk);
+        StudioLog.Info($"probe hotkey updated registered={_hotkeyRegistered} mod=0x{modifiers:X} vk=0x{vk:X}");
+        PostToUi(() => HotkeyChanged?.Invoke());
     }
 
     public void CancelProbe()
@@ -223,10 +259,10 @@ public sealed class ProbeService : IDisposable
             }
             else
             {
-                _hotkeyRegistered = NativeMethods.RegisterHotKey(
+                _hotkeyRegistered = _hotkeyVk != 0 && NativeMethods.RegisterHotKey(
                     _hidden, HotkeyId,
-                    NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_SHIFT | NativeMethods.MOD_NOREPEAT,
-                    0x50); // P
+                    _hotkeyModifiers | NativeMethods.MOD_NOREPEAT,
+                    _hotkeyVk);
                 var screenW = NativeMethods.GetSystemMetrics(0);
                 RenderHud(interact: false);
                 NativeMethods.SetWindowPos(_hud, NativeMethods.HWND_TOPMOST, Math.Max(0, screenW - HudSize - 28), 28,
@@ -367,6 +403,9 @@ public sealed class ProbeService : IDisposable
                 return IntPtr.Zero;
             case WM_PROBE_SET_MOUSE_BLOCKED:
                 HandleSetMouseBlocked(wParam != IntPtr.Zero);
+                return IntPtr.Zero;
+            case WM_PROBE_SET_HOTKEY:
+                HandleSetHotkey((uint)wParam, (uint)lParam);
                 return IntPtr.Zero;
             case WM_PROBE_SET_HIGHLIGHT:
                 HandleSetHighlight(wParam);

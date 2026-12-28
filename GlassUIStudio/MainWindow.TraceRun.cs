@@ -68,6 +68,11 @@ public sealed partial class MainWindow : Window
 
     private void AutoProbe_Toggled(object sender, RoutedEventArgs e)
     {
+        // Парсер XAML ставит IsOn="True" внутри InitializeComponent —
+        // до загрузки значений из реестра в конструкторе. Без guard'а
+        // этот сейв затирал сохранённые опции дефолтами (true).
+        if (!_probeOptionsReady)
+            return;
         _autoProbe = AutoProbeToggle.IsOn;
         StudioAutoProbe.Save(_autoProbe);
         // Манипуляции физическим курсором при захвате цели (увод за
@@ -83,6 +88,8 @@ public sealed partial class MainWindow : Window
 
     private void UnloadProbe_Toggled(object sender, RoutedEventArgs e)
     {
+        if (!_probeOptionsReady)
+            return;
         _unloadProbeAfterTrace = UnloadProbeToggle.IsOn;
         _traceClient.UnloadAfterTrace = _unloadProbeAfterTrace;
         StudioProbeUnload.Save(_unloadProbeAfterTrace);
@@ -91,11 +98,23 @@ public sealed partial class MainWindow : Window
 
     private void ActivateWindow_Toggled(object sender, RoutedEventArgs e)
     {
+        if (!_probeOptionsReady)
+            return;
         _activateWindowBeforeTrace = ActivateWindowToggle.IsOn;
         // Toggled срабатывает ещё внутри InitializeComponent (парсер ставит
         // IsOn из XAML), когда поле NumberBox ещё не создано — guard.
         if (ActivateWindowDwellBox is not null)
+        {
             ActivateWindowDwellBox.IsEnabled = _activateWindowBeforeTrace;
+            // Деактивация NumberBox прячет его значение: при повторном
+            // включении восстанавливаем отображение из поля опции.
+            if (_activateWindowBeforeTrace)
+            {
+                _syncingActivateWindow = true;
+                ActivateWindowDwellBox.Value = _activateWindowDwellMs;
+                _syncingActivateWindow = false;
+            }
+        }
         StudioActivateWindow.Save(_activateWindowBeforeTrace, _activateWindowDwellMs);
         if (_probe is not null)
             _probe.ActivateWindowOnDwell = _activateWindowBeforeTrace;
@@ -104,7 +123,7 @@ public sealed partial class MainWindow : Window
 
     private void ActivateWindowDwell_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
-        if (_syncingActivateWindow || double.IsNaN(args.NewValue))
+        if (!_probeOptionsReady || _syncingActivateWindow || double.IsNaN(args.NewValue))
             return;
         _activateWindowDwellMs = (int)Math.Clamp(Math.Round(args.NewValue), 0, 10000);
         StudioActivateWindow.Save(_activateWindowBeforeTrace, _activateWindowDwellMs);
@@ -171,6 +190,16 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // Сбор трассы завершён (запись выключена; в ProbeTraceClient это
+    // событие поднимается до стабильного ожидания, снапшота кольца и
+    // разморозки мыши): студия выводится в foreground синхронно на
+    // этом рабочем потоке зонда — без маршалинга в UI-поток и без
+    // фоновой задачи.
+    private void OnProbeTraceSnapshotReady()
+    {
+        ActivateStudioWindowBeforeAnalysis();
+    }
+
     // Фоновая остановка зонда могла найти в кольце запись, дописанную
     // после снапшота. Клиент публикует исправленный анализ только для
     // актуального поколения; здесь перестраиваем ту же трассу с
@@ -201,13 +230,11 @@ public sealed partial class MainWindow : Window
             return;
         if (_selected is null || !NativeMethods.IsWindow(_selected.Hwnd))
         {
-            TraceStatusText.Text = T("Status_NeedLocked");
             return;
         }
         var info = _selected;
         _traceAnalysisRunning = true;
         TraceButton.IsEnabled = false;
-        TraceStatusText.Text = T("Trace_StatusRunning");
         if (ShowTraceAnalysisOverlay())
             SetTraceAnalysisProgress(5);
         StudioLog.Info($"trace requested pid={info.ProcessId} hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName}");
@@ -235,7 +262,6 @@ public sealed partial class MainWindow : Window
                 var sessionResult = await RunSessionTraceAsync(info, progress, _traceStimulusMode);
                 if (sessionResult is null || sessionResult.Events.Count == 0)
                 {
-                    TraceStatusText.Text = FormatTraceEmptyReason();
                     StudioLog.Warn("session trace empty; keeping previous trace list, Probe not injected (platform present)");
                     return;
                 }
@@ -249,7 +275,6 @@ public sealed partial class MainWindow : Window
                     CheckedApiFilterIds(), progress: progress, stimulus: _traceStimulusMode);
                 if (!result.Ok)
                 {
-                    TraceStatusText.Text = F("Trace_StatusErrorFormat", result.Error);
                     StudioLog.Warn("trace failed: " + result.Error);
                     return;
                 }
@@ -261,6 +286,10 @@ public sealed partial class MainWindow : Window
                 _activeProbeGeneration = _traceClient.CurrentTraceGeneration;
             }
 
+            // Сбор завершён, курсор зонда освобождён (мышь разблокирована
+            // внутри ProbeTraceClient): студия в foreground сразу, не
+            // дожидаясь проекции в RefreshTraceLog.
+            ActivateStudioWindow("after trace collection");
             // RefreshTraceLog builds the plain projection on a worker and only
             // then applies it to XAML on this UI continuation.
             _currentTraceTargetPid = info.ProcessId;
@@ -269,11 +298,7 @@ public sealed partial class MainWindow : Window
             SetTraceAnalysisProgress(78);
             await RefreshTraceLog(raw, activateStudioBeforeAnalysis: !platformPresent);
             SetTraceAnalysisProgress(96);
-            // Конструктор патчей не заполняется автоматически: собранная
-            // трасса кладётся только в нижний «Снимок трассы». Хуки в
-            // конструктор попадают из сохранённого правила (SetTraceFromRule).
             StudioLog.Info($"trace log projection: raw={raw.Count} rows={TraceThreads.Sum(thread => GetVisibleTraceRows(thread).Count)} threads={TraceThreads.Count}");
-            TraceStatusText.Text = F("Trace_StatusFoundFormat", events.Count);
             StudioLog.Info($"trace result: events={events.Count} " +
                            string.Join("; ", events.Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
             SetTraceAnalysisProgress(100);
@@ -282,134 +307,21 @@ public sealed partial class MainWindow : Window
         {
             App.LogCrash("MainWindow.RunTraceAsync", ex);
             StudioLog.Warn("trace failed: " + ex);
-            TraceStatusText.Text = F("Trace_StatusErrorFormat", ex.Message);
         }
         finally
         {
             HideTraceAnalysisOverlay();
+            // Курсор освобождён и при неудачном сборе: студия возвращается
+            // в foreground (на успешном пути выше — no-op, уже активна).
+            ActivateStudioWindow("after trace collection");
             TraceButton.IsEnabled = !_autoProbe;
             _traceAnalysisRunning = false;
         }
     }
 
-    private List<TraceEventViewModel> _allTraceEvents = [];
-    private string? _traceApiFilter;
     private int[]? _lastTraceDbg;
     private TraceLogTimeAnchor? _traceLogTimeAnchor;
 
-    private string? _traceRoleFilter; // "text" | "background" | null
-
-    // Список трассы — зеркало стадий платформы: заголовок paint-сессии
-    // (Dispatcher: BeginPaint/GetDC), под ним группы API этой сессии
-    // (включённые хуки), каждая строка — обработчик с ролью (текст/фон),
-    // вызывающим модулем и образцом первого вызова (rect/цвет/part/state).
-    // Видимая проекция _allTraceEvents по фильтрам API и роли; заголовок
-    // сессии показывается только если под ним есть видимые строки.
-    private void RebuildTraceView()
-    {
-        if (_allTraceEvents.Count == 0)
-            return;
-        TraceEvents.Clear();
-        TraceEventViewModel? pendingHeader = null;
-        var headerShown = false;
-        foreach (var vm in _allTraceEvents)
-        {
-            if (vm.IsSessionHeader)
-            {
-                pendingHeader = vm;
-                headerShown = false;
-                continue;
-            }
-            var role = vm.IsBackground ? "background" : "text";
-            var visible = (_traceApiFilter is null || vm.Api == _traceApiFilter) &&
-                          (_traceRoleFilter is null || role == _traceRoleFilter);
-            if (!visible)
-                continue;
-            if (pendingHeader is not null && !headerShown)
-            {
-                TraceEvents.Add(pendingHeader);
-                headerShown = true;
-            }
-            TraceEvents.Add(vm);
-        }
-        UpdateTracePreview();
-    }
-
-    private void TraceApiFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_allTraceEvents.Count == 0)
-            return;
-        var selected = TraceApiFilterCombo.SelectedItem as string;
-        _traceApiFilter = selected is null || selected == T("Trace_FilterAllApis") ? null : selected;
-        RebuildTraceView();
-    }
-
-    // Фильтр по роли: только текст / только фон / все (зеркало ролей хуков).
-    private void TraceRoleFilter_Checked(object sender, RoutedEventArgs e)
-    {
-        if (_allTraceEvents.Count == 0)
-            return;
-        _traceRoleFilter = TraceRoleTextRadio.IsChecked == true ? "text"
-            : TraceRoleBackgroundRadio.IsChecked == true ? "background" : null;
-        RebuildTraceView();
-    }
-
-
-    // Шестерёнка строки: диалог редактирования перехвата (D10) в стиле
-    // GlassSettings (ContentDialog). Режим фона / alphaText — здесь;
-    // условия по флагам и заливке остаются в строке (inline-редактор).
-    private async void TraceHookEdit_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: TraceEventViewModel vm } || vm.IsSessionHeader)
-            return;
-        await ShowHookEditDialogAsync(vm);
-    }
-
-    // Клик по строке: подсветка rect первого вызова группы (этап 3).
-    private void TraceRect_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: TraceEventViewModel vm } || !vm.HasRect || _selected is null)
-            return;
-        var hwnd = _selected.Hwnd;
-        var tl = new NativeMethods.POINT { X = vm.RectLeft!.Value, Y = vm.RectTop!.Value };
-        var br = new NativeMethods.POINT { X = vm.RectRight!.Value, Y = vm.RectBottom!.Value };
-        if (!NativeMethods.ClientToScreen(hwnd, ref tl) || !NativeMethods.ClientToScreen(hwnd, ref br))
-            return;
-        _probe.SetRectHighlight(new NativeMethods.RECT
-        {
-            Left = tl.X, Top = tl.Y, Right = br.X, Bottom = br.Y,
-        });
-    }
-
-    // Объяснение пустой трассы по счётчикам причин (этап 1): главный
-    // отбрасывающий счётчик важнее общего текста; при записанных событиях
-    // и нуле BeginPaint окно просто не перерисовалось за время ожидания.
-    private string FormatTraceEmptyReason()
-    {
-        var dbg = _lastTraceDbg ?? _sessionPreview?.TraceDbgValues;
-        if (dbg is null || dbg.Length < 8)
-            return T("Trace_StatusSessionEmpty");
-        var reasons = new (int Index, string Key)[]
-        {
-            (1, "Trace_ReasonDisabled"), (2, "Trace_ReasonHwnd"), (3, "Trace_ReasonThread"),
-            (4, "Trace_ReasonDcOwner"), (5, "Trace_ReasonReentry"),
-        };
-        var best = "";
-        var bestCount = 0;
-        foreach (var (index, key) in reasons)
-        {
-            if (dbg[index] > bestCount)
-            {
-                bestCount = dbg[index];
-                best = T(key);
-            }
-        }
-        if (bestCount > 0)
-            return T("Trace_StatusSessionEmpty") + " " + best;
-        if (dbg[0] == 0 && dbg[6] == 0 && dbg[7] == 0)
-            return T("Trace_StatusSessionEmpty") + " " + T("Trace_ReasonNoRepaint");
-        return T("Trace_StatusSessionEmpty");
-    }
 
     // Сессионная трасса через PaintTrace: цель в секцию, старт, перерисовка,
     // пауза на запись кольца, стоп. Возвращает null при отказе сессии.
@@ -422,22 +334,15 @@ public sealed partial class MainWindow : Window
         PatchSessionClient? session = null;
         var ownSession = false;
         var mouseBlocked = false;
-        if (_sessionPreview is not null && _sessionPreview.TargetPid == info.ProcessId)
+        try
         {
-            session = _sessionPreview;
+            session = new PatchSessionClient(info.ProcessId);
+            ownSession = true;
         }
-        else
+        catch (Exception ex)
         {
-            try
-            {
-                session = new PatchSessionClient(info.ProcessId);
-                ownSession = true;
-            }
-            catch (Exception ex)
-            {
-                StudioLog.Warn("session trace: client failed: " + ex.Message);
-                return null;
-            }
+            StudioLog.Warn("session trace: client failed: " + ex.Message);
+            return null;
         }
         try
         {

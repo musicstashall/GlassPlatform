@@ -1134,21 +1134,81 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"trace log applied ms={applyWatch.ElapsedMilliseconds}");
     }
 
-    private void ActivateStudioWindowBeforeAnalysis()
+    private void ActivateStudioWindowBeforeAnalysis() => ActivateStudioWindow("before trace analysis");
+
+    // Окно студии — в foreground штатными средствами, синхронно на
+    // вызывающем потоке. Главный путь — рабочий поток зонда в конце
+    // сбора, сразу после выключения записи, раньше стабильного
+    // ожидания, снапшота кольца, разморозки мыши и разбора
+    // (см. ProbeTraceClient.TraceCore): UI-поток в этот момент занят
+    // продолжением работы, поэтому никакой зависимости от него — ни
+    // маршалинга в DispatcherQueue, ни WinUI Activate() (препятствия на
+    // пути активации), ни topmost-банды, ни фоновой задачи (её
+    // планирование добавляло десятки мс и окно приходило уже вместе с
+    // построенным UI). Только стандартная последовательность: restore
+    // свёрнутого окна, затем NativeMethods.TryActivateWindow
+    // (BringWindowToTop + AttachThreadInput + SetForegroundWindow, при
+    // foreground-lock — синтетический Alt). Один проход без ретраев и
+    // таймеров; Win32-вызовы быстрые и не требуют message pump.
+    private IntPtr _studioHwnd;
+    private int _studioActivationRunning;
+
+    private void ActivateStudioWindow(string reason)
     {
-        IntPtr hwnd;
+        var hwnd = ResolveStudioHwnd();
+        if (hwnd == IntPtr.Zero || NativeMethods.GetForegroundWindow() == hwnd)
+            return;
+        if (Interlocked.Exchange(ref _studioActivationRunning, 1) != 0)
+            return;
+        // Синхронно на вызывающем потоке: с рабочего потока зонда это
+        // гарантирует foreground до разбора и построения UI; с UI-потока
+        // (RefreshTraceLog) — до начала проекции, без очереди Dispatcher.
+        ActivateStudioWindowCore(hwnd, reason);
+    }
+
+    private void ActivateStudioWindowCore(IntPtr hwnd, string reason)
+    {
         try
         {
-            hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            if (NativeMethods.IsIconic(hwnd))
+            {
+                // Свёрнутое окно SetForegroundWindow «активирует» невидимо:
+                // окно становится foreground, оставаясь минимизированным.
+                NativeMethods.ShowWindow(hwnd, NativeMethods.SW_RESTORE);
+                StudioLog.Info("studio window restored from minimized before activation");
+            }
+            var activated = NativeMethods.TryActivateWindow(hwnd);
+            var foreground = NativeMethods.GetForegroundWindow();
+            StudioLog.Info($"studio window activated ({reason}) ok={activated} " +
+                           $"foreground=0x{foreground.ToInt64():X} studio=0x{hwnd.ToInt64():X}");
+            if (!activated)
+                StudioLog.Warn($"studio window activation not accepted ({reason}) foreground=0x{foreground.ToInt64():X}");
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio window activation failed: " + ex.Message);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _studioActivationRunning, 0);
+        }
+    }
+
+    // HWND кэшируется на UI-потоке при старте: активация идёт с рабочего
+    // потока зонда, а WinRT-интероп окна оттуда вызывать нельзя.
+    private IntPtr ResolveStudioHwnd()
+    {
+        if (_studioHwnd != IntPtr.Zero)
+            return _studioHwnd;
+        try
+        {
+            if (DispatcherQueue.HasThreadAccess)
+                _studioHwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         }
         catch
         {
-            return;
         }
-        if (hwnd == IntPtr.Zero || NativeMethods.GetForegroundWindow() == hwnd)
-            return;
-        var activated = NativeMethods.TryActivateWindow(hwnd);
-        StudioLog.Info($"studio window activated before trace analysis ok={activated}");
+        return _studioHwnd;
     }
 
     // Опция «Активировать окно перед трассировкой»: верхнеуровневое
@@ -1541,7 +1601,7 @@ public sealed partial class MainWindow : Window
         EnqueueTraceTreeRebuild(tree, thread);
     }
 
-    private void TraceLogTree_SizeChanged(object sender, SizeChangedEventArgs e)
+    private void TraceLogTree_SizeChanged(object? sender, SizeChangedEventArgs e)
     {
         if (sender is not TreeView tree || TraceThreadForTree(tree) is not { } thread)
             return;
