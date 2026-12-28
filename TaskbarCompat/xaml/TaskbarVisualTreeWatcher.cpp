@@ -807,6 +807,11 @@ namespace TaskbarCompat
         RetryPendingRectanglePatches();
     }
 
+    bool TaskbarVisualTreeWatcher::IsBorderStrokeApplied() noexcept
+    {
+        return m_registry && m_registry->IsBorderStrokeApplied();
+    }
+
     void TaskbarVisualTreeWatcher::RecaptureAfterThemeChange(Registry::Settings barSettings) noexcept
     {
         if (m_iconAnimationRegistry)

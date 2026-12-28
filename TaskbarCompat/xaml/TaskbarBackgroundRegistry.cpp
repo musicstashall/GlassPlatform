@@ -1036,6 +1036,87 @@ namespace TaskbarCompat
         }
     }
 
+    // True when every registered frame already carries the target border stroke:
+    // hidden in separate-zones/perimeter modes, otherwise a Visible
+    // SolidColorBrush with the configured border color. Used by the OG
+    // reassert timer to stop once the patch is confirmed stable instead of
+    // burning all 12 rounds on an already-applied panel.
+    bool TaskbarBackgroundRegistry::IsBorderStrokeApplied() noexcept
+    {
+        try
+        {
+            if (m_taskbars.empty())
+                return false;
+            if (!m_settings.patchBorderStroke)
+                return true;
+
+            const bool perimeter =
+                m_settings.paintPathXaml && m_settings.cornersPresent && m_settings.cornerType != 0;
+
+            const auto hasTargetColor = [this](const wux::Media::Brush& brush) noexcept
+            {
+                try
+                {
+                    if (!brush)
+                        return false;
+                    const auto solid = brush.try_as<wux::Media::SolidColorBrush>();
+                    if (!solid)
+                        return false;
+                    const winrt::Windows::UI::Color color = solid.Color();
+                    const DWORD argb = (static_cast<DWORD>(color.A) << 24)
+                        | (static_cast<DWORD>(color.R) << 16)
+                        | (static_cast<DWORD>(color.G) << 8)
+                        | static_cast<DWORD>(color.B);
+                    return argb == m_settings.borderColorArgb;
+                }
+                catch (...)
+                {
+                    return false;
+                }
+            };
+
+            for (auto& [handle, info] : m_taskbars)
+            {
+                (void)handle;
+                if (m_settings.separateZones || perimeter)
+                {
+                    if (info.border && info.border.Visibility() != wux::Visibility::Collapsed)
+                        return false;
+                    if (perimeter && !m_settings.separateZones)
+                    {
+                        // Perimeter stroke lives on RootGrid (see
+                        // ApplySingleTileCorners): captured, patched, target
+                        // color, and 1-dip thickness on every side.
+                        if (!info.rootGrid || !info.rootCornersCaptured || !info.rootCornersPatched)
+                            return false;
+                        if (!hasTargetColor(info.rootGrid.BorderBrush()))
+                            return false;
+                        const auto thickness = info.rootGrid.BorderThickness();
+                        if (thickness.Left != 1.0 || thickness.Top != 1.0
+                            || thickness.Right != 1.0 || thickness.Bottom != 1.0)
+                        {
+                            return false;
+                        }
+                    }
+                    continue;
+                }
+
+                if (!info.border)
+                    return false;
+                if (info.border.Visibility() != wux::Visibility::Visible)
+                    return false;
+
+                if (!hasTargetColor(info.border.Fill()))
+                    return false;
+            }
+            return true;
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
+
     void TaskbarBackgroundRegistry::CancelThemeSampleTimer(TaskbarInfo& info) noexcept
     {
         try
