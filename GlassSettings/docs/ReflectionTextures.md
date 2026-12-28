@@ -28,7 +28,8 @@ displays a thin per-card progress bar. Downloads reconnect automatically with
 exponential backoff and HTTP `Range` resumption on transient transport drops
 (matching `GlassSetup`), while `DownloadHealthWatchdog` monitors live byte
 throughput and cancels only on a genuine stall (15 s without data), sustained
-crawl (< 16 KB/s for 12 s), or the absolute safety ceiling.
+crawl (< 16 KB/s for 12 s), or the absolute safety ceiling. Per-collection
+`.ignore` files receive the Windows hidden attribute when they are read or updated.
 
 How GS keeps OpenGlass on its own image (one decision table for startup, hot-plug,
 and Apply) is described in
