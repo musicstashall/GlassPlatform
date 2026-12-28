@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using GlassUIStudio.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -117,10 +118,19 @@ public sealed partial class MainWindow : Window
     // завершение работы и штору hosted-диалога настроек.
     private void ApplyBusyOverlayFills()
     {
-        var dim = StudioBusyOverlay.Load() == StudioBusyOverlayMode.Dim;
-        ApplyBusyOverlayFill(TraceAnalysisShroudFill, dim);
-        ApplyBusyOverlayFill(ShutdownShroudFill, dim);
-        ApplyBusyOverlayFill(SettingsDialogScrim, dim);
+        // Вызывающие (ActualThemeChanged, смена темы) идут без guard:
+        // сбой заливки шторок не должен ронять студию при смене темы.
+        try
+        {
+            var dim = StudioBusyOverlay.Load() == StudioBusyOverlayMode.Dim;
+            ApplyBusyOverlayFill(TraceAnalysisShroudFill, dim);
+            ApplyBusyOverlayFill(ShutdownShroudFill, dim);
+            ApplyBusyOverlayFill(SettingsDialogScrim, dim);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("busy overlay fills apply failed: " + ex.Message);
+        }
     }
 
     private void ApplyBusyOverlayFill(Rectangle fill, bool dim)
@@ -157,9 +167,14 @@ public sealed partial class MainWindow : Window
             ?? FindThemeBrush(RootGrid.Resources, key, dark);
     }
 
-    private static Brush? FindThemeBrush(ResourceDictionary? resources, string key, bool dark)
+    private static Brush? FindThemeBrush(ResourceDictionary? resources, string key, bool dark) =>
+        FindThemeBrush(resources, key, dark, new HashSet<ResourceDictionary>(ReferenceEqualityComparer.Instance));
+
+    private static Brush? FindThemeBrush(ResourceDictionary? resources, string key, bool dark, HashSet<ResourceDictionary> visited)
     {
-        if (resources is null)
+        // Merged-словари фреймворка могут ссылаться друг на друга по кругу:
+        // без visited рекурсия умирает переполнением стека.
+        if (resources is null || !visited.Add(resources))
             return null;
         var themeKeys = dark
             ? new object[] { "Dark", ElementTheme.Dark, "Default" }
@@ -176,7 +191,7 @@ public sealed partial class MainWindow : Window
             return direct;
         foreach (var merged in resources.MergedDictionaries)
         {
-            if (FindThemeBrush(merged, key, dark) is { } found)
+            if (FindThemeBrush(merged, key, dark, visited) is { } found)
                 return found;
         }
         return null;
