@@ -71,15 +71,19 @@ Repeating `Advise` on the same session is futile (observed: 40 attempts over
 12 minutes, all `E_UNEXPECTED`), so escalation is a full session reset, never a
 same-session retry:
 
-- **Advise runs on a dedicated worker thread** (Windhawk pattern): calling it on
-  the `SetSite` thread can hang in `Advising::RunOnUIThread`. The `SetSite` thread
-  waits with a message pump (COM calls addressed to its STA must be served) for up
-  to 30 seconds. Timeout or SEH on the worker means the outcome is unknown: no
-  `Unadvise` is issued from the `SetSite` thread, creator references stay retained,
-  and the callback barrier is closed. Only the short intra-session burst is kept:
-  8 attempts with `Sleep(20 + attempt * 25)` ms for the seconds-scale race. The
-  IXDE STA thread stays alive (`g_ixdeStaMayExit`) until TAP shutdown or an
-  explicit restart request.
+- **Advise runs on a dedicated worker thread without waiting** (Windhawk /
+  UICompat-shell pattern): calling it on the `SetSite` thread can hang in
+  `Advising::RunOnUIThread`, and blocking that thread (the Explorer UI thread)
+  even with a message pump breaks the host's UI-thread dispatch — observed as
+  instant `E_UNEXPECTED` on every cycle and as a 30-second hang. So `SetSite`
+  returns `S_OK` immediately after spawning the worker; the worker owns
+  `g_setSiteBusy` until the outcome is known and performs publication or session
+  escape itself. SEH on the worker means the outcome is unknown: creator
+  references stay retained in the stash and the callback barrier is closed. Only
+  the short intra-session burst is kept: 8 attempts with
+  `Sleep(20 + attempt * 25)` ms for the seconds-scale race. The IXDE STA thread
+  stays alive (`g_ixdeStaMayExit`) until TAP shutdown or an explicit restart
+  request.
 - **Readiness gate:** the first `Advise` runs only after IXDE succeeded
   (`g_ixdeSucceeded`) or when `SetSite` is synchronous inside
   `InitializeXamlDiagnosticsEx` on the same thread, with a short bounded settle.
