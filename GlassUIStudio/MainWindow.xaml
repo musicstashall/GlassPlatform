@@ -122,10 +122,10 @@
                 <CommandBar DefaultLabelPosition="Right" Background="Transparent">
                     <CommandBar.Content>
                         <StackPanel Orientation="Horizontal">
-                            <AppBarButton x:Name="CommandOpenButton" Icon="OpenFile" LabelPosition="Right" Click="CommandBar_Open_Click" />
+                            <AppBarButton x:Name="CommandOpenButton" Icon="OpenFile" LabelPosition="Horizontal" Click="CommandBar_Open_Click" />
                             <AppBarSeparator />
-                            <AppBarButton x:Name="CommandSaveButton" Icon="Save" LabelPosition="Right" Click="CommandBar_Save_Click" />
-                            <AppBarButton x:Name="CommandApplyButton" Icon="Accept" LabelPosition="Right" Click="CommandBar_Apply_Click" />
+                            <AppBarButton x:Name="CommandSaveButton" Icon="Save" LabelPosition="Horizontal" Click="CommandBar_Save_Click" />
+                            <AppBarButton x:Name="CommandApplyButton" Icon="Accept" LabelPosition="Horizontal" Click="CommandBar_Apply_Click" />
                         </StackPanel>
                     </CommandBar.Content>
                     <CommandBar.PrimaryCommands>
