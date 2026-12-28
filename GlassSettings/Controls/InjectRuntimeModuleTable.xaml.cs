@@ -921,14 +921,18 @@ public sealed partial class InjectRuntimeModuleTable : UserControl
         {
             Text = GlassSettingsResources.Get("Runtime_EndTask"),
         };
-        endTask.Click += (_, _) => EndProcess(entry.Pid, hardKill: false);
+        // EndProcess может ждать до EndProcessGraceMs (WaitForExit) — не на UI-потоке,
+        // иначе меню остаётся открытым и зависшим до завершения процесса.
+        endTask.Click += (_, _) => _ = System.Threading.Tasks.Task.Run(
+            () => EndProcess(entry.Pid, hardKill: false));
         menu.Items.Add(endTask);
 
         var kill = new MenuFlyoutItem
         {
             Text = GlassSettingsResources.Get("Runtime_Kill"),
         };
-        kill.Click += (_, _) => EndProcess(entry.Pid, hardKill: true);
+        kill.Click += (_, _) => _ = System.Threading.Tasks.Task.Run(
+            () => EndProcess(entry.Pid, hardKill: true));
         menu.Items.Add(kill);
 
         menu.ShowAt(anchor, new FlyoutShowOptions
