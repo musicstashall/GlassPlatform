@@ -233,11 +233,13 @@ public sealed partial class MainWindow : Window
         if (_archMismatchInfo is null)
         {
             ArchWarningBar.IsOpen = false;
+            ArchWarningBar.Visibility = Visibility.Collapsed;
             return;
         }
         var info = _archMismatchInfo;
         ArchWarningBar.Title = T("ArchWarningTitle");
         ArchWarningBar.Message = F("ArchWarningMessageFormat", info.ExeName, info.ProcessArch, PatchPaths.Arch);
+        ArchWarningBar.Visibility = Visibility.Visible;
         ArchWarningBar.IsOpen = true;
     }
 }

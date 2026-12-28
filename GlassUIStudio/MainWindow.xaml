@@ -71,11 +71,16 @@
              SetTitleBar в MainWindow.xaml.cs, как в GlassSettings). Поля
              поиска в заголовке нет и не добавляем: поиск по трассе —
              Ctrl+F, фильтры деревьев — в карточках. -->
-        <Border Grid.Row="0" Padding="8,8" BorderThickness="0,0,0,1"
+        <Border Grid.Row="0" Padding="0" BorderThickness="0,0,0,1"
                 BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
                 Background="{ThemeResource LayerFillColorDefaultBrush}">
-            <StackPanel>
-                <TitleBar x:Name="AppTitleBar"
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TitleBar x:Name="AppTitleBar" Margin="8,8,8,0"
                           MinHeight="48"
                           IsBackButtonVisible="False"
                           IsPaneToggleButtonVisible="False">
@@ -125,6 +130,9 @@
                         </StackPanel>
                     </TitleBar.RightHeader>
                 </TitleBar>
+                <!-- Разделитель между заголовком и полосой команд на всю ширину шапки. -->
+                <Rectangle Grid.Row="1" Height="1" Margin="0,6,0,6"
+                           Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
                 <!-- CommandBar под заголовком: PrimaryCommands всегда справа, а подпись
                      справа от иконки задаёт только DefaultLabelPosition бара (у
                      LabelPosition отдельно лишь Default/Collapsed), поэтому полоса —
@@ -132,7 +140,7 @@
                      у левого края (Открыть | Сохранить, Применить), правый на всю
                      ширину держит кнопку платформы у правого края. Обработчики
                      команд пока только журналируют. -->
-                <Grid>
+                <Grid Grid.Row="2" Margin="8,0,8,4">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
@@ -152,10 +160,10 @@
                         </CommandBar.PrimaryCommands>
                     </CommandBar>
                 </Grid>
-            </StackPanel>
+            </Grid>
         </Border>
 
-        <InfoBar x:Name="ArchWarningBar" Grid.Row="1" Margin="16,8,16,0" IsOpen="False"
+        <InfoBar x:Name="ArchWarningBar" Grid.Row="1" Margin="16,8,16,0" IsOpen="False" Visibility="Collapsed"
                  IsClosable="False" Severity="Warning" />
 
         <Grid x:Name="WorkspaceGrid" Grid.Row="2">
