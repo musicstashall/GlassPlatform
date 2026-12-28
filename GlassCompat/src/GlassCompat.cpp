@@ -829,45 +829,12 @@ namespace
 
     static void ReportUnloadResult(DWORD pid, UnloadResult result)
     {
+        // Результат выгрузки уходит в слот InjectProcessMap. Отдельного
+        // legacy-канала (mapping/событие) больше нет: его создателя и
+        // слушателей в репозитории не было, он только давал WARN err=2
+        // на каждом штатном стопе.
         (void)Shared::InjectProcessMap::TrySetUnloadResult(
             pid, static_cast<std::uint32_t>(result));
-
-        wchar_t mapName[64], evtName[64];
-        swprintf_s(mapName, L"Local\\GlassCompatResult_%u", pid);
-        swprintf_s(evtName, L"Local\\GlassCompatDone_%u", pid);
-
-        HANDLE hMap = OpenFileMappingW(FILE_MAP_WRITE, FALSE, mapName);
-        if (hMap)
-        {
-            void* p = MapViewOfFile(hMap, FILE_MAP_WRITE, 0, 0, sizeof(uint32_t));
-            if (p)
-            {
-                *static_cast<uint32_t*>(p) = static_cast<uint32_t>(result);
-                UnmapViewOfFile(p);
-            }
-            CloseHandle(hMap);
-        }
-        else
-        {
-            // err=2 (NOT_FOUND) — ручной тест без платформы, нормально.
-            // err=5 (ACCESS_DENIED) — несовпадение сессии или DACL.
-            DebugLog(DBG_WARNING,
-                L"[GlassCompat][Core] ReportUnloadResult: OpenFileMappingW failed (err=%u)",
-                GetLastError());
-        }
-
-        HANDLE hEvt = OpenEventW(EVENT_MODIFY_STATE, FALSE, evtName);
-        if (hEvt)
-        {
-            SetEvent(hEvt);
-            CloseHandle(hEvt);
-        }
-        else
-        {
-            DebugLog(DBG_WARNING,
-                L"[GlassCompat][Core] ReportUnloadResult: OpenEventW failed (err=%u)",
-                GetLastError());
-        }
     }
 
     // S4: зачистка живых окон наших HWND_MESSAGE-классов перед FreeLibrary.
