@@ -1906,16 +1906,23 @@ namespace
             }
         }
 
-        // 5. Фаза CompatDone = «ExecuteShutdown завершился целиком, все решения
-        // «оставить модуль» приняты» — единственный сигнал, после которого
-        // слепой ForceUnload снаружи снова разрешён (гейт в
-        // ForceUnloadGlassModules). Если что-то оставили — фазу не публикуем:
-        // оставленный код нельзя выгружать извне (дамп 17.11).
+        // 5. Терминальные фазы ExecuteShutdown: CompatDone (все выгружены) или
+        // CompatKept (что-то удержано LoadLibrary-ссылками после полного
+        // внутрипроцессного shutdown). Только после этих фаз явный
+        // ForceUnload снаружи разрешён (гейт в ForceUnloadGlassModules;
+        // дамп SEH 17.11 — про слепой force во время фаз 1..6).
         if (anyModuleKept)
         {
+            // Shutdown выполнен целиком, код остановлен, но образы удержаны
+            // LoadLibrary-ссылками (IXDE-пины): публикуем терминальную фазу
+            // CompatKept — явный ForceUnload из GlassSettings после этого
+            // разрешён (Unlocker-стиль, успех только по исчезновению модулей);
+            // фазы 1..6 по-прежнему блокируют слепой force (дамп 17.11).
+            (void)Shared::InjectProcessMap::TrySetShutdownPhase(
+                pid, Shared::InjectProcessMap::ShutdownPhaseCompatKept);
             DebugLog(
                 DBG_IMPORTANT,
-                L"[GlassCompat][Core] [Shutdown] CompatDone NOT published: modules kept (force-unload stays blocked)");
+                L"[GlassCompat][Core] [Shutdown] CompatKept published: modules kept (explicit force-unload allowed)");
         }
         else
         {

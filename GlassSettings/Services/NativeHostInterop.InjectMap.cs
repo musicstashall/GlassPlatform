@@ -91,6 +91,9 @@ public static partial class NativeHostInterop
         // ExecuteShutdown завершился целиком; только после него слепой
         // ForceUnload в целевой процесс снова разрешён.
         CompatDone = 7,
+        // ExecuteShutdown завершился целиком, но модули удержаны
+        // LoadLibrary-ссылками: явный ForceUnload разрешён так же.
+        CompatKept = 8,
     }
 
     public struct InjectMapSlot

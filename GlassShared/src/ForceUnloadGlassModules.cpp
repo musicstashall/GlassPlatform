@@ -11,9 +11,20 @@ namespace Shared::ForceUnloadGlassModules
 {
     namespace
     {
+        // Все инжект-модули платформы: force обязан пытаться снять каждый.
+        // Исторически здесь были только WndCompat/GlassCore/GlassCompat —
+        // TaskbarCompat/ExplorerCompat/UICompat remote FreeLibrary вообще
+        // не трогал, а «успех» ставился по трём модулям при живом TaskbarCompat
+        // в explorer (полевой лог: модуль остался после стопа платформы).
+        // GlassCompat (координатор) — последним; проходы повторяются, поэтому
+        // порядок внутри пасса некритичен. Успех — только по физическому
+        // отсутствию всех модулей (allGone ниже).
         constexpr const wchar_t* kGlassModules[] = {
             L"WndCompat.dll",
             L"GlassCore.dll",
+            L"TaskbarCompat.dll",
+            L"ExplorerCompat.dll",
+            L"UICompat.dll",
             L"GlassCompat.dll",
         };
 
@@ -185,13 +196,16 @@ namespace Shared::ForceUnloadGlassModules
         // дамп ShellExperienceHost.exe 17.11.2026 (c0000005 в
         // WndCompat!std::thread::join под уже выгруженным WndCompat).
         //   None (0)      — shutdown не начинался: штатный unlock, разрешён;
-        //   CompatDone(7) — ExecuteShutdown завершился целиком (включая
-        //                   решения «оставить модуль»): остаток, разрешён;
+        //   CompatDone(7) — ExecuteShutdown завершился целиком: остаток, разрешён;
+        //   CompatKept(8) — shutdown завершён, но модули удержаны
+        //                   LoadLibrary-ссылками: явный force разрешён
+        //                   (Unlocker-стиль; успех — только по allGone ниже);
         //   1..6          — shutdown в процессе: выгрузка откладывается.
         std::uint32_t phase = Shared::InjectProcessMap::ShutdownPhaseNone;
         (void)Shared::InjectProcessMap::TryGetShutdownPhase(pid, phase);
         if (phase != Shared::InjectProcessMap::ShutdownPhaseNone &&
-            phase != Shared::InjectProcessMap::ShutdownPhaseCompatDone)
+            phase != Shared::InjectProcessMap::ShutdownPhaseCompatDone &&
+            phase != Shared::InjectProcessMap::ShutdownPhaseCompatKept)
         {
             return ForceUnloadResult::ShutdownInProgress;
         }
@@ -209,7 +223,10 @@ namespace Shared::ForceUnloadGlassModules
 
         bool anyDecremented = false;
         bool anyTimedOut = false;
-        for (int pass = 0; pass < 4; ++pass)
+        // Пассы с запасом: на каждую накопленную IXDE LoadLibrary-ссылку
+        // хоста нужен отдельный decrement; цикл останавливается сам при
+        // отсутствии прогресса (freedThisPass == false).
+        for (int pass = 0; pass < 8; ++pass)
         {
             bool freedThisPass = false;
             for (const wchar_t* name : kGlassModules)
