@@ -40,23 +40,33 @@ flowchart BT
 
 `kIncreasedCornerRadiusDip = 16`, `MaxRound = h/2`, `kZonePadXMaxRound = 12`. A live taskbar simulator for these three settings is available on the website only.
 
-## Retrying TAP installation after `Advise` fails
+## Recovering TAP installation after `Advise` fails
 
-If the initial `AdviseVisualTreeChange` fails, `TaskbarTapSite` retains the watcher
-and `IVisualTreeService3` in `g_pendingWatcher` / `g_pendingVts`. Timer
-`kTrayIxdeRetryTimerId` and `WM_GLASS_TASKBAR_IXDE_RETRY` (`WM_APP + 0x907`) call
-`RetryPendingSession` on the marshal window; backoff is `2 → 4 → 8 → 16 → 20`
-seconds, continuing at the capped interval until `Advise` succeeds or shutdown
-begins. Another attempt is scheduled only when the preceding failed `Advise` is
-followed by a successful `Unadvise`. If `Unadvise` fails, timer retries stop and
-the pending references remain held so a potentially live callback cannot enter
-released code. If no stash exists, retry runs the previous IXDE-install burst.
+`AdviseVisualTreeChange` runs on a dedicated worker thread; `SetSite` returns
+immediately and never blocks the Explorer UI thread (calling `Advise` there can
+hang in `Advising::RunOnUIThread`). Only a short intra-session burst is retried
+on the same session (8 attempts). If the burst fails with `E_UNEXPECTED`, the
+session is not retried again: repeating `Advise` on a poisoned session does not
+recover it (observed: 40 attempts over 12 minutes, all `E_UNEXPECTED`).
+
+After a confirmed `UnadviseVisualTreeChange`, the failed session is escaped:
+partial visual-tree patches are rolled back (`RestoreAllFills`, which also
+closes the callback barrier), in-flight `OnVisualTreeChange` callbacks are
+drained (at most 5 seconds), and the creator references are released. A fresh
+IXDE burst then creates a new watcher, a new `IVisualTreeService3`, and a new
+`Advise`. Escape cycles are separated by the backoff timer
+(`2 → 4 → 8 → 16 → 20` seconds) and hard-capped at 3 fresh bursts; on
+exhaustion, attempts stop until the next external trigger (new tray interest or
+platform restart). If `Unadvise` is not confirmed, the drain times out, or the
+worker hits SEH (outcome unknown), references remain in the pending stash, the
+module stays mapped, and no new callback is created on top of the unknown old
+one.
 
 On stop, active and pending sessions are cleaned up with `RestoreAllFills`,
 `UnadviseVisualTreeChange`, and `Release` only when detachment succeeds. If
 `Unadvise` fails, session references are intentionally retained and the module
-must remain mapped. If the stash is being used by `SetSite`/retry, the owning
-thread handles it after checking the stop signal.
+must remain mapped. If the stash is being used by `SetSite`/the Advise worker,
+the owning thread handles it after checking the stop signal.
 
 `DiagTaskbar` reports the loaded TaskbarCompat module. The separate
 `DiagTaskbarVisualTree` flag is set only after `Advise` succeeds and the TAP

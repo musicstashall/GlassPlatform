@@ -41,16 +41,20 @@ intentionally cautious: an active session is not confirmed, so taskbar patches
 may not be applied. This is a failure/degraded indicator, not proof of a
 particular HRESULT or root cause.
 
-A successful initial `Advise` or `RetryPendingSession` publishes the active flag.
-Failed `Advise` attempts leave the session inactive. Timer retries continue with a
-capped backoff only when `Unadvise` succeeded; if `Unadvise` fails, references are
-retained to avoid releasing code that XAML may still call. See
-[section 06](06-win11-xaml) for the retry and teardown policy.
+A successful `Advise` — including on a fresh session created by session escape
+after a failed cold-start `Advise` — publishes the active flag. A failed
+`Advise` is never retried on the same session beyond a short burst: after a
+confirmed `Unadvise`, the session is released and a fresh IXDE burst creates a
+new one, up to a capped number of escape cycles; exhaustion is published as
+inactive, so the module keeps its warning dot instead of showing a false
+running state. If `Unadvise` cannot be confirmed, references are retained to
+avoid releasing code that XAML may still call. See
+[section 06](06-win11-xaml) for the recovery and teardown policy.
 
 ## Related implementation
 
 - `TaskbarCompat/xaml/XamlDiagInit.cpp` — IXDE scheduling and lifecycle setup.
-- `TaskbarCompat/xaml/TaskbarTapSite.cpp` — active/pending TAP sessions, retry budget, diagnostic publication, and cleanup.
+- `TaskbarCompat/xaml/TaskbarTapSite.cpp` — active/pending TAP sessions, session-escape budget, diagnostic publication, and cleanup.
 - `TaskbarCompat/xaml/TaskbarIconAnimationRegistry.cpp` — icon-effect registration and `DiagTaskbarIconEffects` publication.
 - `GlassShared/include/InjectProcessMap.h` and `GlassSettings/Services/NativeHostInterop.InjectMap.cs` — shared flag definitions.
 - `GlassSettings/Controls/InjectRuntimeModuleTable.xaml.cs` — module warning and subsystem matrix rendering.
