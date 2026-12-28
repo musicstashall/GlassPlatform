@@ -109,12 +109,17 @@
                                            VerticalAlignment="Center" Margin="0,0,4,0" />
                                 <ComboBox x:Name="ThemeHeaderCombo" MinWidth="140" VerticalAlignment="Center"
                                           SelectionChanged="ThemeHeaderCombo_SelectionChanged" />
-                                <Button x:Name="SettingsButton" Click="Settings_Click" VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xE713;" FontSize="14" VerticalAlignment="Center" />
-                                </Button>
                             </StackPanel>
                         </Grid>
                     </TitleBar.Content>
+                    <!-- Настройки: правый край заголовка перед системными кнопками,
+                         без прямоугольника кнопки (Subtle), 32px вровень с комбобоксом. -->
+                    <TitleBar.RightHeader>
+                        <Button x:Name="SettingsButton" Click="Settings_Click" VerticalAlignment="Center"
+                                Style="{StaticResource SubtleButtonStyle}" Width="32" Height="32">
+                            <FontIcon Glyph="&#xE713;" FontSize="20" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                        </Button>
+                    </TitleBar.RightHeader>
                 </TitleBar>
                 <!-- CommandBar под заголовком: PrimaryCommands всегда справа, а подпись
                      справа от иконки задаёт только DefaultLabelPosition бара (у
