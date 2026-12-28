@@ -5,6 +5,7 @@
 #include "xaml/UiTapSite.hpp"
 #include "xaml/ModuleThread.hpp"
 
+#include <GlassLogClient.h> // Release: DebugLog.h его не тянет
 #include <InjectProcessMap.h>
 #include <atomic>
 #include <objbase.h>

@@ -1,5 +1,6 @@
 #include "CorePch.h"
 #include "Core\Engine.h"
+#include <GlassLogClient.h> // Release: DebugLog.h его не тянет
 
 #include <cstdio>
 

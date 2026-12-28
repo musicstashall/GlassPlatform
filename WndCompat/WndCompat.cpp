@@ -1,5 +1,6 @@
 #include "WndPch.h"
 #include "GlassSync.h"
+#include <GlassLogClient.h> // Release: DebugLog.h его не тянет
 #include "WndCompat.h"
 #include <GlassMessages.h>
 #include <GlassControlKind.h>

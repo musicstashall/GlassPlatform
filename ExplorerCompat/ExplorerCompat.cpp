@@ -7,6 +7,7 @@
 #include "xaml/Patcher/XamlHostBarPatcherState.h"
 #include "xaml/XamlComLifetime.hpp"
 #include <DebugLog.h>
+#include <GlassLogClient.h> // Release: DebugLog.h его не тянет
 #include <ExplorerCompatHostPolicy.h>
 #include <InjectProcessMap.h>
 #include <RootPolicyQuery.h>

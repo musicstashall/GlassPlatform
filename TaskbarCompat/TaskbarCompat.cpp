@@ -7,6 +7,7 @@
 
 #include <Helpers/BorderDisplayHelper.h>
 #include <Helpers/ThemeHelper.h>
+#include <GlassLogClient.h> // Release: DebugLog.h его не тянет
 #include <InjectProcessMap.h>
 
 #include <atomic>
