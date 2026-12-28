@@ -39,6 +39,53 @@ namespace
     // исключений не имеет права фолтиться на доступе к TLS (см. заголовок).
     static GlassCompat::Detail::CrashGuardReentryState g_crashGuardReentry{};
 
+    // Coexistence: процесс уже имеет чужой crash-guard (UEF/VEH хоста, напр.
+    // VESafeGuard в CapCut). Тогда НЕ перевыставляем UEF поверх чужого и
+    // ставим VEH в хвост цепочки: хозяин процесса обрабатывает первым, мы —
+    // только если он вернул CONTINUE_SEARCH (наш VEH всё равно видит
+    // first-chance фолты по Glass-IP). В explorer режим выключен: там мы
+    // первичный guard по проекту.
+    bool g_coexistenceMode = false;
+
+    // Кэш InjectMap-слота для снапшота. Чтение shared-карты (OpenFileMapping/
+    // MapViewOfFile) из VEH-контекста — лишний риск фолта внутри обработчика
+    // (рекурсия дампов PhotoMaster/Taskmgr шла через TryReadSlotForPid).
+    // Кэш обновляется в Install/Reassert (обычные контексты), снапшот только
+    // копирует. Цена — shutdownPhase в снапшоте может отставать; для
+    // диагностики приемлемо.
+    Shared::InjectProcessMap::Slot g_slotCache{};
+    bool g_slotCacheValid = false;
+
+    void RefreshSlotCache() noexcept
+    {
+        Shared::InjectProcessMap::Slot slot{};
+        if (Shared::InjectProcessMap::TryReadSlotForPid(GetCurrentProcessId(), slot))
+        {
+            g_slotCache = slot;
+            g_slotCacheValid = true;
+        }
+    }
+
+    // Sticky-гейт дампа поверх CAS-reentry: пока идёт запись дампа (и короткое
+    // окно после), повторные входы VEH/UEF — в том числе вызванные фолтом
+    // чужого обработчика, который нашёл нас уже после Leave(), — сразу уходят
+    // в CONTINUE_SEARCH. Два независимых guard'а иначе рекурсируют друг
+    // сквозь друга: наш флаг свободен, чужой стартует второй дамп внутри
+    // нашего MiniDumpWriteDump.
+    std::atomic<LONG> g_dumpInProgress{ 0 };
+    std::atomic<unsigned long long> g_lastDumpFinishedMs{ 0 };
+
+    [[nodiscard]] bool IsDumpRecentlyActive() noexcept
+    {
+        if (g_dumpInProgress.load(std::memory_order_relaxed) != 0)
+            return true;
+        const auto finished = g_lastDumpFinishedMs.load(std::memory_order_relaxed);
+        if (finished == 0)
+            return false;
+        const auto nowMs = GetTickCount64();
+        return nowMs >= finished && (nowMs - finished) < 2000ull;
+    }
+
     // Release-safe, allocation-free ring: sequence, event and time are published as one atomic word.
     std::atomic<std::uint32_t> g_breadcrumbSequence{ 0 };
     std::atomic<std::uint64_t> g_breadcrumbs[Shared::CrashUserStream::kBreadcrumbCapacity]{};
@@ -475,7 +522,21 @@ namespace
         }
 
         Shared::InjectProcessMap::Slot slot{};
-        if (Shared::InjectProcessMap::TryReadSlotForPid(pid, slot))
+        bool haveSlot = false;
+        if (g_slotCacheValid)
+        {
+            slot = g_slotCache;
+            haveSlot = true;
+        }
+        else if (Shared::InjectProcessMap::TryReadSlotForPid(pid, slot))
+        {
+            // Ленивый первый раз (краш до первого Reassert): заполняем кэш,
+            // дальше только он. Вызов всё ещё внутри SEH-обёртки VEH/UEF.
+            haveSlot = true;
+            g_slotCache = slot;
+            g_slotCacheValid = true;
+        }
+        if (haveSlot)
         {
             eventFlags |= Shared::CrashUserStream::EventInjectSlotFound;
             out.slotKind = static_cast<std::uint32_t>(slot.kind);
@@ -506,7 +567,7 @@ namespace
     }
 
     // Несколько корней и понижение типа дампа — повышают шанс записи при нехватке места / сбое dbghelp.
-    void TryWriteProcessMiniDump(EXCEPTION_POINTERS* info, std::uint32_t captureSite) noexcept
+    void TryWriteProcessMiniDumpImpl(EXCEPTION_POINTERS* info, std::uint32_t captureSite) noexcept
     {
         if (!info)
             return;
@@ -687,6 +748,26 @@ namespace
         DebugLog(DBG_ERROR, L"[GlassCompat][CrashGuard] MiniDump: все попытки записи неудачны (см. OutputDebugString)");
     }
 
+    // Sticky-обёртка: один активный дамп на процесс + окно 2 с после него
+    // (см. IsDumpRecentlyActive). Сброс — на всех путях через RAII-страж.
+    void TryWriteProcessMiniDump(EXCEPTION_POINTERS* info, std::uint32_t captureSite) noexcept
+    {
+        if (g_dumpInProgress.exchange(1, std::memory_order_acq_rel) != 0)
+        {
+            RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbDumpThrottled);
+            return;
+        }
+        struct DumpActiveGuard
+        {
+            ~DumpActiveGuard() noexcept
+            {
+                g_lastDumpFinishedMs.store(GetTickCount64(), std::memory_order_relaxed);
+                g_dumpInProgress.store(0, std::memory_order_release);
+            }
+        } dumpGuard;
+        TryWriteProcessMiniDumpImpl(info, captureSite);
+    }
+
     [[nodiscard]] bool RecordExplorerCrashAndIsOverThreshold() noexcept
     {
         FILETIME nowFt{};
@@ -851,6 +932,11 @@ namespace
     LONG NTAPI GlassVectoredDumpHandler(EXCEPTION_POINTERS* info) noexcept
     {
         LONG result = EXCEPTION_CONTINUE_SEARCH;
+        if (IsDumpRecentlyActive())
+        {
+            RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbReentryBlocked);
+            return result;
+        }
         bool entered = false;
         __try
         {
@@ -896,6 +982,27 @@ namespace
 
     LONG NTAPI ExplorerCrashGuardFilter(EXCEPTION_POINTERS* info) noexcept
     {
+        if (IsDumpRecentlyActive())
+        {
+            RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbReentryBlocked);
+            const auto previous = g_prevExplorerFilter;
+            if (previous && previous != ExplorerCrashGuardFilter)
+            {
+                // Чужой фильтр под SEH: его фолт не должен возвращать нас в
+                // этот же UEF повторно (цикл чужих guard'ов).
+                LONG prevResult = EXCEPTION_CONTINUE_SEARCH;
+                __try
+                {
+                    prevResult = previous(info);
+                }
+                __except (EXCEPTION_EXECUTE_HANDLER)
+                {
+                    RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbGuardException);
+                }
+                return prevResult;
+            }
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
         bool entered = false;
         __try
         {
@@ -994,6 +1101,69 @@ namespace
                 L"LOCALAPPDATA/USERPROFILE)\n");
         }
     }
+    // База модуля по адресу (адрес фильтра/обработчика). Только для
+    // диагностики/режима сосуществования — вызываем вне VEH.
+    [[nodiscard]] bool GetModuleBaseNameFromAddress(
+        const void* address, wchar_t* outBase, size_t outCch) noexcept
+    {
+        outBase[0] = L'\0';
+        HMODULE mod = nullptr;
+        if (!GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                reinterpret_cast<LPCWSTR>(address),
+                &mod) || !mod)
+            return false;
+        wchar_t path[MAX_PATH]{};
+        if (!GetModuleFileNameW(mod, path, MAX_PATH))
+            return false;
+        const wchar_t* base = path;
+        for (const wchar_t* p = path; *p; ++p)
+        {
+            if (*p == L'\\' || *p == L'/')
+                base = p + 1;
+        }
+        wcsncpy_s(outBase, outCch, base, _TRUNCATE);
+        return outBase[0] != L'\0';
+    }
+
+    [[nodiscard]] bool IsSystemFilterModule(const wchar_t* base) noexcept
+    {
+        // Фильтры CRT/системы сдвигать можно и нужно: это не чужой guard.
+        static constexpr const wchar_t* kSystemModules[] = {
+            L"ntdll.dll", L"kernelbase.dll", L"kernel32.dll", L"ucrtbase.dll",
+            L"msvcrt.dll", L"msvcp140.dll", L"msvcp140d.dll",
+            L"vcruntime140.dll", L"vcruntime140d.dll", L"vcruntime140_1.dll",
+            L"combase.dll",
+        };
+        for (const wchar_t* name : kSystemModules)
+        {
+            if (_wcsicmp(base, name) == 0)
+                return true;
+        }
+        return false;
+    }
+
+    // Чужой guard = фильтр живёт не в нашем модуле и не в системном/CRT.
+    // Владелец — главный exe приложения тоже считается чужим (его UEF).
+    [[nodiscard]] bool IsForeignFilterOwner(
+        const void* filter, wchar_t* outBase, size_t outCch) noexcept
+    {
+        outBase[0] = L'\0';
+        if (!filter || filter == reinterpret_cast<const void*>(&ExplorerCrashGuardFilter))
+            return false;
+        if (!GetModuleBaseNameFromAddress(filter, outBase, outCch))
+            return false;
+        if (IsSystemFilterModule(outBase) || _wcsicmp(outBase, L"GlassCompat.dll") == 0)
+            return false;
+        return true;
+    }
+
+    // Известные чужие guard-модули в процессе (даже если свой UEF они ещё
+    // не выставили наверх): VESafeGuard — ByteDance/CapCut.
+    [[nodiscard]] bool IsKnownForeignGuardModuleLoaded() noexcept
+    {
+        return GetModuleHandleW(L"VESafeGuard.dll") != nullptr;
+    }
 } // namespace
 
 bool GlassCompat::IsProcessCrashGuardInstalled() noexcept
@@ -1015,6 +1185,39 @@ void GlassCompat::InstallProcessCrashGuard() noexcept
 
     g_prevExplorerFilter = SetUnhandledExceptionFilter(ExplorerCrashGuardFilter);
 
+    // Coexistence: чужой UEF был верхним до нас или в процессе живёт известный
+    // чужой guard-модуль. В explorer не применяем (мы там первичный guard).
+    {
+        wchar_t foreignBase[MAX_PATH]{};
+        const bool foreignPrev = IsForeignFilterOwner(
+            reinterpret_cast<const void*>(g_prevExplorerFilter),
+            foreignBase, std::size(foreignBase));
+        const bool foreignGuardLoaded = IsKnownForeignGuardModuleLoaded();
+        g_coexistenceMode = !IsCurrentProcessExplorer() && (foreignPrev || foreignGuardLoaded);
+        if (g_coexistenceMode)
+        {
+            if (foreignPrev)
+            {
+                // Снимаем себя с вершины: хозяин остаётся верхним UEF, мы
+                // работаем VEH-хвостом. g_prevExplorerFilter обнуляем, чтобы
+                // наш UEF (если его дёрнет кто-то ещё) не зациклился на чужом.
+                (void)SetUnhandledExceptionFilter(g_prevExplorerFilter);
+                g_prevExplorerFilter = nullptr;
+            }
+            wchar_t ods[512]{};
+            swprintf_s(
+                ods,
+                L"[GlassCompat][CrashGuard] foreign crash guard detected: %s coexistence=1"
+                L" (VEH tail, UEF left to host guard)\n",
+                foreignBase[0] ? foreignBase : L"VESafeGuard.dll");
+            OutputDebugStringW(ods);
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassCompat][CrashGuard] coexistence: чужой guard=%s, VEH в хвост, UEF хозяину",
+                foreignBase[0] ? foreignBase : L"VESafeGuard.dll");
+        }
+    }
+
     g_vehRecordFastFail = IsVectoredFastFailGuardEnabled();
     g_vehRecordStowed = IsVehStowedExceptionsEnabled();
     const bool explorerDefaultVeh =
@@ -1022,15 +1225,16 @@ void GlassCompat::InstallProcessCrashGuard() noexcept
     // Всегда ставим VEH: probe модуля модуля + first-chance AV dump для не-explorer (HWiNFO).
     if (!g_vehFastFail)
     {
-        g_vehFastFail = AddVectoredExceptionHandler(1, GlassVectoredDumpHandler);
+        g_vehFastFail = AddVectoredExceptionHandler(g_coexistenceMode ? 0 : 1, GlassVectoredDumpHandler);
         wchar_t ods[320]{};
         swprintf_s(
             ods,
             L"[GlassCompat][CrashGuard] VEH дамп: установлен (explorer.def=%d EnableVectoredFastFail=%d "
-            L"EnableVehStowed=%d always=1)\n",
+            L"EnableVehStowed=%d always=1 first=%d)\n",
             explorerDefaultVeh ? 1 : 0,
             g_vehRecordFastFail ? 1 : 0,
-            g_vehRecordStowed ? 1 : 0);
+            g_vehRecordStowed ? 1 : 0,
+            g_coexistenceMode ? 0 : 1);
         OutputDebugStringW(ods);
     }
 
@@ -1044,6 +1248,7 @@ void GlassCompat::InstallProcessCrashGuard() noexcept
         GetCurrentProcessId(),
         Shared::InjectProcessMap::DiagCrashGuard,
         true);
+    RefreshSlotCache();
 }
 
 void GlassCompat::ReassertProcessCrashGuard() noexcept
@@ -1052,6 +1257,20 @@ void GlassCompat::ReassertProcessCrashGuard() noexcept
         return;
 
     RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbGuardReasserted);
+    if (g_coexistenceMode)
+    {
+        // UEF не трогаем: верхний фильтр — хозяина процесса. Обновляем только
+        // кэш слота и диаг-флаг.
+        DebugLog(
+            DBG_NORMAL,
+            L"[GlassCompat][CrashGuard] coexistence: UEF оставлен чужому guard, reassert пропущен");
+        RefreshSlotCache();
+        (void)Shared::InjectProcessMap::TrySetDiagFlag(
+            GetCurrentProcessId(),
+            Shared::InjectProcessMap::DiagCrashGuard,
+            true);
+        return;
+    }
     // После DllMain другие DLL (CRT/рантайм/инжекты) часто вызывают SetUnhandledExceptionFilter
     // и снимают нас с вершины цепочки — тогда дампы при необработанном исключении не пишутся.
     LPTOP_LEVEL_EXCEPTION_FILTER displaced = SetUnhandledExceptionFilter(ExplorerCrashGuardFilter);
@@ -1074,6 +1293,7 @@ void GlassCompat::ReassertProcessCrashGuard() noexcept
         GetCurrentProcessId(),
         Shared::InjectProcessMap::DiagCrashGuard,
         true);
+    RefreshSlotCache();
 }
 
 void GlassCompat::UninstallProcessCrashGuard() noexcept
@@ -1090,19 +1310,24 @@ void GlassCompat::UninstallProcessCrashGuard() noexcept
     g_vehRecordFastFail = false;
     g_vehRecordStowed = false;
 
-    // SetUnhandledExceptionFilter возвращает прежний верхний фильтр.
-    // Если это не наш — чужой UEF встал позже: сразу вернуть его и не
-    // затирать чужую цепочку сохранённым prev при выгрузке.
-    const LPTOP_LEVEL_EXCEPTION_FILTER current =
-        SetUnhandledExceptionFilter(g_prevExplorerFilter);
-    if (current != ExplorerCrashGuardFilter)
+    if (!g_coexistenceMode)
     {
-        (void)SetUnhandledExceptionFilter(current);
-        DebugLog(
-            DBG_IMPORTANT,
-            L"[GlassCompat][CrashGuard] UEF не наш (0x%p) — оставляем чужой фильтр",
-            reinterpret_cast<void*>(current));
+        // SetUnhandledExceptionFilter возвращает прежний верхний фильтр.
+        // Если это не наш — чужой UEF встал позже: сразу вернуть его и не
+        // затирать чужую цепочку сохранённым prev при выгрузке.
+        const LPTOP_LEVEL_EXCEPTION_FILTER current =
+            SetUnhandledExceptionFilter(g_prevExplorerFilter);
+        if (current != ExplorerCrashGuardFilter)
+        {
+            (void)SetUnhandledExceptionFilter(current);
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassCompat][CrashGuard] UEF не наш (0x%p) — оставляем чужой фильтр",
+                reinterpret_cast<void*>(current));
+        }
     }
+    // Coexistence: нашего UEF в цепочке нет — чужую не трогаем вовсе.
+    g_coexistenceMode = false;
 
     g_prevExplorerFilter = nullptr;
     g_crashGuardInstalled = false;
