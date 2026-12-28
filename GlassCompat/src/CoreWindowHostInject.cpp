@@ -59,6 +59,7 @@ namespace
     // HR18: пакеты, для которых мы вызвали EnableDebugging (нужен парный DisableDebugging).
     std::unordered_set<std::wstring> g_sehPlmDebugPkgs;
     std::unordered_set<DWORD> g_sehPlmWakeLoggedPids; // одноразовые логи провала wake
+    std::unordered_set<DWORD> g_sehPlmWakeAttemptedPids; // async EnableDebugging спавнился
     bool g_aclDone = false;
 
     [[nodiscard]] bool IsPlatformStopSignaled() noexcept
@@ -544,6 +545,29 @@ namespace
             L"[GlassCompat][CWInject] PLM wake failed pid=%u pkg=%s hrEnable=%08X hrResume=%08X",
             static_cast<unsigned>(pid), pkg.empty() ? L"<none>" : pkg.c_str(),
             static_cast<unsigned>(hrEnable), static_cast<unsigned>(hrResume));
+    }
+
+    [[nodiscard]] bool TrySehPlmWake(DWORD pid) noexcept;
+
+    // Async-wake при постановке queued-загрузки: EnableDebugging удерживает пакет
+    // от повторной PLM-заморозки в течение сессии (HR18), иначе queued stub-поток
+    // может не успеть выполниться в коротком thaw-окне открытия NC и загрузка
+    // сдвинется до следующего случайного thaw (мс. мышь/повторный клик).
+    // Отдельный поток: синхронный wake в Refresh блокировал host-поток на секунды.
+    void WakePlmHostAsyncOnce(DWORD pid) noexcept
+    {
+        {
+            GlassLockGuard lock(g_mx);
+            if (!g_sehPlmWakeAttemptedPids.insert(pid).second)
+                return;
+        }
+        try
+        {
+            std::thread([pid]() noexcept { (void)TrySehPlmWake(pid); }).detach();
+        }
+        catch (...)
+        {
+        }
     }
 
     // Будит PLM-suspended пакет: EnableDebugging + Resume. Возвращает true если после этого
@@ -1775,6 +1799,8 @@ namespace GlassCompat::CoreWindowHostInject
                     // Queued: поток LoadLibrary ждёт thaw в целевом процессе; буфер
                     // с путём не освобождён, cooldown НЕ ставим (иначе пропустим
                     // естественный thaw ровно на открытии NC).
+                    if (outcome == RemoteLoadOutcome::Queued && plmFreezable)
+                        WakePlmHostAsyncOnce(pid);
                 }
 
                 // S1 ui_remote_load UICompat ОТКАТАН → 0947: UICompat грузится
