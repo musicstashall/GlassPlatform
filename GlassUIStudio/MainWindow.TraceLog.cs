@@ -1412,10 +1412,11 @@ public sealed partial class MainWindow : Window
         // Rows are already built by the worker. Only native containers and
         // layout remain here; do not call RebuildTraceLogRows and duplicate
         // the expensive model construction on the UI thread.
+        // Сборка узлов — порциями (RebuildTraceTreeChunkedAsync), не блоком.
         foreach (var thread in TraceThreads)
         {
             foreach (var tree in FindTraceLogTrees(thread))
-                RebuildTraceTree(tree, thread);
+                EnqueueTraceTreeRebuild(tree, thread);
         }
         UpdateTraceUiState();
     }
@@ -1756,10 +1757,7 @@ public sealed partial class MainWindow : Window
                     !ReferenceEquals(TraceThreadForTree(tree), thread))
                     return;
                 ConfigureTraceLogHorizontalScroll(tree);
-                RebuildTraceTree(tree, thread);
-                SynchronizeTraceLogSelection(tree);
-                RefreshTraceLogHeaders();
-                EnqueueTraceThreadWidthRefresh(tree);
+                _ = RebuildTraceTreeChunkedAsync(tree, thread);
             });
         if (!enqueued)
             _traceTreeRebuildQueued.Remove(tree);

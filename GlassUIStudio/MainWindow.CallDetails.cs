@@ -973,6 +973,7 @@ public sealed partial class MainWindow : Window
         SetSelectedTraceLogRow(null, null);
         // A capture can replace the models while a frame loop is awaiting
         // Task.Delay. Invalidate that loop before dropping its owner thread.
+        CancelAllTraceTreeBuilds();
         foreach (var tree in _traceLogAnimationCancellation.Keys.ToList())
         {
             _traceLogTreeVersions[tree] = _traceLogTreeVersions.GetValueOrDefault(tree) + 1;

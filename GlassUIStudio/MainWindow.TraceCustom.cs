@@ -863,23 +863,32 @@ public sealed partial class MainWindow
     // Шторку снимаем только после того, как дерево активной вкладки построено,
     // иначе на короткое время видна пустая область.
     // Ожидание: полоска идёт от 85% до 100% по доле уже построенных корней дерева.
+    // Пока идёт порционная сборка, ждём её окончания без таймаута; таймаут
+    // действует только когда сборки нет (дерево так и не появилось).
     private async Task WaitForActiveTraceTreeBuiltAsync(int timeoutMs = 5000, IProgress<double>? progress = null)
     {
         var deadline = Environment.TickCount64 + timeoutMs;
-        while (Environment.TickCount64 < deadline)
+        while (true)
         {
             var thread = GetActiveTraceThread();
             if (thread is null || thread.RootRows.Count == 0)
                 return;
             var tree = FindTraceLogTrees(thread).FirstOrDefault(candidate => candidate.IsLoaded);
-            if (tree is not null && tree.RootNodes.Count > 0)
+            if (tree is not null && tree.RootNodes.Count >= thread.RootRows.Count)
                 return;
-            if (tree is not null)
+            var building = tree is not null && IsTraceTreeBuilding(tree);
+            if (!building && Environment.TickCount64 >= deadline)
+            {
+                StudioLog.Warn("trace tree build wait timed out; showing the view anyway");
+                return;
+            }
+            if (building)
+                progress?.Report(0.85 + 0.15 * Math.Min(1.0, (double)_traceTreeBuildDone / _traceTreeBuildTotal));
+            else if (tree is not null)
                 progress?.Report(0.85 + 0.15 * Math.Min(1.0, (double)tree.RootNodes.Count / thread.RootRows.Count));
             TraceThreadTabView.UpdateLayout();
             await Task.Delay(16);
         }
-        StudioLog.Warn("trace tree build wait timed out; showing the view anyway");
     }
 
     // Видимость списков: «Плоский» и «Дерево» взаимоисключающи, карточка
