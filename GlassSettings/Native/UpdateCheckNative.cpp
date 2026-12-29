@@ -1,3 +1,7 @@
+#ifndef NOMINMAX
+#define NOMINMAX // иначе windef.h определяет макросы min/max и ломает std::max
+#endif
+
 #include "NativeHost.h"
 
 #include <winhttp.h>
@@ -399,7 +403,7 @@ namespace
             return false;
         const auto a = ParseVersionParts(installed);
         const auto b = ParseVersionParts(latest);
-        const size_t count = std::max(a.size(), b.size());
+        const size_t count = (std::max)(a.size(), b.size());
         for (size_t i = 0; i < count; ++i)
         {
             const long av = i < a.size() ? a[i] : 0;
@@ -578,7 +582,7 @@ namespace
             REGSAM flags;
             const wchar_t* value;
         };
-        constexpr RootCandidate candidates[] = {
+        const RootCandidate candidates[] = {
             { HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, L"InstallPathX64" },
             { HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, L"InstallPath" },
             { HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, L"InstallPathX86" },
@@ -614,7 +618,7 @@ namespace
         const WORD wantMachine = want64 ? IMAGE_FILE_MACHINE_AMD64 : IMAGE_FILE_MACHINE_I386;
         for (const auto& root : CollectInstallRoots())
         {
-            constexpr const wchar_t* relatives[] = {
+            const wchar_t* relatives[] = {
                 L"\\GlassSettings\\GlassSettings.exe",
                 L"\\GlassSettings.exe",
             };
@@ -660,7 +664,7 @@ namespace
     bool TryReadSecureUxInstalledVersion(std::wstring& out)
     {
         out.clear();
-        constexpr const wchar_t* upgradeCodes[] = {
+        const wchar_t* upgradeCodes[] = {
             L"{965B5B74-4040-4E89-947F-AF8D99A76706}",
             L"{3FF010A5-2E94-4621-A260-3A7ABCDDB37C}",
             L"{E0E6C0EA-103B-4E8A-B1A9-1703853A49F4}",
