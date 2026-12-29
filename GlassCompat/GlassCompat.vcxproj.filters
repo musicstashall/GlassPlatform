@@ -28,6 +28,9 @@
     <ClCompile Include="src\GlassCompat.cpp">
       <Filter>src</Filter>
     </ClCompile>
+    <ClCompile Include="src\GlassCompatShutdown.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
     <ClCompile Include="src\HostCrashAutoReport.cpp">
       <Filter>src</Filter>
     </ClCompile>
@@ -42,6 +45,9 @@
     </ClCompile>
 </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Include\GlassCompatInternal.h">
+      <Filter>Include</Filter>
+    </ClInclude>
     <ClInclude Include="Include\AttachList.h">
       <Filter>Include</Filter>
     </ClInclude>
