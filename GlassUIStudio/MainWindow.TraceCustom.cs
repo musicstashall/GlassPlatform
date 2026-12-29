@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Globalization;
 using GlassUIStudio.Models;
 using GlassUIStudio.Services;
@@ -790,7 +791,8 @@ public sealed partial class MainWindow
         _traceAnalysisRunning = true;
         UpdateTraceButtonState();
         ShowTraceViewBuildPanel(T("Trace_ViewRebuilding"));
-        IProgress<double> progress = new Progress<double>(ReportTraceViewProgress);
+        var etaWatch = Stopwatch.StartNew();
+        IProgress<double> progress = new Progress<double>(fraction => ReportTraceViewProgress(fraction, etaWatch));
         progress.Report(0);
         try
         {
@@ -833,11 +835,14 @@ public sealed partial class MainWindow
     // Перестройка вида: список карточки очищается, показываются бублик, полоска и строка.
     private bool _traceViewBuildActive;
 
+    private string _traceViewBuildBaseText = "";
+
     private void ShowTraceViewBuildPanel(string text)
     {
         if (TraceViewBuildPanel is null)
             return;
         _traceViewBuildActive = true;
+        _traceViewBuildBaseText = text;
         TraceViewBuildBar.Value = 0;
         TraceViewBuildText.Text = text;
         TraceViewBuildRing.IsActive = true;
@@ -845,12 +850,22 @@ public sealed partial class MainWindow
         UpdateTraceUiState();
     }
 
-    // Доля работы (0..1) -> полоска панели.
-    private void ReportTraceViewProgress(double fraction)
+    // Доля работы (0..1) -> полоска панели и оценка оставшегося времени по
+    // уже пройденной части (от 2%, иначе оценка слишком неточная).
+    private void ReportTraceViewProgress(double fraction, Stopwatch elapsed)
     {
         if (TraceViewBuildBar is null)
             return;
-        TraceViewBuildBar.Value = Math.Clamp(fraction, 0, 1) * 100;
+        var clamped = Math.Clamp(fraction, 0, 1);
+        TraceViewBuildBar.Value = clamped * 100;
+        if (clamped < 0.02 || clamped >= 1)
+        {
+            TraceViewBuildText.Text = _traceViewBuildBaseText;
+            return;
+        }
+        var remainingSeconds = (int)Math.Ceiling(elapsed.Elapsed.TotalSeconds * (1 - clamped) / clamped);
+        TraceViewBuildText.Text = _traceViewBuildBaseText + "\n" +
+            F("Trace_ViewRebuildEta", Math.Max(1, remainingSeconds));
     }
 
     private void HideTraceViewBuildPanel()

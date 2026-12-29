@@ -304,18 +304,26 @@ public sealed partial class MainWindow : Window
         // иначе он появился бы только после деактивации.
         var showList = hasSnapshot || _customCapturing;
         // Пока идёт перестройка вида, область списка очищена под панель прогресса.
+        // Списки остаются в раскладке (Opacity 0, без нажатий): дерево должно
+        // загрузиться (Loaded) и получить размеры, иначе его не дождаться.
         var listsHidden = _traceViewBuildActive;
         TraceEmptyText.Visibility = !listsHidden && !showList ? Visibility.Visible : Visibility.Collapsed;
-        TraceThreadTabView.Visibility = hasSnapshot && _traceView == TraceViewKind.Tree && !listsHidden
+        TraceThreadTabView.Visibility = hasSnapshot && _traceView == TraceViewKind.Tree
             ? Visibility.Visible : Visibility.Collapsed;
+        TraceThreadTabView.Opacity = listsHidden ? 0 : 1;
+        TraceThreadTabView.IsHitTestVisible = !listsHidden;
         // Во время записи вкладки нельзя закрыть (трасса потока собирается).
         foreach (var thread in TraceThreads)
             thread.CanClose = !_customCapturing;
         foreach (var thread in _flatThreads)
             thread.CanClose = !_customCapturing;
         if (TraceFlatHost is not null)
-            TraceFlatHost.Visibility = showList && _traceView == TraceViewKind.Flat && !listsHidden
+        {
+            TraceFlatHost.Visibility = showList && _traceView == TraceViewKind.Flat
                 ? Visibility.Visible : Visibility.Collapsed;
+            TraceFlatHost.Opacity = listsHidden ? 0 : 1;
+            TraceFlatHost.IsHitTestVisible = !listsHidden;
+        }
         CallCard.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
         CallParamsList.Visibility = Visibility.Visible;
         // Новый выбранный вызов перестраивает строки карточки: анимацию

@@ -170,6 +170,7 @@
   <data name="Trace_ViewFlat" xml:space="preserve"><value>Flat</value></data>
   <data name="Trace_ViewTree" xml:space="preserve"><value>Tree</value></data>
   <data name="Trace_ViewRebuilding" xml:space="preserve"><value>Rebuilding view…</value></data>
+  <data name="Trace_ViewRebuildEta" xml:space="preserve"><value>About {0} s left</value></data>
   <data name="Trace_CustomActivate" xml:space="preserve"><value>Activate probe</value></data>
   <data name="Trace_CustomDeactivate" xml:space="preserve"><value>Deactivate probe</value></data>
   <data name="Trace_CaptureStatusActive" xml:space="preserve"><value>Probe active · records: {0}</value></data>

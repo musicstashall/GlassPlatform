@@ -12,8 +12,8 @@ namespace GlassUIStudio;
 public sealed partial class MainWindow
 {
     private const int TraceTreeNodesPerSlice = 512;
-    // Уровни 0 и 1 раскрыты, глубже (Level >= 2) свёрнуты и строятся по раскрытию.
-    public const int TraceTreeExpandedLevels = 2;
+    // Уровень 0 (корни) раскрыт, с уровня 1 и глубже узлы свёрнуты и строятся по раскрытию.
+    public const int TraceTreeExpandedLevels = 1;
 
     private sealed record TraceTreeBuildRun(CancellationTokenSource Cts, TraceThreadLogViewModel Thread);
 
