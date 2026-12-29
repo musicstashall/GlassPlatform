@@ -43,6 +43,10 @@ public sealed class TraceFlatThread : INotifyPropertyChanged
         }
     }
 
+    // Следовать за последней строкой во время записи. Снимается, когда пользователь
+    // прокрутил список вверх, и снова включается, когда он дошёл до конца.
+    public bool FollowTail { get; set; } = true;
+
     public ObservableCollection<TraceFlatRow> Rows { get; } = new();
 
     // Самая длинная строка API в потоке (символы): для ширины содержимого.

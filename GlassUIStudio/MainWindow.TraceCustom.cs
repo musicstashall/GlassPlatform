@@ -59,6 +59,8 @@ public sealed partial class MainWindow
     private readonly ObservableCollection<TraceFlatThread> _flatThreads = new();
     private readonly Dictionary<uint, TraceFlatThread> _flatThreadById = new();
     private readonly Dictionary<TraceFlatThread, ListView> _flatViews = new();
+    // Последняя известная вертикальная прокрутка списка: уменьшение = пользователь ушёл вверх.
+    private readonly Dictionary<TraceFlatThread, double> _flatScrollOffsets = new();
     private int _flatTotal;
     private int _flatBatchLogCount;
     private int _flatContainerLogCount;
@@ -243,6 +245,8 @@ public sealed partial class MainWindow
         _customAnchor = TraceLogTimeAnchor.Capture();
         _customReader.Reset();
         _customReader.Start();
+        foreach (var thread in _flatThreads)
+            thread.FollowTail = true;
         _customCapturing = true;
         // Во время записи вид — плоский список: дерево не строится.
         _traceView = TraceViewKind.Flat;
@@ -292,7 +296,7 @@ public sealed partial class MainWindow
             _customOverflow = true;
         var anchor = _customAnchor ?? TraceLogTimeAnchor.Capture();
         var wasEmpty = _flatTotal == 0;
-        var followTail = _customCapturing && IsFlatListAtTail();
+        var followTail = _customCapturing && SelectedFlatThread() is { FollowTail: true };
         var limitHit = false;
         foreach (var entry in batch.Entries)
         {
@@ -371,8 +375,9 @@ public sealed partial class MainWindow
             return "view=none";
         var inner = FindVisualDescendant<ScrollViewer>(view);
         var innerText = inner is null ? "none" : $"{inner.ScrollableHeight:0}/{inner.ActualHeight:0}";
+        var offsetText = inner is null ? "none" : $"{inner.VerticalOffset:0}";
         return $"view items={view.Items.Count} w={view.ActualWidth:0} h={view.ActualHeight:0} " +
-               $"vis={view.Visibility} inner={innerText}";
+               $"vis={view.Visibility} inner={innerText} off={offsetText}";
     }
 
     private void LogFlatBatch(TraceRingBatch batch, bool limitHit)
@@ -382,7 +387,7 @@ public sealed partial class MainWindow
         var selected = SelectedFlatThread();
         FlatLog($"batch#{_flatBatchLogCount} entries={batch.Entries.Count} gap={batch.GapCount} " +
                 $"customRaw={_customRaw.Count} flatTotal={_flatTotal} threads={_flatThreads.Count} " +
-                $"selected={selected?.ThreadId.ToString() ?? "none"} limitHit={limitHit} " +
+                $"selected={selected?.ThreadId.ToString() ?? "none"} follow={selected?.FollowTail ?? false} limitHit={limitHit} " +
                 FlatViewState(SelectedFlatView()));
     }
 
@@ -416,6 +421,9 @@ public sealed partial class MainWindow
         FlatLog($"tab selected thread={thread?.ThreadId.ToString() ?? "none"} rows={thread?.Rows.Count ?? 0} " +
                 (thread is not null && _flatViews.TryGetValue(thread, out var view)
                     ? FlatViewState(view) : "view=not-loaded"));
+        // Список на невидимой вкладке не прокручивался: догоняем хвост при показе.
+        if (_customCapturing && thread is { FollowTail: true })
+            ScrollFlatListToTail();
     }
 
     private void FillFlatHeaderLabels()
@@ -455,10 +463,32 @@ public sealed partial class MainWindow
     {
         if (sender is not ScrollViewer inner || FindTagAncestor(inner, "FlatThreadRoot") is not { } root)
             return;
+        if (root.DataContext is TraceFlatThread thread)
+            UpdateFlatFollow(thread, inner);
         foreach (var header in CollectByTag<ScrollViewer>(root, "FlatHeaderScroll"))
         {
             if (Math.Abs(header.HorizontalOffset - inner.HorizontalOffset) > 0.5)
                 header.ChangeView(inner.HorizontalOffset, null, null, true);
+        }
+    }
+
+    // Следование за хвостом: сброс при движении вверх (колесо, клавиши, полоса),
+    // включение при достижении конца. Рост ScrollableHeight при записи не меняет флаг:
+    // он растёт, а смещение остаётся прежним.
+    private void UpdateFlatFollow(TraceFlatThread thread, ScrollViewer inner)
+    {
+        var previous = _flatScrollOffsets.GetValueOrDefault(thread, 0);
+        var offset = inner.VerticalOffset;
+        _flatScrollOffsets[thread] = offset;
+        if (thread.FollowTail && offset < previous - 0.5)
+        {
+            thread.FollowTail = false;
+            FlatLog($"follow off thread={thread.ThreadId} offset={offset:0} prev={previous:0}");
+        }
+        else if (!thread.FollowTail && offset >= inner.ScrollableHeight - 40)
+        {
+            thread.FollowTail = true;
+            FlatLog($"follow on thread={thread.ThreadId} offset={offset:0}");
         }
     }
 
@@ -513,6 +543,7 @@ public sealed partial class MainWindow
         _flatThreads.Remove(thread);
         _flatThreadById.Remove(thread.ThreadId);
         _flatViews.Remove(thread);
+        _flatScrollOffsets.Remove(thread);
         _flatTotal -= thread.Rows.Count;
         _customRaw.RemoveAll(entry => entry.ThreadId == thread.ThreadId);
         FlatLog($"thread closed id={thread.ThreadId} count={_flatThreads.Count} raw={_customRaw.Count}");
@@ -534,6 +565,7 @@ public sealed partial class MainWindow
         _flatThreads.Clear();
         _flatThreadById.Clear();
         _flatViews.Clear();
+        _flatScrollOffsets.Clear();
         _flatTotal = 0;
     }
 
@@ -580,19 +612,6 @@ public sealed partial class MainWindow
                 await Task.Yield();
         }
         _flatRawBuilt = raw;
-    }
-
-    // Следование за хвостом: решаем по текущей прокрутке ДО добавления батча,
-    // для выбранного потока.
-    private bool IsFlatListAtTail()
-    {
-        var thread = SelectedFlatThread();
-        if (thread is null || !_flatViews.TryGetValue(thread, out var view))
-            return true;
-        var scroll = FindVisualDescendant<ScrollViewer>(view);
-        if (scroll is null)
-            return true;
-        return scroll.VerticalOffset >= scroll.ScrollableHeight - 40;
     }
 
     private void ScrollFlatListToTail()
