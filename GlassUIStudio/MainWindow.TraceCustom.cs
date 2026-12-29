@@ -10,16 +10,19 @@ namespace GlassUIStudio;
 
 // Ручной (Custom) режим трассы и вид трассы «Плоский список / Дерево».
 //
-// Жизненный цикл: «Активировать зонд» ставит детуры один раз и оставляет их;
-// «Записать» включает запись в кольцо, читатель TraceRingReader забирает
-// записи своим ритмом и добавляет строки в плоский список без пересборки;
-// «Остановить запись» выключает запись, дочитывает хвост кольца и оставляет
-// собранную трассу. «Снять зонд» снимает детуры. Потолок записей — потолок
-// собранной трассы в студии; переполнение кольца (читатель отстал) тоже
-// останавливает запись, чтобы потеря не выглядела как норма.
+// Модель: одна кнопка трассы. «Активировать зонд» ставит детуры и сразу
+// включает запись; читатель TraceRingReader забирает записи своим ритмом и
+// добавляет строки в плоский список без пересборки. «Деактивировать зонд»
+// выключает запись, дочитывает хвост кольца, снимает детуры и оставляет
+// собранную трассу. Тем же путём завершаются потолок записей, переполнение
+// кольца и выход цели: запись останавливается, зонд снимается, причина
+// показывается в строке состояния.
 //
 // Вид: во время записи — только плоский список; дерево строится по запросу
 // из собранного массива (RefreshTraceLog) под шторкой с прогрессом.
+//
+// Авто-трассировка в ручном режиме выключена и заблокирована; пользовательский
+// выбор сохраняется отдельно и возвращается при выходе из режима.
 public sealed partial class MainWindow
 {
     // Потолок собранных записей ручного захвата. Нативное кольцо остаётся
@@ -27,8 +30,8 @@ public sealed partial class MainWindow
     // трассы в памяти студии.
     private const int CustomTraceMaxRecords = 300_000;
     private const int CustomTraceAliveCheckMs = 1000;
-    // Пакет строк плоского списка на один проход UI-потока при перестройке:
-    // между пакетами шторка с бубликом получает кадры.
+    // Строки плоского списка добавляются пакетами при перестройке: между
+    // пакетами шторка с бубликом получает кадры.
     private const int FlatRebuildChunk = 8192;
 
     private enum TraceViewKind
@@ -40,6 +43,7 @@ public sealed partial class MainWindow
     private TraceViewKind _traceView = TraceViewKind.Tree;
     private bool _customCapturing;
     private bool _customOverflow;
+    private bool _customStopRequested;
     private List<TraceRawEntry> _customRaw = new();
     private TraceRingReader? _customReader;
     private DispatcherQueueTimer? _customAliveTimer;
@@ -48,69 +52,81 @@ public sealed partial class MainWindow
     // Сравнение по ссылке позволяет переключать вид без повторной сборки.
     private object? _flatRawBuilt;
     private object? _treeRawBuilt;
-    // Ключ ресурса причины последней остановки записи/зонда (или пусто).
+    // Ключ ресурса причины последней остановки записи (или пусто).
     private string _customStopNote = "";
     private readonly ObservableCollection<TraceFlatRow> _flatTraceRows = new();
 
+    // Пользовательский выбор авто-трассировки (сохраняется в реестре).
+    // _autoProbe — действующее значение: в ручном режиме всегда false.
+    private bool _autoProbeChoice = true;
+    private bool _syncingAutoProbe;
+
     private bool IsCustomMode => _traceStimulusMode == TraceStimulusMode.Custom;
 
-    // ── Кнопка трассы и кнопка снятия зонда ─────────────────────────────────
+    // ── Кнопка трассы ───────────────────────────────────────────────────────
 
     private void UpdateTraceButtonState()
     {
-        if (TraceButton is null || TraceCustomDeactivateButton is null)
+        if (TraceButton is null)
             return;
         var busy = _traceAnalysisRunning;
         if (!IsCustomMode)
         {
             TraceButton.Content = T("Btn_Trace");
             TraceButton.IsEnabled = !_autoProbe && !busy;
-            TraceCustomDeactivateButton.Visibility = Visibility.Collapsed;
+        }
+        else if (_traceClient.IsCustomActive)
+        {
+            TraceButton.Content = T("Trace_CustomDeactivate");
+            TraceButton.IsEnabled = !busy;
         }
         else
         {
-            if (_customCapturing)
-            {
-                TraceButton.Content = T("Trace_CustomStop");
-                TraceButton.IsEnabled = !busy;
-            }
-            else if (_traceClient.IsCustomActive)
-            {
-                TraceButton.Content = T("Trace_CustomRecord");
-                TraceButton.IsEnabled = !busy;
-            }
-            else
-            {
-                TraceButton.Content = T("Trace_CustomActivate");
-                TraceButton.IsEnabled = !busy && _selected is not null;
-            }
-            TraceCustomDeactivateButton.Content = T("Trace_CustomDeactivate");
-            TraceCustomDeactivateButton.Visibility =
-                _traceClient.IsCustomActive && !_customCapturing ? Visibility.Visible : Visibility.Collapsed;
-            TraceCustomDeactivateButton.IsEnabled = !busy;
+            TraceButton.Content = T("Trace_CustomActivate");
+            TraceButton.IsEnabled = !busy && _selected is not null;
         }
         UpdateTraceViewToggles();
         UpdateCustomStatus();
     }
 
-    private void TraceCustomDeactivate_Click(object sender, RoutedEventArgs e) => _ = CustomDeactivateAsync();
-
-    // Общий вход кнопки трассы в ручном режиме: состояние выбирает действие.
+    // Вход кнопки трассы в ручном режиме: активен зонд — деактивация,
+    // иначе — активация (с немедленным стартом записи).
     private async Task RunCustomTraceButtonAsync(WindowElement? info)
     {
-        if (_customCapturing)
-        {
-            await CustomStopCaptureAsync("Trace_StopManual", manageBusy: true);
-            return;
-        }
         if (_traceClient.IsCustomActive)
         {
-            await CustomStartCaptureAsync();
+            await CustomDeactivateAsync("Trace_StopManual");
             return;
         }
         if (info is null || !NativeMethods.IsWindow(info.Hwnd))
             return;
         await CustomActivateAsync(info);
+    }
+
+    // ── Авто-трассировка и режим ────────────────────────────────────────────
+
+    // Действующее значение авто-трассировки зависит от режима. В ручном режиме
+    // тумблер выключен и заблокирован; при выходе возвращается выбор пользователя.
+    private void ApplyAutoProbeForMode()
+    {
+        var effective = !IsCustomMode && _autoProbeChoice;
+        _autoProbe = effective;
+        if (AutoProbeToggle is not null)
+        {
+            _syncingAutoProbe = true;
+            try
+            {
+                AutoProbeToggle.IsEnabled = !IsCustomMode;
+                AutoProbeToggle.IsOn = effective;
+            }
+            finally
+            {
+                _syncingAutoProbe = false;
+            }
+        }
+        if (_probe is not null)
+            _probe.MoveCursorAwayOnLock = _autoProbe;
+        UpdateTraceButtonState();
     }
 
     // ── Активация и деактивация зонда ───────────────────────────────────────
@@ -122,7 +138,7 @@ public sealed partial class MainWindow
         try
         {
             if (_traceClient.IsCustomActive && _traceClient.CustomPid != info.ProcessId)
-                await CustomDeactivateCoreAsync();
+                await CustomDeactivateCoreAsync("Trace_StopManual");
 
             StudioLog.Info($"custom probe activate pid={info.ProcessId} hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName}");
             var result = await _traceClient.ActivateAsync(info.ProcessId, info.ProcessArch, info.Hwnd, CheckedApiFilterIds());
@@ -142,6 +158,7 @@ public sealed partial class MainWindow
             _currentTraceTargetHwnd = info.Hwnd.ToInt64();
             _currentTraceTargetClass = info.ClassName;
             _customStopNote = "";
+            _customStopRequested = false;
             ResetCustomTraceData();
 
             _customAliveTimer ??= DispatcherQueue.CreateTimer();
@@ -149,6 +166,10 @@ public sealed partial class MainWindow
             _customAliveTimer.Tick -= CustomAliveTimer_Tick;
             _customAliveTimer.Tick += CustomAliveTimer_Tick;
             _customAliveTimer.Start();
+
+            // Запись включается сразу после активации: отдельного старта нет.
+            if (!await StartRecordingCoreAsync())
+                await CustomDeactivateCoreAsync("Trace_StopManual");
         }
         catch (Exception ex)
         {
@@ -162,7 +183,8 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task CustomDeactivateAsync()
+    // reasonKey — ресурс причины, которая попадёт в строку состояния.
+    private async Task CustomDeactivateAsync(string reasonKey)
     {
         if (!_traceClient.IsCustomActive && _customReader is null)
             return;
@@ -170,7 +192,7 @@ public sealed partial class MainWindow
         UpdateTraceButtonState();
         try
         {
-            await CustomDeactivateCoreAsync();
+            await CustomDeactivateCoreAsync(reasonKey);
         }
         catch (Exception ex)
         {
@@ -184,92 +206,56 @@ public sealed partial class MainWindow
         }
     }
 
-    // Без владения busy-флагом: вызывается из CustomDeactivateAsync и из
-    // смены цели в CustomActivateAsync, которые уже держат занятость.
-    private async Task CustomDeactivateCoreAsync()
+    // Без владения busy-флагом: вызывается из уже занятых путей (активация
+    // с другой целью, деактивация по кнопке).
+    private async Task CustomDeactivateCoreAsync(string reasonKey)
     {
-        if (_customCapturing)
-            await CustomStopCaptureAsync("Trace_StopManual", manageBusy: false);
+        _customStopNote = reasonKey;
         _customAliveTimer?.Stop();
+        if (_customCapturing)
+            await StopRecordingCoreAsync();
         await FlushCustomReaderAsync();
         _customReader = null;
         await _traceClient.DeactivateAsync(_unloadProbeAfterTrace);
-        StudioLog.Info($"custom probe deactivated records={_customRaw.Count}");
+        StudioLog.Info($"custom probe deactivated records={_customRaw.Count} reason={reasonKey} overflow={_customOverflow}");
     }
 
-    // ── Запись ──────────────────────────────────────────────────────────────
+    // ── Запись (включается активацией, выключается деактивацией) ────────────
 
-    private async Task CustomStartCaptureAsync()
+    private async Task<bool> StartRecordingCoreAsync()
     {
         if (_customReader is null)
-            return;
-        _traceAnalysisRunning = true;
-        UpdateTraceButtonState();
-        try
+            return false;
+        var result = await _traceClient.StartCaptureAsync();
+        if (!result.Ok)
         {
-            var result = await _traceClient.StartCaptureAsync();
-            if (!result.Ok)
-            {
-                StudioLog.Warn("custom capture start failed: " + result.Error);
-                StatusText.Text = result.Error;
-                return;
-            }
-            _customStopNote = "";
-            ResetCustomTraceData();
-            _customAnchor = TraceLogTimeAnchor.Capture();
-            _customReader.Reset();
-            _customReader.Start();
-            _customCapturing = true;
-            // Во время записи вид — плоский список: дерево не строится.
-            _traceView = TraceViewKind.Flat;
-            ApplyTraceViewVisibility();
-            StudioLog.Info("custom capture started");
+            StudioLog.Warn("custom capture start failed: " + result.Error);
+            StatusText.Text = result.Error;
+            return false;
         }
-        catch (Exception ex)
-        {
-            App.LogCrash("MainWindow.CustomStartCaptureAsync", ex);
-            StudioLog.Warn("custom capture start failed: " + ex);
-        }
-        finally
-        {
-            _traceAnalysisRunning = false;
-            UpdateTraceButtonState();
-        }
+        _customAnchor = TraceLogTimeAnchor.Capture();
+        _customReader.Reset();
+        _customReader.Start();
+        _customCapturing = true;
+        // Во время записи вид — плоский список: дерево не строится.
+        _traceView = TraceViewKind.Flat;
+        ApplyTraceViewVisibility();
+        StudioLog.Info("custom capture started");
+        return true;
     }
 
-    // Остановка: сначала выключаем запись в цели, потом дочитываем хвост кольца
-    // и дожидаемся, пока все уже поставленные в очередь UI-пакеты применятся.
-    private async Task CustomStopCaptureAsync(string reasonKey, bool manageBusy)
+    // Выключаем запись в цели, дочитываем хвост кольца и фиксируем собранную
+    // трассу. Вызывается только из деактивации.
+    private async Task StopRecordingCoreAsync()
     {
-        if (!_customCapturing)
-            return;
         _customCapturing = false;
-        _customStopNote = reasonKey;
-        if (manageBusy)
-            _traceAnalysisRunning = true;
-        UpdateTraceButtonState();
-        try
-        {
-            var result = await _traceClient.StopCaptureAsync();
-            if (!result.Ok)
-                StudioLog.Warn("custom capture stop: " + result.Error);
-            await FlushCustomReaderAsync();
-            _currentTraceRaw = _customRaw;
-            _traceView = TraceViewKind.Flat;
-            ApplyTraceViewVisibility();
-            StudioLog.Info($"custom capture stopped records={_customRaw.Count} reason={reasonKey} overflow={_customOverflow}");
-        }
-        catch (Exception ex)
-        {
-            App.LogCrash("MainWindow.CustomStopCaptureAsync", ex);
-            StudioLog.Warn("custom capture stop failed: " + ex);
-        }
-        finally
-        {
-            if (manageBusy)
-                _traceAnalysisRunning = false;
-            UpdateTraceButtonState();
-        }
+        var result = await _traceClient.StopCaptureAsync();
+        if (!result.Ok)
+            StudioLog.Warn("custom capture stop: " + result.Error);
+        await FlushCustomReaderAsync();
+        _currentTraceRaw = _customRaw;
+        _traceView = TraceViewKind.Flat;
+        ApplyTraceViewVisibility();
     }
 
     // Останавливает читателя (с финальным проходом) и ждёт, пока UI-очередь
@@ -309,12 +295,16 @@ public sealed partial class MainWindow
             _flatTraceRows.Add(MakeFlatRow(_customRaw.Count, entry, anchor));
         }
         UpdateCustomStatus();
-        if (!_customCapturing)
+        if (!_customCapturing || _customStopRequested)
             return;
-        if (_customOverflow)
-            _ = CustomStopCaptureAsync("Trace_StopOverflow", manageBusy: true);
-        else if (limitHit || _customRaw.Count >= CustomTraceMaxRecords)
-            _ = CustomStopCaptureAsync("Trace_StopLimit", manageBusy: true);
+        // Переполнение кольца и потолок записей останавливают запись так же,
+        // как ручная деактивация: зонд снимается, трасса остаётся.
+        if (_customOverflow || limitHit || _customRaw.Count >= CustomTraceMaxRecords)
+        {
+            _customStopRequested = true;
+            var reason = _customOverflow ? "Trace_StopOverflow" : "Trace_StopLimit";
+            _ = CustomDeactivateAsync(reason);
+        }
     }
 
     private async void CustomAliveTimer_Tick(DispatcherQueueTimer sender, object args)
@@ -326,12 +316,8 @@ public sealed partial class MainWindow
             var alive = _traceClient.CustomSession?.IsTargetAlive() ?? false;
             if (alive)
                 return;
-            // Цель ушла: сначала останавливаем запись, потом снимаем зонд.
             StudioLog.Warn("custom probe: target process exited");
-            await CustomStopCaptureAsync("Trace_StopTargetGone", manageBusy: true);
-            await CustomDeactivateAsync();
-            _customStopNote = "Trace_StopTargetGone";
-            UpdateCustomStatus();
+            await CustomDeactivateAsync("Trace_StopTargetGone");
         }
         catch (Exception ex)
         {
@@ -375,7 +361,7 @@ public sealed partial class MainWindow
             entry.ThreadId.ToString(CultureInfo.InvariantCulture),
             entry);
 
-    // Плоский список для уже собранной трассы (после остановки или для
+    // Плоский список для уже собранной трассы (после записи или для
     // автоматической трассы). Строки готовятся на рабочем потоке, а добавляются
     // пакетами на UI с отдачей кадров — шторка с бубликом продолжает крутиться.
     private async Task RebuildFlatRowsAsync(IReadOnlyList<TraceRawEntry> raw)
@@ -491,7 +477,7 @@ public sealed partial class MainWindow
     {
         if (TraceCaptureStatusText is null)
             return;
-        string text = "";
+        var text = "";
         if (IsCustomMode)
         {
             var count = _customRaw.Count.ToString("N0", CultureInfo.CurrentCulture);

@@ -543,30 +543,35 @@ copies all columns tab-separated. The clicked row becomes selected.
 
 ## Manual (Custom) trace mode and trace view
 
-The trace path combo has a fifth item, **Custom**. It has no stimulus: the
-probe is armed and recorded by hand, and the trace button changes meaning:
+The trace path combo has a fifth item, **Custom**. It has no stimulus. The trace
+button is the only control and its meaning follows the probe state:
 
-1. **Activate probe** (`ProbeTraceClient.ActivateAsync`) injects `GlassCore.dll`,
-   applies the API filter, runs `GlassCore_ProbeOnlyInit`, and leaves the detours
-   installed. Recording stays off. The target thread is never blocked.
-2. **Record** (`StartCaptureAsync`) resets the shared ring and sets `traceEnabled`.
-   A `TraceRingReader` polls the ring tail (`[consumed, traceCount)`) and passes
+1. **Activate probe** (`ProbeTraceClient.ActivateAsync`, enabled once a target
+   is selected) injects `GlassCore.dll`, applies the API filter, runs
+   `GlassCore_ProbeOnlyInit`, and then starts recording at once
+   (`StartCaptureAsync`). The shared ring is reset and `traceEnabled` is set. A
+   `TraceRingReader` polls the ring tail (`[consumed, traceCount)`) and passes
    batches to the UI, which appends rows to the flat list without rebuilding it.
-3. **Stop recording** (`StopCaptureAsync`) clears `traceEnabled`, drains the ring
-   tail, and waits until the queued UI batches have been applied.
-4. **Deactivate probe** (`DeactivateAsync`, also `Снять зонд` button) stops the
-   probe and unloads it by the usual toggle. Leaving Custom mode, or closing the
-   studio, deactivates the probe too.
+   The target thread is never blocked.
+2. **Deactivate probe** (`DeactivateAsync`) is the only stop. It clears
+   `traceEnabled`, drains the ring tail, waits until the queued UI batches have
+   been applied, and removes the detours. It unloads the DLL by the usual toggle.
+   The collected trace stays visible.
 
-Limits and stops:
+Automatic events also end recording through deactivation, with the reason shown in
+the card status line:
 
-- The collected trace is capped at 300 000 records (`CustomTraceMaxRecords`).
-  The native ring stays at 16384 entries and only buffers between the target and
-  the reader. A reader gap (ring overwritten before it was read) also stops recording,
-  so loss is never shown as normal.
-- A 1 s timer checks that the target process is alive. If it has exited, recording
-  stops and the probe is deactivated.
-- The status line in the card header shows records and the stop reason.
+- the collected trace reaches 300 000 records (`CustomTraceMaxRecords`);
+- a reader gap (ring overwritten before it was read; the native ring is 16384
+  entries and only buffers between target and reader);
+- the target process exits (checked by a 1 s timer);
+- the mode is left (Custom to another mode), or the studio closes.
+
+Auto trace in Custom mode:
+
+- **Авто-трассировка** is forced off and disabled while Custom is selected. The
+  user's choice is kept separately (`_autoProbeChoice`, saved to the registry)
+  and restored when Custom is left.
 
 View switch (`Плоский` / `Дерево`, paired toggles at the top right of the trace card):
 

@@ -560,10 +560,7 @@
                                                    ValueChanged="ActivateWindowDwell_ValueChanged" />
                                     </Grid>
                                     <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="0,2,0,0" />
-                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                                        <Button x:Name="TraceCustomDeactivateButton" Click="TraceCustomDeactivate_Click" Visibility="Collapsed" MinWidth="120" />
-                                        <Button x:Name="TraceButton" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" MinWidth="150" />
-                                    </StackPanel>
+                                    <Button x:Name="TraceButton" HorizontalAlignment="Right" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" MinWidth="150" />
                                 </StackPanel>
                                 <StackPanel x:Name="HookBlockedPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" Visibility="Collapsed">
                                     <TextBlock x:Name="HookBlockedText" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="280" />

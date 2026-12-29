@@ -430,6 +430,7 @@ public sealed partial class MainWindow : Window
         _treeRoot = null;
         _selectedNode = null;
         _selected = null;
+        UpdateTraceButtonState();
         _treeNodes.Clear();
         WindowTreeView.RootNodes.Clear();
         UpdateWindowTreeEmptyState();
@@ -1328,6 +1329,7 @@ public sealed partial class MainWindow : Window
     private void SelectNodeForEditing(WindowElement info, WindowNode? node, bool highlight = true)
     {
         _selected = info;
+        UpdateTraceButtonState();
         _selectedNode = node;
         UpdateElementCard(info);
         if (highlight)

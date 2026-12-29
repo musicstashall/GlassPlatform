@@ -71,10 +71,12 @@ public sealed partial class MainWindow : Window
         // Парсер XAML ставит IsOn="True" внутри InitializeComponent —
         // до загрузки значений из реестра в конструкторе. Без guard'а
         // этот сейв затирал сохранённые опции дефолтами (true).
-        if (!_probeOptionsReady)
+        // _syncingAutoProbe — программная синхронизация из ApplyAutoProbeForMode.
+        if (!_probeOptionsReady || _syncingAutoProbe)
             return;
-        _autoProbe = AutoProbeToggle.IsOn;
-        StudioAutoProbe.Save(_autoProbe);
+        _autoProbeChoice = AutoProbeToggle.IsOn;
+        StudioAutoProbe.Save(_autoProbeChoice);
+        _autoProbe = _autoProbeChoice;
         // Манипуляции физическим курсором при захвате цели (увод за
         // пределы элемента) — только в авто-режиме: в ручном студия
         // курсор не трогает, трасса собирается кнопкой.

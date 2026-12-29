@@ -116,7 +116,8 @@ public sealed partial class MainWindow : Window
         ApplyStudioBackdrop(StudioBackdrop.Load());
         ApplyBusyOverlayFills();
         RestoreLayout();
-        _autoProbe = StudioAutoProbe.Load();
+        _autoProbeChoice = StudioAutoProbe.Load();
+        _autoProbe = _autoProbeChoice;
         AutoProbeToggle.IsOn = _autoProbe;
         _unloadProbeAfterTrace = StudioProbeUnload.Load();
         UnloadProbeToggle.IsOn = _unloadProbeAfterTrace;

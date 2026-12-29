@@ -104,8 +104,9 @@ public sealed partial class MainWindow : Window
         UpdateTraceStimulusHint();
         // Уход из ручного режима снимает зонд (запись останавливается внутри).
         if (previousMode == TraceStimulusMode.Custom && _traceStimulusMode != TraceStimulusMode.Custom)
-            _ = CustomDeactivateAsync();
-        UpdateTraceButtonState();
+            _ = CustomDeactivateAsync("Trace_StopManual");
+        // Авто-трассировка выключена и заблокирована в ручном режиме.
+        ApplyAutoProbeForMode();
         if (_probe is not null)
             _probe.MoveCursorAwayOnLock = _autoProbe;
         StudioLog.Info($"trace stimulus mode={_traceStimulusMode}");
