@@ -296,9 +296,18 @@ Before the first patch `ShellSurfacePanelRegistry` gets property indices from `I
    a second registry enumeration (C1); `blockMs` is published to the `doinit` line,
    WndCompat reports `preMs`/`midMs` gaps, and the AttachExisting chain carries
    cross-process tick stamps (`attachExPost` → `attachExGui` → IXDE `tick`) (DIAG-5).
+   Round 3 (S3b + log preconnect): `DllMain` no longer creates the watcher starter
+   thread — it creates a gate event and queues threadpool work that waits on the
+   gate (signaled at the end of attach), with the S3 starter thread kept as the
+   R12 fallback if queueing fails; the worker also pre-warms the log client
+   (`GlassLogClient::Preconnect`), as do the `WndCompat`/`UICompat` `DllMain`
+   starter threads, so the first `DebugLog` in `Initialize` no longer pays the
+   log-worker thread creation (~500 ms in a cold SEH). `guardMs`/`beginLogMs`
+   join the `doinit` line (DIAG-6).
 3. Bootstrap / DoInitialize: UICompat eager; **GlassCore skip**. DllMain starts the
-   attach watcher on a starter thread outside the loader lock, so a cold SEH (~0.9 s
-   watcher cost) returns from DllMain in ms while the watcher catches up in parallel;
+   attach watcher outside the loader lock (S3b gate event + threadpool work;
+   S3 starter thread only as fallback), so a cold SEH (~0.9 s watcher cost)
+   returns from DllMain in ms while the watcher catches up in parallel;
    losing the race to the GUI thread is the normal early-return (DoInitialize writes
    the ActiveGui slot itself). The `doinit` line duplicates the DllMain/watcher/bootstrap
    vitals (`dllmainMs`, `watcherMs`, `ewCheckMs`/`ewSlotMs`/`ewCreateMs`, `initMs`) because
