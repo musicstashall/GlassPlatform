@@ -300,10 +300,13 @@ public sealed partial class MainWindow : Window
             return;
         row ??= _selectedTraceLogRow;
         var hasSnapshot = HasTraceSnapshot();
-        TraceEmptyText.Visibility = hasSnapshot ? Visibility.Collapsed : Visibility.Visible;
+        // Во время записи список показывается сразу, даже пока строк нет:
+        // иначе он появился бы только после деактивации.
+        var showList = hasSnapshot || _customCapturing;
+        TraceEmptyText.Visibility = showList ? Visibility.Collapsed : Visibility.Visible;
         TraceThreadTabView.Visibility = hasSnapshot && _traceView == TraceViewKind.Tree ? Visibility.Visible : Visibility.Collapsed;
         if (TraceFlatHost is not null)
-            TraceFlatHost.Visibility = hasSnapshot && _traceView == TraceViewKind.Flat ? Visibility.Visible : Visibility.Collapsed;
+            TraceFlatHost.Visibility = showList && _traceView == TraceViewKind.Flat ? Visibility.Visible : Visibility.Collapsed;
         CallCard.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
         CallParamsList.Visibility = Visibility.Visible;
         // Новый выбранный вызов перестраивает строки карточки: анимацию

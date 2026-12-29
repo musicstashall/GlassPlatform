@@ -356,43 +356,92 @@
                         <local:ThreadTabHost x:Name="TraceThreadTabView" Grid.Row="1" Visibility="Collapsed"
                                  SelectionChanged="TraceThreadTabView_SelectionChanged"
                                  TabCloseRequested="TraceThreadTabView_TabCloseRequested" />
-                        <!-- Плоский живой список: строки добавляются без пересборки дерева -->
+                        <!-- Плоский живой список: строки добавляются без пересборки дерева.
+                             Оформление как у дерева: шапка, полоса чередования, разделители колонок. -->
                         <Grid x:Name="TraceFlatHost" Grid.Row="1" Visibility="Collapsed">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
-                            <Grid Margin="8,0,8,4" ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="64" />
-                                    <ColumnDefinition Width="110" />
-                                    <ColumnDefinition Width="200" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="90" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="#" Style="{StaticResource HintStyle}" />
-                                <TextBlock Grid.Column="1" Text="Time" Style="{StaticResource HintStyle}" />
-                                <TextBlock Grid.Column="2" Text="Caller" Style="{StaticResource HintStyle}" />
-                                <TextBlock Grid.Column="3" Text="API" Style="{StaticResource HintStyle}" />
-                                <TextBlock Grid.Column="4" Text="Thread" Style="{StaticResource HintStyle}" />
-                            </Grid>
+                            <Border Margin="0" CornerRadius="4,4,0,0" Padding="0,2"
+                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                <Grid x:Name="TraceFlatHeader">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="44" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="92" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="132" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="90" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="TraceFlatHeaderNumber" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Right"
+                                               VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <Border Grid.Column="1">
+                                        <Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                    </Border>
+                                    <TextBlock x:Name="TraceFlatHeaderTime" Grid.Column="2" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                    <Border Grid.Column="3">
+                                        <Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                    </Border>
+                                    <TextBlock x:Name="TraceFlatHeaderModule" Grid.Column="4" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                    <Border Grid.Column="5">
+                                        <Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                    </Border>
+                                    <TextBlock x:Name="TraceFlatHeaderApi" Grid.Column="6" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                    <Border Grid.Column="7">
+                                        <Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                    </Border>
+                                    <TextBlock x:Name="TraceFlatHeaderThread" Grid.Column="8" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
                             <ListView x:Name="TraceFlatList" Grid.Row="1" SelectionMode="Single"
-                                      SelectionChanged="TraceFlatList_SelectionChanged" BorderThickness="0" Padding="0">
+                                      SelectionChanged="TraceFlatList_SelectionChanged" BorderThickness="0" Padding="0,0,0,18"
+                                      Background="Transparent" HorizontalContentAlignment="Stretch">
+                                <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem">
+                                        <Setter Property="Padding" Value="0" />
+                                        <Setter Property="Margin" Value="0" />
+                                        <Setter Property="MinHeight" Value="28" />
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                                    </Style>
+                                </ListView.ItemContainerStyle>
                                 <ListView.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid ColumnSpacing="8" Padding="8,2">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="64" />
-                                                <ColumnDefinition Width="110" />
-                                                <ColumnDefinition Width="200" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="90" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="{Binding NumberText}" Style="{StaticResource MonoStyle}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Grid.Column="1" Text="{Binding TimeText}" Style="{StaticResource MonoStyle}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Grid.Column="2" Text="{Binding Caller}" Style="{StaticResource MonoStyle}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Grid.Column="3" Text="{Binding ApiText}" Style="{StaticResource MonoStyle}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Grid.Column="4" Text="{Binding ThreadText}" Style="{StaticResource MonoStyle}" TextTrimming="CharacterEllipsis" />
+                                        <Grid Height="28">
+                                            <Border Background="{ThemeResource SubtleFillColorTertiaryBrush}" Visibility="{Binding StripeVisibility}" />
+                                            <Grid ColumnSpacing="0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="44" />
+                                                    <ColumnDefinition Width="6" />
+                                                    <ColumnDefinition Width="92" />
+                                                    <ColumnDefinition Width="6" />
+                                                    <ColumnDefinition Width="132" />
+                                                    <ColumnDefinition Width="6" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="6" />
+                                                    <ColumnDefinition Width="90" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding NumberText}" FontSize="12" VerticalAlignment="Center"
+                                                           TextAlignment="Right" Margin="0,0,8,0" />
+                                                <Border Grid.Column="1"><Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" /></Border>
+                                                <TextBlock Grid.Column="2" Text="{Binding TimeText}" FontSize="11"
+                                                           FontFamily="Cascadia Mono, Consolas" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                <Border Grid.Column="3"><Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" /></Border>
+                                                <TextBlock Grid.Column="4" Text="{Binding Caller}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                <Border Grid.Column="5"><Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" /></Border>
+                                                <TextBlock Grid.Column="6" Text="{Binding ApiText}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                <Border Grid.Column="7"><Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" /></Border>
+                                                <TextBlock Grid.Column="8" Text="{Binding ThreadText}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            </Grid>
                                         </Grid>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>

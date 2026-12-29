@@ -1,3 +1,5 @@
+using Microsoft.UI.Xaml;
+
 namespace GlassUIStudio.Services;
 
 // Строка плоского вида трассы: неизменяемая, без дерева и без INotifyPropertyChanged.
@@ -11,4 +13,5 @@ public sealed record TraceFlatRow(
     string Caller,
     string ApiText,
     string ThreadText,
+    Visibility StripeVisibility,
     TraceRawEntry Raw);

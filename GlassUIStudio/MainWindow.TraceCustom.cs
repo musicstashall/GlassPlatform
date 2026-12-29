@@ -283,6 +283,7 @@ public sealed partial class MainWindow
         if (batch.GapCount > 0)
             _customOverflow = true;
         var anchor = _customAnchor ?? TraceLogTimeAnchor.Capture();
+        var wasEmpty = _flatTraceRows.Count == 0;
         var limitHit = false;
         foreach (var entry in batch.Entries)
         {
@@ -294,6 +295,8 @@ public sealed partial class MainWindow
             _customRaw.Add(entry);
             _flatTraceRows.Add(MakeFlatRow(_customRaw.Count, entry, anchor));
         }
+        if (wasEmpty && _flatTraceRows.Count > 0)
+            UpdateTraceUiState();
         UpdateCustomStatus();
         if (!_customCapturing || _customStopRequested)
             return;
@@ -350,6 +353,14 @@ public sealed partial class MainWindow
     {
         if (TraceFlatList is not null && !ReferenceEquals(TraceFlatList.ItemsSource, _flatTraceRows))
             TraceFlatList.ItemsSource = _flatTraceRows;
+        if (TraceFlatHeaderNumber is not null)
+        {
+            TraceFlatHeaderNumber.Text = T("Log_ColNumber");
+            TraceFlatHeaderTime.Text = T("Log_ColTime");
+            TraceFlatHeaderModule.Text = T("Log_ColModule");
+            TraceFlatHeaderApi.Text = T("Log_ColApi");
+            TraceFlatHeaderThread.Text = T("Log_ColThread");
+        }
     }
 
     private static TraceFlatRow MakeFlatRow(int number, TraceRawEntry entry, TraceLogTimeAnchor anchor) =>
@@ -359,6 +370,7 @@ public sealed partial class MainWindow
             string.IsNullOrEmpty(entry.Caller) ? "—" : entry.Caller,
             FormatTraceLogApi(entry),
             entry.ThreadId.ToString(CultureInfo.InvariantCulture),
+            (number & 1) == 0 ? Visibility.Visible : Visibility.Collapsed,
             entry);
 
     // Плоский список для уже собранной трассы (после записи или для
@@ -424,7 +436,10 @@ public sealed partial class MainWindow
                 if (ReferenceEquals(_treeRawBuilt, raw))
                     _traceView = TraceViewKind.Tree;
                 else
+                {
                     await RefreshTraceLog(raw); // RefreshTraceLog выставит Tree и _treeRawBuilt
+                    await WaitForActiveTraceTreeBuiltAsync();
+                }
             }
             else
             {
@@ -445,6 +460,27 @@ public sealed partial class MainWindow
             ApplyTraceViewVisibility();
             UpdateTraceButtonState();
         }
+    }
+
+    // Дерево материализуется асинхронно: TreeView появляется на проходе
+    // раскладки, узлы строятся по Loaded/LayoutUpdated с низким приоритетом.
+    // Шторку снимаем только после того, как дерево активной вкладки построено,
+    // иначе на короткое время видна пустая область.
+    private async Task WaitForActiveTraceTreeBuiltAsync(int timeoutMs = 5000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (Environment.TickCount64 < deadline)
+        {
+            var thread = GetActiveTraceThread();
+            if (thread is null || thread.RootRows.Count == 0)
+                return;
+            var tree = FindTraceLogTrees(thread).FirstOrDefault(candidate => candidate.IsLoaded);
+            if (tree is not null && tree.RootNodes.Count > 0)
+                return;
+            TraceThreadTabView.UpdateLayout();
+            await Task.Delay(16);
+        }
+        StudioLog.Warn("trace tree build wait timed out; showing the view anyway");
     }
 
     // Видимость списков: «Плоский» и «Дерево» взаимоисключающи, карточка
