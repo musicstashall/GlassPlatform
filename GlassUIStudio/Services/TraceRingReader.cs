@@ -84,7 +84,10 @@ public sealed class TraceRingReader
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                Pump();
+                // Догоняем кольцо без паузы, пока есть непрочитанное: иначе при
+                // потоке выше одного батча за опрос кольцо (16384) переполняется.
+                if (Pump())
+                    continue;
                 try
                 {
                     await Task.Delay(_pollMs, ct).ConfigureAwait(true);
@@ -102,7 +105,8 @@ public sealed class TraceRingReader
         }
     }
 
-    private void Pump()
+    // Возвращает true, если в кольце остались непрочитанные записи.
+    private bool Pump()
     {
         long total = _session.TraceCountRaw;
         var reset = false;
@@ -127,7 +131,7 @@ public sealed class TraceRingReader
         {
             if (reset)
                 BatchReady?.Invoke(new TraceRingBatch(Array.Empty<TraceRawEntry>(), total, _session.TraceHeadRaw, 0, true));
-            return;
+            return false;
         }
         var toRead = (int)Math.Min(available, _maxBatch);
         IReadOnlyList<TraceRawEntry> entries;
@@ -140,9 +144,10 @@ public sealed class TraceRingReader
             // Секция могла исчезнуть вместе с процессом цели; подписчик
             // получит Faulted при следующей проверке живости.
             StudioLog.Warn("trace ring read failed: " + ex.Message);
-            return;
+            return false;
         }
         _consumedTotal += toRead;
         BatchReady?.Invoke(new TraceRingBatch(entries, total, _session.TraceHeadRaw, gap, reset));
+        return _consumedTotal < total;
     }
 }

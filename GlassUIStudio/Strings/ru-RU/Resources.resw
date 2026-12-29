@@ -170,7 +170,6 @@
   <data name="Trace_ViewFlat" xml:space="preserve"><value>Плоский</value></data>
   <data name="Trace_ViewTree" xml:space="preserve"><value>Дерево</value></data>
   <data name="Trace_ViewRebuilding" xml:space="preserve"><value>Перестройка вида…</value></data>
-  <data name="Trace_ViewRebuildEta" xml:space="preserve"><value>Осталось около {0} с</value></data>
   <data name="Trace_CustomActivate" xml:space="preserve"><value>Активировать зонд</value></data>
   <data name="Trace_CustomDeactivate" xml:space="preserve"><value>Деактивировать зонд</value></data>
   <data name="Trace_CaptureStatusActive" xml:space="preserve"><value>Зонд активен · записей: {0}</value></data>
