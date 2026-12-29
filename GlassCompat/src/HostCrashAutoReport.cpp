@@ -1,5 +1,6 @@
 #include "CompatPch.h"
 #include "HostCrashAutoReport.h"
+#include "UpdateCheckState.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -1132,24 +1133,13 @@ namespace
         if (st != ERROR_SUCCESS || type != REG_BINARY || cb < sizeof(buffer))
             return false;
 
-        auto u32At = [&](size_t off) -> uint32_t {
-            uint32_t v = 0;
-            for (int i = 3; i >= 0; --i)
-                v = (v << 8) | buffer[off + static_cast<size_t>(i)];
-            return v;
-        };
-        auto u64At = [&](size_t off) -> ULONGLONG {
-            ULONGLONG v = 0;
-            for (int i = 7; i >= 0; --i)
-                v = (v << 8) | buffer[off + static_cast<size_t>(i)];
-            return v;
-        };
-        if (u32At(0) != 1)
+        Shared::UpdateCheckState::State state;
+        if (!Shared::UpdateCheckState::TryParse(buffer, cb, state))
             return false;
 
-        glassFt = u64At(8);
-        openGlassFt = u64At(16);
-        secureUxFt = u64At(24);
+        glassFt = static_cast<ULONGLONG>(state.stamps[Shared::UpdateCheckState::StampGlass]);
+        openGlassFt = static_cast<ULONGLONG>(state.stamps[Shared::UpdateCheckState::StampOpenGlass]);
+        secureUxFt = static_cast<ULONGLONG>(state.stamps[Shared::UpdateCheckState::StampSecureUxTheme]);
         return true;
     }
 

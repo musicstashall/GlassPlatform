@@ -14,7 +14,8 @@ namespace GlassSettings.Core.Registry;
 /// канал OpenGlass) остаются отдельными ключами-нагрузкой.
 ///
 /// Та же структура читается/пишется GlassSettings.Native и предфильтром хоста платформы
-/// (смещения полей фиксированы версией=1). Миграций нет: отсутствующая структура —
+/// (единое определение раскладки — GlassShared/include/UpdateCheckState.h; эта запись —
+/// managed-зеркало). Миграций нет: отсутствующая структура —
 /// значит, ещё не проверяли (метки 0, флаги вычисляются из фактических pending).
 /// </summary>
 public readonly record struct UpdateCheckState(

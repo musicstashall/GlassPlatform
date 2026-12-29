@@ -277,6 +277,9 @@
     <ClInclude Include="include\PlatformPresenceState.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="include\UpdateCheckState.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="include\InjectProcessMap.h">
       <Filter>include</Filter>
     </ClInclude>

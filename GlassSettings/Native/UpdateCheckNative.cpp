@@ -3,6 +3,7 @@
 #endif
 
 #include "NativeHost.h"
+#include "UpdateCheckState.h"
 
 #include <winhttp.h>
 #include <msi.h>
@@ -346,55 +347,36 @@ namespace
     }
 
     // ---------- Консолидированное состояние проверок (UpdateCheckState) ----------
-    // REG_BINARY, 32 байта little-endian: u32 версия=1, u32 флаги продуктов,
-    // i64 метки последней успешной проверки (FILETIME): Glass/OpenGlass/SecureUxTheme.
-    // Биты флагов: 0 комплект, 1 platform64, 2 platform32, 3 settings64,
-    // 4 settings32, 5 OpenGlass, 6 SecureUxTheme.
-    // Зеркало в managed: GlassSettingsRegistry.UpdateCheckState.
-    struct UpdateCheckStateNative
-    {
-        uint32_t version = 0;
-        uint32_t flags = 0;
-        int64_t stamps[3] = { 0, 0, 0 }; // 0 Glass, 1 OpenGlass, 2 SecureUxTheme
-    };
+    // Раскладка — GlassShared/include/UpdateCheckState.h (единственное определение
+    // для Native и хоста; managed-зеркало — GlassSettingsRegistry.UpdateCheckState).
+    using UpdateCheckStateNative = Shared::UpdateCheckState::State;
 
-    constexpr uint32_t kUpdateFlagBundle = 1u << 0;
-    constexpr uint32_t kUpdateFlagPlatform64 = 1u << 1;
-    constexpr uint32_t kUpdateFlagPlatform32 = 1u << 2;
-    constexpr uint32_t kUpdateFlagSettings64 = 1u << 3;
-    constexpr uint32_t kUpdateFlagSettings32 = 1u << 4;
-    constexpr uint32_t kUpdateFlagOpenGlass = 1u << 5;
-    constexpr uint32_t kUpdateFlagSecureUxTheme = 1u << 6;
+    constexpr uint32_t kUpdateFlagBundle = Shared::UpdateCheckState::kFlagBundle;
+    constexpr uint32_t kUpdateFlagPlatform64 = Shared::UpdateCheckState::kFlagPlatform64;
+    constexpr uint32_t kUpdateFlagPlatform32 = Shared::UpdateCheckState::kFlagPlatform32;
+    constexpr uint32_t kUpdateFlagSettings64 = Shared::UpdateCheckState::kFlagSettings64;
+    constexpr uint32_t kUpdateFlagSettings32 = Shared::UpdateCheckState::kFlagSettings32;
+    constexpr uint32_t kUpdateFlagOpenGlass = Shared::UpdateCheckState::kFlagOpenGlass;
+    constexpr uint32_t kUpdateFlagSecureUxTheme = Shared::UpdateCheckState::kFlagSecureUxTheme;
 
-    constexpr int kStampGlass = 0;
-    constexpr int kStampOpenGlass = 1;
-    constexpr int kStampSecureUxTheme = 2;
+    constexpr int kStampGlass = Shared::UpdateCheckState::StampGlass;
+    constexpr int kStampOpenGlass = Shared::UpdateCheckState::StampOpenGlass;
+    constexpr int kStampSecureUxTheme = Shared::UpdateCheckState::StampSecureUxTheme;
 
     bool ReadUpdateCheckStateNative(UpdateCheckStateNative& out)
     {
         DWORD type = 0;
         std::vector<BYTE> bytes;
-        if (!ReadSettingBytes(L"UpdateCheckState", type, bytes) || type != REG_BINARY || bytes.size() < 32)
+        if (!ReadSettingBytes(L"UpdateCheckState", type, bytes) || type != REG_BINARY)
             return false;
-        uint32_t version = 0;
-        std::memcpy(&version, bytes.data(), sizeof(version));
-        if (version != 1)
-            return false;
-        out.version = version;
-        std::memcpy(&out.flags, bytes.data() + sizeof(uint32_t), sizeof(uint32_t));
-        for (int i = 0; i < 3; ++i)
-            std::memcpy(&out.stamps[i], bytes.data() + 8 + i * sizeof(int64_t), sizeof(int64_t));
-        return true;
+        return Shared::UpdateCheckState::TryParse(bytes.data(), bytes.size(), out);
     }
 
     void WriteUpdateCheckStateNative(const UpdateCheckStateNative& state)
     {
-        std::vector<BYTE> bytes(32, 0);
-        std::memcpy(bytes.data(), &state.version, sizeof(uint32_t));
-        std::memcpy(bytes.data() + sizeof(uint32_t), &state.flags, sizeof(uint32_t));
-        for (int i = 0; i < 3; ++i)
-            std::memcpy(bytes.data() + 8 + i * sizeof(int64_t), &state.stamps[i], sizeof(int64_t));
-        WriteSettingBinary(L"UpdateCheckState", bytes);
+        BYTE buffer[Shared::UpdateCheckState::kByteCount]{};
+        Shared::UpdateCheckState::Serialize(state, buffer);
+        WriteSettingBinary(L"UpdateCheckState", std::vector<BYTE>(buffer, buffer + sizeof(buffer)));
     }
 
     // Состояние из структуры; миграций нет: отсутствует структура — значит, ещё не проверяли.
@@ -403,7 +385,7 @@ namespace
         UpdateCheckStateNative state;
         if (ReadUpdateCheckStateNative(state))
             return state;
-        state.version = 1;
+        state.version = Shared::UpdateCheckState::kVersion;
         return state;
     }
 
