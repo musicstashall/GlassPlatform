@@ -294,6 +294,8 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     // ячейка — elbow immediate parent с верхним/нижним сегментами.
     public IReadOnlyList<TraceLogGuideCell> Guides { get; set; } = [];
     public ObservableCollection<TraceLogRowViewModel> Children { get; } = [];
+    // Родитель в сырой иерархии (null у корней): для раскрытия предков при поиске.
+    internal TraceLogRowViewModel? Parent { get; set; }
     internal TreeViewNode? NativeNode { get; set; }
     internal TraceThreadLogViewModel? Owner { get; set; }
 
@@ -373,6 +375,8 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
     public List<TraceLogNode> Roots { get; } = [];
     public ObservableCollection<TraceLogRowViewModel> RootRows { get; } = [];
     public ObservableCollection<TraceLogRowViewModel> Rows { get; } = [];
+    // Видимые строки дерева (см. TraceVisibleRows): источник для виртуализированного списка.
+    public TraceVisibleRowList VisibleRows { get; } = new();
     private double _contentWidth;
     public double ContentWidth
     {

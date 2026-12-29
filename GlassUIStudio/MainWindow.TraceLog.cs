@@ -1465,6 +1465,7 @@ public sealed partial class MainWindow : Window
             thread.RootRows.Add(row);
         }
         RenumberTraceRows(thread);
+        TraceVisibleRows.Rebuild(thread);
         UpdateTraceContentWidth(thread);
     }
 
@@ -1537,6 +1538,9 @@ public sealed partial class MainWindow : Window
                 : guides,
         };
         node.ViewRow = row;
+        // Раскрыты только корни: глубже строки свёрнуты по умолчанию (см. TraceTreeExpandedLevels).
+        if (node.HasChildren)
+            node.Expanded = ancestors.Count < TraceTreeExpandedLevels;
         thread.Rows.Add(row);
 
         var childAncestors = new List<bool>(ancestors) { !isLast };
@@ -1545,6 +1549,7 @@ public sealed partial class MainWindow : Window
             var child = BuildTraceLogRow(thread, node.Children[i],
                 isLast: i == node.Children.Count - 1,
                 ancestors: childAncestors, inheritedSession: session, options: options);
+            child.Parent = row;
             row.Children.Add(child);
         }
         return row;
