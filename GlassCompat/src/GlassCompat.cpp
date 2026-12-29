@@ -197,6 +197,16 @@ namespace
 
     // ---------------- Утилиты ----------------
 
+    // S6: mode-hint хоста через параметр bootstrap-потока (param = mode+1;
+    // 0/nullptr = hint нет). Пишет GlassCompat_RemoteBootstrap, потребляет
+    // первый ReadModeFromRegistry (exchange в -1 — одноразово).
+    std::atomic<int> g_bootstrapModeHint{-1};
+    // C1: resolved mode ЭТОГО процесса (hint или полный путь); Reload обновляет.
+    // Повторный ReadModeFromRegistry не платит второй RegEnum.
+    std::atomic<int> g_cachedMode{-1};
+
+    // Читает режим из реестра (AttachList), используя имя текущего exe.
+    // Заменяет старый ReadModeForPid, который зависел от GlassPlatform.
     static Shared::InjectionMode ReadModeFromRegistry()
     {
         static GlassOnce s_initFlag;
@@ -733,16 +743,6 @@ namespace GlassCompat::Detail
             pid, Shared::InjectProcessMap::DiagLoader, false);
     }
 
-    // S6: mode-hint хоста через параметр bootstrap-потока (param = mode+1;
-    // 0/nullptr = hint нет). Пишет GlassCompat_RemoteBootstrap, потребляет
-    // первый ReadModeFromRegistry (exchange в -1 — одноразово).
-    std::atomic<int> g_bootstrapModeHint{-1};
-    // C1: resolved mode ЭТОГО процесса (hint или полный путь); Reload обновляет.
-    // Повторный ReadModeFromRegistry не платит второй RegEnum.
-    std::atomic<int> g_cachedMode{-1};
-
-    // Читает режим из реестра (AttachList), используя имя текущего exe.
-    // Заменяет старый ReadModeForPid, который зависел от GlassPlatform.
     void ReloadAttachListFromRegistry() noexcept
     {
         AttachList::Initialize();
