@@ -363,9 +363,10 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
-                            <Border Margin="0" CornerRadius="4,4,0,0" Padding="0,2"
+                            <Border Margin="0" CornerRadius="4,4,0,0" Padding="0"
                                     Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-                                <Grid x:Name="TraceFlatHeader">
+                                <!-- Высота заголовка = высоте строки плоского списка (28). -->
+                                <Grid x:Name="TraceFlatHeader" Height="28" MinHeight="28">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="44" />
                                         <ColumnDefinition Width="6" />
