@@ -465,8 +465,7 @@ public sealed partial class MainWindow
         _traceAnalysisRunning = true;
         UpdateTraceButtonState();
         ShowTraceViewOverlay(T("Trace_ViewRebuilding"));
-        var rebuildWatch = System.Diagnostics.Stopwatch.StartNew();
-        IProgress<double> progress = new Progress<double>(fraction => ReportTraceViewProgress(fraction, rebuildWatch));
+        IProgress<double> progress = new Progress<double>(ReportTraceViewProgress);
         progress.Report(0);
         try
         {
@@ -479,7 +478,7 @@ public sealed partial class MainWindow
                 else
                 {
                     await RefreshTraceLog(raw, progress: progress); // RefreshTraceLog выставит Tree и _treeRawBuilt
-                    await WaitForActiveTraceTreeBuiltAsync();
+                    await WaitForActiveTraceTreeBuiltAsync(progress: progress);
                     progress.Report(1);
                 }
             }
@@ -516,43 +515,20 @@ public sealed partial class MainWindow
         TraceViewOverlay.Visibility = Visibility.Visible;
     }
 
-    // Доля работы (0..1) -> полоска и оценка оставшегося времени: прошедшее
-    // время, пересчитанное на оставшуюся долю. Первые 2% — оценки ещё нет.
-    private void ReportTraceViewProgress(double fraction, System.Diagnostics.Stopwatch watch)
+    // Доля работы (0..1) -> только полоска; текст вида не меняется.
+    private void ReportTraceViewProgress(double fraction)
     {
         if (TraceViewProgressBar is null)
             return;
-        fraction = Math.Clamp(fraction, 0, 1);
-        TraceViewProgressBar.Value = fraction * 100;
-        var baseText = T("Trace_ViewRebuilding");
-        string tail;
-        if (fraction >= 1)
-            tail = "";
-        else if (fraction >= 0.95)
-            tail = T("Trace_ViewFinishing");
-        else if (fraction < 0.02)
-            tail = T("Trace_ViewEstimating");
-        else
-        {
-            var remaining = watch.Elapsed.TotalSeconds * (1 - fraction) / fraction;
-            tail = F("Trace_ViewRemaining", Math.Max(1, Math.Ceiling(remaining)));
-        }
-        TraceViewProgressText.Text = tail.Length == 0 ? baseText : $"{baseText} · {tail}";
-    }
-
-    private void HideTraceViewOverlay()
-    {
-        if (TraceViewOverlay is null)
-            return;
-        TraceViewProgressRing.IsActive = false;
-        TraceViewOverlay.Visibility = Visibility.Collapsed;
+        TraceViewProgressBar.Value = Math.Clamp(fraction, 0, 1) * 100;
     }
 
     // Дерево материализуется асинхронно: TreeView появляется на проходе
     // раскладки, узлы строятся по Loaded/LayoutUpdated с низким приоритетом.
     // Шторку снимаем только после того, как дерево активной вкладки построено,
     // иначе на короткое время видна пустая область.
-    private async Task WaitForActiveTraceTreeBuiltAsync(int timeoutMs = 5000)
+    // Ожидание: полоска идёт от 85% до 100% по доле уже построенных корней дерева.
+    private async Task WaitForActiveTraceTreeBuiltAsync(int timeoutMs = 5000, IProgress<double>? progress = null)
     {
         var deadline = Environment.TickCount64 + timeoutMs;
         while (Environment.TickCount64 < deadline)
@@ -563,6 +539,8 @@ public sealed partial class MainWindow
             var tree = FindTraceLogTrees(thread).FirstOrDefault(candidate => candidate.IsLoaded);
             if (tree is not null && tree.RootNodes.Count > 0)
                 return;
+            if (tree is not null)
+                progress?.Report(0.85 + 0.15 * Math.Min(1.0, (double)tree.RootNodes.Count / thread.RootRows.Count));
             TraceThreadTabView.UpdateLayout();
             await Task.Delay(16);
         }

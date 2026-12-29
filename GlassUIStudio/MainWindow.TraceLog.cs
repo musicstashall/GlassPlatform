@@ -127,6 +127,12 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // Координаты перетаскивания — относительно корня окна. Заголовок дерева
+    // находится в ScrollViewer и сам сдвигается (смещение прокрутки и MinWidth
+    // меняются на каждом шаге), поэтому его собственные координаты не годятся:
+    // граница колонки отставала от указателя и уезжала дальше, чем ширина.
+    private UIElement? DragRootElement() => Content as UIElement;
+
     private void LogColumnHeader_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         if (sender is not Border { Tag: string kind } border ||
@@ -134,7 +140,7 @@ public sealed partial class MainWindow : Window
             return;
         _dragLogColumn = kind;
         _dragLogHeader = header;
-        _dragLogStartX = e.GetCurrentPoint(header).Position.X;
+        _dragLogStartX = e.GetCurrentPoint(DragRootElement()).Position.X;
         _dragLogStartWidth = kind switch
         {
             "number" => _logNumberWidth,
@@ -155,7 +161,7 @@ public sealed partial class MainWindow : Window
     {
         if (_dragLogColumn is null || _dragLogHeader is null)
             return;
-        var dx = e.GetCurrentPoint(_dragLogHeader).Position.X - _dragLogStartX;
+        var dx = e.GetCurrentPoint(DragRootElement()).Position.X - _dragLogStartX;
         var min = _dragLogColumn switch { "number" => 32d, "time" => 60d, _ => 60d };
         // Ширину не ограничиваем вьюпортом заголовка: суммарная ширина
         // уходит в горизонтальную прокрутку списка (заголовок следует за ней).
@@ -539,7 +545,7 @@ public sealed partial class MainWindow : Window
             // Первый проход по записям — основной объём работы: отчёт о прогрессе
             // (0..0.9) раз в 4096 записей для оценки оставшегося времени.
             if ((i & 4095) == 0)
-                progress?.Report(0.9 * i / count);
+                progress?.Report(0.75 * i / count);
             var entry = raw[i];
             var threadSessions = ActiveList(entry.ThreadId);
             if (IsTraceSessionOpener(entry.Api) && entry.Hdc != 0)
@@ -1137,8 +1143,9 @@ public sealed partial class MainWindow : Window
         // Дерево построено по этой трассе: вид — дерево, повторная сборка не нужна.
         _traceView = TraceViewKind.Tree;
         _treeRawBuilt = raw;
+        progress?.Report(0.75);
         ApplyTraceLogProjection(projection);
-        progress?.Report(0.95);
+        progress?.Report(0.85);
         _currentTraceRaw = raw;
         StudioLog.Info($"trace log applied ms={applyWatch.ElapsedMilliseconds}");
     }

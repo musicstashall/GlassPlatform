@@ -174,7 +174,4 @@
   <data name="Trace_StopOverflow" xml:space="preserve"><value>кольцо переполнено: часть вызовов потеряна</value></data>
   <data name="Trace_StopTargetGone" xml:space="preserve"><value>процесс цели завершился</value></data>
   <data name="Log_ColThread" xml:space="preserve"><value>Поток</value></data>
-  <data name="Trace_ViewRemaining" xml:space="preserve"><value>осталось ~{0} с</value></data>
-  <data name="Trace_ViewEstimating" xml:space="preserve"><value>оценка времени…</value></data>
-  <data name="Trace_ViewFinishing" xml:space="preserve"><value>завершение…</value></data>
 </root>

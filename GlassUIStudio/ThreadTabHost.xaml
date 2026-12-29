@@ -104,9 +104,11 @@
                                                           VerticalScrollBarVisibility="Disabled"
                                                           HorizontalScrollMode="Enabled"
                                                           VerticalScrollMode="Disabled">
-                                                <Border Margin="0" CornerRadius="4,4,0,0" Padding="0,2"
+                                                <Border Margin="0" CornerRadius="4,4,0,0" Padding="0"
                                                         Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-                                                    <Grid Tag="LogHeaderGrid" MinWidth="{x:Bind ContentWidth, Mode=OneWay}">
+                                                    <!-- Высота заголовка = высоте строки дерева (28). -->
+                                                    <Grid Tag="LogHeaderGrid" Height="28" MinHeight="28"
+                                                          MinWidth="{x:Bind ContentWidth, Mode=OneWay}">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="44" />
                                                         <ColumnDefinition Width="6" />
