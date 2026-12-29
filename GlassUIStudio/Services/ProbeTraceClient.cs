@@ -362,6 +362,14 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
         set { if (_header != value) { _header = value; OnPropertyChanged(); } }
     }
 
+    // Закрытие вкладки потока (кнопка на вкладке) — выключено во время записи.
+    private bool _canClose = true;
+    public bool CanClose
+    {
+        get => _canClose;
+        set { if (_canClose != value) { _canClose = value; OnPropertyChanged(); } }
+    }
+
     public List<TraceLogNode> Roots { get; } = [];
     public ObservableCollection<TraceLogRowViewModel> RootRows { get; } = [];
     public ObservableCollection<TraceLogRowViewModel> Rows { get; } = [];
