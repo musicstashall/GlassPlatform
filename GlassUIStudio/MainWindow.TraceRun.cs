@@ -306,7 +306,7 @@ public sealed partial class MainWindow : Window
             SetTraceAnalysisProgress(78);
             await RefreshTraceLog(raw, activateStudioBeforeAnalysis: !platformPresent);
             SetTraceAnalysisProgress(96);
-            StudioLog.Info($"trace log projection: raw={raw.Count} rows={TraceThreads.Sum(thread => GetVisibleTraceRows(thread).Count)} threads={TraceThreads.Count}");
+            StudioLog.Info($"trace log projection: raw={raw.Count} rows={TraceThreads.Sum(thread => thread.VisibleRows.Count)} threads={TraceThreads.Count}");
             StudioLog.Info($"trace result: events={events.Count} " +
                            string.Join("; ", events.Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
             SetTraceAnalysisProgress(100);

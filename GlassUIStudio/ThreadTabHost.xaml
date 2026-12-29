@@ -10,9 +10,11 @@
              лежал в MainWindow.xaml, применение шаблона падало с E_FAIL на первом
              измерении презентера. -->
         <!-- Trace log uses explicit visual levels instead of the stock
-             TreeViewItem indentation and chevron columns. This keeps the
-             improvised LogHeaderGrid and every resizable column aligned. -->
-        <Style x:Key="TraceLogTreeItemStyle" TargetType="TreeViewItem">
+             item indentation and chevron columns. This keeps the
+             improvised LogHeaderGrid and every resizable column aligned.
+             Selection is shown by the row template's HighlightBrush overlay,
+             so the container template carries no selection visuals of its own. -->
+        <Style x:Key="TraceLogListItemStyle" TargetType="ListViewItem">
             <Setter Property="Padding" Value="0" />
             <Setter Property="Margin" Value="0" />
             <Setter Property="MinWidth" Value="0" />
@@ -24,7 +26,7 @@
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Template">
                 <Setter.Value>
-                    <ControlTemplate TargetType="TreeViewItem">
+                    <ControlTemplate TargetType="ListViewItem">
                         <Grid x:Name="ContentPresenterGrid"
                               Background="{TemplateBinding Background}"
                               BorderBrush="{TemplateBinding BorderBrush}"
@@ -34,41 +36,33 @@
                                     <VisualState x:Name="Normal" />
                                     <VisualState x:Name="PointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource TreeViewItemBackgroundPointerOver}" />
+                                            <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource ListViewItemBackgroundPointerOver}" />
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
                                         <VisualState.Setters>
-                                            <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource TreeViewItemBackgroundPressed}" />
+                                            <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource ListViewItemBackgroundPressed}" />
                                         </VisualState.Setters>
                                     </VisualState>
-                                    <VisualState x:Name="Selected">
-                                        <VisualState.Setters>
-                                            <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource TreeViewItemBackgroundSelected}" />
-                                        </VisualState.Setters>
-                                    </VisualState>
-                                    <VisualState x:Name="Disabled" />
+                                    <!-- Selected states stay transparent: the row
+                                         template draws the selection border itself
+                                         (HighlightBrush overlay). -->
+                                    <VisualState x:Name="Selected" />
                                     <VisualState x:Name="PointerOverSelected">
                                         <VisualState.Setters>
-                                            <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource TreeViewItemBackgroundSelectedPointerOver}" />
+                                            <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource ListViewItemBackgroundPointerOver}" />
                                         </VisualState.Setters>
                                     </VisualState>
-                                    <VisualState x:Name="PressedSelected">
-                                        <VisualState.Setters>
-                                            <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource TreeViewItemBackgroundSelectedPressed}" />
-                                        </VisualState.Setters>
-                                    </VisualState>
+                                    <VisualState x:Name="PressedSelected" />
                                     <VisualState x:Name="SelectedDisabled" />
                                 </VisualStateGroup>
-                                <VisualStateGroup x:Name="TreeViewMultiSelectStates">
-                                    <VisualState x:Name="TreeViewMultiSelectDisabled" />
-                                    <VisualState x:Name="TreeViewMultiSelectEnabledUnselected" />
-                                    <VisualState x:Name="TreeViewMultiSelectEnabledSelected" />
-                                </VisualStateGroup>
-                                <VisualStateGroup x:Name="DragStates">
-                                    <VisualState x:Name="NotDragging" />
-                                    <VisualState x:Name="MultipleDraggingPrimary" />
-                                    <VisualState x:Name="Dragging" />
+                                <VisualStateGroup x:Name="DisabledStates">
+                                    <VisualState x:Name="Enabled" />
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="ContentPresenterGrid.Opacity" Value="{ThemeResource ListViewItemDisabledThemeOpacity}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
                                 </VisualStateGroup>
                             </VisualStateManager.VisualStateGroups>
                             <ContentPresenter x:Name="ContentPresenter"
@@ -78,16 +72,6 @@
                                               Foreground="{TemplateBinding Foreground}"
                                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
-                            <!-- TreeViewItem looks these parts up by name. Keep
-                                 invisible parts for its native keyboard/selection logic;
-                                 the visible expander is the button in the row template. -->
-                            <CheckBox x:Name="MultiSelectCheckBox" Visibility="Collapsed"
-                                      IsTabStop="False" AutomationProperties.AccessibilityView="Raw" />
-                            <Grid x:Name="ExpandCollapseChevron" Visibility="Collapsed"
-                                  Width="0" Height="0" IsHitTestVisible="False">
-                                <TextBlock x:Name="CollapsedGlyph" />
-                                <TextBlock x:Name="ExpandedGlyph" />
-                            </Grid>
                         </Grid>
                     </ControlTemplate>
                 </Setter.Value>
@@ -139,59 +123,60 @@
                                                     </Grid>
                                                 </Border>
                                             </ScrollViewer>
-                                            <TreeView Grid.Row="1"
+                                            <ListView Grid.Row="1"
                                                   ScrollViewer.HorizontalScrollBarVisibility="Auto"
                                                   ScrollViewer.HorizontalScrollMode="Enabled"
                                                   Tag="{x:Bind}"
+                                                  ItemsSource="{x:Bind VisibleRows, Mode=OneWay}"
                                                   SelectionMode="Single"
                                                   CanDragItems="False" CanReorderItems="False" AllowDrop="False"
-                                                  ItemContainerStyle="{StaticResource TraceLogTreeItemStyle}"
+                                                  ItemContainerStyle="{StaticResource TraceLogListItemStyle}"
                                                   Padding="0,0,0,18" Background="Transparent"
                                                   HorizontalContentAlignment="Stretch">
-                                            <TreeView.ItemContainerTransitions>
+                                            <ListView.ItemContainerTransitions>
                                                 <TransitionCollection />
-                                            </TreeView.ItemContainerTransitions>
-                                            <TreeView.ItemTemplate>
-                                                <DataTemplate x:DataType="services:TraceLogTreeNode">
-                                                    <!-- The TreeView and row surface are transparent. Stripe parity is
+                                            </ListView.ItemContainerTransitions>
+                                            <ListView.ItemTemplate>
+                                                <DataTemplate x:DataType="services:TraceLogRowViewModel">
+                                                    <!-- The ListView and row surface are transparent. Stripe parity is
                                                          view-only state; expansion must not rebuild these containers. -->
                                                     <Grid Height="28" Background="Transparent" Tag="LogRowSurface"
-                                                          MinWidth="{x:Bind Row.ContentWidth, Mode=OneWay}"
-                                                          Opacity="{x:Bind Row.AnimationOpacity, Mode=OneWay}">
+                                                          MinWidth="{x:Bind ContentWidth, Mode=OneWay}"
+                                                          Opacity="{x:Bind AnimationOpacity, Mode=OneWay}">
                                                         <Grid.RenderTransform>
-                                                            <TranslateTransform Y="{x:Bind Row.AnimationOffsetY, Mode=OneWay}" />
+                                                            <TranslateTransform Y="{x:Bind AnimationOffsetY, Mode=OneWay}" />
                                                         </Grid.RenderTransform>
                                                         <!-- Фиксированная ширина заливки = вся прокручиваемая ширина
                                                              (содержимое + правый отступ presenter): фон доходит до
                                                              правого края списка на любой прокрутке. -->
-                                                        <Rectangle HorizontalAlignment="Left" Width="{x:Bind Row.FillWidth, Mode=OneWay}" Visibility="{x:Bind Row.IsAltRow, Mode=OneWay}"
+                                                        <Rectangle HorizontalAlignment="Left" Width="{x:Bind FillWidth, Mode=OneWay}" Visibility="{x:Bind IsAltRow, Mode=OneWay}"
                                                                    Fill="{ThemeResource SubtleFillColorTertiaryBrush}" />
-                                                        <Rectangle HorizontalAlignment="Left" Width="{x:Bind Row.FillWidth, Mode=OneWay}" Fill="{x:Bind Row.RowBackground, Mode=OneWay}" />
+                                                        <Rectangle HorizontalAlignment="Left" Width="{x:Bind FillWidth, Mode=OneWay}" Fill="{x:Bind RowBackground, Mode=OneWay}" />
                                                         <Grid ColumnSpacing="0" Tag="LogRowGrid">
                                                             <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="{x:Bind Row.NumberWidth, Mode=OneWay}" />
+                                                                <ColumnDefinition Width="{x:Bind NumberWidth, Mode=OneWay}" />
                                                                 <ColumnDefinition Width="6" />
-                                                                <ColumnDefinition Width="{x:Bind Row.TimeWidth, Mode=OneWay}" />
+                                                                <ColumnDefinition Width="{x:Bind TimeWidth, Mode=OneWay}" />
                                                                 <ColumnDefinition Width="6" />
-                                                                <ColumnDefinition Width="{x:Bind Row.ModuleWidth, Mode=OneWay}" />
+                                                                <ColumnDefinition Width="{x:Bind ModuleWidth, Mode=OneWay}" />
                                                                 <ColumnDefinition Width="6" />
                                                                 <ColumnDefinition Width="*" />
                                                             </Grid.ColumnDefinitions>
-                                                            <TextBlock Text="{x:Bind Row.Number, Mode=OneWay}" FontSize="12"
+                                                            <TextBlock Text="{x:Bind Number, Mode=OneWay}" FontSize="12"
                                                                        VerticalAlignment="Center" TextAlignment="Right"
                                                                        Margin="0,0,8,0" />
                                                             <Border Grid.Column="1">
                                                                 <Border Width="1" HorizontalAlignment="Center"
                                                                         Background="{ThemeResource CardStrokeColorDefaultBrush}" />
                                                             </Border>
-                                                            <TextBlock Grid.Column="2" Text="{x:Bind Row.TimeText}" FontSize="11"
+                                                            <TextBlock Grid.Column="2" Text="{x:Bind TimeText}" FontSize="11"
                                                                        FontFamily="Cascadia Mono, Consolas"
-                                                                       VerticalAlignment="Center" />
+                                                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                                             <Border Grid.Column="3">
                                                                 <Border Width="1" HorizontalAlignment="Center"
                                                                         Background="{ThemeResource CardStrokeColorDefaultBrush}" />
                                                             </Border>
-                                                            <TextBlock Grid.Column="4" Text="{x:Bind Row.Module}" FontSize="11"
+                                                            <TextBlock Grid.Column="4" Text="{x:Bind Module}" FontSize="11"
                                                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                                             <Border Grid.Column="5">
                                                                 <Border Width="1" HorizontalAlignment="Center"
@@ -199,12 +184,12 @@
                                                             </Border>
                                                             <Grid Grid.Column="6">
                                                                 <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="{x:Bind Row.IndentGridLength, Mode=OneWay}" />
+                                                                    <ColumnDefinition Width="{x:Bind IndentGridLength, Mode=OneWay}" />
                                                                     <ColumnDefinition Width="24" />
                                                                     <ColumnDefinition Width="*" />
                                                                 </Grid.ColumnDefinitions>
-                                                                <ItemsControl ItemsSource="{x:Bind Row.Guides}"
-                                                                              Width="{x:Bind Row.IndentWidth, Mode=OneWay}"
+                                                                <ItemsControl ItemsSource="{x:Bind Guides}"
+                                                                              Width="{x:Bind IndentWidth, Mode=OneWay}"
                                                                               Height="28" Padding="0" Margin="0"
                                                                               VerticalAlignment="Stretch">
                                                                     <ItemsControl.ItemsPanel>
@@ -246,21 +231,21 @@
                                                                         <Border Width="1" Height="14" HorizontalAlignment="Center"
                                                                                 VerticalAlignment="Top"
                                                                                 Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                                                                                Visibility="{x:Bind Row.ShowCloserParentGuide, Mode=OneWay}" />
+                                                                                Visibility="{x:Bind ShowCloserParentGuide, Mode=OneWay}" />
                                                                         <Border Height="1" Width="12" HorizontalAlignment="Right"
                                                                                 VerticalAlignment="Center"
                                                                                 Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                                                                                Visibility="{x:Bind Row.ShowCloserParentGuide, Mode=OneWay}" />
+                                                                                Visibility="{x:Bind ShowCloserParentGuide, Mode=OneWay}" />
                                                                         <Border Width="1" Height="14" HorizontalAlignment="Center"
                                                                                 VerticalAlignment="Bottom"
                                                                                 Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                                                                                Visibility="{x:Bind Row.ShowParentStart, Mode=OneWay}" />
-                                                                        <Button Tag="{x:Bind Row.Node}" Click="TraceLogExpander_Click"
-                                                                                Visibility="{x:Bind Row.ShowExpander}"
+                                                                                Visibility="{x:Bind ShowParentStart, Mode=OneWay}" />
+                                                                        <Button Tag="{x:Bind Node}" Click="TraceLogExpander_Click"
+                                                                                Visibility="{x:Bind ShowExpander}"
                                                                                 Background="Transparent" BorderThickness="0"
                                                                                 Padding="0" MinHeight="0" MinWidth="0"
                                                                                 Width="24" Height="28" HorizontalAlignment="Left">
-                                                                            <TextBlock Text="{x:Bind Row.ExpanderGlyph, Mode=OneWay}" FontSize="18"
+                                                                            <TextBlock Text="{x:Bind ExpanderGlyph, Mode=OneWay}" FontSize="18"
                                                                                        VerticalAlignment="Center" />
                                                                         </Button>
                                                                     </Grid>
@@ -274,35 +259,35 @@
                                                                     </Grid.ColumnDefinitions>
                                                                     <TextBlock FontFamily="Cascadia Mono, Consolas" FontSize="12"
                                                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                                                               Visibility="{x:Bind Row.IsNotCloser}" >
-                                                                        <Run Text="{x:Bind Row.ApiPrefix}" />
-                                                                        <Run Text="{x:Bind Row.ApiTextBody}" Foreground="{ThemeResource TraceApiTextBrush}" />
-                                                                        <Run Text="{x:Bind Row.ApiSuffix}" />
+                                                                               Visibility="{x:Bind IsNotCloser}" >
+                                                                        <Run Text="{x:Bind ApiPrefix}" />
+                                                                        <Run Text="{x:Bind ApiTextBody}" Foreground="{ThemeResource TraceApiTextBrush}" />
+                                                                        <Run Text="{x:Bind ApiSuffix}" />
                                                                     </TextBlock>
                                                                     <TextBlock FontFamily="Cascadia Mono, Consolas" FontSize="12"
                                                                                FontStyle="Italic" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                                                               Visibility="{x:Bind Row.IsCloser}" >
-                                                                        <Run Text="{x:Bind Row.ApiPrefix}" />
-                                                                        <Run Text="{x:Bind Row.ApiTextBody}" Foreground="{ThemeResource TraceApiTextBrush}" />
-                                                                        <Run Text="{x:Bind Row.ApiSuffix}" />
+                                                                               Visibility="{x:Bind IsCloser}" >
+                                                                        <Run Text="{x:Bind ApiPrefix}" />
+                                                                        <Run Text="{x:Bind ApiTextBody}" Foreground="{ThemeResource TraceApiTextBrush}" />
+                                                                        <Run Text="{x:Bind ApiSuffix}" />
                                                                     </TextBlock>
-                                                                    <TextBlock Grid.Column="1" Text="{x:Bind Row.AnomalyText, Mode=OneWay}"
+                                                                    <TextBlock Grid.Column="1" Text="{x:Bind AnomalyText, Mode=OneWay}"
                                                                                Foreground="#FFD13438" FontSize="11" Margin="4,0,0,0"
                                                                                HorizontalAlignment="Left" VerticalAlignment="Center"
-                                                                               Visibility="{x:Bind Row.AnomalyVisibility}" />
+                                                                               Visibility="{x:Bind AnomalyVisibility}" />
                                                                 </Grid>
                                                             </Grid>
                                                         </Grid>
                                                         <!-- Selected-row border is an overlay, not a replacement
                                                              for the stripe/session rectangles below. -->
                                                         <Border Margin="1" BorderThickness="3" CornerRadius="6"
-                                                                BorderBrush="{x:Bind Row.HighlightBrush, Mode=OneWay}"
+                                                                BorderBrush="{x:Bind HighlightBrush, Mode=OneWay}"
                                                                 Background="Transparent" IsHitTestVisible="False" />
                                                     </Grid>
                                                 </DataTemplate>
-                                            </TreeView.ItemTemplate>
-                                        </TreeView>
+                                            </ListView.ItemTemplate>
+                                        </ListView>
                                         </Grid>
         </DataTemplate>
     </UserControl.Resources>

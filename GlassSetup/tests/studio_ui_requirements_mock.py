@@ -15,6 +15,7 @@ MAIN_PARTS = (
     "MainWindow.xaml.cs", "MainWindow.ApiTree.cs", "MainWindow.TraceLog.cs",
     "MainWindow.CallDetails.cs", "MainWindow.Probe.cs", "MainWindow.WindowTree.cs",
     "MainWindow.Inspector.cs", "MainWindow.TraceRun.cs", "MainWindow.Patch.cs",
+    "MainWindow.TraceCustom.cs",
 )
 MAIN_CS = "\n".join(
     (ROOT / f"GlassUIStudio/{part}").read_text(encoding="utf-8")
@@ -26,6 +27,7 @@ PROBE_CS = (ROOT / "GlassUIStudio/Services/WindowProbe.cs").read_text(encoding="
 XAML_PATH = ROOT / "GlassUIStudio/MainWindow.xaml"
 XAML = XAML_PATH.read_text(encoding="utf-8")
 TAB_HOST_XAML = (ROOT / "GlassUIStudio/ThreadTabHost.xaml").read_text(encoding="utf-8")
+TAB_HOST_CS = (ROOT / "GlassUIStudio/ThreadTabHost.xaml.cs").read_text(encoding="utf-8")
 
 
 def indent_level(level: int, closer: bool) -> int:
@@ -92,7 +94,7 @@ assert "ElementClassText" not in XAML
 assert "public int IndentLevel => Node.IsCloser ? Math.Max(0, Level - 1) : Level;" in TRACE_CS
 assert "public double IndentWidth => IndentLevel * IndentStep;" in TRACE_CS
 assert "public bool ShowCloserParentGuide => Node.IsCloser && Level > 0;" in TRACE_CS
-assert "Row.ShowCloserParentGuide" in TAB_HOST_XAML
+assert "{x:Bind ShowCloserParentGuide" in TAB_HOST_XAML
 assert "GetCapturedProcessAvailability" in PROBE_CS
 assert "Process.GetProcessById" in PROBE_CS and "process.HasExited" in PROBE_CS
 assert "RefreshWindowTreeAvailability" in PROBE_CS
@@ -116,5 +118,38 @@ element_list = next(
 assert element_list.tag.rsplit("}", 1)[-1] == "ItemsControl"
 assert 'x:DataType="services:CallParamRow"' in XAML
 assert 'Text="Parameter"' in XAML and 'Text="Value"' in XAML
+
+# Recycled tree containers created mid-drag stamp the in-flight column widths
+# (mirrors the flat list), so row separators follow the header separators.
+assert "TraceList_ContainerContentChanging" in MAIN_CS
+assert "ApplyLogDragColumnWidths" in MAIN_CS
+assert "TraceListContainerContentChanging" in TAB_HOST_CS
+# The shared row menu carries tree-only expand/collapse-all actions.
+assert "Развернуть всё" in MAIN_CS and "Свернуть всё" in MAIN_CS
+assert "SetAllTraceNodesExpanded" in MAIN_CS
+# Flat rows draw selection as an overlay: the stock container Selected fill
+# is hidden under the stripe rows.
+assert "FlatSelectBorder" in XAML
+assert "SyncFlatSelectionOverlay" in MAIN_CS
+# Header-sync diagnostics go to LogViewer (tracehead: prefix): drag lifecycle,
+# release-time width audit of realized rows/headers, CCC stamp counter.
+assert "TraceHeadLog" in MAIN_CS
+assert "AuditLogDragWidths" in MAIN_CS
+assert "_dragCccStamps" in MAIN_CS
+assert "tracehead: scrollsync" in MAIN_CS
+assert "AuditLogDragPositions" in MAIN_CS
+assert "drag clamped" in MAIN_CS
+assert "drag pos" in MAIN_CS
+assert "DragColumnEdge" in MAIN_CS
+assert "rowsSampled" in MAIN_CS
+# Tree time cells trim like the flat list: an untrimmed timestamp paints past
+# a narrowed column and the eye reads the text edge as the column boundary.
+time_cell = TAB_HOST_XAML.index('Text="{x:Bind TimeText}"')
+assert 'TextTrimming="CharacterEllipsis"' in TAB_HOST_XAML[time_cell:time_cell + 300]
+# Collapse/expand-all keeps the selected row (or its nearest visible ancestor)
+# at the same viewport coordinates via a fixed row-height anchor.
+assert "TraceLogRowHeight" in MAIN_CS
+assert "anchorY" in MAIN_CS
+assert "anchor.Parent" in MAIN_CS
 
 print("PASS: Studio UI indentation, English tables, horizontal scrolling and availability models")

@@ -9,7 +9,6 @@ using System.Text.Json;
 using System.Runtime.CompilerServices;
 using GlassUIStudio.Models;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
 namespace GlassUIStudio.Services;
@@ -65,8 +64,8 @@ public enum TraceSessionKind
 }
 
 // Узел дерева лога вызовов (центр, нижняя карточка): открыватель сессии
-// и его вызовы; закрыватель — последний child открывателя, поэтому native
-// TreeView скрывает всю сессию вместе при collapse.
+// и его вызовы; закрыватель — последний child открывателя, поэтому collapse
+// скрывает всю сессию вместе (дети исключаются из видимой проекции).
 // Клик — подробности в «Выбранном вызове», двойной клик — диалог хука.
 public sealed class TraceLogNode
 {
@@ -185,9 +184,10 @@ public sealed class CallParamRow : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
-// Одна строка визуального API-дерева. Children — сырая иерархия, а не
-// плоский список видимых строк: TreeView сам показывает только раскрытые
-// ветви и не создаёт заново контейнеры остальных строк при expand/collapse.
+// Одна строка визуального API-дерева. Children — сырая иерархия, а
+// видимую проекцию держит TraceVisibleRowList: ListView показывает только
+// раскрытые ветви и не создаёт заново контейнеры остальных строк
+// при expand/collapse.
 public sealed class TraceLogRowViewModel : INotifyPropertyChanged
 {
     public const double RowHeight = 28;
@@ -292,11 +292,68 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     }
     // Линии связи предков. ShowVertical — сплошная линия предка; последняя
     // ячейка — elbow immediate parent с верхним/нижним сегментами.
-    public IReadOnlyList<TraceLogGuideCell> Guides { get; set; } = [];
+    // Вычисляются лениво при первой привязке (только реализованные строки):
+    // построение всех ячеек заранее стоит O(depth) на строку и вешает
+    // проекцию на глубоких цепочках. Набор ячеек структурный (порядок
+    // сиблингов не меняется при expand/collapse), поэтому кэш стабилен.
+    private IReadOnlyList<TraceLogGuideCell>? _guides;
+    public IReadOnlyList<TraceLogGuideCell> Guides => _guides ??= BuildGuideCells();
+
+    private List<TraceLogGuideCell> BuildGuideCells()
+    {
+        var isLast = IsLastAmongSiblings();
+        // isLast-флаги пути от строки вверх до корня; downs.Count == Level.
+        var downs = new List<bool>();
+        for (var current = this; current.Parent is not null; current = current.Parent)
+            downs.Add(current.Parent.Children[^1] == current);
+        var depth = downs.Count;
+        // continues[i] = base || OR(ancestors[i..]) — те же правила, что были
+        // в BuildTraceLogRow: ancestors[i] (ребёнок уровня i — НЕ последний)
+        // равен !downs[depth-1-i].
+        var continuesBase = HasChildren || !isLast;
+        var cells = new List<TraceLogGuideCell>(depth);
+        var suffixOr = new bool[depth];
+        var or = false;
+        for (var i = depth - 1; i >= 0; --i)
+        {
+            or |= !downs[depth - 1 - i];
+            suffixOr[i] = continuesBase || or;
+        }
+        for (var i = 0; i < depth; ++i)
+        {
+            var immediateParent = i == depth - 1;
+            // Keep the existing continuation rules for higher ancestor columns.
+            // The immediate-parent column is different: its vertical ends at
+            // this row's elbow when this is the last child. In particular, an
+            // ancestor's later sibling must not add a bottom segment to EndPaint
+            // (or to any other last child).
+            var continues = suffixOr[i];
+            cells.Add(new TraceLogGuideCell
+            {
+                ShowVertical = !immediateParent && continues,
+                ShowTopVertical = immediateParent || !continues,
+                // A last child has only the top half and the elbow. Its own
+                // children use ShowParentStart in the separate expander slot.
+                ShowBottomVertical = immediateParent && !isLast,
+                ShowElbow = immediateParent,
+            });
+        }
+        // The closer's own parent column is represented by the expander
+        // slot. Keep only the opener's ancestor guides here; the row
+        // template draws the immediate-parent elbow in that slot.
+        if (Node.IsCloser && cells.Count > 0)
+            cells.RemoveAt(cells.Count - 1);
+        return cells;
+    }
+
+    // Последний ли среди сиблингов: для корней — среди RootRows владельца.
+    private bool IsLastAmongSiblings() =>
+        Parent is null
+            ? Owner is null || Owner.RootRows[^1] == this
+            : Parent.Children[^1] == this;
     public ObservableCollection<TraceLogRowViewModel> Children { get; } = [];
     // Родитель в сырой иерархии (null у корней): для раскрытия предков при поиске.
     internal TraceLogRowViewModel? Parent { get; set; }
-    internal TreeViewNode? NativeNode { get; set; }
     internal TraceThreadLogViewModel? Owner { get; set; }
 
     // These two properties are changed only for rows affected by a branch
@@ -353,7 +410,7 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
 // Roots не смешиваются между вкладками: даже одинаковый HDC в разных
 // потоках образует разные session contexts. Rows содержит все модели (в том
 // числе скрытые закрытыми ветвями), поэтому ширины и localization применяются
-// без пересоздания TreeView; RootRows — корни для явных TreeViewNode.
+// без пересоздания контейнеров; RootRows — корни видимой проекции.
 public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
 {
     private string _header = "";
@@ -377,6 +434,9 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
     public ObservableCollection<TraceLogRowViewModel> Rows { get; } = [];
     // Видимые строки дерева (см. TraceVisibleRows): источник для виртуализированного списка.
     public TraceVisibleRowList VisibleRows { get; } = new();
+    // Строки по сырому индексу записи (см. TraceVisibleRows.BuildRawIndex):
+    // перенос выбора между плоским видом и деревом. Plain data, не для биндинга.
+    public TraceLogRowViewModel?[] RowByRawIndex { get; set; } = [];
     private double _contentWidth;
     public double ContentWidth
     {
@@ -408,18 +468,6 @@ public sealed class TraceLogGuideCell
     public bool ShowTopVertical { get; set; }
     public bool ShowBottomVertical { get; set; }
     public bool ShowElbow { get; set; }
-}
-
-// RootNodes mode passes a TreeViewNode to ItemTemplate (not its Content).
-// This small adapter keeps the row template strongly typed with x:Bind.
-public sealed class TraceLogTreeNode : TreeViewNode
-{
-    public TraceLogTreeNode(TraceLogRowViewModel row)
-    {
-        Row = row;
-        Content = row;
-    }
-    public TraceLogRowViewModel Row { get; }
 }
 
 public sealed class TraceEventViewModel : INotifyPropertyChanged

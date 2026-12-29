@@ -32,7 +32,7 @@ public sealed partial class ThreadTabHost : UserControl
     private IList<TraceThreadLogViewModel>? _items;
     private int _selectedIndex = -1;
     private readonly Dictionary<TraceThreadLogViewModel, ContentPresenter> _presenters = [];
-    private readonly HashSet<TreeView> _wiredTrees = [];
+    private readonly HashSet<ListView> _wiredLists = [];
     private readonly HashSet<ContentPresenter> _layoutRetryPresenters = [];
     private readonly HashSet<ContentPresenter> _wiredPresenters = [];
     private readonly HashSet<Border> _wiredHeaderBorders = [];
@@ -70,19 +70,17 @@ public sealed partial class ThreadTabHost : UserControl
     public event SelectionChangedEventHandler? SelectionChanged;
     public event EventHandler<ThreadTabCloseRequestedEventArgs>? TabCloseRequested;
 
-    // Проброс событий деревьев потоков (подписывается MainWindow).
-    public event RoutedEventHandler? TraceTreeLoaded;
-    public event RoutedEventHandler? TraceTreeUnloaded;
-    public event EventHandler<SizeChangedEventArgs>? TraceTreeSizeChanged;
-    public event TypedEventHandler<FrameworkElement, DataContextChangedEventArgs>? TraceTreeDataContextChanged;
-    public event RoutedEventHandler? TraceTreePreviewKeyDown;
-    public event TypedEventHandler<TreeView, TreeViewSelectionChangedEventArgs>? TraceTreeNodeSelectionChanged;
-    public event RoutedEventHandler? TraceTreeContextRequested;
-    public event RoutedEventHandler? TraceTreeDoubleTapped;
-    public event TypedEventHandler<TreeView, TreeViewExpandingEventArgs>? TraceTreeExpanding;
-    public event TypedEventHandler<TreeView, TreeViewCollapsedEventArgs>? TraceTreeCollapsed;
+    // Проброс событий списков потоков (подписывается MainWindow).
+    public event RoutedEventHandler? TraceListLoaded;
+    public event RoutedEventHandler? TraceListUnloaded;
+    public event EventHandler<SizeChangedEventArgs>? TraceListSizeChanged;
+    public event TypedEventHandler<FrameworkElement, DataContextChangedEventArgs>? TraceListDataContextChanged;
+    public event RoutedEventHandler? TraceListPreviewKeyDown;
+    public event SelectionChangedEventHandler? TraceListSelectionChanged;
+    public event RoutedEventHandler? TraceListContextRequested;
+    public event TypedEventHandler<ListViewBase, ContainerContentChangingEventArgs>? TraceListContainerContentChanging;
 
-    // Клик раскрытия узла строки в шаблоне TreeView (обработчик — MainWindow).
+    // Клик раскрытия узла строки в шаблоне списка (обработчик — MainWindow).
     public event RoutedEventHandler? TraceLogExpanderClick;
 
     private void TraceLogExpander_Click(object sender, RoutedEventArgs e)
@@ -247,12 +245,12 @@ public sealed partial class ThreadTabHost : UserControl
     private void WirePresenterContent(ContentPresenter presenter)
     {
         var wired = false;
-        if (FindDescendant<TreeView>(presenter) is { } tree && _wiredTrees.Add(tree))
+        if (FindDescendant<ListView>(presenter) is { } list && _wiredLists.Add(list))
         {
-            WireTree(tree);
+            WireList(list);
             _wiredPresenters.Add(presenter);
-            if (tree.IsLoaded)
-                StudioLog.Info($"threadtab tree wired already-loaded thread={(presenter.Content as TraceThreadLogViewModel)?.ThreadId}");
+            if (list.IsLoaded)
+                StudioLog.Info($"threadtab list wired already-loaded thread={(presenter.Content as TraceThreadLogViewModel)?.ThreadId}");
             wired = true;
         }
         foreach (var border in FindDescendants<Border>(presenter))
@@ -277,24 +275,22 @@ public sealed partial class ThreadTabHost : UserControl
         }
     }
 
-    private void WireTree(TreeView tree)
+    private void WireList(ListView list)
     {
-        tree.Loaded += (s, a) => TraceTreeLoaded?.Invoke(s, a);
-        tree.Unloaded += (s, a) => TraceTreeUnloaded?.Invoke(s, a);
-        tree.SizeChanged += (s, a) => TraceTreeSizeChanged?.Invoke(s, a);
-        tree.DataContextChanged += (s, a) => TraceTreeDataContextChanged?.Invoke(s, a);
-        tree.PreviewKeyDown += (s, a) => TraceTreePreviewKeyDown?.Invoke(s, a);
-        tree.SelectionChanged += (s, a) => TraceTreeNodeSelectionChanged?.Invoke(s, a);
-        tree.ContextRequested += (s, a) => TraceTreeContextRequested?.Invoke(s, a);
-        tree.DoubleTapped += (s, a) => TraceTreeDoubleTapped?.Invoke(s, a);
-        tree.Expanding += (s, a) => TraceTreeExpanding?.Invoke(s, a);
-        tree.Collapsed += (s, a) => TraceTreeCollapsed?.Invoke(s, a);
-        // Дерево свёрнутого презентера загружается при первом показе уже
+        list.Loaded += (s, a) => TraceListLoaded?.Invoke(s, a);
+        list.Unloaded += (s, a) => TraceListUnloaded?.Invoke(s, a);
+        list.SizeChanged += (s, a) => TraceListSizeChanged?.Invoke(s, a);
+        list.DataContextChanged += (s, a) => TraceListDataContextChanged?.Invoke(s, a);
+        list.PreviewKeyDown += (s, a) => TraceListPreviewKeyDown?.Invoke(s, a);
+        list.SelectionChanged += (s, a) => TraceListSelectionChanged?.Invoke(s, a);
+        list.ContextRequested += (s, a) => TraceListContextRequested?.Invoke(s, a);
+        list.ContainerContentChanging += (s, a) => TraceListContainerContentChanging?.Invoke(s, a);
+        // Список свёрнутого презентера загружается при первом показе уже
         // после проводки на LayoutUpdated: его Loaded при этом теряется,
-        // и MainWindow никогда не строит узлы второй вкладки. Если дерево
-        // уже IsLoaded — пробрасываем Loaded вручную один раз.
-        if (tree.IsLoaded)
-            TraceTreeLoaded?.Invoke(tree, new RoutedEventArgs());
+        // и MainWindow никогда не настраивает прокрутку второй вкладки.
+        // Если список уже IsLoaded — пробрасываем Loaded вручную один раз.
+        if (list.IsLoaded)
+            TraceListLoaded?.Invoke(list, new RoutedEventArgs());
     }
 
     private void WireHeaderBorder(Border border)

@@ -557,6 +557,7 @@ public sealed partial class MainWindow
             _flatThreadById.Remove(threadId);
             _flatViews.Remove(flat);
             _flatScrollOffsets.Remove(flat);
+            _flatSelectedRows.Remove(flat);
             _flatTotal -= flat.Rows.Count;
         }
         if (_threadTraceById.Remove(threadId, out var trace))
@@ -677,6 +678,7 @@ public sealed partial class MainWindow
         _flatThreadById.Clear();
         _flatViews.Clear();
         _flatScrollOffsets.Clear();
+        _flatSelectedRows.Clear();
         _flatTotal = 0;
     }
 
@@ -752,9 +754,17 @@ public sealed partial class MainWindow
         return null;
     }
 
+    // Выделение плоского списка по потоку: штатный фон Selected контейнера
+    // перекрывается зеброй строк, поэтому выделение рисует оверлей
+    // FlatSelectBorder поверх содержимого — как HighlightBrush у дерева.
+    private readonly Dictionary<TraceFlatThread, TraceFlatRow> _flatSelectedRows = [];
+
     private void TraceFlatList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (sender is not ListView { SelectedItem: TraceFlatRow row })
+        if (sender is not ListView list)
+            return;
+        SyncFlatSelectionOverlay(list);
+        if (list.SelectedItem is not TraceFlatRow row)
             return;
         // Карточка вызова работает от Node.Entry; без владельца-потока карта
         // объектов строится только по записи (как для вызова без дерева).
@@ -762,6 +772,35 @@ public sealed partial class MainWindow
         {
             Node = new TraceLogNode { Entry = row.Raw },
         });
+    }
+
+    private void SyncFlatSelectionOverlay(ListView list)
+    {
+        if (list.DataContext is not TraceFlatThread thread)
+            return;
+        var selected = list.SelectedItem as TraceFlatRow;
+        if (_flatSelectedRows.TryGetValue(thread, out var old) && !ReferenceEquals(old, selected))
+        {
+            if (list.ContainerFromItem(old) is ListViewItem oldContainer &&
+                FindFlatSelectionBorder(oldContainer) is { } oldBorder)
+                oldBorder.Visibility = Visibility.Collapsed;
+            _flatSelectedRows.Remove(thread);
+        }
+        if (selected is not null)
+        {
+            _flatSelectedRows[thread] = selected;
+            if (list.ContainerFromItem(selected) is ListViewItem container)
+                ShowFlatSelectionBorder(container);
+        }
+    }
+
+    private void ShowFlatSelectionBorder(ListViewItem container)
+    {
+        if (FindFlatSelectionBorder(container) is { } border)
+        {
+            border.BorderBrush = WindowNode.SelectedHighlightBrush;
+            border.Visibility = Visibility.Visible;
+        }
     }
 
     // ── Вид: переключатели и перестройка ────────────────────────────────────
@@ -803,7 +842,7 @@ public sealed partial class MainWindow
                 else
                 {
                     await BuildTreeFromTracesAsync(progress);
-                    await WaitForActiveTraceTreeBuiltAsync(progress: progress);
+                    await WaitForActiveTraceListBoundAsync(progress: progress);
                     progress.Report(1);
                 }
             }
@@ -862,34 +901,28 @@ public sealed partial class MainWindow
         TraceViewBuildPanel.Visibility = Visibility.Collapsed;
     }
 
-    // Дерево материализуется асинхронно: TreeView появляется на проходе
-    // раскладки, узлы строятся по Loaded/LayoutUpdated с низким приоритетом.
-    // Шторку снимаем только после того, как дерево активной вкладки построено,
-    // иначе на короткое время видна пустая область.
-    // Ожидание: полоска идёт от 85% до 100% по доле уже построенных корней дерева.
-    // Пока идёт порционная сборка, ждём её окончания без таймаута; таймаут
-    // действует только когда сборки нет (дерево так и не появилось).
-    private async Task WaitForActiveTraceTreeBuiltAsync(int timeoutMs = 5000, IProgress<double>? progress = null)
+    // Список материализуется асинхронно: шаблон применяется на проходе
+    // layout. Шторку снимаем только после того, как список активной вкладки
+    // привязан к видимой проекции, иначе на короткое время видна пустая область.
+    // Шаблон презентера применяется асинхронно, поэтому ждём привязки
+    // (ограниченно по времени).
+    private async Task WaitForActiveTraceListBoundAsync(int timeoutMs = 5000, IProgress<double>? progress = null)
     {
         var deadline = Environment.TickCount64 + timeoutMs;
         while (true)
         {
             var thread = GetActiveTraceThread();
-            if (thread is null || thread.RootRows.Count == 0)
+            if (thread is null || thread.VisibleRows.Count == 0)
                 return;
-            var tree = FindTraceLogTrees(thread).FirstOrDefault(candidate => candidate.IsLoaded);
-            if (tree is not null && tree.RootNodes.Count >= thread.RootRows.Count)
+            var list = FindTraceLists(thread).FirstOrDefault(candidate => candidate.IsLoaded);
+            if (list is not null && ReferenceEquals(list.ItemsSource, thread.VisibleRows))
                 return;
-            var building = tree is not null && IsTraceTreeBuilding(tree);
-            if (!building && Environment.TickCount64 >= deadline)
+            if (Environment.TickCount64 >= deadline)
             {
-                StudioLog.Warn("trace tree build wait timed out; showing the view anyway");
+                StudioLog.Warn("trace list bind wait timed out; showing the view anyway");
                 return;
             }
-            if (building)
-                progress?.Report(0.85 + 0.15 * Math.Min(1.0, (double)_traceTreeBuildDone / _traceTreeBuildTotal));
-            else if (tree is not null)
-                progress?.Report(0.85 + 0.15 * Math.Min(1.0, (double)tree.RootNodes.Count / thread.RootRows.Count));
+            progress?.Report(0.9);
             TraceThreadTabView.UpdateLayout();
             await Task.Delay(16);
         }

@@ -152,6 +152,11 @@
                                                 <Border Grid.Column="5"><Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" /></Border>
                                                 <TextBlock Grid.Column="6" Text="{Binding ApiText}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                             </Grid>
+                                            <!-- Выделение — оверлей поверх полос (как HighlightBrush у дерева):
+                                                 штатный фон Selected контейнера перекрывается зеброй строк.
+                                                 Кисть ставит код (WindowNode.SelectedHighlightBrush). -->
+                                            <Border Tag="FlatSelectBorder" Margin="1" BorderThickness="3" CornerRadius="6"
+                                                    Background="Transparent" IsHitTestVisible="False" Visibility="Collapsed" />
                                         </Grid>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>
