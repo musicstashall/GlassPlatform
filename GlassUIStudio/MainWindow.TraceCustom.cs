@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Diagnostics;
 using System.Globalization;
 using GlassUIStudio.Models;
 using GlassUIStudio.Services;
