@@ -305,8 +305,12 @@ public sealed partial class MainWindow
                 limitHit = true;
                 break;
             }
+            // Трасса потока: номер строки и запись — внутри потока. Общий список
+            // пока ведётся для дерева и экспорта (пересборка на стадии C).
+            var thread = FlatThreadFor(entry.ThreadId);
+            thread.Raw.Add(entry);
             _customRaw.Add(entry);
-            AddFlatRow(entry.ThreadId, MakeFlatRow(_customRaw.Count, entry, anchor));
+            AddFlatRow(entry.ThreadId, MakeFlatRow(thread.Raw.Count, entry, anchor));
         }
         if (wasEmpty && _flatTotal > 0)
             UpdateTraceUiState();
@@ -600,13 +604,19 @@ public sealed partial class MainWindow
         var rows = await Task.Run(() =>
         {
             var built = new TraceFlatRow[raw.Count];
+            var counts = new Dictionary<uint, int>();
             for (var i = 0; i < raw.Count; i++)
-                built[i] = MakeFlatRow(i + 1, raw[i], anchor);
+            {
+                var number = counts.GetValueOrDefault(raw[i].ThreadId) + 1;
+                counts[raw[i].ThreadId] = number;
+                built[i] = MakeFlatRow(number, raw[i], anchor);
+            }
             return built;
         });
         ClearFlatThreads();
         for (var i = 0; i < rows.Length; i++)
         {
+            FlatThreadFor(raw[i].ThreadId).Raw.Add(raw[i]);
             AddFlatRow(raw[i].ThreadId, rows[i]);
             if ((i + 1) % FlatRebuildChunk == 0)
                 await Task.Yield();

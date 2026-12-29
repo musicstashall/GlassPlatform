@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 
@@ -46,6 +47,9 @@ public sealed class TraceFlatThread : INotifyPropertyChanged
     // Следовать за последней строкой во время записи. Снимается, когда пользователь
     // прокрутил список вверх, и снова включается, когда он дошёл до конца.
     public bool FollowTail { get; set; } = true;
+
+    // Записи трассы этого потока в порядке поступления. Номер строки — внутри потока.
+    public List<TraceRawEntry> Raw { get; } = new();
 
     public ObservableCollection<TraceFlatRow> Rows { get; } = new();
 
