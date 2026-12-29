@@ -1365,6 +1365,10 @@ namespace
         return false;
     }
 
+    // Определения — в секциях OpenGlass/SecureUxTheme ниже.
+    bool HasOpenGlassPending();
+    bool HasSecureUxPending();
+
     // Флаги «есть новая версия» в UpdateCheckState — зеркало фактических pending:
     // бит комплекта + биты продуктов Glass + биты сторонних продуктов.
     // Обновление продукта снимает его биты само собой: pending очищается reconcile.
