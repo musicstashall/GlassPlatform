@@ -60,6 +60,8 @@ public sealed partial class MainWindow
     private readonly Dictionary<uint, TraceFlatThread> _flatThreadById = new();
     private readonly Dictionary<TraceFlatThread, ListView> _flatViews = new();
     private int _flatTotal;
+    private int _flatBatchLogCount;
+    private int _flatContainerLogCount;
 
     // Пользовательский выбор авто-трассировки (сохраняется в реестре).
     // _autoProbe — действующее значение: в ручном режиме всегда false.
@@ -245,6 +247,7 @@ public sealed partial class MainWindow
         // Во время записи вид — плоский список: дерево не строится.
         _traceView = TraceViewKind.Flat;
         ApplyTraceViewVisibility();
+        FlatLog($"capture start view={_traceView} hostVis={TraceFlatHost?.Visibility} tabsBound={TraceFlatTabView?.TabItemsSource is not null}");
         StudioLog.Info("custom capture started");
         return true;
     }
@@ -305,6 +308,7 @@ public sealed partial class MainWindow
             UpdateTraceUiState();
         if (followTail)
             ScrollFlatListToTail();
+        LogFlatBatch(batch, limitHit);
         UpdateCustomStatus();
         if (!_customCapturing || _customStopRequested)
             return;
@@ -357,6 +361,31 @@ public sealed partial class MainWindow
         EnsureFlatListBound();
     }
 
+    // Диагностика плоского вида: строки в журнале студии с префиксом "flat:"
+    // (LogViewer). Батчи записи троттлятся: первые 10, далее каждый 20-й.
+    private void FlatLog(string message) => StudioLog.Info("flat: " + message);
+
+    private string FlatViewState(ListView? view)
+    {
+        if (view is null)
+            return "view=none";
+        var inner = FindVisualDescendant<ScrollViewer>(view);
+        var innerText = inner is null ? "none" : $"{inner.ScrollableHeight:0}/{inner.ActualHeight:0}";
+        return $"view items={view.Items.Count} w={view.ActualWidth:0} h={view.ActualHeight:0} " +
+               $"vis={view.Visibility} inner={innerText}";
+    }
+
+    private void LogFlatBatch(TraceRingBatch batch, bool limitHit)
+    {
+        if (++_flatBatchLogCount > 10 && _flatBatchLogCount % 20 != 0)
+            return;
+        var selected = SelectedFlatThread();
+        FlatLog($"batch#{_flatBatchLogCount} entries={batch.Entries.Count} gap={batch.GapCount} " +
+                $"customRaw={_customRaw.Count} flatTotal={_flatTotal} threads={_flatThreads.Count} " +
+                $"selected={selected?.ThreadId.ToString() ?? "none"} limitHit={limitHit} " +
+                FlatViewState(SelectedFlatView()));
+    }
+
     private void EnsureFlatListBound()
     {
         BindFlatTabs();
@@ -370,10 +399,23 @@ public sealed partial class MainWindow
     {
         if (TraceFlatTabView is null)
             return;
-        if (!ReferenceEquals(TraceFlatTabView.TabItemsSource, _flatThreads))
+        var bound = ReferenceEquals(TraceFlatTabView.TabItemsSource, _flatThreads);
+        if (!bound)
             TraceFlatTabView.TabItemsSource = _flatThreads;
         if (_flatThreads.Count > 0 && TraceFlatTabView.SelectedItem is null)
             TraceFlatTabView.SelectedItem = _flatThreads[0];
+        FlatLog($"tabs bound={bound} rebound={!bound} threads={_flatThreads.Count} " +
+                $"selected={(TraceFlatTabView.SelectedItem as TraceFlatThread)?.ThreadId.ToString() ?? "none"} " +
+                $"tabView vis={TraceFlatTabView.Visibility} host={TraceFlatHost?.Visibility}");
+    }
+
+    // Выбор вкладки потока: какой список сейчас показан.
+    private void TraceFlatTabView_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var thread = TraceFlatTabView.SelectedItem as TraceFlatThread;
+        FlatLog($"tab selected thread={thread?.ThreadId.ToString() ?? "none"} rows={thread?.Rows.Count ?? 0} " +
+                (thread is not null && _flatViews.TryGetValue(thread, out var view)
+                    ? FlatViewState(view) : "view=not-loaded"));
     }
 
     private void FillFlatHeaderLabels()
@@ -398,6 +440,7 @@ public sealed partial class MainWindow
         list.ContainerContentChanging -= TraceFlatList_ContainerContentChanging;
         list.ContainerContentChanging += TraceFlatList_ContainerContentChanging;
         _flatViews[thread] = list;
+        FlatLog($"list loaded thread={thread.ThreadId} rows={thread.Rows.Count} {FlatViewState(list)}");
         // Горизонтальная прокрутка списка синхронизирует шапку потока.
         if (FindVisualDescendant<ScrollViewer>(list) is { } inner)
         {
@@ -432,6 +475,7 @@ public sealed partial class MainWindow
         };
         _flatThreadById[threadId] = thread;
         _flatThreads.Add(thread);
+        FlatLog($"thread added id={threadId} count={_flatThreads.Count}");
         BindFlatTabs();
         return thread;
     }

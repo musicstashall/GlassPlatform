@@ -467,7 +467,8 @@
                                  TabCloseRequested="TraceThreadTabView_TabCloseRequested" />
                         <!-- Плоский живой список: вкладка на поток, как в дереве. Строки добавляются без пересборки. -->
                         <Grid x:Name="TraceFlatHost" Grid.Row="1" Visibility="Collapsed">
-                            <TabView x:Name="TraceFlatTabView" IsAddTabButtonVisible="False">
+                            <TabView x:Name="TraceFlatTabView" IsAddTabButtonVisible="False"
+                                    SelectionChanged="TraceFlatTabView_SelectionChanged">
                                 <TabView.TabItemTemplate>
                                     <DataTemplate x:DataType="services:TraceFlatThread">
                                         <TabViewItem Header="{x:Bind Header, Mode=OneWay}" IsClosable="False"

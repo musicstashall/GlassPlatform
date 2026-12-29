@@ -337,6 +337,9 @@ public sealed partial class MainWindow : Window
             header.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
             header.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
         }
+        FlatLog($"widths headers={CollectByTag<Grid>(TraceFlatTabView, "FlatHeaderGrid").Count} " +
+                $"lists={_flatViews.Count} threads={_flatThreads.Count} " +
+                $"number={_logNumberWidth:0} time={_logTimeWidth:0} module={_logModuleWidth:0}");
         // Ширина содержимого — как у дерева: строки не уже своего потока.
         foreach (var thread in _flatThreads)
             thread.ContentWidth = FlatThreadContentWidth(thread);
@@ -362,6 +365,11 @@ public sealed partial class MainWindow : Window
         ContainerContentChangingEventArgs args)
     {
         var grid = FindFlatRowGrid(args.ItemContainer);
+        if (++_flatContainerLogCount <= 6)
+        {
+            FlatLog($"container phase={args.Phase} index={args.ItemIndex} rowGrid={(grid is null ? "none" : "found")} " +
+                    $"listThread={(sender.DataContext as TraceFlatThread)?.ThreadId.ToString() ?? "none"}");
+        }
         if (grid is null)
             return;
         ApplyFlatWidthsToRow(grid);
