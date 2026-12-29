@@ -86,6 +86,19 @@ namespace Shared::Log
 #endif
         }
 
+        // R3 (NC latency): прогрев воркера заранее — обычно со стартер-потока /
+        // threadpool-воркера в DllMain. Первый DebugLog иначе синхронно создаёт
+        // поток воркера на вызывающем потоке (в холодном SEH ~500 мс ожидания
+        // CRT-инициализации нового потока). Идемпотентно: CAS в EnsureWorkerStarted.
+        void Preconnect()
+        {
+#if defined(_DEBUG) && defined(GLASS_ENABLE_LOGGING)
+            if (IsCurrentExeLogViewerProcess())
+                return;
+            EnsureWorkerStarted();
+#endif
+        }
+
         static void Write(const std::wstring& text, int level = 0)
         {
             Instance().LogLine(text, level);
