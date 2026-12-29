@@ -741,11 +741,10 @@ public sealed partial class MainWindow : Window
     // поступления, поэтому дерево для экспорта не нужно.
     private async Task ExportTraceToFileAsync()
     {
-        if (!HasTraceSnapshot() || _currentTraceRaw.Count == 0)
+        if (!HasTraceSnapshot() || _traceTotal == 0)
             return;
-        var groups = _currentTraceRaw
-            .GroupBy(entry => entry.ThreadId)
-            .Select(group => (ThreadId: group.Key, Entries: group.ToList()))
+        var groups = _threadTraces
+            .Select(trace => (ThreadId: trace.ThreadId, Entries: trace.Entries))
             .ToList();
         try
         {
@@ -782,7 +781,7 @@ public sealed partial class MainWindow : Window
                 await Task.Run(() => File.WriteAllText(target, json, new System.Text.UTF8Encoding(false)));
                 written.Add(target);
             }
-            StudioLog.Info($"trace exported threads={groups.Count} entries={_currentTraceRaw.Count} " +
+            StudioLog.Info($"trace exported threads={groups.Count} entries={_traceTotal} " +
                            $"files=\"{string.Join("; ", written)}\"");
         }
         catch (Exception ex)
@@ -977,9 +976,9 @@ public sealed partial class MainWindow : Window
             scroll.ViewChanged -= TraceLogScroll_ViewChanged;
         _traceLogScrollOwners.Clear();
         TraceThreads.Clear();
-        _currentTraceRaw = [];
-        _treeRawBuilt = null;
-        _flatRawBuilt = null;
+        // Трассы потоков не трогаем: очистка вкладок не удаляет записи (см. ClearTraceSession).
+        _treeBuiltVersion = -1;
+        _flatBuiltVersion = -1;
         ClearFlatThreads();
         UpdateTraceUiState();
         UpdateCustomStatus();

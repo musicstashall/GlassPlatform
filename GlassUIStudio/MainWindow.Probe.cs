@@ -168,7 +168,7 @@ public sealed partial class MainWindow : Window
         // Лог предыдущей цели не должен переживать захват новой: при
         // выключенном «Авто зондирование» нижнее окно остаётся пустым,
         // пока не соберут трассу кнопкой.
-        ClearTraceThreads();
+        ClearTraceSession();
 
         StudioLog.Info($"lock: class={info.ClassName} exe={info.ExeName} arch={info.ProcessArch} " +
                        $"hasChildren={WindowProbe.HasChildWindows(info.Hwnd)}");

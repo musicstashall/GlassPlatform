@@ -45,14 +45,18 @@ public sealed partial class MainWindow
     private bool _customCapturing;
     private bool _customOverflow;
     private bool _customStopRequested;
-    private List<TraceRawEntry> _customRaw = new();
+    // Трассы потоков (в порядке первого появления) — единственный источник для списка,
+    // дерева и экспорта. Общего снимка нет.
+    private readonly List<ThreadTrace> _threadTraces = new();
+    private readonly Dictionary<uint, ThreadTrace> _threadTraceById = new();
+    private int _traceTotal;
+    // Версия трассы: список и дерево перестраиваются, только если их версия отстаёт.
+    private int _traceVersion;
+    private int _flatBuiltVersion = -1;
+    private int _treeBuiltVersion = -1;
     private TraceRingReader? _customReader;
     private DispatcherQueueTimer? _customAliveTimer;
     private TraceLogTimeAnchor? _customAnchor;
-    // Исходные массивы, из которых уже построены плоский список и дерево.
-    // Сравнение по ссылке позволяет переключать вид без повторной сборки.
-    private object? _flatRawBuilt;
-    private object? _treeRawBuilt;
     // Ключ ресурса причины последней остановки записи (или пусто).
     private string _customStopNote = "";
     // Плоский вид: вкладка на поток (как в дереве). Строки потока — в его списке.
@@ -226,7 +230,7 @@ public sealed partial class MainWindow
         await FlushCustomReaderAsync();
         _customReader = null;
         await _traceClient.DeactivateAsync(_unloadProbeAfterTrace);
-        StudioLog.Info($"custom probe deactivated records={_customRaw.Count} reason={reasonKey} overflow={_customOverflow}");
+        StudioLog.Info($"custom probe deactivated records={_traceTotal} reason={reasonKey} overflow={_customOverflow}");
     }
 
     // ── Запись (включается активацией, выключается деактивацией) ────────────
@@ -265,7 +269,6 @@ public sealed partial class MainWindow
         if (!result.Ok)
             StudioLog.Warn("custom capture stop: " + result.Error);
         await FlushCustomReaderAsync();
-        _currentTraceRaw = _customRaw;
         _traceView = TraceViewKind.Flat;
         ApplyTraceViewVisibility();
     }
@@ -300,18 +303,18 @@ public sealed partial class MainWindow
         var limitHit = false;
         foreach (var entry in batch.Entries)
         {
-            if (_customRaw.Count >= CustomTraceMaxRecords)
+            if (_traceTotal >= CustomTraceMaxRecords)
             {
                 limitHit = true;
                 break;
             }
-            // Трасса потока: номер строки и запись — внутри потока. Общий список
-            // пока ведётся для дерева и экспорта (пересборка на стадии C).
-            var thread = FlatThreadFor(entry.ThreadId);
-            thread.Raw.Add(entry);
-            _customRaw.Add(entry);
-            AddFlatRow(entry.ThreadId, MakeFlatRow(thread.Raw.Count, entry, anchor));
+            // Запись попадает в трассу своего потока; номер строки — внутри потока.
+            var trace = ThreadTraceFor(entry.ThreadId);
+            trace.Entries.Add(entry);
+            _traceTotal++;
+            AddFlatRow(entry.ThreadId, MakeFlatRow(trace.Entries.Count, entry, anchor));
         }
+        BumpTraceVersion(keepFlatInSync: true);
         if (wasEmpty && _flatTotal > 0)
             UpdateTraceUiState();
         if (followTail)
@@ -322,7 +325,7 @@ public sealed partial class MainWindow
             return;
         // Переполнение кольца и потолок записей останавливают запись так же,
         // как ручная деактивация: зонд снимается, трасса остаётся.
-        if (_customOverflow || limitHit || _customRaw.Count >= CustomTraceMaxRecords)
+        if (_customOverflow || limitHit || _traceTotal >= CustomTraceMaxRecords)
         {
             _customStopRequested = true;
             var reason = _customOverflow ? "Trace_StopOverflow" : "Trace_StopLimit";
@@ -359,13 +362,8 @@ public sealed partial class MainWindow
 
     private void ResetCustomTraceData()
     {
-        ClearTraceThreads();
-        _customRaw = new List<TraceRawEntry>();
+        ClearTraceSession();
         _customOverflow = false;
-        ClearFlatThreads();
-        _flatRawBuilt = _customRaw;
-        _treeRawBuilt = null;
-        _currentTraceRaw = _customRaw;
         EnsureFlatListBound();
     }
 
@@ -390,7 +388,7 @@ public sealed partial class MainWindow
             return;
         var selected = SelectedFlatThread();
         FlatLog($"batch#{_flatBatchLogCount} entries={batch.Entries.Count} gap={batch.GapCount} " +
-                $"customRaw={_customRaw.Count} flatTotal={_flatTotal} threads={_flatThreads.Count} " +
+                $"customRaw={_traceTotal} flatTotal={_flatTotal} threads={_flatThreads.Count} " +
                 $"selected={selected?.ThreadId.ToString() ?? "none"} follow={selected?.FollowTail ?? false} limitHit={limitHit} " +
                 FlatViewState(SelectedFlatView()));
     }
@@ -552,22 +550,71 @@ public sealed partial class MainWindow
             _flatScrollOffsets.Remove(flat);
             _flatTotal -= flat.Rows.Count;
         }
-        var remaining = _currentTraceRaw.Where(entry => entry.ThreadId != threadId).ToList();
-        if (ReferenceEquals(_customRaw, _currentTraceRaw))
-            _customRaw = remaining;
-        _currentTraceRaw = remaining;
-        // Дерево и плоский список строятся из трассы заново при следующем переключении.
-        _treeRawBuilt = null;
-        _flatRawBuilt = null;
-        FlatLog($"thread removed id={threadId} remaining={remaining.Count} flatThreads={_flatThreads.Count}");
-        if (remaining.Count == 0)
+        if (_threadTraceById.Remove(threadId, out var trace))
         {
-            ClearTraceThreads();
+            _threadTraces.Remove(trace);
+            _traceTotal -= trace.Entries.Count;
+        }
+        BumpTraceVersion(keepFlatInSync: true);
+        FlatLog($"thread removed id={threadId} threads={_threadTraces.Count} records={_traceTotal}");
+        if (_threadTraces.Count == 0)
+        {
+            ClearTraceSession();
             return;
         }
         BindFlatTabs();
         UpdateTraceUiState();
         UpdateCustomStatus();
+    }
+
+    // Трасса потоков: создание, замена, версии.
+    private ThreadTrace ThreadTraceFor(uint threadId)
+    {
+        if (!_threadTraceById.TryGetValue(threadId, out var trace))
+        {
+            trace = new ThreadTrace(threadId);
+            _threadTraceById[threadId] = trace;
+            _threadTraces.Add(trace);
+        }
+        return trace;
+    }
+
+    private void ClearTraceStore()
+    {
+        _threadTraces.Clear();
+        _threadTraceById.Clear();
+        _traceTotal = 0;
+        _traceVersion++;
+    }
+
+    // Автоматический разбор: общий снимок раскладывается по трассам потоков.
+    private void ReplaceTraceStore(IReadOnlyList<TraceRawEntry> raw)
+    {
+        ClearTraceStore();
+        foreach (var entry in raw)
+            ThreadTraceFor(entry.ThreadId).Entries.Add(entry);
+        _traceTotal = raw.Count;
+        _traceVersion++;
+    }
+
+    // Версия трассы растёт при каждом изменении. Если список был актуален
+    // и не перестраивался, он остаётся актуальным (keepFlatInSync).
+    private void BumpTraceVersion(bool keepFlatInSync)
+    {
+        var flatInSync = _flatBuiltVersion == _traceVersion;
+        _traceVersion++;
+        if (keepFlatInSync && flatInSync)
+            _flatBuiltVersion = _traceVersion;
+    }
+
+    // Полный сброс сессии: вкладки, строки, трассы потоков. Вызывается при смене
+    // цели, новом сборе и когда не осталось ни одной трассы.
+    private void ClearTraceSession()
+    {
+        ClearTraceThreads();
+        ClearTraceStore();
+        _flatBuiltVersion = _traceVersion;
+        _treeBuiltVersion = -1;
     }
 
     private void ClearFlatThreads()
@@ -600,33 +647,31 @@ public sealed partial class MainWindow
     // Плоский список для уже собранной трассы (после записи или для
     // автоматической трассы). Строки готовятся на рабочем потоке, а добавляются
     // пакетами на UI с отдачей кадров — шторка с бубликом продолжает крутиться.
-    private async Task RebuildFlatRowsAsync(IReadOnlyList<TraceRawEntry> raw)
+    private async Task RebuildFlatRowsAsync()
     {
         // Вкладки должны быть привязаны до добавления потоков: иначе выбор
         // вкладки теряется, и список остаётся пустым.
         BindFlatTabs();
         var anchor = TraceLogTimeAnchor.Capture();
+        var traces = _threadTraces.ToList();
         var rows = await Task.Run(() =>
         {
-            var built = new TraceFlatRow[raw.Count];
-            var counts = new Dictionary<uint, int>();
-            for (var i = 0; i < raw.Count; i++)
+            var built = new List<(uint ThreadId, TraceFlatRow Row)>();
+            foreach (var trace in traces)
             {
-                var number = counts.GetValueOrDefault(raw[i].ThreadId) + 1;
-                counts[raw[i].ThreadId] = number;
-                built[i] = MakeFlatRow(number, raw[i], anchor);
+                for (var i = 0; i < trace.Entries.Count; i++)
+                    built.Add((trace.ThreadId, MakeFlatRow(i + 1, trace.Entries[i], anchor)));
             }
             return built;
         });
         ClearFlatThreads();
-        for (var i = 0; i < rows.Length; i++)
+        for (var i = 0; i < rows.Count; i++)
         {
-            FlatThreadFor(raw[i].ThreadId).Raw.Add(raw[i]);
-            AddFlatRow(raw[i].ThreadId, rows[i]);
+            AddFlatRow(rows[i].ThreadId, rows[i].Row);
             if ((i + 1) % FlatRebuildChunk == 0)
                 await Task.Yield();
         }
-        _flatRawBuilt = raw;
+        _flatBuiltVersion = _traceVersion;
     }
 
     private void ScrollFlatListToTail()
@@ -675,14 +720,13 @@ public sealed partial class MainWindow
 
     private async Task SetTraceViewAsync(TraceViewKind target)
     {
-        var raw = _currentTraceRaw;
         if (target == _traceView || _customCapturing || _traceAnalysisRunning)
         {
             UpdateTraceViewToggles();
             return;
         }
         // Вид можно выбрать до сбора: пустая трасса — просто смена вида без построения.
-        if (raw.Count == 0)
+        if (_traceTotal == 0)
         {
             _traceView = target;
             ApplyTraceViewVisibility();
@@ -700,19 +744,19 @@ public sealed partial class MainWindow
             await Task.Yield();
             if (target == TraceViewKind.Tree)
             {
-                if (ReferenceEquals(_treeRawBuilt, raw))
+                if (_treeBuiltVersion == _traceVersion)
                     _traceView = TraceViewKind.Tree;
                 else
                 {
-                    await RefreshTraceLog(raw, progress: progress); // RefreshTraceLog выставит Tree и _treeRawBuilt
+                    await BuildTreeFromTracesAsync(progress);
                     await WaitForActiveTraceTreeBuiltAsync(progress: progress);
                     progress.Report(1);
                 }
             }
             else
             {
-                if (!ReferenceEquals(_flatRawBuilt, raw))
-                    await RebuildFlatRowsAsync(raw);
+                if (_flatBuiltVersion != _traceVersion)
+                    await RebuildFlatRowsAsync();
                 _traceView = TraceViewKind.Flat;
             }
         }
@@ -817,18 +861,18 @@ public sealed partial class MainWindow
         var text = "";
         if (IsCustomMode)
         {
-            var count = _customRaw.Count.ToString("N0", CultureInfo.CurrentCulture);
+            var count = _traceTotal.ToString("N0", CultureInfo.CurrentCulture);
             if (_customCapturing)
                 text = F("Trace_CaptureStatusRecording", count, CustomTraceMaxRecords.ToString("N0", CultureInfo.CurrentCulture));
             else if (_traceClient.IsCustomActive)
                 text = F("Trace_CaptureStatusActive", count);
-            else if (_customRaw.Count > 0)
+            else if (_traceTotal > 0)
                 text = F("Trace_CaptureStatusStopped", count);
             if (text.Length > 0 && !string.IsNullOrEmpty(_customStopNote) && !_customCapturing)
                 text += " · " + T(_customStopNote);
         }
-        else if (_currentTraceRaw.Count > 0)
-            text = F("Trace_CaptureStatusStopped", _currentTraceRaw.Count.ToString("N0", CultureInfo.CurrentCulture));
+        else if (_traceTotal > 0)
+            text = F("Trace_CaptureStatusStopped", _traceTotal.ToString("N0", CultureInfo.CurrentCulture));
         TraceCaptureStatusText.Text = text;
         TraceCaptureStatusText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }

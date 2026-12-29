@@ -1243,6 +1243,7 @@ public sealed partial class MainWindow : Window
         return projection;
     }
 
+    // Автоматический режим: общий снимок делится на трассы потоков, дерево строится по ним.
     private async Task RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw, bool activateStudioBeforeAnalysis = false,
         IProgress<double>? progress = null)
     {
@@ -1251,24 +1252,42 @@ public sealed partial class MainWindow : Window
         // открыться перед глазами, а не под чужим окном.
         if (activateStudioBeforeAnalysis)
             ActivateStudioWindowBeforeAnalysis();
+        ReplaceTraceStore(raw);
+        await BuildTreeFromTracesAsync(progress);
+    }
+
+    // Дерево: каждый поток строится из своей трассы (без общего снимка).
+    // Вызывается только при переключении на дерево или после автоматического разбора.
+    private async Task BuildTreeFromTracesAsync(IProgress<double>? progress = null)
+    {
         // Capture the layout values and one wall-clock/uptime anchor on the UI
         // thread, then build the complete plain projection away from UI.
         _traceLogTimeAnchor = TraceLogTimeAnchor.Capture();
         var options = CurrentTraceLogBuildOptions();
         SetTraceAnalysisProgress(80);
-        StudioLog.Info($"trace log projection start raw={raw.Count}");
+        var traces = _threadTraces.ToList();
+        var total = Math.Max(1, _traceTotal);
+        StudioLog.Info($"trace log projection start threads={traces.Count} raw={_traceTotal}");
         var projectionWatch = System.Diagnostics.Stopwatch.StartNew();
-        var projection = await Task.Run(() => BuildTraceLogProjection(raw, options, progress));
-        StudioLog.Info($"trace log projection built raw={raw.Count} ms={projectionWatch.ElapsedMilliseconds}");
+        var projection = new List<TraceThreadLogViewModel>();
+        var done = 0;
+        foreach (var trace in traces)
+        {
+            var entries = trace.Entries;
+            var part = await Task.Run(() => BuildTraceLogProjection(entries, options));
+            projection.AddRange(part);
+            done += entries.Count;
+            progress?.Report(0.75 * done / total);
+        }
+        StudioLog.Info($"trace log projection built threads={traces.Count} raw={_traceTotal} ms={projectionWatch.ElapsedMilliseconds}");
         SetTraceAnalysisProgress(92);
         var applyWatch = System.Diagnostics.Stopwatch.StartNew();
-        // Дерево построено по этой трассе: вид — дерево, повторная сборка не нужна.
         _traceView = TraceViewKind.Tree;
-        _treeRawBuilt = raw;
         progress?.Report(0.75);
         ApplyTraceLogProjection(projection);
+        // Версия ставится после применения: очистка вкладок её сбрасывает.
+        _treeBuiltVersion = _traceVersion;
         progress?.Report(0.85);
-        _currentTraceRaw = raw;
         UpdateCustomStatus();
         StudioLog.Info($"trace log applied ms={applyWatch.ElapsedMilliseconds}");
     }

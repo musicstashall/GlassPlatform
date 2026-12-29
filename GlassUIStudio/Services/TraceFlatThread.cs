@@ -48,9 +48,6 @@ public sealed class TraceFlatThread : INotifyPropertyChanged
     // прокрутил список вверх, и снова включается, когда он дошёл до конца.
     public bool FollowTail { get; set; } = true;
 
-    // Записи трассы этого потока в порядке поступления. Номер строки — внутри потока.
-    public List<TraceRawEntry> Raw { get; } = new();
-
     public ObservableCollection<TraceFlatRow> Rows { get; } = new();
 
     // Самая длинная строка API в потоке (символы): для ширины содержимого.

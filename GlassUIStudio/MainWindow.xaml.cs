@@ -34,7 +34,6 @@ public sealed partial class MainWindow : Window
     private TraceStimulusMode _traceStimulusMode = TraceStimulusMode.Default;
     // Последняя применённая трасса для «Экспортировать в файл»: raw-набор
     // хранится отдельно от проекции, цель — по info на момент захвата.
-    private IReadOnlyList<TraceRawEntry> _currentTraceRaw = [];
     private uint _currentTraceTargetPid;
     private long _currentTraceTargetHwnd;
     private string _currentTraceTargetClass = "";
