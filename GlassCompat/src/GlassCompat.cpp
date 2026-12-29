@@ -172,6 +172,74 @@ namespace
         }
     }
 
+    [[nodiscard]] ULONGLONG WakeAllProcessThreadsWmNull() noexcept
+    {
+        ULONG seen = 0;
+        ULONG posted = 0;
+        const DWORD pid = GetCurrentProcessId();
+        const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (snap == INVALID_HANDLE_VALUE)
+            return 0;
+
+        THREADENTRY32 te{};
+        te.dwSize = sizeof(te);
+        if (Thread32First(snap, &te))
+        {
+            do
+            {
+                if (te.th32OwnerProcessID != pid)
+                    continue;
+                ++seen;
+                if (PostThreadMessageW(te.th32ThreadID, WM_NULL, 0, 0))
+                    ++posted;
+            } while (Thread32Next(snap, &te));
+        }
+        CloseHandle(snap);
+        return (static_cast<ULONGLONG>(seen) << 32) | static_cast<ULONGLONG>(posted);
+    }
+
+    struct SyncNullPumpCtx final
+    {
+        DWORD pid;
+        ULONG windows;
+        ULONG sentOk;
+    };
+
+    BOOL CALLBACK PumpWindowSyncNullProc(HWND hwnd, LPARAM lp) noexcept
+    {
+        auto* ctx = reinterpret_cast<SyncNullPumpCtx*>(lp);
+        DWORD wndPid = 0;
+        (void)GetWindowThreadProcessId(hwnd, &wndPid);
+        if (wndPid != ctx->pid)
+            return TRUE;
+
+        ++ctx->windows;
+        DWORD_PTR result = 0;
+        if (SendMessageTimeoutW(
+                hwnd,
+                WM_NULL,
+                0,
+                0,
+                SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                200,
+                &result) != 0)
+        {
+            ++ctx->sentOk;
+        }
+        return TRUE;
+    }
+
+    // path=2 Adobe: deferred Unhook снимает WinEvent только когда UI-поток реально
+    // обработал user callback (дамп c80cbb: __ClientCallWinEventProc после FLAET).
+    [[nodiscard]] ULONGLONG PumpAllProcessWindowsSyncWmNull() noexcept
+    {
+        SyncNullPumpCtx ctx{ GetCurrentProcessId(), 0, 0 };
+        (void)EnumWindows(PumpWindowSyncNullProc, reinterpret_cast<LPARAM>(&ctx));
+        return
+            (static_cast<ULONGLONG>(ctx.windows) << 32) |
+            static_cast<ULONGLONG>(ctx.sentOk);
+    }
+
     // H72 + path=2: inFlight==0 не значит «безопасно FLAET» — deferred Unhook/user
     // callback (KiUserCallbackDispatcher / __ClientCallWinEventProc) может прийти позже.
     void DrainBeforeFreeSelf() noexcept
@@ -2805,74 +2873,6 @@ namespace GlassCompat::Detail
     // не обязательно GlassGuiThread. SleepEx только на GUI-потоке → FreeSelf при OS-pin
     // (ollama/conhost/igfxEM/NhNotif). HWND_BROADCAST с хоста не будит потоки без HWND.
     // Без DispatchMessage (H68/H69 explorer).
-    [[nodiscard]] ULONGLONG WakeAllProcessThreadsWmNull() noexcept
-    {
-        ULONG seen = 0;
-        ULONG posted = 0;
-        const DWORD pid = GetCurrentProcessId();
-        const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-        if (snap == INVALID_HANDLE_VALUE)
-            return 0;
-
-        THREADENTRY32 te{};
-        te.dwSize = sizeof(te);
-        if (Thread32First(snap, &te))
-        {
-            do
-            {
-                if (te.th32OwnerProcessID != pid)
-                    continue;
-                ++seen;
-                if (PostThreadMessageW(te.th32ThreadID, WM_NULL, 0, 0))
-                    ++posted;
-            } while (Thread32Next(snap, &te));
-        }
-        CloseHandle(snap);
-        return (static_cast<ULONGLONG>(seen) << 32) | static_cast<ULONGLONG>(posted);
-    }
-
-    struct SyncNullPumpCtx final
-    {
-        DWORD pid;
-        ULONG windows;
-        ULONG sentOk;
-    };
-
-    BOOL CALLBACK PumpWindowSyncNullProc(HWND hwnd, LPARAM lp) noexcept
-    {
-        auto* ctx = reinterpret_cast<SyncNullPumpCtx*>(lp);
-        DWORD wndPid = 0;
-        (void)GetWindowThreadProcessId(hwnd, &wndPid);
-        if (wndPid != ctx->pid)
-            return TRUE;
-
-        ++ctx->windows;
-        DWORD_PTR result = 0;
-        if (SendMessageTimeoutW(
-                hwnd,
-                WM_NULL,
-                0,
-                0,
-                SMTO_ABORTIFHUNG | SMTO_BLOCK,
-                200,
-                &result) != 0)
-        {
-            ++ctx->sentOk;
-        }
-        return TRUE;
-    }
-
-    // path=2 Adobe: deferred Unhook снимает WinEvent только когда UI-поток реально
-    // обработал user callback (дамп c80cbb: __ClientCallWinEventProc после FLAET).
-    [[nodiscard]] ULONGLONG PumpAllProcessWindowsSyncWmNull() noexcept
-    {
-        SyncNullPumpCtx ctx{ GetCurrentProcessId(), 0, 0 };
-        (void)EnumWindows(PumpWindowSyncNullProc, reinterpret_cast<LPARAM>(&ctx));
-        return
-            (static_cast<ULONGLONG>(ctx.windows) << 32) |
-            static_cast<ULONGLONG>(ctx.sentOk);
-    }
-
     [[nodiscard]] bool TryDropIxdeResidualModule(
         HMODULE hModule,
         const char* exportName,

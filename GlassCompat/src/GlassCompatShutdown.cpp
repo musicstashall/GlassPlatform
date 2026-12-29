@@ -1,6 +1,7 @@
 #include "CompatPch.h"
 #include "GlassCompat.h"
 #include "GlassCompatInternal.h"
+#include <UnloadResult.h>
 #include "GlassSync.h"
 #include "PatchStore.h"
 #include <windows.h>
