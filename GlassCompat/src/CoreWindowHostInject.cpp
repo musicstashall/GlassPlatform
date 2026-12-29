@@ -741,16 +741,12 @@ namespace
             return false;
         }
 
-        const ULONGLONG tCo0 = GetTickCount64();
         const HRESULT hrInit = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         const bool needUninit = SUCCEEDED(hrInit);
 
         IPackageDebugSettings* settings = CreatePackageDebugSettings();
-        const ULONGLONG coMs = GetTickCount64() - tCo0;
         HRESULT hrEn = E_FAIL;
         HRESULT hrRes = E_FAIL;
-        ULONGLONG enMs = 0;
-        ULONGLONG resMs = 0;
         // Воркеры разных pid идут параллельно: право на EnableDebugging пакета берём
         // атомарно (insert под g_mx), иначе два потока удвоят refcount PLMDebug.
         bool claimedEnable = false;
@@ -766,13 +762,9 @@ namespace
                 hrEn = S_OK;
             else
             {
-                const ULONGLONG tEn0 = GetTickCount64();
                 hrEn = settings->EnableDebugging(pkg.c_str(), nullptr, nullptr);
-                enMs = GetTickCount64() - tEn0;
             }
-            const ULONGLONG tRes0 = GetTickCount64();
             hrRes = settings->Resume(pkg.c_str());
-            resMs = GetTickCount64() - tRes0;
             settings->Release();
         }
         if (claimedEnable && FAILED(hrEn))
@@ -781,7 +773,6 @@ namespace
             g_sehPlmDebugPkgs.erase(pkg);
         }
 
-        const ULONGLONG tChk0 = GetTickCount64();
         bool sched = false;
         if (fastProbe)
         {
@@ -792,20 +783,8 @@ namespace
         {
             sched = IsRemoteProcessSchedulable(pid);
         }
-        const ULONGLONG chkMs = GetTickCount64() - tChk0;
         if (!sched)
             LogSehPlmWakeFailureOnce(pid, pkg, hrEn, hrRes);
-        // DIAG (NC latency): HRESULT wake'а на КАЖДОЙ попытке (успех — тоже), тик для host-таймлайна.
-        DebugLog(
-            DBG_IMPORTANT,
-            L"[GlassCompat][CWInject][Diag] wake tick=%llu pid=%u pkg=%s hrEnable=%08X hrResume=%08X sched=%d coMs=%llu enMs=%llu resMs=%llu chkMs=%llu",
-            static_cast<unsigned long long>(GetTickCount64()),
-            static_cast<unsigned>(pid), pkg.c_str(),
-            static_cast<unsigned>(hrEn), static_cast<unsigned>(hrRes), sched ? 1 : 0,
-            static_cast<unsigned long long>(coMs),
-            static_cast<unsigned long long>(enMs),
-            static_cast<unsigned long long>(resMs),
-            static_cast<unsigned long long>(chkMs));
 
         if (needUninit)
             CoUninitialize();
@@ -860,9 +839,6 @@ namespace
     {
         HANDLE hProcess = nullptr;
         void* remote = nullptr;
-        ULONGLONG snapPreMs = 0;
-        ULONGLONG prepMs = 0;
-        ULONGLONG openMs = 0; // DIAG-4: OpenProcess отдельно от alloc+write (prepMs)
     };
 
     void AbortRemoteLoadPrep(RemoteLoadPrep& prep) noexcept
@@ -893,18 +869,14 @@ namespace
         // Toolhelp-снапшота ~235 мс на non-frozen пути). Fallback на старый порядок
         // при отказе OpenProcess: уже-загруженность показывает только снапшот —
         // семантика 1:1 (уже загружен => возврат 1 даже без хэндла процесса).
-        const ULONGLONG tOpen0 = GetTickCount64();
         prep.hProcess = OpenProcess(
             PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION
                 | PROCESS_VM_WRITE | PROCESS_VM_READ,
             FALSE,
             pid);
-        prep.openMs = GetTickCount64() - tOpen0;
         if (!prep.hProcess)
         {
-            const ULONGLONG tSnap0 = GetTickCount64();
             const HMODULE already = ModuleBaseInProcess(pid, loadedLeafName);
-            prep.snapPreMs = GetTickCount64() - tSnap0;
             if (already)
             {
                 if (outBase)
@@ -924,10 +896,8 @@ namespace
             // штатный Toolhelp-снапшот, как раньше.
             HMODULE base = nullptr;
             bool walkCompleted = false;
-            const ULONGLONG tWalk0 = GetTickCount64();
             const bool foundWalk =
                 TryRemoteModuleBaseByPebWalk(prep.hProcess, loadedLeafName, &base, &walkCompleted) && base;
-            const ULONGLONG walkMs = GetTickCount64() - tWalk0;
             if (foundWalk)
             {
                 if (outBase)
@@ -937,9 +907,7 @@ namespace
             }
             if (!walkCompleted)
             {
-                const ULONGLONG tSnap0 = GetTickCount64();
                 const HMODULE already = ModuleBaseInProcess(pid, loadedLeafName);
-                prep.snapPreMs = GetTickCount64() - tSnap0;
                 if (already)
                 {
                     if (outBase)
@@ -948,13 +916,8 @@ namespace
                     return 1;
                 }
             }
-            else
-            {
-                prep.snapPreMs = walkMs; // load-строка DIAG: snapMs = время pre-check
-            }
         }
 
-        const ULONGLONG tPrep0 = GetTickCount64();
         const SIZE_T bytes = (dllPath.size() + 1) * sizeof(wchar_t);
         prep.remote = VirtualAllocEx(prep.hProcess, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         if (!prep.remote)
@@ -967,20 +930,16 @@ namespace
             AbortRemoteLoadPrep(prep);
             return -1;
         }
-        prep.prepMs = GetTickCount64() - tPrep0;
         return 0;
     }
 
-    // gate: -1 — гейт не выполнялся (fromShow/не-frozen путь), 0/1 — результат
-    // финального probe перед CreateRemoteThread (см. FrozenLoadWithAsyncWake).
+    // Создаёт remote-поток LoadLibraryW по готовому prep; гейт schedulable
+    // перед вызовом гарантирует вызывающий (см. FrozenLoadWithAsyncWake).
     [[nodiscard]] bool FinishRemoteLoadLibrary(
         DWORD pid,
         const wchar_t* loadedLeafName,
         RemoteLoadPrep& prep,
-        int gate,
-        ULONGLONG gateMs,
         HMODULE* outBase = nullptr,
-        ULONGLONG proMs = 0,
         HANDLE* processOut = nullptr) noexcept
     {
         if (outBase)
@@ -989,9 +948,6 @@ namespace
             *processOut = nullptr;
         HANDLE hProcess = prep.hProcess;
         void* remote = prep.remote;
-        const ULONGLONG snapPreMs = prep.snapPreMs;
-        const ULONGLONG prepMs = prep.prepMs;
-        const ULONGLONG openMs = prep.openMs;
         prep = RemoteLoadPrep{};
         if (!hProcess || !remote || !loadedLeafName || !loadedLeafName[0])
         {
@@ -1011,56 +967,23 @@ namespace
                 : nullptr;
             if (pLoad)
             {
-                // DIAG (NC latency): tickCreate->dllmainTick (SEH) покажет, стартует ли поток внутри сразу.
-                const ULONGLONG tickCreate = GetTickCount64();
                 HANDLE hThread = CreateRemoteThread(hProcess, nullptr, 0, pLoad, remote, 0, nullptr);
-                const DWORD gleCreate = hThread ? 0 : GetLastError();
                 DWORD waitRes = WAIT_FAILED;
-                ULONGLONG tickWaitDone = GetTickCount64();
-                ULONGLONG snapPostMs = 0;
-                ULONGLONG freeMs = 0; // DIAG-4: PEB-walk пост-проверки отдельно
-                int resKind = 0; // S5: 0 = Toolhelp-снапшот, 1 = PEB-walk
                 if (hThread)
                 {
                     // Ожидание идёт в inject-воркере и прерывается остановкой платформы.
                     waitRes = WaitRemoteThread(hThread, 2000);
-                    tickWaitDone = GetTickCount64();
                     threadPending = waitRes != WAIT_OBJECT_0;
                     CloseHandle(hThread);
-                    const ULONGLONG tSnapPost0 = GetTickCount64();
                     // S5: база через PEB-walk (мс) вместо снапшота (~235 мс);
                     // неудача = штатный снапшот (статус-кво).
                     HMODULE base = nullptr;
-                    {
-                        const ULONGLONG tFree0 = GetTickCount64();
-                        const bool pebOk =
-                            TryRemoteModuleBaseByPebWalk(hProcess, loadedLeafName, &base) && base;
-                        freeMs = GetTickCount64() - tFree0;
-                        if (pebOk)
-                            resKind = 1;
-                    }
-                    if (!resKind)
+                    if (!TryRemoteModuleBaseByPebWalk(hProcess, loadedLeafName, &base) || !base)
                         base = ModuleBaseInProcess(pid, loadedLeafName);
-                    snapPostMs = GetTickCount64() - tSnapPost0;
                     ok = base != nullptr;
                     if (outBase)
                         *outBase = base;
                 }
-                DebugLog(
-                    DBG_IMPORTANT,
-                    L"[GlassCompat][CWInject][Diag] load pid=%u dll=%s tickCreate=%llu tickWaitDone=%llu waitRes=%lu ok=%d gleCreate=%lu snapMs=%llu prepMs=%llu gateMs=%llu gate=%d snapPostMs=%llu res=%d openMs=%llu freeMs=%llu proMs=%llu",
-                    static_cast<unsigned>(pid), loadedLeafName,
-                    static_cast<unsigned long long>(tickCreate),
-                    static_cast<unsigned long long>(tickWaitDone),
-                    static_cast<unsigned long>(waitRes), ok ? 1 : 0,
-                    static_cast<unsigned long>(gleCreate),
-                    static_cast<unsigned long long>(snapPreMs),
-                    static_cast<unsigned long long>(prepMs),
-                    static_cast<unsigned long long>(gateMs), gate,
-                    static_cast<unsigned long long>(snapPostMs), resKind,
-                    static_cast<unsigned long long>(openMs),
-                    static_cast<unsigned long long>(freeMs),
-                    static_cast<unsigned long long>(proMs));
             }
         }
 
@@ -1099,7 +1022,7 @@ namespace
             return true;
         if (begun < 0)
             return false;
-        return FinishRemoteLoadLibrary(pid, loadedLeafName, prep, -1, 0, outBase, 0, processOut);
+        return FinishRemoteLoadLibrary(pid, loadedLeafName, prep, outBase, processOut);
     }
 
     DWORD WINAPI PlmWakeThreadProc(LPVOID param) noexcept
@@ -1174,43 +1097,29 @@ namespace
             AbortRemoteLoadPrep(prep);
             return false;
         }
-        const ULONGLONG tGate0 = GetTickCount64();
-        int gateKind = 1;
         bool frozenBit = true;
         bool gate = false;
-        ULONGLONG proMs = 0; // DIAG-4: 150-мс probe отдельно от frozen-бита (мкс)
         if (QueryProcessFrozenBit(pid, frozenBit) && !frozenBit)
         {
             gate = true;
-            gateKind = 2;
         }
         else
         {
-            const ULONGLONG tPro0 = GetTickCount64();
             gate = IsRemoteProcessSchedulable(pid);
-            proMs = GetTickCount64() - tPro0;
         }
-        const ULONGLONG gateMs = GetTickCount64() - tGate0;
         if (!gate)
         {
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassCompat][CWInject][Diag] gate pid=%u gateMs=%llu proMs=%llu ok=0",
-                static_cast<unsigned>(pid),
-                static_cast<unsigned long long>(gateMs),
-                static_cast<unsigned long long>(proMs));
             AbortRemoteLoadPrep(prep);
             return false;
         }
-        return FinishRemoteLoadLibrary(pid, L"GlassCompat.dll", prep, gateKind, gateMs, outBase, proMs, processOut);
+        return FinishRemoteLoadLibrary(pid, L"GlassCompat.dll", prep, outBase, processOut);
     }
 
     // knownBase: база GlassCompat из только что сделанного снимка (экономит снимок модулей).
-    // diagLog: DIAG (NC latency) — тики remote-потока Initialize.
     // S4: reuseProcess — уже открытый prep.hProcess загрузки (ownership переходит
     // сюда: функция закрывает его во ВСЕХ выходах). bootParam: S6-hint режима
     // для таргета (nullptr — старого поведения нет hint'а).
-    bool TryRemoteBootstrap(DWORD pid, HMODULE knownBase = nullptr, bool diagLog = false, HANDLE reuseProcess = nullptr, LPVOID bootParam = nullptr) noexcept
+    bool TryRemoteBootstrap(DWORD pid, HMODULE knownBase = nullptr, HANDLE reuseProcess = nullptr, LPVOID bootParam = nullptr) noexcept
     {
         auto closeReuse = [&reuseProcess]() noexcept
         {
@@ -1265,7 +1174,6 @@ namespace
 
         DWORD exitCode = 0;
         bool ok = false;
-        const ULONGLONG tickCreate = GetTickCount64();
         HANDLE hThread = CreateRemoteThread(hProcess, nullptr, 0, remoteFn, bootParam, 0, nullptr);
         DWORD waitRes = WAIT_FAILED;
         if (hThread)
@@ -1279,20 +1187,7 @@ namespace
             // H54: exit = GlassGuiThread tid (или 1 на legacy).
             ok = finished && (exitCode != 0);
         }
-        const DWORD gle = GetLastError();
         CloseHandle(hProcess);
-        if (diagLog)
-        {
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassCompat][CWInject][Diag] bootstrap pid=%u tickCreate=%llu tickDone=%llu waitRes=%lu exit=%lu ok=%d",
-                static_cast<unsigned>(pid),
-                static_cast<unsigned long long>(tickCreate),
-                static_cast<unsigned long long>(GetTickCount64()),
-                static_cast<unsigned long>(waitRes),
-                static_cast<unsigned long>(exitCode), ok ? 1 : 0);
-        }
-
         if (ok)
         {
             {
@@ -1961,15 +1856,6 @@ namespace
                         0)
                 != FALSE;
         }
-        if (posted)
-        {
-            // DIAG-5: тик post на GUI-поток таргета (GetTickCount64 — часы общие
-            // для хоста и SEH, дельты между процессами осмысленны).
-            DebugLog(DBG_IMPORTANT,
-                L"[GlassCompat][CWInject][Diag] attachExPost tick=%llu pid=%u",
-                static_cast<unsigned long long>(GetTickCount64()),
-                static_cast<unsigned>(pid));
-        }
         if (!posted)
         {
             GlassLockGuard lock(g_mx);
@@ -2090,27 +1976,12 @@ namespace
         const DWORD pid = ctx.pid;
         const bool fromShow = ctx.showHwnd != nullptr;
         const bool cwHost = IsCoreWindowHostExe(ctx.exe);
-        const ULONGLONG tChk0 = GetTickCount64();
         HMODULE remoteBase = ModuleBaseInProcess(pid, L"GlassCompat.dll");
-        const ULONGLONG chkMs = GetTickCount64() - tChk0;
         HANDLE reusedProcess = nullptr; // S4: prep.hProcess загрузки — bootstrap переиспользует и закрывает
         bool bootstrapped = false;
         {
             GlassLockGuard lock(g_mx);
             bootstrapped = g_bootstrappedPids.contains(pid);
-        }
-
-        // DIAG (NC latency): таймлайн воркера. Периодический Refresh запускает воркер и
-        // для уже готовых хостов (контроль, что модуль на месте) — такие проходы не пишем.
-        const bool diag = cwHost && (!remoteBase || !bootstrapped);
-        if (diag)
-        {
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassCompat][CWInject][Diag] worker tick=%llu pid=%u exe=%s show=%d loaded=%d chkMs=%llu",
-                static_cast<unsigned long long>(GetTickCount64()),
-                static_cast<unsigned>(pid), ctx.exe, fromShow ? 1 : 0, remoteBase ? 1 : 0,
-                static_cast<unsigned long long>(chkMs));
         }
 
         if (!remoteBase)
@@ -2128,16 +1999,8 @@ namespace
                 // NC-latency: первичное решение frozen/wake — по биту IsFrozen (мкс),
                 // а не 150-мс probe (~1.6 с на замороженном). Финальный probe-гейт
                 // остался внутри FrozenLoadWithAsyncWake перед CreateRemoteThread.
-                const ULONGLONG tFrozen0 = GetTickCount64();
                 bool frozenBit = true;
                 (void)QueryProcessFrozenBit(pid, frozenBit);
-                const ULONGLONG frozenMs = GetTickCount64() - tFrozen0;
-                DebugLog(
-                    DBG_IMPORTANT,
-                    L"[GlassCompat][CWInject][Diag] encounter tick=%llu pid=%u exe=%s frozen=%d frozenMs=%llu",
-                    static_cast<unsigned long long>(GetTickCount64()),
-                    static_cast<unsigned>(pid), ctx.exe, frozenBit ? 1 : 0,
-                    static_cast<unsigned long long>(frozenMs));
                 if (frozenBit)
                 {
                     if (!FrozenLoadWithAsyncWake(pid, compatPath, &remoteBase, &reusedProcess))
@@ -2198,7 +2061,7 @@ namespace
                 bootParam = reinterpret_cast<LPVOID>(
                     static_cast<ULONG_PTR>(static_cast<unsigned>(hostMode) + 1u));
             }
-            bootOk = TryRemoteBootstrap(pid, remoteBase, diag, reusedProcess, bootParam);
+            bootOk = TryRemoteBootstrap(pid, remoteBase, reusedProcess, bootParam);
             reusedProcess = nullptr; // S4: bootstrap закрыл хэндл во всех выходах
         }
         else if (reusedProcess)
@@ -2229,15 +2092,6 @@ namespace
         }
         if (pendingShow)
             (void)TryRemoteCoreWindowShowAsync(pid, pendingShow);
-
-        if (diag)
-        {
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassCompat][CWInject][Diag] done tick=%llu pid=%u boot=%d show=%d",
-                static_cast<unsigned long long>(GetTickCount64()),
-                static_cast<unsigned>(pid), bootOk ? 1 : 0, pendingShow ? 1 : 0);
-        }
 
         // H47 kill-switch: HostPublishInjectMapSlot — хост AV (dump pid=rundll32)
         // сразу после process_wide_hook, до host_inject_map_upsert. Bisect: пропускаем.
@@ -2435,7 +2289,6 @@ namespace GlassCompat::CoreWindowHostInject
             }
         }
         const bool staggerActive = !priorityReady && s_refreshCycle <= 4;
-        unsigned staggerDeferred = 0;
 
         // Вся цепочка wake → LoadLibrary → bootstrap идёт в воркере pid:
         // хосты не ждут друг друга, поток хоста продолжает качать сообщения.
@@ -2445,20 +2298,10 @@ namespace GlassCompat::CoreWindowHostInject
                 break;
             if (staggerActive && !IsStaggerPriorityExe(host.exe.c_str()))
             {
-                ++staggerDeferred;
                 continue;
             }
             (void)StartInjectWorker(host.pid, host.exe.c_str(), nullptr);
         }
-        if (staggerDeferred > 0)
-        {
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassCompat][CWInject][Diag] stagger tick=%llu deferred=%u cycle=%d",
-                static_cast<unsigned long long>(GetTickCount64()),
-                staggerDeferred, s_refreshCycle);
-        }
-
         // H47 kill-switch: CatchUp (remote SHOW) — второй кандидат на host AV / storm.
         if (false)
         {

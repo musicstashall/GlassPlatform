@@ -387,7 +387,6 @@ namespace WndCompat
         Shared::ThemeHelper::TryEnableProcessDarkMode();
         const ULONGLONG tAfterDark = GetTickCount64();
         const ULONGLONG darkMs = tAfterDark - tDark0;
-        const ULONGLONG preMs = tDark0 - initStartTick; // DIAG-5: BEGIN-лог и преамбула до dark
 
         g_shuttingDown.store(false, std::memory_order_release);
         g_shutdownComplete.store(false, std::memory_order_release);
@@ -455,7 +454,6 @@ namespace WndCompat
         const ULONGLONG tHook0 = GetTickCount64();
         InstallGuiMessageHook(tid);
         const ULONGLONG hookMs = GetTickCount64() - tHook0;
-        const ULONGLONG midMs = tHook0 - tAfterDark; // DIAG-5: shutdown-event + UiDispatcher + GlassCore-проба + логи
 
         // Control-окно и снапшот патчей — ДО первого скана окон в
         // WinEventHook_Initialize: иначе уже открытые окна классифицируются
@@ -476,15 +474,13 @@ namespace WndCompat
         }
         const ULONGLONG scanMs = GetTickCount64() - tScan0;
 
-        DebugLog(L"[WndCompat][Core] Initialize: END ms=%llu darkMs=%llu hookMs=%llu ctlMs=%llu regMs=%llu scanMs=%llu preMs=%llu midMs=%llu",
+        DebugLog(L"[WndCompat][Core] Initialize: END ms=%llu darkMs=%llu hookMs=%llu ctlMs=%llu regMs=%llu scanMs=%llu",
             GetTickCount64() - initStartTick,
             static_cast<unsigned long long>(darkMs),
             static_cast<unsigned long long>(hookMs),
             static_cast<unsigned long long>(ctlMs),
             static_cast<unsigned long long>(regMs),
-            static_cast<unsigned long long>(scanMs),
-            static_cast<unsigned long long>(preMs),
-            static_cast<unsigned long long>(midMs));
+            static_cast<unsigned long long>(scanMs));
     }
 
     void FinalizeGlassCoreRootActivationVisualUpdate(HWND hRoot, BOOL ncActivateFromWmNcActivate) noexcept

@@ -2312,12 +2312,6 @@ namespace
 
     // ---------------- Инициализация (в GUI‑потоке) ----------------
 
-    // D3r: forward declarations — определения ниже (DIAG-3/D3r блок перед MUW).
-    extern std::atomic<ULONGLONG> g_ewCheckMs;
-    extern std::atomic<ULONGLONG> g_ewSlotMs;
-    extern std::atomic<ULONGLONG> g_ewCreateMs;
-    extern std::atomic<ULONGLONG> g_lastInitMs;
-    extern std::atomic<ULONGLONG> g_lastBlockMs; // DIAG-5
 
     void DoInitialize(HMODULE hSelf)
     {
@@ -2325,11 +2319,6 @@ namespace
             L"[GlassCompat][Core] DoInitialize: BEGIN (hSelf=0x{:X})",
             reinterpret_cast<uintptr_t>(hSelf)
         ).c_str());
-        // DIAG (NC latency): фазные тики загрузки peer-модулей (см. doinit ниже).
-        const ULONGLONG tDoInit0 = GetTickCount64();
-        ULONGLONG wndLoadMs = 0;
-        ULONGLONG wndInitMs = 0;
-        ULONGLONG uiMs = 0;
 
         // читаем режим до загрузки модулей
 
@@ -2453,11 +2442,7 @@ namespace
         // ---------------------------------------------------------
         // 2. WndCompat — всегда LoadLibrary (свой ref), затем Initialize
         // ---------------------------------------------------------
-        {
-            const ULONGLONG tWndLoad0 = GetTickCount64();
-            g_hWndCompat = wndPath.empty() ? nullptr : LoadOptionalModule(wndPath, L"WndCompat");
-            wndLoadMs = GetTickCount64() - tWndLoad0;
-        }
+        g_hWndCompat = wndPath.empty() ? nullptr : LoadOptionalModule(wndPath, L"WndCompat");
 
         // Если WndCompat загружен — вызываем Initialize (идемпотентно внутри DLL)
         if (g_hWndCompat)
@@ -2471,7 +2456,6 @@ namespace
                     static_cast<DWORD>(g_mode));
 
                 BOOL ok = FALSE;
-                const ULONGLONG tWndInit0 = GetTickCount64();
                 try
                 {
                     // передаём mode как DWORD
@@ -2482,7 +2466,6 @@ namespace
                     DebugLog(L"[GlassCompat][Core] EXCEPTION in WndCompat_Initialize");
                     ok = FALSE;
                 }
-                wndInitMs = GetTickCount64() - tWndInit0;
 
                 if (!ok)
                 {
@@ -2548,9 +2531,7 @@ namespace
         // Attach ждёт remote SHOW, remote SHOW ждал initDone на чужом потоке → not_ready).
         if (skipCoreForCwHost && g_hWndCompat)
         {
-            const ULONGLONG tUi0 = GetTickCount64();
             TryLoadAndInitUICompat();
-            uiMs = GetTickCount64() - tUi0;
             // S3/H49: НЕ AttachExisting синхронно в DoInitialize (WerFault).
             // HR16: post на GUI после COMPLETE — патч cloaked CW до анимации NC.
             if (g_guiThreadId != 0)
@@ -2564,32 +2545,6 @@ namespace
         }
 
         DebugLog(L"[GlassCompat][Core] DoInitialize: COMPLETE");
-        // D3r: doinit — единственная строка, гарантированно доживающая до конца
-        // инициализации; дублируем сюда виталы DllMain/watcher/bootstrap, которые
-        // теряются при log-burst (load/END/boot). 0 = писатель ещё не добежал.
-        const ULONGLONG d3rDllEntry = GlassCompat::DllMainTick();
-        const ULONGLONG d3rDllDone = GlassCompat::DllMainDoneTick();
-        const ULONGLONG d3rEwCheck = g_ewCheckMs.load();
-        const ULONGLONG d3rEwSlot = g_ewSlotMs.load();
-        const ULONGLONG d3rEwCreate = g_ewCreateMs.load();
-        const ULONGLONG d3rInit = g_lastInitMs.load();
-        const ULONGLONG d3rBlock = g_lastBlockMs.load();
-        DebugLog(
-            DBG_IMPORTANT,
-            L"[GlassCompat][Diag] doinit pid=%u tick=%llu totalMs=%llu wndLoadMs=%llu wndInitMs=%llu uiMs=%llu dllmainMs=%llu watcherMs=%llu ewCheckMs=%llu ewSlotMs=%llu ewCreateMs=%llu initMs=%llu blockMs=%llu",
-            static_cast<unsigned>(GetCurrentProcessId()),
-            static_cast<unsigned long long>(tDoInit0),
-            static_cast<unsigned long long>(GetTickCount64() - tDoInit0),
-            static_cast<unsigned long long>(wndLoadMs),
-            static_cast<unsigned long long>(wndInitMs),
-            static_cast<unsigned long long>(uiMs),
-            static_cast<unsigned long long>(d3rDllDone >= d3rDllEntry ? d3rDllDone - d3rDllEntry : 0),
-            static_cast<unsigned long long>(GlassCompat::DllMainWatcherMs()),
-            static_cast<unsigned long long>(d3rEwCheck),
-            static_cast<unsigned long long>(d3rEwSlot),
-            static_cast<unsigned long long>(d3rEwCreate),
-            static_cast<unsigned long long>(d3rInit),
-            static_cast<unsigned long long>(d3rBlock));
         {
             const std::uint32_t bits = CurrentModuleBits();
             const std::wstring exe = GetProcessBaseName();
@@ -3332,10 +3287,6 @@ namespace
                 {
                     // HR16: после initDone / eager Refresh — патч уже существующих cloaked CW.
                     // H49: не из DoInitialize синхронно; только post на GUI.
-                    // DIAG-5: тик обработки post на GUI (хост: attachExPost; UI-поток: IXDE tick).
-                    DebugLog(DBG_IMPORTANT,
-                        L"[GlassCompat][Diag] attachExGui tick=%llu",
-                        static_cast<unsigned long long>(GetTickCount64()));
                     TryLoadAndInitUICompat();
                     if (g_hWndCompat)
                     {
@@ -3794,11 +3745,6 @@ namespace
     std::atomic<ULONGLONG> g_ewCheckMs{0};
     std::atomic<ULONGLONG> g_ewSlotMs{0};
     std::atomic<ULONGLONG> g_ewCreateMs{0};
-    // D3r: initMs последнего GlassCompat_RemoteBootstrap; 0 = bootstrap ещё не
-    // вернулся (doinit прочитал раньше — нормально, есть строка boot).
-    std::atomic<ULONGLONG> g_lastInitMs{0};
-    // DIAG-5: blockMs из Initialize (bootstrap-поток) для надёжной строки doinit.
-    std::atomic<ULONGLONG> g_lastBlockMs{0};
 
     void StartMinimalUnloadWatcher(ULONGLONG path) noexcept
     {
@@ -4144,7 +4090,6 @@ namespace GlassCompat
         }
 
         const ULONGLONG blockMs = GetTickCount64() - tBlock0;
-        g_lastBlockMs.store(blockMs, std::memory_order_release); // DIAG-5
         const ULONGLONG tBeginLog0 = GetTickCount64();
         DebugLog(std::format(
             L"[GlassCompat][Core] Initialize: BEGIN (hSelf=0x{:X})",
@@ -4298,10 +4243,7 @@ __declspec(dllexport) BOOL WINAPI GlassCompat_Initialize(HMODULE hModule)
 extern "C"
 __declspec(dllexport) DWORD WINAPI GlassCompat_RemoteBootstrap(LPVOID param)
 {
-    // DIAG (NC latency): таргет-тики bootstrap. Хост видит только tickCreate/
-    // tickWaitDone; эта строка показывает, сколько занял Initialize в процессе.
-    const ULONGLONG tBootEntry = GetTickCount64();
-    g_bootEntryTickMs = tBootEntry;
+    g_bootEntryTickMs = GetTickCount64();
     g_remoteLoadLibraryPin.store(true, std::memory_order_release);
     // S6: hint режима от хоста (param = mode+1; nullptr/0 = нет hint — полный путь).
     if (param != nullptr)
@@ -4319,19 +4261,9 @@ __declspec(dllexport) DWORD WINAPI GlassCompat_RemoteBootstrap(LPVOID param)
 
     const bool ok = GlassCompat::Initialize(hSelf);
     const DWORD exitCode = !ok ? 0u : (g_guiThreadId != 0 ? g_guiThreadId : 1u);
-    // D3r: initMs публикуем для doinit (строка boot может потеряться в burst).
-    const ULONGLONG initMs = GetTickCount64() - tBootEntry;
-    g_lastInitMs.store(initMs);
 
     // 1 = init принят (GUI/watcher стартовал или уже был).
     // H54: хост кэширует GUI tid из exit code (AppContainer mapping Local\ ему не виден).
-    DebugLog(
-        DBG_IMPORTANT,
-        L"[GlassCompat][Diag] boot pid=%u tickEntry=%llu initMs=%llu exit=%u",
-        static_cast<unsigned>(GetCurrentProcessId()),
-        static_cast<unsigned long long>(tBootEntry),
-        static_cast<unsigned long long>(initMs),
-        static_cast<unsigned>(exitCode));
     return exitCode;
 }
 
