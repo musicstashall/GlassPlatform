@@ -83,12 +83,12 @@ There can be only **one** IXDE consumer in a process. Running Windhawk Start Men
 ```
 GlassCompat host (rundll32)
   ├── ACL peer DLL (ALL APPLICATION PACKAGES)
-  ├── CoreWindowHostInject::Refresh
+  ├── CoreWindowHostInject::Refresh (non-blocking; one inject worker thread per CW host, SEH first)
   │     ├── SEH not CreateProcess (AppX cold-start → FailFast); inject while SEH is running
   │     ├── PLM thaw: IPackageDebugSettings EnableDebugging + Resume
   │     ├── CreateRemoteThread(LoadLibrary GlassCompat)
   │     ├── RemoteBootstrap → GlassGuiThread (+ UICompat eager)
-  │     ├── process-wide SetWinEventHook(INCONTEXT, pid)
+  │     ├── process-wide SetWinEventHook(INCONTEXT, pid) — host thread only (PumpHost)
   │     └── Post AttachExisting / REMOTE_SHOW (cloaked OK)
   └── Stop: Unhook → HostShutdown → ForceUnloadResiduals
         ├── remote UICompat_Shutdown only if schedulable (thaw+probe)
@@ -257,8 +257,34 @@ Before the first patch `ShellSurfacePanelRegistry` gets property indices from `I
 ## Attach / first frame
 
 1. The host detects SEH/SMEH/SearchHost (often **Paused**, meaning PLM-suspended) or ShellHost.
-2. PLM-freezable: `EnableDebugging` + `Resume` → Sleep-probe → remote LoadLibrary. ShellHost does not require PLM thaw.
-3. Bootstrap / DoInitialize: UICompat eager; **GlassCore skip**.
+   `Refresh` only enumerates the hosts and starts one inject worker thread per PID (SEH first,
+   at most one worker per PID). Steps 2–3 and the `ATTACH_EXISTING` post run in that worker, so
+   hosts do not wait for each other and the host thread keeps pumping OOC WinEvents. A worker
+   asks the host thread to install the WinEvent hooks (`PumpHost`), because a hook belongs to
+   the thread that called `SetWinEventHook`. An OOC SHOW for a host that is not bootstrapped
+   yet starts the same worker instead of loading from inside the WinEvent callback.
+   `Shutdown` signals the workers and joins them (≤5 s) before removing the hooks.
+   Startup stagger: SEH + ShellHost (visible surfaces) inject first; SMEH/SearchHost are
+   deferred until the priority hosts are bootstrapped or 4 `Refresh` cycles (~12 s) pass.
+   An OOC SHOW bypasses the stagger. This avoids the thundering herd of 4 parallel cold
+   DLL mappings + AV scans that delayed SEH thread start by ~2 s.
+2. PLM-freezable: the `IsFrozen` bit (`NtQueryInformationProcess`, microseconds) decides
+   frozen/wake instead of the 150 ms Sleep-probe (~1.6 s on a frozen process). Frozen path:
+   PLM `EnableDebugging` + `Resume` runs on a wake thread in parallel with load prep
+   (snapshot + alloc + write are frozen-safe), with no re-probe inside the wake thread;
+   the final gate before `CreateRemoteThread` checks the `IsFrozen` bit first and falls
+   back to the 150 ms probe only when the bit says frozen/unknown (wake-before-load
+   order). ShellHost does not require PLM thaw. Post-load base resolution walks the
+   remote PEB over the already-open process handle (single ms) instead of a Toolhelp
+   module snapshot (~235 ms on cold SEH); any anomaly falls back to the snapshot
+   (`load ... res=1/0`).
+3. Bootstrap / DoInitialize: UICompat eager; **GlassCore skip**. DllMain starts the
+   attach watcher on a starter thread outside the loader lock, so a cold SEH (~0.9 s
+   watcher cost) returns from DllMain in ms while the watcher catches up in parallel;
+   losing the race to the GUI thread is the normal early-return (DoInitialize writes
+   the ActiveGui slot itself). The `doinit` line duplicates the DllMain/watcher/bootstrap
+   vitals (`dllmainMs`, `watcherMs`, `ewCheckMs`/`ewSlotMs`/`ewCreateMs`, `initMs`) because
+   the `load`/`Initialize: END`/`boot` lines can be lost in log bursts.
 4. `WM_GLASS_COREWINDOW_ATTACH_EXISTING` / OOC SHOW → `CoreWindowHost_Attach` (cloaked OK). Attach on **SHOW/FOREGROUND** (Create is too early for `ControlCenterWindow`).
 5. NC (SEH/ShellHost): `UICompat_NotifyCoreWindow` → UI-thread IXDE (`RunFromWindowThread`, as for ShellSurface) → TAP → VTC + catch-up on the UI thread (`Window::Current` is valid).
    Start/Search: `UICompat_NotifyShellSurfaceWindow` → UI-thread IXDE → TAP → VTC.
@@ -294,6 +320,10 @@ Background: a dump ShellExperienceHost 26100 (01.11.2026) — retry thread `Sche
 - GlassCore in SEH/ShellHost/SMEH/SearchHost.
 - `TerminateProcess` target processes on stop.
 - Remote LoadLibrary into a PLM-frozen process without thaw.
+- Running the inject chain (probe, PLM thaw, remote LoadLibrary, bootstrap) on the host
+  message-loop thread: hosts are then processed one after another and OOC WinEvents stall.
+  Background: at platform start SEH waited about 5 s behind SearchHost and SMEH.
+- Freeing the remote path buffer while the remote LoadLibrary thread has not finished.
 - `Suspend` the package until FreeSelf completes.
 - Hide/cloak surface for the sake of the “first frame”.
 - Wait for HostShutdown in GUI FreeSelf path=1 ([GlassCompat-unload.md](../../GlassCompat/docs/GlassCompat-unload.md)).
