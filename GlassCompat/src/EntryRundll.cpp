@@ -1280,6 +1280,8 @@ void CALLBACK Main(HWND, HINSTANCE hInstance, LPSTR lpszCmdLine, int)
         }
 
         ReflectionProfileHost::Poll();
+        // Хуки для CW-хостов, которые inject-воркеры закончили обрабатывать (WM_NULL будит цикл).
+        GlassCompat::CoreWindowHostInject::PumpHost();
         const ULONGLONG now = GetTickCount64();
         if (now >= s_nextCoreWindowInjectMs)
         {
