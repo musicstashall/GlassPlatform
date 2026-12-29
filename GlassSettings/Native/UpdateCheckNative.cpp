@@ -31,14 +31,24 @@
 // хост НЕ запускает GlassSettings.exe ради проверки.
 //
 // Расписание (UpdateCheckInterval + <Product>UpdateLastCheckUtc) и выбор
-// продуктов по битности хоста решает эта реализация:
-// - общий билд Glass (platform64/platform32) проверяет только x64-хост;
-//   на установке без platform64 (x86-only) его подменяет x86-хост;
-// - остальные продукты каждый хост проверяет свою битность
-//   (settings64/OpenGlass x64 — x64-хост, settings32/OpenGlass x86 — x86-хост);
-// - SecureUxTheme — единственный MSI на обе битности: оба хоста вправе
-//   проверять, но мьютекс + LastCheckUtc делают сетевой запрос фактически
-//   одним на интервал.
+// продуктов по битности хоста решает эта реализация. Сначала всегда
+// проверяется весь пакет Glass (платформа + Settings обеих битностей,
+// которыми владеет этот хост): нашёлся новый пакет — остальные проверки
+// в этом заходе пропускаются, обновление пакета привезёт всё остальное.
+// Владение продуктами:
+// - x64-хост: platform64, platform32 (если установлен), settings64;
+// - x86-хост всегда только своя битность: settings32, а platform32 —
+//   только на x86-only установке (нет platform64). Версию x64 x86-хост
+//   никогда не читает и не сравнивает; наличие x64-установки проверяется
+//   лишь по самому ключу ARP, чтобы знать про очерёдность ниже;
+// - на 64-системе с двойной установкой x86-проверка выполняется только
+//   после x64 и только если x64 не нашла новый комплект: если новый
+//   комплект уже в pending или x64 в этом интервале ещё не проверяла —
+//   x86-заход откладывается/пропускается;
+// - OpenGlass каждый хост проверяет свою битность; SecureUxTheme —
+//   единственный MSI на обе битности: оба хоста вправе проверять, но
+//   мьютекс + LastCheckUtc делают сетевой запрос фактически одним
+//   на интервал.
 // Неудачная сетевая проверка не обновляет LastCheckUtc и не стирает уже
 // найденное предложение — повтор в следующем запуске.
 
@@ -657,6 +667,23 @@ namespace
     {
         std::wstring ignored;
         return TryReadGlassInstalledVersion(productId, ignored);
+    }
+
+    bool Is64BitOs() noexcept
+    {
+        SYSTEM_INFO si{};
+        GetNativeSystemInfo(&si);
+        return si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64
+            || si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64;
+    }
+
+    // Только сам факт наличия x64-установки (ключ ARP в 64-виде): версию x64
+    // x86-хост не читает и не сравнивает с каталогом никогда.
+    bool IsPlatform64Installed() noexcept
+    {
+        const std::wstring subKey = std::wstring(kUninstallSubKey) + kPlatform64ProductCode;
+        auto key = OpenKey(HKEY_LOCAL_MACHINE, subKey.c_str(), KEY_READ | KEY_WOW64_64KEY);
+        return static_cast<bool>(key);
     }
 
     // ---------- SecureUxTheme MSI ----------
@@ -1316,6 +1343,19 @@ namespace
             && !IsBlank(ReadSettingString(L"GlassUpdatePendingUrl"));
     }
 
+    // Есть ли в pending предложение общего билда (platform64/platform32) —
+    // признак «новый комплект уже найден», по нему работает очерёдность
+    // x86-проверки после x64 и короткое замыкание остальных проверок.
+    bool HasBundlePendingOffer()
+    {
+        for (const auto& offer : ReadPendingGlassOffers())
+        {
+            if (offer.productId <= kProductPlatform32)
+                return true;
+        }
+        return false;
+    }
+
     std::wstring DisplayVersionOf(const std::vector<GlassOffer>& offers)
     {
         bool anyBundle = false;
@@ -1415,9 +1455,11 @@ namespace
         WriteGlassPending(DisplayVersionOf(still), url, still);
     }
 
-    // Биты продуктов этого хоста в каталоге Glass. Общий билд (platform64/32)
-    // принадлежит x64-хосту; x86-хост берёт его только когда x64-платформы нет
-    // (иначе проверять будет некому). Отдельные Settings — своя битность.
+    // Продукты каталога Glass этого хоста. x64-хост владеет общим билдом
+    // (platform64 и platform32, если установлен) и settings64. x86-хост —
+    // всегда только своя битность: settings32, а platform32 — только на
+    // x86-only установке (platform64 отсутствует вовсе; проверяется лишь
+    // наличие его ключа ARP, версия x64 не читается).
     std::vector<uint32_t> HostGlassProductIds()
     {
         std::vector<uint32_t> ids;
@@ -1431,37 +1473,69 @@ namespace
         else
         {
             ids.push_back(kProductSettings32);
-            if (!HasPlatformInstalledVersion(kProductPlatform64))
+            if (!IsPlatform64Installed())
                 ids.push_back(kProductPlatform32);
         }
         return ids;
     }
 
-    void CheckGlass(bool force, ULONGLONG interval100ns)
+    // Исход проверки пакета Glass для короткого замыкания остальных проверок
+    // в RunUpdateCheckInternal: новый пакет (в этом заходе или уже найденный
+    // x64-хостом) делает проверки OpenGlass/SecureUxTheme бессмысленными.
+    enum class GlassPhaseOutcome
+    {
+        CheckedNothingNew,
+        CheckedNew,
+        Deferred,
+        NotDueOrFailed,
+    };
+
+    GlassPhaseOutcome CheckGlass(bool force, ULONGLONG interval100ns)
     {
         ReconcileGlassPending();
 
-        if (!force && !IsUpdateDue(L"GlassUpdateLastCheckUtc", interval100ns))
-            return;
+        std::vector<uint32_t> scopeIds = HostGlassProductIds();
+        bool fetchNow = force;
+        bool stampLastCheck = true;
+
+        if (!kIs64BitBuild && !force && Is64BitOs() && IsPlatform64Installed())
+        {
+            // Двойная установка на 64-системе: x86-проверка — только после x64
+            // и только если x64 не нашла новый комплект целиком.
+            if (HasBundlePendingOffer())
+                return GlassPhaseOutcome::CheckedNew;
+            if (IsUpdateDue(L"GlassUpdateLastCheckUtc", interval100ns))
+                return GlassPhaseOutcome::Deferred; // x64 в этом интервале ещё не проверяла
+
+            // x64 уже проверила пакет в этом интервале и нового комплекта нет.
+            // Её объёма нет settings32 — его проверяем сейчас сами, не трогая
+            // общую отметку LastCheckUtc (она принадлежит x64-заходу).
+            scopeIds = { kProductSettings32 };
+            fetchNow = true;
+            stampLastCheck = false;
+        }
+
+        if (!fetchNow && !IsUpdateDue(L"GlassUpdateLastCheckUtc", interval100ns))
+            return GlassPhaseOutcome::NotDueOrFailed;
 
         std::string body;
         if (!HttpGet(L"github.com", L"/musicstashall/GlassPlatform/releases/latest/download/version.json", body))
         {
             TraceUpdateCheck(L"Glass catalog unreachable");
-            return;
+            return GlassPhaseOutcome::NotDueOrFailed;
         }
         JsonValue root;
         if (!ParseJson(body, root) || root.type != JsonValue::Type::Object)
         {
             TraceUpdateCheck(L"Glass catalog unreadable");
-            return;
+            return GlassPhaseOutcome::NotDueOrFailed;
         }
 
         std::wstring url = Utf8ToWide(root.GetString("url"));
         if (IsBlank(url))
             url = kGlassReleasesPageUrl;
 
-        const std::vector<uint32_t> myIds = HostGlassProductIds();
+        const std::vector<uint32_t>& myIds = scopeIds;
         auto isMine = [&myIds](uint32_t id)
         {
             return std::find(myIds.begin(), myIds.end(), id) != myIds.end();
@@ -1476,7 +1550,7 @@ namespace
             if (products->type != JsonValue::Type::Array || products->items.empty())
             {
                 TraceUpdateCheck(L"Glass catalog products schema unsupported");
-                return;
+                return GlassPhaseOutcome::NotDueOrFailed;
             }
             for (const auto& product : products->items)
             {
@@ -1512,7 +1586,7 @@ namespace
             {
                 // Каталог не упомянул ни одного продукта этого хоста — это не
                 // «обновлений нет»: прежний pending и LastCheckUtc не трогаем.
-                return;
+                return GlassPhaseOutcome::NotDueOrFailed;
             }
         }
         else
@@ -1522,7 +1596,7 @@ namespace
             if (glassText.empty())
             {
                 TraceUpdateCheck(L"Glass catalog has no products/glass");
-                return;
+                return GlassPhaseOutcome::NotDueOrFailed;
             }
             const std::wstring glassVersion = Utf8ToWide(glassText);
             for (uint32_t id : { kProductPlatform64, kProductPlatform32 })
@@ -1543,10 +1617,11 @@ namespace
                 }
             }
             if (mentioned.empty())
-                return;
+                return GlassPhaseOutcome::NotDueOrFailed;
         }
 
-        WriteSettingString(L"GlassUpdateLastCheckUtc", IsoUtcNow());
+        if (stampLastCheck)
+            WriteSettingString(L"GlassUpdateLastCheckUtc", IsoUtcNow());
 
         std::vector<GlassOffer> merged;
         for (const auto& previous : ReadPendingGlassOffers())
@@ -1570,6 +1645,8 @@ namespace
             ClearGlassPending();
         else if (!IsBlank(url))
             WriteGlassPending(DisplayVersionOf(merged), url, merged);
+
+        return fresh.empty() ? GlassPhaseOutcome::CheckedNothingNew : GlassPhaseOutcome::CheckedNew;
     }
 
     // ---------- OpenGlass ----------
@@ -2135,12 +2212,24 @@ namespace
         ClearLegacyUpdateKeys();
 
         const ULONGLONG interval100ns = IntervalTo100ns(interval);
-        if (productMask & GlassSettings_UpdateProductOpenGlass)
-            CheckOpenGlass(force, interval100ns);
-        if (productMask & GlassSettings_UpdateProductSecureUxTheme)
-            CheckSecureUxTheme(force, interval100ns);
+
+        // Сначала весь пакет Glass. Нашёлся новый пакет (или x86 на 64-системе
+        // ещё ждёт заход x64) — остальные проверки в этом заходе пропускаем:
+        // обновление пакета привезёт всё остальное.
+        bool skipOthers = false;
         if (productMask & GlassSettings_UpdateProductGlass)
-            CheckGlass(force, interval100ns);
+        {
+            const GlassPhaseOutcome outcome = CheckGlass(force, interval100ns);
+            skipOthers = outcome == GlassPhaseOutcome::CheckedNew
+                || outcome == GlassPhaseOutcome::Deferred;
+        }
+        if (!skipOthers)
+        {
+            if (productMask & GlassSettings_UpdateProductOpenGlass)
+                CheckOpenGlass(force, interval100ns);
+            if (productMask & GlassSettings_UpdateProductSecureUxTheme)
+                CheckSecureUxTheme(force, interval100ns);
+        }
 
         const bool shouldNotify = allowNotifyLaunch
             && [&]()
