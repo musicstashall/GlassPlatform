@@ -462,6 +462,13 @@ public sealed partial class MainWindow
         }
     }
 
+    // Список выбранного потока (null, если вкладка ещё не загружена).
+    private ListView? SelectedFlatView()
+    {
+        var thread = SelectedFlatThread();
+        return thread is not null && _flatViews.TryGetValue(thread, out var view) ? view : null;
+    }
+
     private TraceFlatThread? SelectedFlatThread() =>
         TraceFlatTabView?.SelectedItem as TraceFlatThread ?? _flatThreads.FirstOrDefault();
 
