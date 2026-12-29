@@ -1328,10 +1328,29 @@ namespace
         return {};
     }
 
-    bool HasGlassPending()
+    bool HasGlassPendingPayload()
     {
         return !IsBlank(ReadSettingString(L"GlassUpdatePendingVersion"))
             && !IsBlank(ReadSettingString(L"GlassUpdatePendingUrl"));
+    }
+
+    // Первоисточник существования pending — флаги структуры UpdateCheckState;
+    // payload-ключи выше хранят только детали и нужны пересчёту флагов.
+    bool HasGlassPending()
+    {
+        const uint32_t flags = LoadUpdateCheckState().flags;
+        return (flags & (kUpdateFlagBundle | kUpdateFlagPlatform64 | kUpdateFlagPlatform32
+            | kUpdateFlagSettings64 | kUpdateFlagSettings32)) != 0;
+    }
+
+    bool HasOpenGlassPending()
+    {
+        return (LoadUpdateCheckState().flags & kUpdateFlagOpenGlass) != 0;
+    }
+
+    bool HasSecureUxPending()
+    {
+        return (LoadUpdateCheckState().flags & kUpdateFlagSecureUxTheme) != 0;
     }
 
     // Есть ли в pending предложение общего билда (platform64/platform32) —
@@ -1348,10 +1367,11 @@ namespace
     }
 
     // Определения — в секциях OpenGlass/SecureUxTheme ниже.
-    bool HasOpenGlassPending();
-    bool HasSecureUxPending();
+    bool HasOpenGlassPendingPayload();
+    bool HasSecureUxPendingPayload();
 
-    // Флаги «есть новая версия» в UpdateCheckState — зеркало фактических pending:
+    // Флаги «есть новая версия» в UpdateCheckState — первоисточник существования pending;
+    // этот пересчёт из payload чинит возможный рассинхрон в ближайшем заходе:
     // бит комплекта + биты продуктов Glass + биты сторонних продуктов.
     // Обновление продукта снимает его биты само собой: pending очищается reconcile.
     void RefreshUpdateFlags()
@@ -1370,11 +1390,11 @@ namespace
             }
         }
         if ((flags & (kUpdateFlagPlatform64 | kUpdateFlagPlatform32)) != 0
-            || (offers.empty() && HasGlassPending()))
+            || (offers.empty() && HasGlassPendingPayload()))
             flags |= kUpdateFlagBundle;
-        if (HasOpenGlassPending())
+        if (HasOpenGlassPendingPayload())
             flags |= kUpdateFlagOpenGlass;
-        if (HasSecureUxPending())
+        if (HasSecureUxPendingPayload())
             flags |= kUpdateFlagSecureUxTheme;
 
         UpdateCheckStateNative state = LoadUpdateCheckState();
@@ -1677,7 +1697,7 @@ namespace
         return ReadSettingString(L"OpenGlassUpdatePendingUrl");
     }
 
-    bool HasOpenGlassPending()
+    bool HasOpenGlassPendingPayload()
     {
         return !IsBlank(ReadOpenGlassPendingUrl()) && !IsBlank(ReadOpenGlassPendingVersion());
     }
@@ -1922,7 +1942,7 @@ namespace
 
     // ---------- SecureUxTheme ----------
 
-    bool HasSecureUxPending()
+    bool HasSecureUxPendingPayload()
     {
         return !IsBlank(ReadSettingString(L"SecureUxThemeUpdatePendingUrl"))
             && !IsBlank(ReadSettingString(L"SecureUxThemeUpdatePendingVersion"));

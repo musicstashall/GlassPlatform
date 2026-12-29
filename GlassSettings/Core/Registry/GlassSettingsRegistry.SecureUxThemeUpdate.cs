@@ -23,7 +23,11 @@ public static partial class GlassSettingsRegistry
     public static string? ReadSecureUxThemeUpdatePendingUrl() =>
         ReadString(SecureUxThemeUpdatePendingUrlValue);
 
+    /// <summary>Первоисточник существования pending — флаг структуры UpdateCheckState.</summary>
     public static bool HasSecureUxThemeUpdatePending() =>
+        (ReadUpdateCheckState().Flags & UpdateFlagSecureUxTheme) != 0;
+
+    private static bool HasSecureUxThemeUpdatePendingPayload() =>
         !string.IsNullOrWhiteSpace(ReadSecureUxThemeUpdatePendingUrl())
         && !string.IsNullOrWhiteSpace(ReadSecureUxThemeUpdatePendingVersion());
 

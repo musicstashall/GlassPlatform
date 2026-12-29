@@ -115,7 +115,18 @@ public static partial class GlassSettingsRegistry
         return true;
     }
 
+    /// <summary>
+    /// Есть ли pending-предложение Glass. Первоисточник — флаги структуры
+    /// UpdateCheckState (ключи payload хранят только детали предложения).
+    /// </summary>
     public static bool HasGlassUpdatePending()
+    {
+        var flags = ReadUpdateCheckState().Flags;
+        return (flags & (UpdateFlagBundle | UpdateFlagPlatform64 | UpdateFlagPlatform32
+            | UpdateFlagSettings64 | UpdateFlagSettings32)) != 0;
+    }
+
+    private static bool HasGlassUpdatePendingPayload()
     {
         var url = ReadGlassUpdatePendingUrl();
         var version = ReadGlassUpdatePendingVersion();

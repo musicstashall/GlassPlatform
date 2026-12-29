@@ -9,8 +9,9 @@ namespace GlassSettings.Core.Registry;
 ///
 /// Биты флагов: 0 — комплект Glass целиком (любой platform*), 1 — platform64,
 /// 2 — platform32, 3 — settings64, 4 — settings32, 5 — OpenGlass, 6 — SecureUxTheme.
-/// Флаги — зеркало наличия pending-предложений: пересчитываются при каждой записи
-/// pending у продуктов и при reconcile. Детали предложений (версии, URL, блоб offers,
+/// Флаги — первоисточник существования pending-предложений (Has*Pending читают их);
+/// пересчитываются из payload при каждой записи pending у продуктов (самолечение
+/// рассинхрона в ближайшем заходе). Детали предложений (версии, URL, блоб offers,
 /// канал OpenGlass) остаются отдельными ключами-нагрузкой.
 ///
 /// Та же структура читается/пишется GlassSettings.Native и предфильтром хоста платформы
@@ -100,11 +101,11 @@ public static partial class GlassSettingsRegistry
 
         // Legacy pending без списка offers трактовался UI как обновление комплекта.
         if ((flags & (UpdateFlagPlatform64 | UpdateFlagPlatform32)) != 0
-            || (flags == 0 && HasGlassUpdatePending()))
+            || (flags == 0 && HasGlassUpdatePendingPayload()))
             flags |= UpdateFlagBundle;
-        if (HasOpenGlassUpdatePending())
+        if (HasOpenGlassUpdatePendingPayload())
             flags |= UpdateFlagOpenGlass;
-        if (HasSecureUxThemeUpdatePending())
+        if (HasSecureUxThemeUpdatePendingPayload())
             flags |= UpdateFlagSecureUxTheme;
         return flags;
     }

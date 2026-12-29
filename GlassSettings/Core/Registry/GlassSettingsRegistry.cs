@@ -339,7 +339,14 @@ public static partial class GlassSettingsRegistry
 
 
 
-    public static bool HasOpenGlassUpdatePending()
+    /// <summary>Первоисточник существования pending — флаг структуры UpdateCheckState.</summary>
+    public static bool HasOpenGlassUpdatePending() =>
+
+        (ReadUpdateCheckState().Flags & UpdateFlagOpenGlass) != 0;
+
+
+
+    private static bool HasOpenGlassUpdatePendingPayload()
 
     {
 
