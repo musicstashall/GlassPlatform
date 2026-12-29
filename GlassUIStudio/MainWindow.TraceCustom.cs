@@ -610,8 +610,16 @@ public sealed partial class MainWindow
     private async Task SetTraceViewAsync(TraceViewKind target)
     {
         var raw = _currentTraceRaw;
-        if (target == _traceView || _customCapturing || _traceAnalysisRunning || raw.Count == 0)
+        if (target == _traceView || _customCapturing || _traceAnalysisRunning)
         {
+            UpdateTraceViewToggles();
+            return;
+        }
+        // Вид можно выбрать до сбора: пустая трасса — просто смена вида без построения.
+        if (raw.Count == 0)
+        {
+            _traceView = target;
+            ApplyTraceViewVisibility();
             UpdateTraceViewToggles();
             return;
         }
@@ -725,8 +733,8 @@ public sealed partial class MainWindow
     {
         if (TraceViewFlatToggle is null || TraceViewTreeToggle is null)
             return;
-        var hasData = _currentTraceRaw.Count > 0;
-        var enabled = !_customCapturing && !_traceAnalysisRunning && hasData;
+        // Вид выбирается и до сбора трассы; недоступен только во время записи и анализа.
+        var enabled = !_customCapturing && !_traceAnalysisRunning;
         TraceViewFlatToggle.Content = T("Trace_ViewFlat");
         TraceViewTreeToggle.Content = T("Trace_ViewTree");
         TraceViewFlatToggle.IsChecked = _traceView == TraceViewKind.Flat;
