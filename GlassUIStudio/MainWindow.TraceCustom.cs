@@ -479,6 +479,7 @@ public sealed partial class MainWindow
         var thread = new TraceFlatThread(threadId)
         {
             Header = F("Trace_ThreadHeaderFormat", threadId),
+            CanClose = !_customCapturing,
         };
         _flatThreadById[threadId] = thread;
         _flatThreads.Add(thread);
@@ -495,6 +496,37 @@ public sealed partial class MainWindow
             thread.MaxApiChars = row.ApiText.Length;
         thread.ContentWidth = FlatThreadContentWidth(thread);
         _flatTotal++;
+    }
+
+    // Закрытие вкладки плоского списка: трасса потока (строки и записи) удаляется.
+    // Во время сбора закрытие запрещено.
+    private void TraceFlatTabView_TabCloseRequested(object sender, TabViewTabCloseRequestedEventArgs args)
+    {
+        var thread = args.Item as TraceFlatThread ?? args.Tab.Tag as TraceFlatThread;
+        if (thread is null || !thread.CanClose || !_flatThreads.Contains(thread))
+            return;
+        RemoveFlatThread(thread);
+    }
+
+    private void RemoveFlatThread(TraceFlatThread thread)
+    {
+        _flatThreads.Remove(thread);
+        _flatThreadById.Remove(thread.ThreadId);
+        _flatViews.Remove(thread);
+        _flatTotal -= thread.Rows.Count;
+        _customRaw.RemoveAll(entry => entry.ThreadId == thread.ThreadId);
+        FlatLog($"thread closed id={thread.ThreadId} count={_flatThreads.Count} raw={_customRaw.Count}");
+        if (_flatThreads.Count == 0)
+        {
+            // Пустая трасса: полный сброс (дерево, данные, статус).
+            ClearTraceThreads();
+            return;
+        }
+        // Дерево строится из той же трассы: пересобрать при следующем переключении.
+        _treeRawBuilt = null;
+        BindFlatTabs();
+        UpdateTraceUiState();
+        UpdateCustomStatus();
     }
 
     private void ClearFlatThreads()

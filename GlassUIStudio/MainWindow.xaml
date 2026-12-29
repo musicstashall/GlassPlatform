@@ -468,10 +468,15 @@
                         <!-- Плоский живой список: вкладка на поток, как в дереве. Строки добавляются без пересборки. -->
                         <Grid x:Name="TraceFlatHost" Grid.Row="1" Visibility="Collapsed">
                             <TabView x:Name="TraceFlatTabView" IsAddTabButtonVisible="False"
-                                    SelectionChanged="TraceFlatTabView_SelectionChanged">
+                                    SelectionChanged="TraceFlatTabView_SelectionChanged"
+                                    TabCloseRequested="TraceFlatTabView_TabCloseRequested">
                                 <TabView.TabItemTemplate>
                                     <DataTemplate x:DataType="services:TraceFlatThread">
-                                        <TabViewItem Header="{x:Bind Header, Mode=OneWay}" IsClosable="False"
+                                        <!-- Content задаётся явно: без него ContentTemplate не применялся,
+                                             и список потока не создавался ни во время сбора, ни после. -->
+                                        <TabViewItem Header="{x:Bind Header, Mode=OneWay}"
+                                                     IsClosable="{x:Bind CanClose, Mode=OneWay}"
+                                                     Content="{x:Bind}"
                                                      ContentTemplate="{StaticResource TraceFlatThreadContentTemplate}" />
                                     </DataTemplate>
                                 </TabView.TabItemTemplate>

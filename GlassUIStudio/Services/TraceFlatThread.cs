@@ -9,6 +9,7 @@ public sealed class TraceFlatThread : INotifyPropertyChanged
 {
     private string _header = "";
     private double _contentWidth;
+    private bool _canClose = true;
 
     public TraceFlatThread(uint threadId)
     {
@@ -26,6 +27,19 @@ public sealed class TraceFlatThread : INotifyPropertyChanged
                 return;
             _header = value;
             Raise(nameof(Header));
+        }
+    }
+
+    // Закрытие вкладки запрещено во время сбора трассы.
+    public bool CanClose
+    {
+        get => _canClose;
+        set
+        {
+            if (_canClose == value)
+                return;
+            _canClose = value;
+            Raise(nameof(CanClose));
         }
     }
 

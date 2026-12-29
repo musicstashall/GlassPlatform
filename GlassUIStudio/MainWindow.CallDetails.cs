@@ -308,6 +308,8 @@ public sealed partial class MainWindow : Window
         // Во время записи вкладки нельзя закрыть (трасса потока собирается).
         foreach (var thread in TraceThreads)
             thread.CanClose = !_customCapturing;
+        foreach (var thread in _flatThreads)
+            thread.CanClose = !_customCapturing;
         if (TraceFlatHost is not null)
             TraceFlatHost.Visibility = showList && _traceView == TraceViewKind.Flat ? Visibility.Visible : Visibility.Collapsed;
         CallCard.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
