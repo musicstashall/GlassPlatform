@@ -133,7 +133,7 @@ public sealed class TraceRingReader
         IReadOnlyList<TraceRawEntry> entries;
         try
         {
-            entries = _session.ReadTraceEntries(_consumedTotal, toRead);
+            entries = _session.ResolveLiveCallers(_session.ReadTraceEntries(_consumedTotal, toRead));
         }
         catch (Exception ex)
         {

@@ -461,7 +461,7 @@ public sealed partial class MainWindow : Window
     // Закрыватель сессии получает того же родителя, что и открыватель: их
     // левый отступ совпадает, а внутренние вызовы остаются на уровень ниже.
     private List<TraceThreadLogViewModel> BuildTraceLogProjection(
-        IReadOnlyList<TraceRawEntry> raw, TraceLogBuildOptions options)
+        IReadOnlyList<TraceRawEntry> raw, TraceLogBuildOptions options, IProgress<double>? progress = null)
     {
         // Plain model construction only. No TraceThreads, visual-tree, or
         // TreeView access belongs to this method: callers run it on a worker.
@@ -536,6 +536,10 @@ public sealed partial class MainWindow : Window
 
         for (var i = 0; i < count; ++i)
         {
+            // Первый проход по записям — основной объём работы: отчёт о прогрессе
+            // (0..0.9) раз в 4096 записей для оценки оставшегося времени.
+            if ((i & 4095) == 0)
+                progress?.Report(0.9 * i / count);
             var entry = raw[i];
             var threadSessions = ActiveList(entry.ThreadId);
             if (IsTraceSessionOpener(entry.Api) && entry.Hdc != 0)
@@ -1111,7 +1115,8 @@ public sealed partial class MainWindow : Window
         return projection;
     }
 
-    private async Task RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw, bool activateStudioBeforeAnalysis = false)
+    private async Task RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw, bool activateStudioBeforeAnalysis = false,
+        IProgress<double>? progress = null)
     {
         // Разбор зондовой трассы стартует с активной студией: пользователь
         // только что работал в исследуемом окне, и проекция должна
@@ -1125,7 +1130,7 @@ public sealed partial class MainWindow : Window
         SetTraceAnalysisProgress(80);
         StudioLog.Info($"trace log projection start raw={raw.Count}");
         var projectionWatch = System.Diagnostics.Stopwatch.StartNew();
-        var projection = await Task.Run(() => BuildTraceLogProjection(raw, options));
+        var projection = await Task.Run(() => BuildTraceLogProjection(raw, options, progress));
         StudioLog.Info($"trace log projection built raw={raw.Count} ms={projectionWatch.ElapsedMilliseconds}");
         SetTraceAnalysisProgress(92);
         var applyWatch = System.Diagnostics.Stopwatch.StartNew();
@@ -1133,6 +1138,7 @@ public sealed partial class MainWindow : Window
         _traceView = TraceViewKind.Tree;
         _treeRawBuilt = raw;
         ApplyTraceLogProjection(projection);
+        progress?.Report(0.95);
         _currentTraceRaw = raw;
         StudioLog.Info($"trace log applied ms={applyWatch.ElapsedMilliseconds}");
     }

@@ -445,6 +445,43 @@ public sealed class PatchSessionClient : IDisposable
     // Безопасно во время записи: вызывающий гарантирует, что firstSeq + count
     // не превышает traceCount (запись с номером < traceCount уже видна
     // целиком, потому что traceCount инкрементируется последней).
+    // Имена вызывателей для живых записей. Та же логика, что в AnalyzeTraceSnapshot:
+    // базовый адрес модуля -> имя файла. Таблица модулей обновляется не чаще
+    // раза в секунду, и только если в батче есть неизвестный базовый адрес.
+    // Вызывается только с рабочего потока читателя.
+    private Dictionary<long, string>? _liveModuleNames;
+    private long _liveModuleNamesAt;
+
+    public IReadOnlyList<TraceRawEntry> ResolveLiveCallers(IReadOnlyList<TraceRawEntry> entries)
+    {
+        var missing = false;
+        foreach (var entry in entries)
+        {
+            if (entry.CallerModuleBase != 0 &&
+                (_liveModuleNames is null || !_liveModuleNames.ContainsKey(entry.CallerModuleBase)))
+            {
+                missing = true;
+                break;
+            }
+        }
+        if (missing && (_liveModuleNames is null || Environment.TickCount64 - _liveModuleNamesAt > 1000))
+        {
+            _liveModuleNames = ResolveModuleNames(_pid);
+            _liveModuleNamesAt = Environment.TickCount64;
+        }
+        if (_liveModuleNames is null || _liveModuleNames.Count == 0)
+            return entries;
+        var result = new TraceRawEntry[entries.Count];
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            result[i] = entry.CallerModuleBase != 0 && _liveModuleNames.TryGetValue(entry.CallerModuleBase, out var name)
+                ? entry with { Caller = name }
+                : entry;
+        }
+        return result;
+    }
+
     public IReadOnlyList<TraceRawEntry> ReadTraceEntries(long firstSeq, int count)
     {
         if (count <= 0 || _view == IntPtr.Zero)

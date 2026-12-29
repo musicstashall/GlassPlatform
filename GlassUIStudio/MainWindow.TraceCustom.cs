@@ -56,9 +56,6 @@ public sealed partial class MainWindow
     // Ключ ресурса причины последней остановки записи (или пусто).
     private string _customStopNote = "";
     private readonly ObservableCollection<TraceFlatRow> _flatTraceRows = new();
-    // Во время записи список следует за последней строкой, пока пользователь
-    // не прокрутил вверх; у дна следование включается снова.
-    private bool _flatFollowTail = true;
     private ScrollViewer? _flatScrollViewer;
 
     // Пользовательский выбор авто-трассировки (сохраняется в реестре).
@@ -242,7 +239,6 @@ public sealed partial class MainWindow
         _customReader.Reset();
         _customReader.Start();
         _customCapturing = true;
-        _flatFollowTail = true;
         // Во время записи вид — плоский список: дерево не строится.
         _traceView = TraceViewKind.Flat;
         ApplyTraceViewVisibility();
@@ -290,6 +286,7 @@ public sealed partial class MainWindow
             _customOverflow = true;
         var anchor = _customAnchor ?? TraceLogTimeAnchor.Capture();
         var wasEmpty = _flatTraceRows.Count == 0;
+        var followTail = _customCapturing && IsFlatListAtTail();
         var limitHit = false;
         foreach (var entry in batch.Entries)
         {
@@ -303,8 +300,8 @@ public sealed partial class MainWindow
         }
         if (wasEmpty && _flatTraceRows.Count > 0)
             UpdateTraceUiState();
-        if (_customCapturing && _flatFollowTail && _flatTraceRows.Count > 0)
-            FollowFlatListTail();
+        if (followTail && _flatTraceRows.Count > 0)
+            ScrollFlatListToTail();
         UpdateCustomStatus();
         if (!_customCapturing || _customStopRequested)
             return;
@@ -404,24 +401,21 @@ public sealed partial class MainWindow
         _flatRawBuilt = raw;
     }
 
-    private void FollowFlatListTail()
+    // Следование за хвостом: решаем по текущей прокрутке ДО добавления батча.
+    // Так ход прокрутки пользователя не зависит от событий ScrollViewer, которые
+    // приходят во время программной прокрутки.
+    private bool IsFlatListAtTail()
     {
         if (_flatScrollViewer is null && TraceFlatList is not null)
-        {
             _flatScrollViewer = FindVisualDescendant<ScrollViewer>(TraceFlatList);
-            if (_flatScrollViewer is not null)
-                _flatScrollViewer.ViewChanged += TraceFlatScroll_ViewChanged;
-        }
-        TraceFlatList.ScrollIntoView(_flatTraceRows[^1]);
+        if (_flatScrollViewer is null)
+            return true;
+        return _flatScrollViewer.VerticalOffset >= _flatScrollViewer.ScrollableHeight - 40;
     }
 
-    // Пользователь прокрутил вверх — перестаём следовать за записью;
-    // вернулся к дну — следование снова включается.
-    private void TraceFlatScroll_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    private void ScrollFlatListToTail()
     {
-        if (sender is not ScrollViewer viewer)
-            return;
-        _flatFollowTail = viewer.VerticalOffset >= viewer.ScrollableHeight - 4;
+        TraceFlatList.ScrollIntoView(_flatTraceRows[^1]);
     }
 
     private static T? FindVisualDescendant<T>(DependencyObject root) where T : DependencyObject
@@ -471,6 +465,9 @@ public sealed partial class MainWindow
         _traceAnalysisRunning = true;
         UpdateTraceButtonState();
         ShowTraceViewOverlay(T("Trace_ViewRebuilding"));
+        var rebuildWatch = System.Diagnostics.Stopwatch.StartNew();
+        var progress = new Progress<double>(fraction => ReportTraceViewProgress(fraction, rebuildWatch));
+        progress.Report(0);
         try
         {
             // Дать шторке отрисоваться до тяжёлой работы.
@@ -481,8 +478,9 @@ public sealed partial class MainWindow
                     _traceView = TraceViewKind.Tree;
                 else
                 {
-                    await RefreshTraceLog(raw); // RefreshTraceLog выставит Tree и _treeRawBuilt
+                    await RefreshTraceLog(raw, progress: progress); // RefreshTraceLog выставит Tree и _treeRawBuilt
                     await WaitForActiveTraceTreeBuiltAsync();
+                    progress.Report(1);
                 }
             }
             else
@@ -512,9 +510,34 @@ public sealed partial class MainWindow
     {
         if (TraceViewOverlay is null)
             return;
+        TraceViewProgressBar.Value = 0;
         TraceViewProgressText.Text = text;
         TraceViewProgressRing.IsActive = true;
         TraceViewOverlay.Visibility = Visibility.Visible;
+    }
+
+    // Доля работы (0..1) -> полоска и оценка оставшегося времени: прошедшее
+    // время, пересчитанное на оставшуюся долю. Первые 2% — оценки ещё нет.
+    private void ReportTraceViewProgress(double fraction, System.Diagnostics.Stopwatch watch)
+    {
+        if (TraceViewProgressBar is null)
+            return;
+        fraction = Math.Clamp(fraction, 0, 1);
+        TraceViewProgressBar.Value = fraction * 100;
+        var baseText = T("Trace_ViewRebuilding");
+        string tail;
+        if (fraction >= 1)
+            tail = "";
+        else if (fraction >= 0.95)
+            tail = T("Trace_ViewFinishing");
+        else if (fraction < 0.02)
+            tail = T("Trace_ViewEstimating");
+        else
+        {
+            var remaining = watch.Elapsed.TotalSeconds * (1 - fraction) / fraction;
+            tail = F("Trace_ViewRemaining", Math.Max(1, Math.Ceiling(remaining)));
+        }
+        TraceViewProgressText.Text = tail.Length == 0 ? baseText : $"{baseText} · {tail}";
     }
 
     private void HideTraceViewOverlay()

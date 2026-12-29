@@ -495,6 +495,8 @@
                                 <StackPanel Width="260" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
                                     <ProgressRing x:Name="TraceViewProgressRing" Width="40" Height="40"
                                                   HorizontalAlignment="Center" IsActive="False" />
+                                    <ProgressBar x:Name="TraceViewProgressBar" Width="220" Height="4"
+                                                 Minimum="0" Maximum="100" Value="0" IsIndeterminate="False" />
                                     <TextBlock x:Name="TraceViewProgressText" Style="{StaticResource HintStyle}"
                                                TextAlignment="Center" TextWrapping="Wrap" />
                                 </StackPanel>
