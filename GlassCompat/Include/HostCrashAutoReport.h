@@ -7,9 +7,11 @@ namespace GlassCompat
     ///    новых минидампов и запускает GlassSettings.Native через rundll32 для записи отчёта в папку
     ///    пользователя и показа уведомления Windows;
     /// 2) при активном расписании UpdateCheckInterval (кроме Never) периодически запускает
-    ///    тихую проверку обновлений (GlassSettings.exe --check-updates-silent) для продуктов,
-    ///    чьи LastCheckUtc просрочены. WindowsNotificationsEnabled на саму проверку не влияет
-    ///    и управляет только показом тостов внутри GlassSettings.
+    ///    тихую проверку обновлений в GlassSettings.Native через rundll32
+    ///    (GlassSettings_CheckUpdatesSilentRundll) — GlassSettings.exe хост не запускает.
+    ///    Опрос обновлений не зависит от watcher-role: каждый хост проверяет свою
+    ///    битность (общий билд Glass — только x64-хост), WindowsNotificationsEnabled
+    ///    на саму проверку не влияет и управляет только показом тостов.
     void HostPollCrashAutoReport() noexcept;
 
     /// Финальный сброс перед остановкой хоста (включая автоостановку после серии крашей Explorer):

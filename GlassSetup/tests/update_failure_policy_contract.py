@@ -17,12 +17,16 @@ for page in ('HomePage', 'SystemPage'):
 for language in ('ru-RU', 'en-US'):
     resources = ET.fromstring(read(f'GlassSettings/Strings/{language}/Resources.resw'))
     assert resources.find("data[@name='Home_UpdateCheckOffline']") is None
-assert 'if (check.Kind != GlassCatalogCheckKind.Ready)\n            return;' in coordinator
-assert 'if (!check.Reached)\n            return;' in coordinator
-assert '[UpdateCheck]' in glass and '[UpdateCheck]' in og
-assert 'Glass catalog HTTP {0}' in glass and 'schema is unsupported' in glass
-assert 'catch (JsonException error)' in glass
-assert 'OpenGlass releases HTTP {0}' in og
+# Сеть и каталоги живут в GlassSettings.Native: неудача не обновляет LastCheckUtc
+# и не стирает pending (следующий запуск повторит проверку), а coordinator
+# только делегирует проверку в Native и показывает тосты.
+native = read('GlassSettings/Native/UpdateCheckNative.cpp')
+assert 'GlassSettings_RunUpdateCheck' in native
+assert 'Glass catalog unreachable' in native and 'Glass catalog unreadable' in native
+assert 'OpenGlass releases unreachable' in native and 'OpenGlass releases schema: expected array' in native
+assert 'SecureUxTheme releases unreachable' in native and 'SecureUxTheme releases unsupported tag' in native
+assert 'NativeHostInterop.RunUpdateCheck' in coordinator
+assert 'TryFetchLatestAsync' not in coordinator and 'TryFetchChannelsAsync' not in coordinator
 assert 'ReadUpdateCheckUtc(GlassUpdateLastCheckUtcValue)' in registry
 assert 'ReadUpdateCheckUtc(OpenGlassUpdateLastCheckUtcValue)' in common
 assert 'DateTime.TryParseExact(text, "O"' in registry

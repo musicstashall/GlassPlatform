@@ -254,16 +254,8 @@ public static class OpenGlassThemeSection
 
         var live = ComputeSaveDirtyFingerprint();
         var baseline = GlassSettingsRegistry.ReadLastAppliedThemeDwmFingerprint();
-        // Старый формат без v2 (Afterglow value) — мигрируем, иначе ложный dirty после смены темы.
-        if (!string.IsNullOrWhiteSpace(baseline)
-            && !baseline.StartsWith("v2|", StringComparison.Ordinal))
-        {
-            CaptureSaveBaselineFromLive();
-            return false;
-        }
-
-        if (!string.IsNullOrWhiteSpace(baseline))
-            return !string.Equals(live, baseline, StringComparison.Ordinal);
+        if (baseline.HasValue)
+            return live != baseline.Value;
 
         return IsAbsolutePolicyDirty();
     }
@@ -306,28 +298,40 @@ public static class OpenGlassThemeSection
     /// Fingerprint подконтрольных DWM-ключей для Save (GlassType + Override/GlassOpacity).
     /// AfterglowOverride — только presence: значение переписывается темой вместе с акцентом.
     /// </summary>
-    public static string ComputeSaveDirtyFingerprint()
+    public static ThemeDwmFingerprint ComputeSaveDirtyFingerprint()
     {
         const DwmRegistryHive hive = DwmRegistryHive.Hkcu;
-        static string Slot(string name, uint? value) =>
-            value.HasValue ? $"{name}={value.Value:X8}" : $"{name}=-";
-
-        static string Presence(string name, uint? value) =>
-            value.HasValue ? $"{name}=1" : $"{name}=-";
-
         uint? Read(string key) => DwmRegistryStore.ReadDwordForPage(hive, key);
 
-        // v2: AfterglowOverride без значения (тема меняет цвет → ложный dirty).
-        return string.Join('|',
-            "v2",
-            Slot(KeyGlassType, Read(KeyGlassType)),
-            Slot(DwmMirrorRegistry.GlassColorOverride, Read(DwmMirrorRegistry.GlassColorOverride)),
-            Slot("GlassOpacity", Read("GlassOpacity")),
-            Slot("ColorizationColorInactive", Read("ColorizationColorInactive")),
-            Slot(DwmMirrorRegistry.ColorBalanceOverride, Read(DwmMirrorRegistry.ColorBalanceOverride)),
-            Slot(DwmMirrorRegistry.BlurBalanceOverride, Read(DwmMirrorRegistry.BlurBalanceOverride)),
-            Presence(DwmMirrorRegistry.AfterglowOverride, Read(DwmMirrorRegistry.AfterglowOverride)),
-            Slot(DwmMirrorRegistry.AfterglowBalanceOverride, Read(DwmMirrorRegistry.AfterglowBalanceOverride)));
+        var glassType = Read(KeyGlassType);
+        var colorOverride = Read(DwmMirrorRegistry.GlassColorOverride);
+        var glassOpacity = Read("GlassOpacity");
+        var colorInactive = Read("ColorizationColorInactive");
+        var colorBalance = Read(DwmMirrorRegistry.ColorBalanceOverride);
+        var blurBalance = Read(DwmMirrorRegistry.BlurBalanceOverride);
+        var afterglow = Read(DwmMirrorRegistry.AfterglowOverride);
+        var afterglowBalance = Read(DwmMirrorRegistry.AfterglowBalanceOverride);
+
+        uint mask = 0;
+        if (glassType.HasValue) mask |= 1u << 0;
+        if (colorOverride.HasValue) mask |= 1u << 1;
+        if (glassOpacity.HasValue) mask |= 1u << 2;
+        if (colorInactive.HasValue) mask |= 1u << 3;
+        if (colorBalance.HasValue) mask |= 1u << 4;
+        if (blurBalance.HasValue) mask |= 1u << 5;
+        if (afterglowBalance.HasValue) mask |= 1u << 6;
+        if (afterglow.HasValue) mask |= 1u << 7;
+
+        return new ThemeDwmFingerprint(
+            2,
+            mask,
+            glassType ?? 0,
+            colorOverride ?? 0,
+            glassOpacity ?? 0,
+            colorInactive ?? 0,
+            colorBalance ?? 0,
+            blurBalance ?? 0,
+            afterglowBalance ?? 0);
     }
 
     /// <summary>Нет baseline или устаревший формат → снять с live (холодный старт / миграция).</summary>
@@ -337,11 +341,8 @@ public static class OpenGlassThemeSection
             return false;
 
         var baseline = GlassSettingsRegistry.ReadLastAppliedThemeDwmFingerprint();
-        if (!string.IsNullOrWhiteSpace(baseline)
-            && baseline.StartsWith("v2|", StringComparison.Ordinal))
-        {
+        if (baseline.HasValue)
             return false;
-        }
 
         CaptureSaveBaselineFromLive();
         return true;

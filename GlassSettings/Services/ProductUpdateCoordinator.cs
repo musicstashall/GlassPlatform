@@ -6,6 +6,9 @@ namespace GlassSettings.Services;
 
 /// <summary>
 /// Проверка обновлений комплекта Glass, его продуктов и двух сторонних продуктов.
+/// Сама проверка (сеть, каталоги, запись pending) выполняется в GlassSettings.Native
+/// (<c>GlassSettings_RunUpdateCheck</c>): её же вызывает хост платформы через rundll32.
+/// Здесь остаются reconcile pending с установленными версиями и показ тостов.
 /// Новый билд комплекта перекрывает версии Settings и OpenGlass Resources.
 /// OpenGlass и SecureUxTheme имеют свои независимые каталоги и закрытие уведомлений.
 /// Неудачная проверка не стирает уже найденное обновление и не выглядит как «обновлений нет».
@@ -76,20 +79,12 @@ public static class ProductUpdateCoordinator
         ReconcileSecureUxThemePendingWithInstalled();
         ReconcileGlassPendingWithInstalled();
 
-        // Каждый продукт проверяется только при включённом интервале
-        // (UpdateCheckInterval != Never — внутри ShouldRefreshNetworkCheck) и при
-        // установленном продукте: OpenGlass — найденная DLL, SecureUxTheme — MSI
-        // (гейт в CheckNetworkForSecureUxThemeAsync), Glass — установленная платформа.
-        // WindowsNotificationsEnabled проверку не отключает, а только скрывает тосты.
-        if (OpenGlassReleaseUpdateService.ShouldRefreshNetworkCheck() || NeedsOpenGlassRepairCheck())
-            await CheckNetworkForOpenGlassAsync().ConfigureAwait(false);
-
-        if (SecureUxThemeReleaseUpdateService.ShouldRefreshNetworkCheck())
-            await CheckNetworkForSecureUxThemeAsync().ConfigureAwait(false);
-
-        if (GlassPlatformUiPolicy.ShouldExposePlatformSections()
-            && GlassReleaseUpdateService.ShouldRefreshNetworkCheck())
-            await CheckNetworkForGlassAsync().ConfigureAwait(false);
+        // Единый механизм проверки — GlassSettings.Native: расписание
+        // (UpdateCheckInterval + LastCheckUtc), гейты установленных продуктов и выбор
+        // по битности решает он сам. WindowsNotificationsEnabled проверку не отключает,
+        // а только скрывает тосты.
+        await RunNativeUpdateCheckAsync(force: false, NativeHostInterop.UpdateProductAll)
+            .ConfigureAwait(false);
 
         WindowsNotificationService.TryNotifyPendingUpdates();
         NotifyChanged();
@@ -100,14 +95,16 @@ public static class ProductUpdateCoordinator
         if (!OpenGlassUiPolicy.IsFeatureExposedInUi())
             return;
 
-        await CheckNetworkForOpenGlassAsync().ConfigureAwait(false);
+        await RunNativeUpdateCheckAsync(force: true, NativeHostInterop.UpdateProductOpenGlass)
+            .ConfigureAwait(false);
         WindowsNotificationService.TryNotifyPendingUpdates();
         NotifyChanged();
     }
 
     public static async Task RefreshSecureUxThemeFromNetworkAsync()
     {
-        await CheckNetworkForSecureUxThemeAsync().ConfigureAwait(false);
+        await RunNativeUpdateCheckAsync(force: true, NativeHostInterop.UpdateProductSecureUxTheme)
+            .ConfigureAwait(false);
         WindowsNotificationService.TryNotifyPendingUpdates();
         NotifyChanged();
     }
@@ -117,10 +114,15 @@ public static class ProductUpdateCoordinator
         if (!GlassPlatformUiPolicy.ShouldExposePlatformSections())
             return;
 
-        await CheckNetworkForGlassAsync().ConfigureAwait(false);
+        await RunNativeUpdateCheckAsync(force: true, NativeHostInterop.UpdateProductGlass)
+            .ConfigureAwait(false);
         WindowsNotificationService.TryNotifyPendingUpdates();
         NotifyChanged();
     }
+
+    // Native выполняет синхронный WinHTTP-запрос — только вне UI-потока.
+    private static Task RunNativeUpdateCheckAsync(bool force, uint productMask) =>
+        Task.Run(() => NativeHostInterop.RunUpdateCheck(force, productMask));
 
     public static Task OpenPendingOpenGlassDownloadAsync()
     {
@@ -531,143 +533,6 @@ public static class ProductUpdateCoordinator
 
         if (!GlassReleaseUpdateService.IsInstalledOlderThan(installed, pending))
             GlassSettingsRegistry.ClearSecureUxThemeUpdatePending();
-    }
-
-    private static async Task CheckNetworkForSecureUxThemeAsync()
-    {
-        // Нет установленного MSI — нет и основанного на версии предложения: оставшиеся
-        // файлы или DLL сами по себе не доказывают установку продукта.
-        var installed = SecureUxThemeMsiService.TryReadInstalledVersion();
-        if (string.IsNullOrWhiteSpace(installed))
-            return;
-
-        var check = await SecureUxThemeReleaseUpdateService.TryFetchLatestAsync().ConfigureAwait(false);
-        if (!check.Reached || check.Latest is null)
-            return;
-
-        if (GlassReleaseUpdateService.IsInstalledOlderThan(installed, check.Latest.Version))
-            GlassSettingsRegistry.WriteSecureUxThemeUpdatePending(check.Latest.Version, check.Latest.HtmlUrl);
-        else
-            GlassSettingsRegistry.ClearSecureUxThemeUpdatePending();
-    }
-
-    private static async Task CheckNetworkForGlassAsync()
-    {
-        var check = await GlassReleaseUpdateService.TryFetchLatestAsync().ConfigureAwait(false);
-        if (check.Kind != GlassCatalogCheckKind.Ready)
-            return;
-
-        var previous = GlassReleaseUpdateService.ParseOffers(GlassSettingsRegistry.ReadGlassUpdatePendingOffers());
-        var merged = MergeGlassOffers(previous, check);
-        if (merged.Count == 0)
-            GlassSettingsRegistry.ClearGlassUpdatePending();
-        else if (!string.IsNullOrWhiteSpace(check.HtmlUrl))
-        {
-            GlassSettingsRegistry.WriteGlassUpdatePending(
-                DisplayVersion(merged),
-                check.HtmlUrl,
-                GlassReleaseUpdateService.JoinOffers(merged));
-        }
-
-    }
-
-    private static async Task CheckNetworkForOpenGlassAsync()
-    {
-        if (!OpenGlassUiPolicy.IsFeatureExposedInUi())
-            return;
-        if (!OpenGlassVersionService.TryGetInstalledVersion(out var installed, out var dllPath))
-            return;
-
-        var check = await OpenGlassReleaseUpdateService.TryFetchChannelsAsync().ConfigureAwait(false);
-        if (!check.Reached)
-            return;
-
-        var build = OpenGlassReleaseUpdateService.ReadWindowsBuild();
-        var buildChannel = build > 0
-            ? OpenGlassReleaseUpdateService.ChannelForWindowsBuild(build)
-            : (OpenGlassReleaseChannel?)null;
-        var installedChannel = OpenGlassReleaseUpdateService.TryGetInstalledChannel(dllPath);
-        var repair = installedChannel is { } installedVariant
-            && buildChannel is { } wanted
-            && installedVariant != wanted;
-
-        OpenGlassReleaseInfo? offer = null;
-        var offerRepair = false;
-        if (repair && buildChannel is { } repairChannel)
-        {
-            // Чужой более новый тег канал не заменяет. Если у нужного канала ещё нет релиза,
-            // ремонт всё равно сообщается: кнопка только открывает закэшированный Setup.
-            offer = check.For(repairChannel) ?? new OpenGlassReleaseInfo
-            {
-                Tag = OpenGlassReleaseUpdateService.ChannelId(repairChannel),
-                Version = installed ?? "0",
-                HtmlUrl = OpenGlassReleaseUpdateService.ReleasesPageUrl,
-                Channel = repairChannel,
-                Repair = true
-            };
-            offerRepair = true;
-        }
-        else
-        {
-            var channel = installedChannel ?? buildChannel ?? OpenGlassReleaseChannel.Legacy;
-            var latest = check.For(channel);
-            if (latest is not null && OpenGlassReleaseUpdateService.IsInstalledOlderThan(installed, latest.Version))
-                offer = latest;
-        }
-
-        if (offer is null)
-            GlassSettingsRegistry.ClearOpenGlassUpdatePending();
-        else
-        {
-            GlassSettingsRegistry.WriteOpenGlassUpdateOffer(
-                offer.Version,
-                offer.HtmlUrl,
-                OpenGlassReleaseUpdateService.ChannelId(offer.Channel),
-                offerRepair,
-                build);
-        }
-
-    }
-
-    private static bool NeedsOpenGlassRepairCheck()
-    {
-        if (GlassSettingsRegistry.ReadUpdateCheckInterval() == UpdateCheckInterval.Never)
-            return false;
-        if (!OpenGlassUiPolicy.IsFeatureExposedInUi())
-            return false;
-        if (!OpenGlassVersionService.TryGetInstalledVersion(out _, out var dllPath))
-            return false;
-
-        var installedChannel = OpenGlassReleaseUpdateService.TryGetInstalledChannel(dllPath);
-        var build = OpenGlassReleaseUpdateService.ReadWindowsBuild();
-        if (installedChannel is null || build <= 0)
-            return false;
-
-        return installedChannel.Value != OpenGlassReleaseUpdateService.ChannelForWindowsBuild(build);
-    }
-
-    private static List<GlassProductUpdate> MergeGlassOffers(
-        IReadOnlyList<GlassProductUpdate> previous,
-        GlassCatalogCheck check)
-    {
-        var mentioned = new HashSet<string>(check.MentionedIds, StringComparer.OrdinalIgnoreCase);
-        var next = new List<GlassProductUpdate>();
-        foreach (var old in previous)
-        {
-            if (mentioned.Contains(old.Id))
-                continue;
-            if (GlassInstalledProducts.IsStillOlder(old))
-                next.Add(old);
-        }
-
-        foreach (var fresh in check.Updates)
-        {
-            if (next.Any(item => string.Equals(item.Id, fresh.Id, StringComparison.OrdinalIgnoreCase)))
-                continue;
-            next.Add(fresh);
-        }
-
-        return next;
     }
 
     /// <summary>

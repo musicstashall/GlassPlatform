@@ -30,4 +30,5 @@
   <ItemGroup><ClCompile Include="OpenGlassDwmGuardNative.cpp" /></ItemGroup>
   <ItemGroup><ClCompile Include="WindowBackdropNative.cpp" /></ItemGroup>
   <ItemGroup><ClCompile Include="CrashDumpNative.cpp" /></ItemGroup>
+  <ItemGroup><ClCompile Include="UpdateCheckNative.cpp" /></ItemGroup>
 </Project>

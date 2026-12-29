@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Text;
+
 namespace GlassSettings.Core.Registry;
 
 public static partial class GlassSettingsRegistry
@@ -35,14 +38,97 @@ public static partial class GlassSettingsRegistry
     public static string? ReadGlassUpdatePendingUrl() =>
         ReadString(GlassUpdatePendingUrlValue);
 
+    // GlassUpdatePendingOffers хранится бинарным блобом (REG_BINARY):
+    // заголовок {u32 версия=1, u32 число записей} + записи по 56 байт
+    // {u32 productId, u32 arch (0=x64, 1=x86), wchar version[24]}.
+    // productId: 0=platform64, 1=platform32, 2=settings64, 3=settings32 —
+    // тот же порядок, что в GlassReleaseUpdateService.ProductOrder.
+    // Блоб пишет GlassSettings.Native (и WriteGlassUpdatePending при reconcile);
+    // Native читает его же напрямую в структуру без сплита строк.
+    private static readonly string[] GlassOfferProductIds = ["platform64", "platform32", "settings64", "settings32"];
+    private const uint GlassOffersBlobVersion = 1;
+    private const int GlassOfferRecordBytes = 56;
+    private const int GlassOfferVersionChars = 24;
+
     /// <summary>
-    /// Предложения каталога Glass: токены «id|arch|version» через «;», напр.
-    /// «platform64|x64|1.2.3;settings64|x64|1.2.4». Переменная длина и число записей
-    /// делают REG_SZ правильным типом: DWORD не вмещает список, а REG_BINARY лишь
-    /// прячет тот же текст. Пишется координатором, читается парсером каталога.
+    /// Предложения каталога Glass строкой токенов «id|arch|version» через «;» —
+    /// внутреннее представление для парсера/закрытий; в реестре это бинарный блоб
+    /// (см. выше). Legacy REG_SZ-значение читается как есть и мигрирует при
+    /// следующей записи.
     /// </summary>
-    public static string? ReadGlassUpdatePendingOffers() =>
-        ReadString(GlassUpdatePendingOffersValue);
+    public static string? ReadGlassUpdatePendingOffers()
+    {
+        var bytes = GlassRegistry.ReadBinary(SubKey, GlassUpdatePendingOffersValue);
+        if (bytes is not null && TryDecodeGlassOffersBlob(bytes, out var tokens) && tokens.Count > 0)
+            return string.Join(';', tokens);
+
+        return ReadString(GlassUpdatePendingOffersValue);
+    }
+
+    private static bool TryDecodeGlassOffersBlob(byte[] bytes, out List<string> tokens)
+    {
+        tokens = [];
+        if (bytes.Length < 8)
+            return false;
+
+        var version = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(0, 4));
+        var count = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4, 4));
+        if (version != GlassOffersBlobVersion || count == 0 || count > 64)
+            return false;
+        if (bytes.Length < 8 + count * GlassOfferRecordBytes)
+            return false;
+
+        for (var i = 0; i < count; i++)
+        {
+            var offset = 8 + i * GlassOfferRecordBytes;
+            var productId = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset, 4));
+            var arch = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset + 4, 4));
+            if (productId >= GlassOfferProductIds.Length)
+                return false;
+
+            var versionText = Encoding.Unicode.GetString(bytes, offset + 8, GlassOfferVersionChars * 2)
+                .TrimEnd('\0')
+                .Trim();
+            if (versionText.Length == 0)
+                return false;
+
+            tokens.Add(GlassOfferProductIds[productId] + "|" + (arch == 1 ? "x86" : "x64") + "|" + versionText);
+        }
+
+        return true;
+    }
+
+    private static bool TryEncodeGlassOffersBlob(IReadOnlyList<string> tokens, out byte[] bytes)
+    {
+        bytes = [];
+        if (tokens.Count == 0 || tokens.Count > 64)
+            return false;
+
+        bytes = new byte[8 + tokens.Count * GlassOfferRecordBytes];
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(0, 4), GlassOffersBlobVersion);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4, 4), (uint)tokens.Count);
+
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var parts = tokens[i].Split('|');
+            if (parts.Length != 3)
+                return false;
+            var productId = Array.IndexOf(GlassOfferProductIds, parts[0].Trim());
+            var versionText = parts[2].Trim();
+            if (productId < 0 || versionText.Length == 0)
+                return false;
+
+            var offset = 8 + i * GlassOfferRecordBytes;
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset, 4), (uint)productId);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset + 4, 4),
+                string.Equals(parts[1].Trim(), "x86", StringComparison.OrdinalIgnoreCase) ? 1u : 0u);
+            var versionBytes = Encoding.Unicode.GetBytes(versionText);
+            Array.Copy(versionBytes, 0, bytes, offset + 8,
+                Math.Min(versionBytes.Length, (GlassOfferVersionChars - 1) * 2));
+        }
+
+        return true;
+    }
 
     public static bool HasGlassUpdatePending()
     {
@@ -59,10 +145,11 @@ public static partial class GlassSettingsRegistry
     {
         GlassRegistry.WriteString(SubKey, GlassUpdatePendingVersionValue, version);
         GlassRegistry.WriteString(SubKey, GlassUpdatePendingUrlValue, htmlUrl);
-        if (string.IsNullOrWhiteSpace(offers))
+        var tokens = SplitOfferTokens(offers);
+        if (tokens.Count == 0 || !TryEncodeGlassOffersBlob(tokens, out var bytes))
             GlassRegistry.DeleteValue(SubKey, GlassUpdatePendingOffersValue);
         else
-            GlassRegistry.WriteString(SubKey, GlassUpdatePendingOffersValue, offers);
+            GlassRegistry.WriteBinary(SubKey, GlassUpdatePendingOffersValue, bytes);
     }
 
     public static string? ReadGlassUpdateNoticeDismissedVersion() =>

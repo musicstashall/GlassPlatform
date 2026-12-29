@@ -313,4 +313,30 @@ extern "C"
         const wchar_t* filePath,
         wchar_t* signerOut,
         DWORD cchSigner) noexcept;
+
+    /// Маски продуктов для GlassSettings_RunUpdateCheck (UpdateCheckNative.cpp).
+    enum GlassSettingsUpdateProduct : DWORD
+    {
+        GlassSettings_UpdateProductGlass = 1u << 0,
+        GlassSettings_UpdateProductOpenGlass = 1u << 1,
+        GlassSettings_UpdateProductSecureUxTheme = 1u << 2,
+        GlassSettings_UpdateProductAll = GlassSettings_UpdateProductGlass
+            | GlassSettings_UpdateProductOpenGlass | GlassSettings_UpdateProductSecureUxTheme,
+    };
+
+    /// Единый механизм проверки обновлений (UpdateCheckNative.cpp): хост платформы
+    /// вызывает его через rundll32 (GlassSettings_CheckUpdatesSilentRundll),
+    /// GlassSettings — напрямую отсюда. Расписание (UpdateCheckInterval +
+    /// <Product>UpdateLastCheckUtc), выбор продуктов по битности хоста/процесса
+    /// и запись pending в реестр решает сама реализация. Общий билд Glass
+    /// проверяет только x64-процесс (на x86-only установке — x86). При
+    /// allowNotifyLaunch и включённом WindowsNotificationsEnabled новый pending
+    /// дополнительно запускает GlassSettings.exe --notify-updates для тоста.
+    __declspec(dllexport) BOOL WINAPI GlassSettings_RunUpdateCheck(
+        BOOL force, BOOL allowNotifyLaunch, DWORD productMask) noexcept;
+
+    /// Вход для rundll32: rundll32 GlassSettings.Native.dll,GlassSettings_CheckUpdatesSilentRundll
+    /// (GLASS_UPDATECHECK_FORCE=1 — принудительно, в обход интервала).
+    __declspec(dllexport) void WINAPI GlassSettings_CheckUpdatesSilentRundll(
+        HWND hwnd, HINSTANCE hinst, LPSTR lpszCmdLine, int nCmdShow) noexcept;
 }

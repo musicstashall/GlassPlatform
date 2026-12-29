@@ -1,5 +1,3 @@
-using System.Net.Http;
-using System.Text.Json;
 using GlassSettings.Core.Registry;
 
 namespace GlassSettings.Services;
@@ -59,38 +57,16 @@ public sealed class GlassReleaseInfo
         GlassReleaseUpdateService.VisibleOffers(Updates);
 }
 
-public enum GlassCatalogCheckKind
-{
-    Offline,
-    Unreadable,
-    Ready
-}
-
 /// <summary>
-/// Результат чтения version.json. Offline и Unreadable не означают «обновлений нет»:
-/// прежний pending сохраняется, а время успешной проверки не обновляется.
-/// </summary>
-public sealed class GlassCatalogCheck
-{
-    public GlassCatalogCheckKind Kind { get; init; }
-    public string HtmlUrl { get; init; } = "";
-    public IReadOnlyList<GlassProductUpdate> Updates { get; init; } = [];
-    public IReadOnlyList<string> MentionedIds { get; init; } = [];
-}
-
-/// <summary>
-/// Каталог Glass: https://github.com/musicstashall/GlassPlatform/releases/latest/download/version.json
-/// products[] — версии по продукту и архитектуре. Поле glass — запасной вариант только для платформы.
-/// Settings не скачивает MSI: кнопка обновления открывает закэшированный Setup.
+/// Чтение pending-предложений каталога Glass из реестра. Сама проверка каталога
+/// (version.json, сравнение с установленными версиями, запись pending) живёт в
+/// GlassSettings.Native — этот класс хранит только локальную модель предложений.
+/// products[] — версии по продукту и архитектуре. Поле glass — запасной вариант
+/// только для платформы. Settings не скачивает MSI: кнопка обновления открывает
+/// закэшированный Setup.
 /// </summary>
 public static class GlassReleaseUpdateService
 {
-    private const string VersionUrl =
-        "https://github.com/musicstashall/GlassPlatform/releases/latest/download/version.json";
-
-    /// <summary>Страница релиза, если каталог не содержит отдельного поля url. Кнопка его не открывает.</summary>
-    private const string ReleasesPageUrl = "https://github.com/musicstashall/GlassPlatform/releases/latest";
-
     private static readonly string[] ProductOrder =
     [
         "platform64",
@@ -98,8 +74,6 @@ public static class GlassReleaseUpdateService
         "settings64",
         "settings32"
     ];
-
-    private static readonly HttpClient Http = CreateHttpClient();
 
     /// <summary>
     /// platform64/platform32 — номер билда всего комплекта. Остальные id — отдельные продукты.
@@ -116,52 +90,6 @@ public static class GlassReleaseUpdateService
     {
         var bundle = updates.Where(item => item.IsBundle).ToList();
         return bundle.Count > 0 ? bundle : updates.Where(item => !item.IsBundle).ToList();
-    }
-
-    public static bool ShouldRefreshNetworkCheck()
-    {
-        if (GlassSettingsRegistry.ReadUpdateCheckInterval() == UpdateCheckInterval.Never)
-            return false;
-
-        var lastCheck = GlassSettingsRegistry.ReadGlassUpdateLastCheckUtc();
-        if (lastCheck is null)
-            return true;
-
-        return DateTime.UtcNow - lastCheck.Value >= GetCheckInterval();
-    }
-
-    public static async Task<GlassCatalogCheck> TryFetchLatestAsync()
-    {
-        try
-        {
-            using var response = await Http.GetAsync(VersionUrl).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-            {
-                System.Diagnostics.Trace.TraceWarning("[UpdateCheck] Glass catalog HTTP {0}", (int)response.StatusCode);
-                return MarkUnreachable();
-            }
-
-            await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-            using var doc = await JsonDocument.ParseAsync(stream).ConfigureAwait(false);
-            if (!TryReadCatalog(doc.RootElement, out var check))
-            {
-                System.Diagnostics.Trace.TraceWarning("[UpdateCheck] Glass catalog schema is unsupported or empty");
-                return MarkUnreachable(GlassCatalogCheckKind.Unreadable);
-            }
-
-            MarkReached();
-            return check;
-        }
-        catch (JsonException error)
-        {
-            System.Diagnostics.Trace.TraceWarning("[UpdateCheck] Glass catalog JSON: {0}", error.Message);
-            return MarkUnreachable(GlassCatalogCheckKind.Unreadable);
-        }
-        catch (Exception error)
-        {
-            System.Diagnostics.Trace.TraceWarning("[UpdateCheck] Glass catalog {0}: {1}", error.GetType().Name, error.Message);
-            return MarkUnreachable();
-        }
     }
 
     public static GlassReleaseInfo? TryReadPendingRelease()
@@ -232,120 +160,6 @@ public static class GlassReleaseUpdateService
     public static bool IsInstalledAtLeast(string? installedVersion, string pendingVersion) =>
         !IsInstalledOlderThan(installedVersion, pendingVersion);
 
-    private static bool TryReadCatalog(JsonElement root, out GlassCatalogCheck check)
-    {
-        check = new GlassCatalogCheck { Kind = GlassCatalogCheckKind.Unreadable };
-        if (root.ValueKind != JsonValueKind.Object)
-            return false;
-
-        var url = root.TryGetProperty("url", out var urlEl) ? urlEl.GetString() : null;
-        if (string.IsNullOrWhiteSpace(url))
-            url = ReleasesPageUrl;
-
-        if (root.TryGetProperty("products", out var productsEl))
-        {
-            if (productsEl.ValueKind != JsonValueKind.Array || productsEl.GetArrayLength() == 0)
-                return false;
-
-            var mentioned = new List<string>();
-            var updates = new List<GlassProductUpdate>();
-            foreach (var product in productsEl.EnumerateArray())
-            {
-                if (!product.TryGetProperty("id", out var idEl))
-                    continue;
-                var id = idEl.GetString();
-                if (string.IsNullOrWhiteSpace(id) || Array.IndexOf(ProductOrder, id) < 0)
-                    continue;
-                if (mentioned.Any(item => string.Equals(item, id, StringComparison.OrdinalIgnoreCase)))
-                    continue;
-
-                var comparable = ComparableVersion(id, product);
-                mentioned.Add(id);
-                if (string.IsNullOrWhiteSpace(comparable))
-                    continue;
-                if (!GlassInstalledProducts.TryReadVersion(id, out var installed))
-                    continue;
-                if (!IsInstalledOlderThan(installed, comparable))
-                    continue;
-
-                updates.Add(new GlassProductUpdate
-                {
-                    Id = id,
-                    Architecture = ArchitectureFor(id),
-                    Version = comparable.Trim()
-                });
-            }
-
-            if (mentioned.Count == 0)
-                return false;
-
-            check = new GlassCatalogCheck
-            {
-                Kind = GlassCatalogCheckKind.Ready,
-                HtmlUrl = url,
-                Updates = Order(updates),
-                MentionedIds = mentioned
-            };
-            return true;
-        }
-
-        if (!root.TryGetProperty("glass", out var glassEl))
-            return false;
-        var glass = glassEl.GetString();
-        if (string.IsNullOrWhiteSpace(glass))
-            return false;
-
-        var fallback = new List<GlassProductUpdate>();
-        foreach (var id in new[] { "platform64", "platform32" })
-        {
-            if (!GlassInstalledProducts.TryReadVersion(id, out var installed))
-                continue;
-            if (!IsInstalledOlderThan(installed, glass))
-                continue;
-            fallback.Add(new GlassProductUpdate
-            {
-                Id = id,
-                Architecture = ArchitectureFor(id),
-                Version = glass.Trim()
-            });
-        }
-
-        check = new GlassCatalogCheck
-        {
-            Kind = GlassCatalogCheckKind.Ready,
-            HtmlUrl = url,
-            Updates = fallback,
-            MentionedIds = ["platform64", "platform32"]
-        };
-        return true;
-    }
-
-    /// <summary>
-    /// Settings сравнивается по payloadVersion (FileVersion exe). ProductVersion MSI и FileVersion
-    /// расходятся, поэтому без payloadVersion продукт в это сравнение не входит.
-    /// </summary>
-    private static string? ComparableVersion(string id, JsonElement product)
-    {
-        if (id is "settings64" or "settings32")
-        {
-            if (!product.TryGetProperty("payloadVersion", out var payload))
-                return null;
-            var text = payload.GetString();
-            return string.IsNullOrWhiteSpace(text) ? null : text;
-        }
-
-        if (!product.TryGetProperty("version", out var version))
-            return null;
-        var value = version.GetString();
-        return string.IsNullOrWhiteSpace(value) ? null : value;
-    }
-
-    private static string ArchitectureFor(string id) => id switch
-    {
-        "platform32" or "settings32" => "x86",
-        _ => "x64"
-    };
-
     private static IReadOnlyList<GlassProductUpdate> Order(IEnumerable<GlassProductUpdate> updates) =>
         updates
             .OrderBy(item =>
@@ -355,21 +169,6 @@ public static class GlassReleaseUpdateService
             })
             .ThenBy(item => item.Architecture, StringComparer.OrdinalIgnoreCase)
             .ToList();
-
-    // Неудача намеренно не обновляет LastCheckUtc: следующий запуск повторит проверку.
-    private static GlassCatalogCheck MarkUnreachable(GlassCatalogCheckKind kind = GlassCatalogCheckKind.Offline) =>
-        new() { Kind = kind };
-
-    private static void MarkReached() =>
-        GlassSettingsRegistry.WriteGlassUpdateLastCheckUtc(DateTime.UtcNow);
-
-    private static TimeSpan GetCheckInterval() =>
-        GlassSettingsRegistry.ReadUpdateCheckInterval() switch
-        {
-            UpdateCheckInterval.Weekly => TimeSpan.FromDays(7),
-            UpdateCheckInterval.Monthly => TimeSpan.FromDays(30),
-            _ => TimeSpan.FromHours(24)
-        };
 
     private static int[] ParseVersionParts(string version)
     {
@@ -384,12 +183,5 @@ public static class GlassReleaseUpdateService
         return cleaned.Split('.', StringSplitOptions.RemoveEmptyEntries)
             .Select(p => int.TryParse(p, out var n) ? n : 0)
             .ToArray();
-    }
-
-    private static HttpClient CreateHttpClient()
-    {
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("GlassSettings");
-        return client;
     }
 }

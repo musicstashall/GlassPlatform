@@ -144,6 +144,7 @@
     <ClCompile Include="OpenGlassDwmGuardNative.cpp" />
     <ClCompile Include="WindowBackdropNative.cpp" />
     <ClCompile Include="CrashDumpNative.cpp" />
+    <ClCompile Include="UpdateCheckNative.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\GlassShared\GlassShared.vcxproj">

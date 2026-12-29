@@ -237,11 +237,6 @@ namespace
         return {};
     }
 
-    [[nodiscard]] std::wstring ResolveGlassSettingsExePath()
-    {
-        return ResolveInstalledGlassPath(L"GlassSettings\\GlassSettings.exe", L"GlassSettings.exe");
-    }
-
     [[nodiscard]] std::wstring ResolveGlassSettingsNativeDllPath()
     {
         return ResolveInstalledGlassPath(L"GlassSettings\\GlassSettings.Native.dll", L"GlassSettings.Native.dll");
@@ -526,48 +521,6 @@ namespace
         return FileTimeToU64(ft);
     }
 
-    bool LaunchGlassSettingsDetached(const std::wstring& exePath, const std::wstring& args) noexcept
-    {
-        if (exePath.empty())
-            return false;
-
-        try
-        {
-            std::wstring cmdLine = L"\"" + exePath + L"\" " + args;
-            std::vector<wchar_t> mutableCmd(cmdLine.begin(), cmdLine.end());
-            mutableCmd.push_back(L'\0');
-
-            STARTUPINFOW si{};
-            si.cb = sizeof(si);
-            si.dwFlags = STARTF_USESHOWWINDOW;
-            si.wShowWindow = SW_HIDE;
-
-            PROCESS_INFORMATION pi{};
-            const std::wstring workDir = ParentDirectory(exePath);
-            const BOOL ok = CreateProcessW(
-                exePath.c_str(),
-                mutableCmd.data(),
-                nullptr,
-                nullptr,
-                FALSE,
-                CREATE_NO_WINDOW | DETACHED_PROCESS,
-                nullptr,
-                workDir.empty() ? nullptr : workDir.c_str(),
-                &si,
-                &pi);
-            if (!ok)
-                return false;
-
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-            return true;
-        }
-        catch (...)
-        {
-            return false;
-        }
-    }
-
     // Сбор отчёта о падении выполняет GlassSettings.Native (бесэкранный вход
     // через rundll32), а НЕ GlassSettings.exe: exe — UI-приложение, его запуск
     // на каждый дамп давал всплывающие окна. Параметры — только через окружение
@@ -640,6 +593,61 @@ namespace
                      ok ? 1 : 0, static_cast<unsigned long>(createErr),
                      rundll.c_str(), nativeDllPath.c_str(), mutableCmd.data());
 #endif
+            if (!ok)
+                return false;
+
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            return true;
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
+
+    // Тихая проверка обновлений — тоже GlassSettings.Native через rundll32
+    // (без параметров и окружения: расписание и битность решает Native).
+    // rundll32 берётся из системного каталога этого процесса, поэтому x86-хост
+    // загружает x86 Native, x64-хост — x64.
+    bool LaunchNativeUpdateCheckDetached(const std::wstring& nativeDllPath) noexcept
+    {
+        if (nativeDllPath.empty())
+            return false;
+
+        try
+        {
+            wchar_t sysDir[MAX_PATH]{};
+            const DWORD n = GetSystemDirectoryW(sysDir, MAX_PATH);
+            if (n == 0 || n >= MAX_PATH)
+                return false;
+            const std::wstring rundll = std::wstring(sysDir, n) + L"\\rundll32.exe";
+            if (!IsExistingFile(rundll))
+                return false;
+
+            std::wstring cmdLine = L"\"" + rundll + L"\" \"" + nativeDllPath +
+                L",GlassSettings_CheckUpdatesSilentRundll\"";
+            std::vector<wchar_t> mutableCmd(cmdLine.begin(), cmdLine.end());
+            mutableCmd.push_back(L'\0');
+
+            STARTUPINFOW si{};
+            si.cb = sizeof(si);
+            si.dwFlags = STARTF_USESHOWWINDOW;
+            si.wShowWindow = SW_HIDE;
+
+            PROCESS_INFORMATION pi{};
+            const std::wstring workDir = ParentDirectory(nativeDllPath);
+            const BOOL ok = CreateProcessW(
+                rundll.c_str(),
+                mutableCmd.data(),
+                nullptr,
+                nullptr,
+                FALSE,
+                CREATE_NO_WINDOW | DETACHED_PROCESS,
+                nullptr,
+                workDir.empty() ? nullptr : workDir.c_str(),
+                &si,
+                &pi);
             if (!ok)
                 return false;
 
@@ -1145,9 +1153,11 @@ namespace
             return;
 
         // Проверка обновлений не зависит от WindowsNotificationsEnabled: эта опция
-        // управляет только показом тостов внутри GlassSettings. Расписание здесь —
-        // лишь грубый предфильтр перед запуском воркера; точную проверку по каждому
-        // установленному продукту и его LastCheckUtc выполняет ProductUpdateCoordinator.
+        // управляет только показом тостов. Расписание здесь — лишь грубый предфильтр;
+        // точную проверку по продуктам своей битности выполняет GlassSettings.Native
+        // (rundll32-вход GlassSettings_CheckUpdatesSilentRundll), как и краш-отчёты:
+        // хост не запускает GlassSettings.exe. Каждый хост опрашивает сам (без
+        // watcher-role): x64 — общий билд Glass и свои продукты, x86 — свою битность.
         DWORD interval = 0; // 0=Daily, 1=Weekly, 2=Monthly, 3=Never
         (void)ReadHkcuDword(L"UpdateCheckInterval", interval);
         if (interval >= 3)
@@ -1174,10 +1184,10 @@ namespace
             && !isValueDue(L"SecureUxThemeUpdateLastCheckUtc"))
             return;
 
-        const std::wstring exe = ResolveGlassSettingsExePath();
-        if (!exe.empty())
+        const std::wstring nativeDll = ResolveGlassSettingsNativeDllPath();
+        if (!nativeDll.empty())
         {
-            if (LaunchGlassSettingsDetached(exe, L"--check-updates-silent"))
+            if (LaunchNativeUpdateCheckDetached(nativeDll))
                 g_lastUpdateLaunchMs = nowTickMs;
         }
     }
@@ -1192,11 +1202,14 @@ void GlassCompat::HostPollCrashAutoReport() noexcept
             return;
         g_nextDumpPollMs = now + kDumpPollPeriodMs;
 
+        // Обновления опрашивает каждый хост свою битность (без watcher-role),
+        // скан дампов остаётся за единственным владельцем роли.
+        PollScheduledUpdateCheck(now);
+
         if (!TryAcquireHostWatcherRole())
             return;
 
         ScanDumpFolders(now, /*immediateFlush=*/false);
-        PollScheduledUpdateCheck(now);
     }
     catch (...)
     {

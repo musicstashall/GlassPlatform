@@ -183,7 +183,7 @@ def test_source_contracts():
     app_cs = (ROOT / "GlassSettings/App.xaml.cs").read_text(encoding="utf-8")
     assert "CrashDumpAutoReportService" not in app_cs
     assert "TryParseAutoReportArgs" not in app_cs  # авто-отчёт собирает Native, не exe
-    assert "IsSilentUpdateCheckCommandLine" in app_cs
+    assert "IsSilentUpdateCheckCommandLine" not in app_cs  # проверку обновлений выполняет Native, не exe
 
     host_cpp = (ROOT / "GlassCompat/src/HostCrashAutoReport.cpp").read_text(encoding="utf-8")
     assert "HostPollCrashAutoReport" in host_cpp
@@ -195,7 +195,12 @@ def test_source_contracts():
     native_cpp = (ROOT / "GlassSettings/Native/CrashDumpNative.cpp").read_text(encoding="utf-8")
     assert "GlassSettings_GenerateCrashReportFileV1" in native_cpp
     assert "GlassSettings_GenerateCrashReportFileRundll" in native_cpp
-    assert "--check-updates-silent" in host_cpp
+    # Тихая проверка обновлений — GlassSettings.Native через rundll32, хост exe не запускает.
+    assert "GlassSettings_CheckUpdatesSilentRundll" in host_cpp
+    assert "--check-updates-silent" not in host_cpp
+    update_native = (ROOT / "GlassSettings/Native/UpdateCheckNative.cpp").read_text(encoding="utf-8")
+    assert "GlassSettings_RunUpdateCheck" in update_native
+    assert "GlassSettings_CheckUpdatesSilentRundll" in update_native
     entry_cpp = (ROOT / "GlassCompat/src/EntryRundll.cpp").read_text(encoding="utf-8")
     assert "HostPollCrashAutoReport()" in entry_cpp
     assert "HostFlushCrashAutoReportOnStop()" in entry_cpp
