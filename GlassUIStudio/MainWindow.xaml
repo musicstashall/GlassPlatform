@@ -486,6 +486,20 @@
                                    TextWrapping="Wrap" TextAlignment="Center"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Visibility="Visible" IsHitTestVisible="False" />
+                        <!-- Шторка только на карточке «Снимок трассы»: перестройка вида дерева/списка.
+                             Полноэкранная TraceAnalysisOverlay для этого не используется. -->
+                        <Border x:Name="TraceViewOverlay" Grid.Row="0" Grid.RowSpan="2" CornerRadius="8"
+                                Canvas.ZIndex="10" IsHitTestVisible="True" Visibility="Collapsed">
+                            <Grid>
+                                <Rectangle Fill="{ThemeResource LayerFillColorDefaultBrush}" Opacity="0.78" />
+                                <StackPanel Width="260" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                                    <ProgressRing x:Name="TraceViewProgressRing" Width="40" Height="40"
+                                                  HorizontalAlignment="Center" IsActive="False" />
+                                    <TextBlock x:Name="TraceViewProgressText" Style="{StaticResource HintStyle}"
+                                               TextAlignment="Center" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
                     </Grid>
                 </Border>
             </Grid>

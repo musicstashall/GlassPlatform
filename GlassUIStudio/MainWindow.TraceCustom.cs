@@ -5,6 +5,7 @@ using GlassUIStudio.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 namespace GlassUIStudio;
 
@@ -55,6 +56,10 @@ public sealed partial class MainWindow
     // Ключ ресурса причины последней остановки записи (или пусто).
     private string _customStopNote = "";
     private readonly ObservableCollection<TraceFlatRow> _flatTraceRows = new();
+    // Во время записи список следует за последней строкой, пока пользователь
+    // не прокрутил вверх; у дна следование включается снова.
+    private bool _flatFollowTail = true;
+    private ScrollViewer? _flatScrollViewer;
 
     // Пользовательский выбор авто-трассировки (сохраняется в реестре).
     // _autoProbe — действующее значение: в ручном режиме всегда false.
@@ -237,6 +242,7 @@ public sealed partial class MainWindow
         _customReader.Reset();
         _customReader.Start();
         _customCapturing = true;
+        _flatFollowTail = true;
         // Во время записи вид — плоский список: дерево не строится.
         _traceView = TraceViewKind.Flat;
         ApplyTraceViewVisibility();
@@ -297,6 +303,8 @@ public sealed partial class MainWindow
         }
         if (wasEmpty && _flatTraceRows.Count > 0)
             UpdateTraceUiState();
+        if (_customCapturing && _flatFollowTail && _flatTraceRows.Count > 0)
+            FollowFlatListTail();
         UpdateCustomStatus();
         if (!_customCapturing || _customStopRequested)
             return;
@@ -396,6 +404,42 @@ public sealed partial class MainWindow
         _flatRawBuilt = raw;
     }
 
+    private void FollowFlatListTail()
+    {
+        if (_flatScrollViewer is null && TraceFlatList is not null)
+        {
+            _flatScrollViewer = FindVisualDescendant<ScrollViewer>(TraceFlatList);
+            if (_flatScrollViewer is not null)
+                _flatScrollViewer.ViewChanged += TraceFlatScroll_ViewChanged;
+        }
+        TraceFlatList.ScrollIntoView(_flatTraceRows[^1]);
+    }
+
+    // Пользователь прокрутил вверх — перестаём следовать за записью;
+    // вернулся к дну — следование снова включается.
+    private void TraceFlatScroll_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (sender is not ScrollViewer viewer)
+            return;
+        _flatFollowTail = viewer.VerticalOffset >= viewer.ScrollableHeight - 4;
+    }
+
+    private static T? FindVisualDescendant<T>(DependencyObject root) where T : DependencyObject
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is T match)
+                return match;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return null;
+    }
+
     private void TraceFlatList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (TraceFlatList.SelectedItem is not TraceFlatRow row)
@@ -426,7 +470,7 @@ public sealed partial class MainWindow
         }
         _traceAnalysisRunning = true;
         UpdateTraceButtonState();
-        ShowTraceAnalysisOverlay(T("Trace_ViewRebuilding"));
+        ShowTraceViewOverlay(T("Trace_ViewRebuilding"));
         try
         {
             // Дать шторке отрисоваться до тяжёлой работы.
@@ -455,11 +499,30 @@ public sealed partial class MainWindow
         }
         finally
         {
-            HideTraceAnalysisOverlay();
+            HideTraceViewOverlay();
             _traceAnalysisRunning = false;
             ApplyTraceViewVisibility();
             UpdateTraceButtonState();
         }
+    }
+
+    // Шторка карточки «Снимок трассы» (не полноэкранная): только на время
+    // перестройки вида. Показ/скрытие — из UI-потока.
+    private void ShowTraceViewOverlay(string text)
+    {
+        if (TraceViewOverlay is null)
+            return;
+        TraceViewProgressText.Text = text;
+        TraceViewProgressRing.IsActive = true;
+        TraceViewOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void HideTraceViewOverlay()
+    {
+        if (TraceViewOverlay is null)
+            return;
+        TraceViewProgressRing.IsActive = false;
+        TraceViewOverlay.Visibility = Visibility.Collapsed;
     }
 
     // Дерево материализуется асинхронно: TreeView появляется на проходе
