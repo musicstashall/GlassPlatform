@@ -466,7 +466,7 @@ public sealed partial class MainWindow
         UpdateTraceButtonState();
         ShowTraceViewOverlay(T("Trace_ViewRebuilding"));
         var rebuildWatch = System.Diagnostics.Stopwatch.StartNew();
-        var progress = new Progress<double>(fraction => ReportTraceViewProgress(fraction, rebuildWatch));
+        IProgress<double> progress = new Progress<double>(fraction => ReportTraceViewProgress(fraction, rebuildWatch));
         progress.Report(0);
         try
         {
