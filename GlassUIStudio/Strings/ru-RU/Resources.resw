@@ -8,6 +8,12 @@
   <data name="App_Subtitle" xml:space="preserve"><value>Трассировка WinAPI · дерево окон · конструктор патчей</value></data>
   <data name="Top_NoTarget" xml:space="preserve"><value>Цель не выбрана</value></data>
   <data name="Settings_Title" xml:space="preserve"><value>Настройки</value></data>
+  <data name="Settings_TabGeneral" xml:space="preserve"><value>Основные</value></data>
+  <data name="Settings_TabHotkeys" xml:space="preserve"><value>Горячие клавиши</value></data>
+  <data name="Settings_TabTrace" xml:space="preserve"><value>Трасса</value></data>
+  <data name="Settings_TraceLimitHeader" xml:space="preserve"><value>Лимит записей трассы</value></data>
+  <data name="Settings_TraceLimitDescription" xml:space="preserve"><value>Ручной захват останавливается, когда накоплено столько записей. Шаг 100, до 999 900. Действует со следующего захвата.</value></data>
+  <data name="Settings_TraceLimitLabel" xml:space="preserve"><value>Записей</value></data>
   <data name="Settings_Appearance" xml:space="preserve"><value>Внешний вид</value></data>
   <data name="Settings_Theme" xml:space="preserve"><value>Тема</value></data>
   <data name="Settings_ThemeSystem" xml:space="preserve"><value>Системная</value></data>

@@ -8,6 +8,12 @@
   <data name="App_Subtitle" xml:space="preserve"><value>WinAPI tracing · window tree · patch builder</value></data>
   <data name="Top_NoTarget" xml:space="preserve"><value>No target</value></data>
   <data name="Settings_Title" xml:space="preserve"><value>Settings</value></data>
+  <data name="Settings_TabGeneral" xml:space="preserve"><value>General</value></data>
+  <data name="Settings_TabHotkeys" xml:space="preserve"><value>Shortcuts</value></data>
+  <data name="Settings_TabTrace" xml:space="preserve"><value>Trace</value></data>
+  <data name="Settings_TraceLimitHeader" xml:space="preserve"><value>Trace record limit</value></data>
+  <data name="Settings_TraceLimitDescription" xml:space="preserve"><value>Manual capture stops when this many records are kept. Step 100, up to 999,900. Applies from the next capture.</value></data>
+  <data name="Settings_TraceLimitLabel" xml:space="preserve"><value>Records</value></data>
   <data name="Settings_Appearance" xml:space="preserve"><value>Appearance</value></data>
   <data name="Settings_Theme" xml:space="preserve"><value>Theme</value></data>
   <data name="Settings_ThemeSystem" xml:space="preserve"><value>System</value></data>

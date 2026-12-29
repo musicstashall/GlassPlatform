@@ -249,15 +249,16 @@
                             <AppBarButton x:Name="CommandApplyButton" Icon="Accept" Click="CommandBar_Apply_Click" />
                         </CommandBar.PrimaryCommands>
                     </CommandBar>
-                    <!-- Уведомления трассы: посередине между левой и правой группой команд.
+                    <!-- Уведомления трассы: растягиваются по свободному месту между левой и правой группой команд.
                          Бордюр и отступы — как у подсказок карточки «Управление зондом»;
                          фон — критичный цвет темы. Видна только при событии. -->
                     <Border x:Name="TraceNoticeCard" Grid.Column="1" Visibility="Collapsed"
-                            HorizontalAlignment="Center" VerticalAlignment="Center"
-                            MaxWidth="440" Margin="12,0"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                            Margin="12,0"
                             Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
                             BorderBrush="#607A8699" BorderThickness="1"
-                            CornerRadius="4" Padding="8,6">
+                            CornerRadius="4" Padding="8,6"
+                            Shadow="{StaticResource TraceSearchBarShadow}" Translation="0,0,8">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />

@@ -27,10 +27,11 @@ namespace GlassUIStudio;
 // выбор сохраняется отдельно и возвращается при выходе из режима.
 public sealed partial class MainWindow
 {
-    // Потолок собранных записей ручного захвата. Нативное кольцо остаётся
-    // 16384 записей (буфер между целью и читателем); этот потолок — размер
-    // трассы в памяти студии.
-    private const int CustomTraceMaxRecords = 300_000;
+    // Потолок собранных записей ручного захвата (настройка «Трасса», шаг 100).
+    // Нативное кольцо остаётся 16384 записей (буфер между целью и читателем);
+    // этот потолок — размер трассы в памяти студии. Читается при активации зонда:
+    // изменение в настройках действует со следующего захвата.
+    private int _customMaxRecords = StudioTraceLimit.Default;
     private const int CustomTraceAliveCheckMs = 1000;
     // Строки плоского списка добавляются пакетами при перестройке: между
     // пакетами шторка с бубликом получает кадры.
@@ -173,6 +174,7 @@ public sealed partial class MainWindow
             _currentTraceTargetClass = info.ClassName;
             _customStopNote = "";
             _customStopRequested = false;
+            _customMaxRecords = StudioTraceLimit.Load();
             HideTraceNotice();
             ResetCustomTraceData();
 
@@ -310,7 +312,7 @@ public sealed partial class MainWindow
         var limitHit = false;
         foreach (var entry in batch.Entries)
         {
-            if (_traceTotal >= CustomTraceMaxRecords)
+            if (_traceTotal >= _customMaxRecords)
             {
                 limitHit = true;
                 break;
@@ -332,7 +334,7 @@ public sealed partial class MainWindow
             return;
         // Переполнение кольца и потолок записей останавливают запись так же,
         // как ручная деактивация: зонд снимается, трасса остаётся.
-        if (_customOverflow || limitHit || _traceTotal >= CustomTraceMaxRecords)
+        if (_customOverflow || limitHit || _traceTotal >= _customMaxRecords)
         {
             _customStopRequested = true;
             var reason = _customOverflow ? "Trace_StopOverflow" : "Trace_StopLimit";
@@ -915,7 +917,7 @@ public sealed partial class MainWindow
         {
             var count = _traceTotal.ToString("N0", CultureInfo.CurrentCulture);
             if (_customCapturing)
-                text = F("Trace_CaptureStatusRecording", count, CustomTraceMaxRecords.ToString("N0", CultureInfo.CurrentCulture));
+                text = F("Trace_CaptureStatusRecording", count, _customMaxRecords.ToString("N0", CultureInfo.CurrentCulture));
             else if (_traceClient.IsCustomActive)
                 text = F("Trace_CaptureStatusActive", count);
             else if (_traceTotal > 0)
