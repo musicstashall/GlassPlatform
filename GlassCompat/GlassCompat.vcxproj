@@ -179,6 +179,8 @@
     <ClCompile Include="src\GlassCompat.cpp" />
     <ClCompile Include="src\GlassCompatShutdown.cpp" />
     <ClCompile Include="src\GlassCompatLazyLoad.cpp" />
+    <ClCompile Include="src\GlassCompatGuiThread.cpp" />
+    <ClCompile Include="src\GlassCompatWatchers.cpp" />
     <ClCompile Include="src\PatchStore.cpp" />
   </ItemGroup>
   <ItemGroup>

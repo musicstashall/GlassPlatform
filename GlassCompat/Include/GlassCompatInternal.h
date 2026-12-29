@@ -87,4 +87,47 @@ namespace GlassCompat::Detail
     void EnsureExplorerCompatLoadedImpl() noexcept;
     void TryLoadAndInitUICompat() noexcept;
     void EnsureUICompatLoadedImpl() noexcept;
+
+    // --- Состояние (GuiThread/Watchers) ---
+    extern std::atomic<bool> g_initialized;
+    extern std::atomic<bool> g_remoteLoadLibraryPin;
+    extern std::atomic<bool> g_softModulesUnloaded;
+    extern HANDLE g_guiThreadHandle;
+    extern HANDLE g_shutdownEvent;
+    extern std::atomic<DWORD> s_lastHandledReloadGen;
+    extern std::atomic<ULONGLONG> g_ewCheckMs;
+    extern std::atomic<ULONGLONG> g_ewSlotMs;
+    extern std::atomic<ULONGLONG> g_ewCreateMs;
+    extern ULONGLONG g_bootEntryTickMs;
+    extern ULONGLONG g_lastGuiCreateMs;
+    extern ULONGLONG g_lastGuiLogMs;
+
+    enum class HostLivenessReason : uint8_t
+    {
+        Alive = 0,
+        PidMissing,
+        OpenProcessFailed,
+        ProcessSignaled,
+        WaitFailed,
+        ExitCodeReadFailed,
+        ExitCodeNotActive,
+        // Мьютекс GlassPlatform.HostAlive достался нам — хост его больше не держит.
+        HostAliveReleased,
+    };
+    // --- Функции ядра, вызываемые из GuiThread/Watchers TU ---
+    void ClearDiagFlagsInMap() noexcept;
+    void ReloadAttachListFromRegistry() noexcept;
+    void DrainBeforeFreeSelf() noexcept;
+    [[nodiscard]] ULONGLONG WakeAllProcessThreadsWmNull() noexcept;
+    [[nodiscard]] ULONGLONG PumpAllProcessWindowsSyncWmNull() noexcept;
+    const wchar_t* HostLivenessReasonToString(HostLivenessReason reason) noexcept;
+    bool CheckHostAlive(DWORD& cachedPid, HANDLE& hostProc, HostLivenessReason& reasonOut) noexcept;
+
+    // --- Функции GlassCompatGuiThread.cpp ---
+    void FreeSelfAndExitThread(HMODULE hSelfRef, ULONGLONG path) noexcept;
+    void NotifyExplorerRootBackdropPolicyImpl(BOOL enabled) noexcept;
+    void StartGuiThreadIfNeeded();
+
+    // --- Функции GlassCompatWatchers.cpp ---
+    void StartMinimalUnloadWatcher(ULONGLONG path) noexcept;
 }
