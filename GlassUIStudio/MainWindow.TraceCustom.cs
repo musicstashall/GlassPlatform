@@ -354,10 +354,18 @@ public sealed partial class MainWindow
         EnsureFlatListBound();
     }
 
+    private bool _flatWidthsHooked;
+
     private void EnsureFlatListBound()
     {
         if (TraceFlatList is not null && !ReferenceEquals(TraceFlatList.ItemsSource, _flatTraceRows))
             TraceFlatList.ItemsSource = _flatTraceRows;
+        if (TraceFlatList is not null && !_flatWidthsHooked)
+        {
+            TraceFlatList.ContainerContentChanging += TraceFlatList_ContainerContentChanging;
+            _flatWidthsHooked = true;
+        }
+        ApplyFlatColumnWidths();
         if (TraceFlatHeaderNumber is not null)
         {
             TraceFlatHeaderNumber.Text = T("Log_ColNumber");

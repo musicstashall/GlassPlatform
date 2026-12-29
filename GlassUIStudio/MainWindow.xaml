@@ -381,17 +381,26 @@
                                     <TextBlock x:Name="TraceFlatHeaderNumber" FontSize="12" FontWeight="SemiBold"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Right"
                                                VerticalAlignment="Center" Margin="0,0,8,0" />
-                                    <Border Grid.Column="1">
+                                    <Border Grid.Column="1" Tag="number" Background="Transparent" PointerPressed="FlatColumnHeader_PointerPressed" PointerMoved="LogColumnHeader_PointerMoved"
+                                                PointerReleased="LogColumnHeader_PointerReleased"
+                                                PointerEntered="LogColumnHeader_PointerEntered"
+                                                PointerExited="LogColumnHeader_PointerExited">
                                         <Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
                                     </Border>
                                     <TextBlock x:Name="TraceFlatHeaderTime" Grid.Column="2" FontSize="12" FontWeight="SemiBold"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                                    <Border Grid.Column="3">
+                                    <Border Grid.Column="3" Tag="time" Background="Transparent" PointerPressed="FlatColumnHeader_PointerPressed" PointerMoved="LogColumnHeader_PointerMoved"
+                                                PointerReleased="LogColumnHeader_PointerReleased"
+                                                PointerEntered="LogColumnHeader_PointerEntered"
+                                                PointerExited="LogColumnHeader_PointerExited">
                                         <Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
                                     </Border>
                                     <TextBlock x:Name="TraceFlatHeaderModule" Grid.Column="4" FontSize="12" FontWeight="SemiBold"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                                    <Border Grid.Column="5">
+                                    <Border Grid.Column="5" Tag="module" Background="Transparent" PointerPressed="FlatColumnHeader_PointerPressed" PointerMoved="LogColumnHeader_PointerMoved"
+                                                PointerReleased="LogColumnHeader_PointerReleased"
+                                                PointerEntered="LogColumnHeader_PointerEntered"
+                                                PointerExited="LogColumnHeader_PointerExited">
                                         <Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
                                     </Border>
                                     <TextBlock x:Name="TraceFlatHeaderApi" Grid.Column="6" FontSize="12" FontWeight="SemiBold"
@@ -419,7 +428,7 @@
                                     <DataTemplate>
                                         <Grid Height="28">
                                             <Border Background="{ThemeResource SubtleFillColorTertiaryBrush}" Visibility="{Binding StripeVisibility}" />
-                                            <Grid ColumnSpacing="0">
+                                            <Grid ColumnSpacing="0" Tag="FlatRowGrid">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="44" />
                                                     <ColumnDefinition Width="6" />
