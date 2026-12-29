@@ -735,16 +735,18 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
     }
 
-    // Штатный экспорт текущей трассы в JSON через диалог сохранения:
-    // формат собирает TraceJsonExporter из сохранённого raw-набора и
-    // строк проекции; запись — только по команде пользователя.
+    // Экспорт: исходный JSON каждого потока, независимо от вида (список / дерево).
+    // Один диалог сохранения задаёт папку и имя; для каждого потока к имени
+    // добавляется суффикс -t<threadId>. Записи берутся из общей трассы в порядке
+    // поступления, поэтому дерево для экспорта не нужно.
     private async Task ExportTraceToFileAsync()
     {
         if (!HasTraceSnapshot() || _currentTraceRaw.Count == 0)
             return;
-        var activeThread = GetActiveTraceThread();
-        IReadOnlyList<TraceThreadLogViewModel> threadsForExport = activeThread is not null
-            ? new[] { activeThread } : TraceThreads;
+        var groups = _currentTraceRaw
+            .GroupBy(entry => entry.ThreadId)
+            .Select(group => (ThreadId: group.Key, Entries: group.ToList()))
+            .ToList();
         try
         {
             // Диалог сохранения — классический Win32: WinRT FileSavePicker
@@ -760,7 +762,7 @@ public sealed partial class MainWindow : Window
                 owner = IntPtr.Zero;
             }
             if (!NativeMethods.TryGetSaveFileName(owner, "Экспорт трассы",
-                    $"glass-trace-{_currentTraceTargetPid}{(activeThread is null ? "" : $"-t{activeThread.ThreadId}")}-{DateTime.Now:yyyyMMdd-HHmmss}.json",
+                    $"glass-trace-{_currentTraceTargetPid}-{DateTime.Now:yyyyMMdd-HHmmss}.json",
                     "JSON trace (*.json)\0*.json\0All files (*.*)\0*.*\0\0", "json",
                     out var path, out var extendedError))
             {
@@ -768,11 +770,20 @@ public sealed partial class MainWindow : Window
                     StudioLog.Warn($"trace export dialog failed: extendedError={extendedError}");
                 return;
             }
-            var json = TraceJsonExporter.Serialize(
-                _currentTraceRaw, threadsForExport,
-                _currentTraceTargetPid, _currentTraceTargetHwnd, _currentTraceTargetClass);
-            await Task.Run(() => File.WriteAllText(path, json, new System.Text.UTF8Encoding(false)));
-            StudioLog.Info($"trace exported path=\"{path}\" entries={_currentTraceRaw.Count} thread={(activeThread is null ? "-" : activeThread.ThreadId.ToString())}");
+            var folder = Path.GetDirectoryName(path) ?? string.Empty;
+            var stem = Path.GetFileNameWithoutExtension(path);
+            var written = new List<string>();
+            foreach (var group in groups)
+            {
+                var json = TraceJsonExporter.SerializeRaw(
+                    group.Entries, group.ThreadId,
+                    _currentTraceTargetPid, _currentTraceTargetHwnd, _currentTraceTargetClass);
+                var target = Path.Combine(folder, $"{stem}-t{group.ThreadId}.json");
+                await Task.Run(() => File.WriteAllText(target, json, new System.Text.UTF8Encoding(false)));
+                written.Add(target);
+            }
+            StudioLog.Info($"trace exported threads={groups.Count} entries={_currentTraceRaw.Count} " +
+                           $"files=\"{string.Join("; ", written)}\"");
         }
         catch (Exception ex)
         {

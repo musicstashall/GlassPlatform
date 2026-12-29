@@ -39,6 +39,33 @@ public static class TraceJsonExporter
 
     public sealed record ThreadExport(uint ThreadId, IReadOnlyList<RowExport> Rows);
 
+    // Исходный JSON одного потока: записи в порядке поступления, все поля
+    // TraceRawEntry. Не зависит от вида (плоский список / дерево) и не требует
+    // построенного дерева.
+    public static string SerializeRaw(
+        IReadOnlyList<TraceRawEntry> entries,
+        uint threadId,
+        uint targetPid,
+        long targetHwnd,
+        string targetClass)
+    {
+        var payload = new
+        {
+            Format = "GlassPlatform.Trace",
+            Version = 2,
+            Kind = "thread-raw",
+            ExportedUtc = DateTime.UtcNow,
+            StudioPid = Environment.ProcessId,
+            TargetPid = targetPid,
+            TargetHwnd = targetHwnd,
+            TargetClass = targetClass,
+            ThreadId = threadId,
+            EntryCount = entries.Count,
+            Entries = entries,
+        };
+        return JsonSerializer.Serialize(payload, JsonOptions) + "\n";
+    }
+
     public static string Serialize(
         IReadOnlyList<TraceRawEntry> entries,
         IReadOnlyList<TraceThreadLogViewModel> threads,
