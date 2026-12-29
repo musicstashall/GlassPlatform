@@ -88,6 +88,12 @@ namespace ProcessBlockList
     /// Статический список + записи из реестра. Повторный вызов — no-op, пока не Reload().
     void Initialize();
 
+    /// B1: только встроенный список, БЕЗ чтения реестра. Целевой процесс на
+    /// bootstrap-пути: RegEnum в AppContainer — сотни мс, а гейт в DllMain уже
+    /// применил blocklist при загрузке (заблокированный процесс сюда не доходит).
+    /// Реестр подмешивается первым Reload(). Хост (attach-gate) — полный Initialize().
+    void InitializeBuiltinOnly();
+
     /// Сбросить кэш и заново прочитать реестр (смена BlockList без перезапуска процесса).
     void Reload();
 

@@ -1961,6 +1961,15 @@ namespace
                         0)
                 != FALSE;
         }
+        if (posted)
+        {
+            // DIAG-5: тик post на GUI-поток таргета (GetTickCount64 — часы общие
+            // для хоста и SEH, дельты между процессами осмысленны).
+            DebugLog(DBG_IMPORTANT,
+                L"[GlassCompat][CWInject][Diag] attachExPost tick=%llu pid=%u",
+                static_cast<unsigned long long>(GetTickCount64()),
+                static_cast<unsigned>(pid));
+        }
         if (!posted)
         {
             GlassLockGuard lock(g_mx);

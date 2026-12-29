@@ -538,6 +538,9 @@ namespace
     // 0/nullptr = hint нет). Пишет GlassCompat_RemoteBootstrap, потребляет
     // первый ReadModeFromRegistry (exchange в -1 — одноразово).
     std::atomic<int> g_bootstrapModeHint{-1};
+    // C1: resolved mode ЭТОГО процесса (hint или полный путь); Reload обновляет.
+    // Повторный ReadModeFromRegistry не платит второй RegEnum.
+    std::atomic<int> g_cachedMode{-1};
 
     // Читает режим из реестра (AttachList), используя имя текущего exe.
     // Заменяет старый ReadModeForPid, который зависел от GlassPlatform.
@@ -546,6 +549,15 @@ namespace
         static GlassOnce s_initFlag;
         const ULONGLONG tInit0 = GetTickCount64();
         std::wstring processName = GetProcessNameLower();
+
+        // C1: mode уже разрешён (hint / полный путь / Reload) — реестр не трогаем.
+        const int cachedMode = g_cachedMode.load(std::memory_order_acquire);
+        if (cachedMode >= 0)
+        {
+            DebugLog(L"[GlassCompat][Core] ReadModeFromRegistry: process=%s mode=%u initMs=0 cached=1",
+                processName.c_str(), static_cast<DWORD>(cachedMode));
+            return static_cast<Shared::InjectionMode>(cachedMode);
+        }
 
         // S6: чтение реестра (RegEnum в AppContainer — сотни мс) пропускается
         // ТОЛЬКО если hint совпал со встроенным дефолтом этого exe: результат
@@ -556,6 +568,7 @@ namespace
             const Shared::InjectionMode hintMode = static_cast<Shared::InjectionMode>(hint);
             if (hintMode == AttachList::BuiltinDefaultMode(processName))
             {
+                g_cachedMode.store(hint, std::memory_order_release);
                 DebugLog(L"[GlassCompat][Core] ReadModeFromRegistry: process=%s mode=%u initMs=0 hint=1",
                     processName.c_str(), static_cast<DWORD>(hintMode));
                 return hintMode;
@@ -564,6 +577,7 @@ namespace
 
         GlassCallOnce(s_initFlag, []() { AttachList::Initialize(); });
         Shared::InjectionMode mode = AttachList::GetProcessMode(processName);
+        g_cachedMode.store(static_cast<int>(mode), std::memory_order_release);
 
         DebugLog(L"[GlassCompat][Core] ReadModeFromRegistry: process=%s mode=%u initMs=%llu hint=%d",
             processName.c_str(), static_cast<DWORD>(mode),
@@ -580,6 +594,7 @@ namespace
         const std::wstring processName = GetProcessNameLower();
         const Shared::InjectionMode oldMode = g_mode;
         const Shared::InjectionMode newMode = AttachList::GetProcessMode(processName);
+        g_cachedMode.store(static_cast<int>(newMode), std::memory_order_release); // C1
 
         DebugLog(DBG_IMPORTANT,
             L"[GlassCompat][AttachList] Reload: process=%s oldMode=%u newMode=%u",
@@ -2302,6 +2317,7 @@ namespace
     extern std::atomic<ULONGLONG> g_ewSlotMs;
     extern std::atomic<ULONGLONG> g_ewCreateMs;
     extern std::atomic<ULONGLONG> g_lastInitMs;
+    extern std::atomic<ULONGLONG> g_lastBlockMs; // DIAG-5
 
     void DoInitialize(HMODULE hSelf)
     {
@@ -2323,7 +2339,7 @@ namespace
 
         std::wstring dir = GetModuleDirectory(hSelf);
         std::wstring processName = GetProcessNameLower();
-        ProcessBlockList::Initialize();
+        ProcessBlockList::InitializeBuiltinOnly(); // B1: без реестра до первого Reload
         if (ProcessBlockList::IsBlocked(processName))
         {
             DebugLog(
@@ -2557,9 +2573,10 @@ namespace
         const ULONGLONG d3rEwSlot = g_ewSlotMs.load();
         const ULONGLONG d3rEwCreate = g_ewCreateMs.load();
         const ULONGLONG d3rInit = g_lastInitMs.load();
+        const ULONGLONG d3rBlock = g_lastBlockMs.load();
         DebugLog(
             DBG_IMPORTANT,
-            L"[GlassCompat][Diag] doinit pid=%u tick=%llu totalMs=%llu wndLoadMs=%llu wndInitMs=%llu uiMs=%llu dllmainMs=%llu watcherMs=%llu ewCheckMs=%llu ewSlotMs=%llu ewCreateMs=%llu initMs=%llu",
+            L"[GlassCompat][Diag] doinit pid=%u tick=%llu totalMs=%llu wndLoadMs=%llu wndInitMs=%llu uiMs=%llu dllmainMs=%llu watcherMs=%llu ewCheckMs=%llu ewSlotMs=%llu ewCreateMs=%llu initMs=%llu blockMs=%llu",
             static_cast<unsigned>(GetCurrentProcessId()),
             static_cast<unsigned long long>(tDoInit0),
             static_cast<unsigned long long>(GetTickCount64() - tDoInit0),
@@ -2571,7 +2588,8 @@ namespace
             static_cast<unsigned long long>(d3rEwCheck),
             static_cast<unsigned long long>(d3rEwSlot),
             static_cast<unsigned long long>(d3rEwCreate),
-            static_cast<unsigned long long>(d3rInit));
+            static_cast<unsigned long long>(d3rInit),
+            static_cast<unsigned long long>(d3rBlock));
         {
             const std::uint32_t bits = CurrentModuleBits();
             const std::wstring exe = GetProcessBaseName();
@@ -3314,6 +3332,10 @@ namespace
                 {
                     // HR16: после initDone / eager Refresh — патч уже существующих cloaked CW.
                     // H49: не из DoInitialize синхронно; только post на GUI.
+                    // DIAG-5: тик обработки post на GUI (хост: attachExPost; UI-поток: IXDE tick).
+                    DebugLog(DBG_IMPORTANT,
+                        L"[GlassCompat][Diag] attachExGui tick=%llu",
+                        static_cast<unsigned long long>(GetTickCount64()));
                     TryLoadAndInitUICompat();
                     if (g_hWndCompat)
                     {
@@ -3775,6 +3797,8 @@ namespace
     // D3r: initMs последнего GlassCompat_RemoteBootstrap; 0 = bootstrap ещё не
     // вернулся (doinit прочитал раньше — нормально, есть строка boot).
     std::atomic<ULONGLONG> g_lastInitMs{0};
+    // DIAG-5: blockMs из Initialize (bootstrap-поток) для надёжной строки doinit.
+    std::atomic<ULONGLONG> g_lastBlockMs{0};
 
     void StartMinimalUnloadWatcher(ULONGLONG path) noexcept
     {
@@ -4082,7 +4106,7 @@ namespace GlassCompat
         bool expected = false;
         if (!g_initialized.compare_exchange_strong(expected, true))
         {
-            ProcessBlockList::Initialize();
+            ProcessBlockList::InitializeBuiltinOnly(); // B1: без реестра до первого Reload
             const bool blocked = ProcessBlockList::IsBlocked(GetProcessNameLower());
             if (blocked)
                 return false;
@@ -4100,7 +4124,7 @@ namespace GlassCompat
         // R12: видно, доходил ли процесс до Initialize. В прогоне 12 DllHost 32120 имел
         // attach_gate + pin_acq и дальше тишину — ни лога о причине, ни watcher'а.
 
-        ProcessBlockList::Initialize();
+        ProcessBlockList::InitializeBuiltinOnly(); // B1: без реестра до первого Reload
         if (ProcessBlockList::IsBlocked(GetProcessNameLower()))
         {
             DebugLog(
@@ -4120,6 +4144,7 @@ namespace GlassCompat
         }
 
         const ULONGLONG blockMs = GetTickCount64() - tBlock0;
+        g_lastBlockMs.store(blockMs, std::memory_order_release); // DIAG-5
         const ULONGLONG tBeginLog0 = GetTickCount64();
         DebugLog(std::format(
             L"[GlassCompat][Core] Initialize: BEGIN (hSelf=0x{:X})",
@@ -4452,7 +4477,7 @@ void CALLBACK GlassCompat_WinEventProc(
         if (GlassCompat::IsShortLivedGlassCompatProcess())
             return WinEventInjectKind::ShortLivedAgent;
 
-        ProcessBlockList::Initialize();
+        ProcessBlockList::InitializeBuiltinOnly(); // B1: без реестра до первого Reload
         if (ProcessBlockList::IsBlocked(GetProcessNameLower()))
             return WinEventInjectKind::BlockedProcess;
 
@@ -4516,7 +4541,7 @@ void CALLBACK GlassCompat_WinEventProc(
     }
 
     // Однократная инициализация в целевом процессе
-    ProcessBlockList::Initialize();
+    ProcessBlockList::InitializeBuiltinOnly(); // B1: без реестра до первого Reload
     if (ProcessBlockList::IsBlocked(GetProcessNameLower()))
     {
         StartMinimalUnloadWatcher(2);
