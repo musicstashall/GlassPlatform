@@ -836,13 +836,13 @@ namespace
         return candidates;
     }
 
-    // Хост проверяет только свою битность: DLL чужой битности смотрит второй хост.
-    std::wstring ResolveOpenGlassDllForArch(bool want64)
+    // OpenGlass существует только в x64-варианте: DLL всегда AMD64, независимо
+    // от битности хоста (на 32-битной ОС продукта не существует — см. CheckOpenGlass).
+    std::wstring ResolveOpenGlassDll()
     {
-        const WORD wantMachine = want64 ? IMAGE_FILE_MACHINE_AMD64 : IMAGE_FILE_MACHINE_I386;
         for (const auto& candidate : EnumerateOpenGlassDllCandidates())
         {
-            if (IsExistingFile(candidate) && ReadPeMachine(candidate.c_str()) == wantMachine)
+            if (IsExistingFile(candidate) && ReadPeMachine(candidate.c_str()) == IMAGE_FILE_MACHINE_AMD64)
                 return candidate;
         }
         return {};
@@ -1811,7 +1811,11 @@ namespace
 
     void CheckOpenGlass(bool force, ULONGLONG interval100ns)
     {
-        const std::wstring dllPath = ResolveOpenGlassDllForArch(kIs64BitBuild);
+        // OpenGlass — только x64-продукт: на 32-битной ОС его нет и проверять нечего.
+        if (!Is64BitOs())
+            return;
+
+        const std::wstring dllPath = ResolveOpenGlassDll();
         if (dllPath.empty())
             return;
 
