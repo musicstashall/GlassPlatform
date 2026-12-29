@@ -36,7 +36,6 @@ public sealed partial class MainWindow : Window
     private TraceThreadLogViewModel? _dragLogThread;
     private List<Grid> _dragLogRowGrids = [];
     private List<(Grid Surface, double BaseMinWidth)> _dragLogSurfaces = [];
-    private bool _dragLogIsFlat;
     private double _dragLogPendingWidth;
     private Grid? _dragLogHeader;
     private double _dragLogStartX;
@@ -142,7 +141,6 @@ public sealed partial class MainWindow : Window
         _dragLogColumn = kind;
         _dragLogHeader = header;
         _dragLogStartX = e.GetCurrentPoint(DragRootElement()).Position.X;
-        _dragLogIsFlat = false;
         _dragLogStartWidth = kind switch
         {
             "number" => _logNumberWidth,
@@ -184,7 +182,6 @@ public sealed partial class MainWindow : Window
             default: _logModuleWidth = _dragLogPendingWidth; break;
         }
         ApplyLogHeaderWidths();
-        RefreshLogDragRowGrids();
         ApplyLogDragVisualWidths();
         e.Handled = true;
     }
@@ -201,7 +198,6 @@ public sealed partial class MainWindow : Window
         _dragLogThread = null;
         _dragLogRowGrids = [];
         _dragLogSurfaces = [];
-        _dragLogIsFlat = false;
         // Финальное применение — ко всем потокам и полному заголовку:
         // ширины из вью-моделей переpush-ятся в реализованные строки.
         SetLogColumnWidth(kind, width, applyToAllThreads: true);
@@ -297,55 +293,55 @@ public sealed partial class MainWindow : Window
         }
         var delta = _dragLogPendingWidth - _dragLogStartWidth;
         foreach (var (surface, baseMinWidth) in _dragLogSurfaces)
-        {
-            var baseWidth = surface.DataContext is TraceLogTreeNode node ? node.Row.ContentWidth : baseMinWidth;
-            surface.MinWidth = Math.Max(0, baseWidth + delta);
-        }
+            surface.MinWidth = Math.Max(0, baseMinWidth + delta);
     }
 
-    // Видимые контейнеры обновляются на каждом шаге: TreeView виртуализирует
-    // строки, и новые контейнеры, созданные во время драга, иначе получали бы
-    // ширины, которые ещё не применены.
-    private void RefreshLogDragRowGrids()
-    {
-        if (_dragLogIsFlat)
-        {
-            _dragLogRowGrids = CollectFlatRowGrids();
-            return;
-        }
-        (_dragLogRowGrids, _dragLogSurfaces) = CollectLogDragGrids();
-    }
+    private List<Grid> CollectFlatRowGrids() => CollectByTag<Grid>(TraceFlatTabView, "FlatRowGrid");
 
-    private List<Grid> CollectFlatRowGrids()
+    // Обход визуального дерева: элементы с нужным Tag под корнем (realized only).
+    private static List<T> CollectByTag<T>(DependencyObject? root, string tag) where T : FrameworkElement
     {
-        var grids = new List<Grid>();
-        if (TraceFlatList is null)
-            return grids;
+        var result = new List<T>();
+        if (root is null)
+            return result;
         var stack = new Stack<DependencyObject>();
-        stack.Push(TraceFlatList);
+        stack.Push(root);
         while (stack.Count > 0)
         {
             var current = stack.Pop();
-            if (current is Grid { Tag: "FlatRowGrid" } rowGrid)
-                grids.Add(rowGrid);
+            if (current is T element && element.Tag is string value && value == tag)
+                result.Add(element);
             var count = VisualTreeHelper.GetChildrenCount(current);
             for (var i = count - 1; i >= 0; --i)
                 stack.Push(VisualTreeHelper.GetChild(current, i));
         }
-        return grids;
+        return result;
     }
 
-    // Плоский список: ширины заголовка и видимых строк из общих значений колонок.
+    private static Grid? FindTagAncestor(DependencyObject node, string tag)
+    {
+        for (var current = node; current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is Grid grid && grid.Tag is string value && value == tag)
+                return grid;
+        }
+        return null;
+    }
+
+    // Плоский список: ширины заголовков и видимых строк из общих значений колонок.
     private void ApplyFlatColumnWidths()
     {
-        if (TraceFlatHeader is not null)
+        foreach (var header in CollectByTag<Grid>(TraceFlatTabView, "FlatHeaderGrid"))
         {
-            TraceFlatHeader.ColumnDefinitions[0].Width = new GridLength(_logNumberWidth);
-            TraceFlatHeader.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
-            TraceFlatHeader.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
+            header.ColumnDefinitions[0].Width = new GridLength(_logNumberWidth);
+            header.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
+            header.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
         }
         foreach (var grid in CollectFlatRowGrids())
             ApplyFlatWidthsToRow(grid);
+        // Ширина содержимого — как у дерева: контейнеры растягиваются по ней.
+        foreach (var thread in _flatThreads)
+            thread.ContentWidth = FlatThreadContentWidth(thread);
     }
 
     private void ApplyFlatWidthsToRow(Grid grid)
@@ -382,10 +378,11 @@ public sealed partial class MainWindow : Window
 
     private void FlatColumnHeader_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is not Border { Tag: string kind } border || TraceFlatHeader is null)
+        if (sender is not Border { Tag: string kind } border ||
+            FindTagAncestor(border, "FlatHeaderGrid") is not { } header)
             return;
         _dragLogColumn = kind;
-        _dragLogHeader = TraceFlatHeader;
+        _dragLogHeader = header;
         _dragLogStartX = e.GetCurrentPoint(DragRootElement()).Position.X;
         _dragLogStartWidth = kind switch
         {
@@ -394,9 +391,8 @@ public sealed partial class MainWindow : Window
             _ => _logModuleWidth,
         };
         _dragLogPendingWidth = _dragLogStartWidth;
-        _dragLogHeaders = [TraceFlatHeader];
+        _dragLogHeaders = CollectByTag<Grid>(TraceFlatTabView, "FlatHeaderGrid");
         _dragLogThread = null;
-        _dragLogIsFlat = true;
         _dragLogSurfaces = [];
         _dragLogRowGrids = CollectFlatRowGrids();
         border.CapturePointer(e.Pointer);
@@ -1256,6 +1252,7 @@ public sealed partial class MainWindow : Window
         ApplyTraceLogProjection(projection);
         progress?.Report(0.85);
         _currentTraceRaw = raw;
+        UpdateCustomStatus();
         StudioLog.Info($"trace log applied ms={applyWatch.ElapsedMilliseconds}");
     }
 
@@ -1894,5 +1891,5 @@ public sealed partial class MainWindow : Window
     }
 
     private bool HasTraceSnapshot() =>
-        TraceThreads.Any(thread => thread.Rows.Count > 0) || _flatTraceRows.Count > 0;
+        TraceThreads.Any(thread => thread.Rows.Count > 0) || _flatTotal > 0;
 }

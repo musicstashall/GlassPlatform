@@ -55,8 +55,11 @@ public sealed partial class MainWindow
     private object? _treeRawBuilt;
     // Ключ ресурса причины последней остановки записи (или пусто).
     private string _customStopNote = "";
-    private readonly ObservableCollection<TraceFlatRow> _flatTraceRows = new();
-    private ScrollViewer? _flatScrollViewer;
+    // Плоский вид: вкладка на поток (как в дереве). Строки потока — в его списке.
+    private readonly ObservableCollection<TraceFlatThread> _flatThreads = new();
+    private readonly Dictionary<uint, TraceFlatThread> _flatThreadById = new();
+    private readonly Dictionary<TraceFlatThread, ListView> _flatViews = new();
+    private int _flatTotal;
 
     // Пользовательский выбор авто-трассировки (сохраняется в реестре).
     // _autoProbe — действующее значение: в ручном режиме всегда false.
@@ -285,7 +288,7 @@ public sealed partial class MainWindow
         if (batch.GapCount > 0)
             _customOverflow = true;
         var anchor = _customAnchor ?? TraceLogTimeAnchor.Capture();
-        var wasEmpty = _flatTraceRows.Count == 0;
+        var wasEmpty = _flatTotal == 0;
         var followTail = _customCapturing && IsFlatListAtTail();
         var limitHit = false;
         foreach (var entry in batch.Entries)
@@ -296,11 +299,11 @@ public sealed partial class MainWindow
                 break;
             }
             _customRaw.Add(entry);
-            _flatTraceRows.Add(MakeFlatRow(_customRaw.Count, entry, anchor));
+            AddFlatRow(entry.ThreadId, MakeFlatRow(_customRaw.Count, entry, anchor));
         }
-        if (wasEmpty && _flatTraceRows.Count > 0)
+        if (wasEmpty && _flatTotal > 0)
             UpdateTraceUiState();
-        if (followTail && _flatTraceRows.Count > 0)
+        if (followTail)
             ScrollFlatListToTail();
         UpdateCustomStatus();
         if (!_customCapturing || _customStopRequested)
@@ -347,34 +350,91 @@ public sealed partial class MainWindow
         ClearTraceThreads();
         _customRaw = new List<TraceRawEntry>();
         _customOverflow = false;
-        _flatTraceRows.Clear();
+        ClearFlatThreads();
         _flatRawBuilt = _customRaw;
         _treeRawBuilt = null;
         _currentTraceRaw = _customRaw;
         EnsureFlatListBound();
     }
 
-    private bool _flatWidthsHooked;
-
     private void EnsureFlatListBound()
     {
-        if (TraceFlatList is not null && !ReferenceEquals(TraceFlatList.ItemsSource, _flatTraceRows))
-            TraceFlatList.ItemsSource = _flatTraceRows;
-        if (TraceFlatList is not null && !_flatWidthsHooked)
-        {
-            TraceFlatList.ContainerContentChanging += TraceFlatList_ContainerContentChanging;
-            _flatWidthsHooked = true;
-        }
+        if (TraceFlatTabView is not null && !ReferenceEquals(TraceFlatTabView.TabItemsSource, _flatThreads))
+            TraceFlatTabView.TabItemsSource = _flatThreads;
+        FillFlatHeaderLabels();
         ApplyFlatColumnWidths();
-        if (TraceFlatHeaderNumber is not null)
-        {
-            TraceFlatHeaderNumber.Text = T("Log_ColNumber");
-            TraceFlatHeaderTime.Text = T("Log_ColTime");
-            TraceFlatHeaderModule.Text = T("Log_ColModule");
-            TraceFlatHeaderApi.Text = T("Log_ColApi");
-            TraceFlatHeaderThread.Text = T("Log_ColThread");
-        }
     }
+
+    private void FillFlatHeaderLabels()
+    {
+        foreach (var text in CollectByTag<TextBlock>(TraceFlatTabView, "FlatColNumber"))
+            text.Text = T("Log_ColNumber");
+        foreach (var text in CollectByTag<TextBlock>(TraceFlatTabView, "FlatColTime"))
+            text.Text = T("Log_ColTime");
+        foreach (var text in CollectByTag<TextBlock>(TraceFlatTabView, "FlatColModule"))
+            text.Text = T("Log_ColModule");
+        foreach (var text in CollectByTag<TextBlock>(TraceFlatTabView, "FlatColApi"))
+            text.Text = T("Log_ColApi");
+        foreach (var text in CollectByTag<TextBlock>(TraceFlatTabView, "FlatColThread"))
+            text.Text = T("Log_ColThread");
+    }
+
+    // Список потока создаётся шаблоном вкладки: подключаем подписки и ширины.
+    private void TraceFlatList_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ListView list || list.DataContext is not TraceFlatThread thread)
+            return;
+        list.ContainerContentChanging -= TraceFlatList_ContainerContentChanging;
+        list.ContainerContentChanging += TraceFlatList_ContainerContentChanging;
+        _flatViews[thread] = list;
+        FillFlatHeaderLabels();
+        ApplyFlatColumnWidths();
+    }
+
+    private TraceFlatThread? SelectedFlatThread() =>
+        TraceFlatTabView?.SelectedItem as TraceFlatThread ?? _flatThreads.FirstOrDefault();
+
+    private TraceFlatThread FlatThreadFor(uint threadId)
+    {
+        if (_flatThreadById.TryGetValue(threadId, out var existing))
+            return existing;
+        var thread = new TraceFlatThread(threadId)
+        {
+            Header = F("Trace_ThreadHeaderFormat", threadId),
+        };
+        _flatThreadById[threadId] = thread;
+        _flatThreads.Add(thread);
+        if (TraceFlatTabView is not null && TraceFlatTabView.SelectedIndex < 0)
+            TraceFlatTabView.SelectedIndex = 0;
+        return thread;
+    }
+
+    private void AddFlatRow(uint threadId, TraceFlatRow row)
+    {
+        var thread = FlatThreadFor(threadId);
+        thread.Rows.Add(row);
+        if (row.ApiText.Length > thread.MaxApiChars)
+            thread.MaxApiChars = row.ApiText.Length;
+        thread.ContentWidth = FlatThreadContentWidth(thread);
+        _flatTotal++;
+    }
+
+    private void ClearFlatThreads()
+    {
+        _flatThreads.Clear();
+        _flatThreadById.Clear();
+        _flatViews.Clear();
+        _flatTotal = 0;
+    }
+
+    // Ширина содержимого — по той же формуле, что у дерева: колонки, разделители
+    // и ширина API по самой длинной строке потока.
+    private double FlatThreadContentWidth(TraceFlatThread thread) =>
+        TraceLogColumnPixels(new GridLength(_logNumberWidth)) +
+        TraceLogColumnPixels(new GridLength(_logTimeWidth)) +
+        TraceLogColumnPixels(new GridLength(_logModuleWidth)) +
+        24 + 90 + 8 +
+        Math.Min(thread.MaxApiChars, TraceLogApiMaxEstimateChars) * TraceApiCharWidth();
 
     private static TraceFlatRow MakeFlatRow(int number, TraceRawEntry entry, TraceLogTimeAnchor anchor) =>
         new(
@@ -399,31 +459,35 @@ public sealed partial class MainWindow
                 built[i] = MakeFlatRow(i + 1, raw[i], anchor);
             return built;
         });
-        _flatTraceRows.Clear();
+        ClearFlatThreads();
         for (var i = 0; i < rows.Length; i++)
         {
-            _flatTraceRows.Add(rows[i]);
+            AddFlatRow(raw[i].ThreadId, rows[i]);
             if ((i + 1) % FlatRebuildChunk == 0)
                 await Task.Yield();
         }
         _flatRawBuilt = raw;
     }
 
-    // Следование за хвостом: решаем по текущей прокрутке ДО добавления батча.
-    // Так ход прокрутки пользователя не зависит от событий ScrollViewer, которые
-    // приходят во время программной прокрутки.
+    // Следование за хвостом: решаем по текущей прокрутке ДО добавления батча,
+    // для выбранного потока.
     private bool IsFlatListAtTail()
     {
-        if (_flatScrollViewer is null && TraceFlatList is not null)
-            _flatScrollViewer = FindVisualDescendant<ScrollViewer>(TraceFlatList);
-        if (_flatScrollViewer is null)
+        var thread = SelectedFlatThread();
+        if (thread is null || !_flatViews.TryGetValue(thread, out var view))
             return true;
-        return _flatScrollViewer.VerticalOffset >= _flatScrollViewer.ScrollableHeight - 40;
+        var scroll = FindVisualDescendant<ScrollViewer>(view);
+        if (scroll is null)
+            return true;
+        return scroll.VerticalOffset >= scroll.ScrollableHeight - 40;
     }
 
     private void ScrollFlatListToTail()
     {
-        TraceFlatList.ScrollIntoView(_flatTraceRows[^1]);
+        var thread = SelectedFlatThread();
+        if (thread is null || thread.Rows.Count == 0 || !_flatViews.TryGetValue(thread, out var view))
+            return;
+        view.ScrollIntoView(thread.Rows[^1]);
     }
 
     private static T? FindVisualDescendant<T>(DependencyObject root) where T : DependencyObject
@@ -444,7 +508,7 @@ public sealed partial class MainWindow
 
     private void TraceFlatList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (TraceFlatList.SelectedItem is not TraceFlatRow row)
+        if (sender is not ListView { SelectedItem: TraceFlatRow row })
             return;
         // Карточка вызова работает от Node.Entry; без владельца-потока карта
         // объектов строится только по записи (как для вызова без дерева).
@@ -606,6 +670,8 @@ public sealed partial class MainWindow
             if (text.Length > 0 && !string.IsNullOrEmpty(_customStopNote) && !_customCapturing)
                 text += " · " + T(_customStopNote);
         }
+        else if (_currentTraceRaw.Count > 0)
+            text = F("Trace_CaptureStatusStopped", _currentTraceRaw.Count.ToString("N0", CultureInfo.CurrentCulture));
         TraceCaptureStatusText.Text = text;
         TraceCaptureStatusText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }

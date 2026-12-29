@@ -1,0 +1,52 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+
+namespace GlassUIStudio.Services;
+
+// Поток плоского вида: своя вкладка и свой список строк, как у дерева.
+// Ширина содержимого выставляется окном по общим ширинам колонок.
+public sealed class TraceFlatThread : INotifyPropertyChanged
+{
+    private string _header = "";
+    private double _contentWidth;
+
+    public TraceFlatThread(uint threadId)
+    {
+        ThreadId = threadId;
+    }
+
+    public uint ThreadId { get; }
+
+    public string Header
+    {
+        get => _header;
+        set
+        {
+            if (_header == value)
+                return;
+            _header = value;
+            Raise(nameof(Header));
+        }
+    }
+
+    public ObservableCollection<TraceFlatRow> Rows { get; } = new();
+
+    // Самая длинная строка API в потоке (символы): для ширины содержимого.
+    public int MaxApiChars { get; set; }
+
+    public double ContentWidth
+    {
+        get => _contentWidth;
+        set
+        {
+            if (Math.Abs(_contentWidth - value) < 0.5)
+                return;
+            _contentWidth = value;
+            Raise(nameof(ContentWidth));
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void Raise(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}

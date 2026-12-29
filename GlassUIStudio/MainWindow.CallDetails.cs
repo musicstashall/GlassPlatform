@@ -964,8 +964,9 @@ public sealed partial class MainWindow : Window
         _currentTraceRaw = [];
         _treeRawBuilt = null;
         _flatRawBuilt = null;
-        _flatTraceRows.Clear();
+        ClearFlatThreads();
         UpdateTraceUiState();
+        UpdateCustomStatus();
     }
 
     private void CancelTraceLogAnimation(TreeView tree)
