@@ -1452,6 +1452,7 @@
   <data name="Toast_UpdateActionOpenChangelog" xml:space="preserve"><value>Открыть изменения</value></data>
   <data name="Toast_UpdateActionOpenRelease" xml:space="preserve"><value>Открыть релиз</value></data>
   <data name="Toast_UpdateActionInstall" xml:space="preserve"><value>Установить</value></data>
+  <data name="Toast_UpdateActionSkip" xml:space="preserve"><value>Пропустить</value></data>
   <data name="Crashes_Ignore" xml:space="preserve"><value>Игнорировать</value></data>
   <data name="CrashReports_Section" xml:space="preserve"><value>Журнал отчётов</value></data>
   <data name="CrashReports_SectionDesc" xml:space="preserve"><value>Текстовые отчёты о падениях</value></data>

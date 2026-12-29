@@ -1113,29 +1113,43 @@ namespace
         }
     }
 
-    [[nodiscard]] bool TryParseIsoUtcToFileTime(const std::wstring& iso, ULONGLONG& outFt) noexcept
+    // Метки последней проверки из консолидированной структуры UpdateCheckState
+    // (REG_BINARY 32 байта: версия u32, флаги u32, три FILETIME-метки с offset 8/16/24:
+    // Glass/OpenGlass/SecureUxTheme). Структуры нет — возвращаем false, и вызывающий
+    // считает проверку просроченной: Native мигрирует метки из прежних ISO-ключей
+    // и сам решает по расписанию.
+    [[nodiscard]] bool ReadUpdateCheckStamps(ULONGLONG& glassFt, ULONGLONG& openGlassFt, ULONGLONG& secureUxFt) noexcept
     {
-        outFt = 0;
-        if (iso.size() < 19)
+        glassFt = openGlassFt = secureUxFt = 0;
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, kSettingsKeyPath, 0, KEY_READ, &hKey) != ERROR_SUCCESS)
+            return false;
+        BYTE buffer[32]{};
+        DWORD cb = sizeof(buffer);
+        DWORD type = 0;
+        const LSTATUS st = RegQueryValueExW(hKey, L"UpdateCheckState", nullptr, &type, buffer, &cb);
+        RegCloseKey(hKey);
+        if (st != ERROR_SUCCESS || type != REG_BINARY || cb < sizeof(buffer))
             return false;
 
-        unsigned year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
-        if (swscanf_s(iso.c_str(), L"%u-%u-%uT%u:%u:%u", &year, &month, &day, &hour, &minute, &second) != 6)
+        auto u32At = [&](size_t off) -> uint32_t {
+            uint32_t v = 0;
+            for (int i = 3; i >= 0; --i)
+                v = (v << 8) | buffer[off + static_cast<size_t>(i)];
+            return v;
+        };
+        auto u64At = [&](size_t off) -> ULONGLONG {
+            ULONGLONG v = 0;
+            for (int i = 7; i >= 0; --i)
+                v = (v << 8) | buffer[off + static_cast<size_t>(i)];
+            return v;
+        };
+        if (u32At(0) != 1)
             return false;
 
-        SYSTEMTIME st{};
-        st.wYear = static_cast<WORD>(year);
-        st.wMonth = static_cast<WORD>(month);
-        st.wDay = static_cast<WORD>(day);
-        st.wHour = static_cast<WORD>(hour);
-        st.wMinute = static_cast<WORD>(minute);
-        st.wSecond = static_cast<WORD>(second);
-
-        FILETIME ft{};
-        if (!SystemTimeToFileTime(&st, &ft))
-            return false;
-
-        outFt = FileTimeToU64(ft);
+        glassFt = u64At(8);
+        openGlassFt = u64At(16);
+        secureUxFt = u64At(24);
         return true;
     }
 
@@ -1170,18 +1184,17 @@ namespace
             intervalHours = 24 * 30;
         const ULONGLONG interval100ns = intervalHours * 3600ULL * 10'000'000ULL;
 
+        ULONGLONG glassFt = 0, openGlassFt = 0, secureUxFt = 0;
+        const bool hasStamps = ReadUpdateCheckStamps(glassFt, openGlassFt, secureUxFt);
         const ULONGLONG nowFt = NowFileTimeU64();
-        auto isValueDue = [&](const wchar_t* valueName) -> bool {
-            const std::wstring iso = ReadRegString(HKEY_CURRENT_USER, kSettingsKeyPath, valueName);
-            ULONGLONG lastCheckFt = 0;
-            return !TryParseIsoUtcToFileTime(iso, lastCheckFt)
-                || nowFt <= lastCheckFt
-                || (nowFt - lastCheckFt) >= interval100ns;
+        auto isStampDue = [&](ULONGLONG lastFt) -> bool {
+            return lastFt == 0 || nowFt <= lastFt || (nowFt - lastFt) >= interval100ns;
         };
 
-        if (!isValueDue(L"GlassUpdateLastCheckUtc")
-            && !isValueDue(L"OpenGlassUpdateLastCheckUtc")
-            && !isValueDue(L"SecureUxThemeUpdateLastCheckUtc"))
+        if (hasStamps
+            && !isStampDue(glassFt)
+            && !isStampDue(openGlassFt)
+            && !isStampDue(secureUxFt))
             return;
 
         const std::wstring nativeDll = ResolveGlassSettingsNativeDllPath();

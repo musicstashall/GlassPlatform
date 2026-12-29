@@ -30,12 +30,8 @@
 // (P/Invoke GlassSettings_RunUpdateCheck) — как краш-отчёты у Native:
 // хост НЕ запускает GlassSettings.exe ради проверки.
 //
-// Расписание (UpdateCheckInterval + <Product>UpdateLastCheckUtc) и выбор
-// продуктов по битности хоста решает эта реализация. Сначала всегда
-// проверяется весь пакет Glass (платформа + Settings обеих битностей,
-// которыми владеет этот хост): нашёлся новый пакет — остальные проверки
-// в этом заходе пропускаются, обновление пакета привезёт всё остальное.
-// Владение продуктами:
+// Расписание (UpdateCheckInterval + метки в структуре UpdateCheckState) и
+// выбор продуктов решает эта реализация. Владение продуктами:
 // - x64-хост: platform64, platform32 (если установлен), settings64;
 // - x86-хост всегда только своя битность: settings32, а platform32 —
 //   только на x86-only установке (нет platform64). Версию x64 x86-хост
@@ -45,10 +41,13 @@
 //   после x64 и только если x64 не нашла новый комплект: если новый
 //   комплект уже в pending или x64 в этом интервале ещё не проверяла —
 //   x86-заход откладывается/пропускается;
-// - OpenGlass каждый хост проверяет свою битность; SecureUxTheme —
-//   единственный MSI на обе битности: оба хоста вправе проверять, но
-//   мьютекс + LastCheckUtc делают сетевой запрос фактически одним
-//   на интервал.
+// - OpenGlass и SecureUxTheme — независимые пакеты (не входят в комплект
+//   Glass): проверяются в штатном режиме только главным хостом, чья
+//   битность равна битности системы; принудительный вызов (ручная кнопка)
+//   главного хоста не требует.
+// При запрете проверок (Never) все флаги и pending сбрасываются (метки
+// сохраняются). Флаги найденных версий всех продуктов — биты одной
+// структуры UpdateCheckState, пересчитываются из pending после каждого захода.
 // Неудачная сетевая проверка не обновляет LastCheckUtc и не стирает уже
 // найденное предложение — повтор в следующем запуске.
 
@@ -302,6 +301,11 @@ namespace
         DeleteSettingValue(L"OpenGlassUpdateLastCheckOk");
         DeleteSettingValue(L"SecureUxThemeUpdateLastCheckOk");
         DeleteSettingValue(L"UpdateCheckOfflineNoticeDismissed");
+        // Notified-маркеры упразднены (тост — при каждой проверке до реакции).
+        // ISO-метки не трогаем здесь: их мигрирует в структуру первая запись метки.
+        DeleteSettingValue(L"GlassUpdateNotifiedVersion");
+        DeleteSettingValue(L"OpenGlassUpdateNotifiedVersion");
+        DeleteSettingValue(L"SecureUxThemeUpdateNotifiedVersion");
     }
 
     // ---------- Время / расписание ----------
@@ -340,16 +344,6 @@ namespace
         return true;
     }
 
-    std::wstring IsoUtcNow()
-    {
-        SYSTEMTIME st{};
-        GetSystemTime(&st);
-        wchar_t buffer[40]{};
-        swprintf_s(buffer, L"%04u-%02u-%02uT%02u:%02u:%02u.0000000Z",
-            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-        return buffer;
-    }
-
     [[nodiscard]] ULONGLONG IntervalTo100ns(DWORD interval) noexcept
     {
         // 0=Daily, 1=Weekly, 2=Monthly (3=Never обрабатывается вызывающим кодом).
@@ -369,11 +363,103 @@ namespace
         return interval;
     }
 
-    bool IsUpdateDue(const wchar_t* lastCheckValueName, ULONGLONG interval100ns) noexcept
+    // ---------- Консолидированное состояние проверок (UpdateCheckState) ----------
+    // REG_BINARY, 32 байта little-endian: u32 версия=1, u32 флаги продуктов,
+    // i64 метки последней успешной проверки (FILETIME): Glass/OpenGlass/SecureUxTheme.
+    // Биты флагов: 0 комплект, 1 platform64, 2 platform32, 3 settings64,
+    // 4 settings32, 5 OpenGlass, 6 SecureUxTheme.
+    // Зеркало в managed: GlassSettingsRegistry.UpdateCheckState.
+    struct UpdateCheckStateNative
     {
-        const std::wstring iso = ReadSettingString(lastCheckValueName);
-        ULONGLONG lastFt = 0;
-        if (!TryParseIsoUtcToFileTime(iso, lastFt))
+        uint32_t version = 0;
+        uint32_t flags = 0;
+        int64_t stamps[3] = { 0, 0, 0 }; // 0 Glass, 1 OpenGlass, 2 SecureUxTheme
+    };
+
+    constexpr uint32_t kUpdateFlagBundle = 1u << 0;
+    constexpr uint32_t kUpdateFlagPlatform64 = 1u << 1;
+    constexpr uint32_t kUpdateFlagPlatform32 = 1u << 2;
+    constexpr uint32_t kUpdateFlagSettings64 = 1u << 3;
+    constexpr uint32_t kUpdateFlagSettings32 = 1u << 4;
+    constexpr uint32_t kUpdateFlagOpenGlass = 1u << 5;
+    constexpr uint32_t kUpdateFlagSecureUxTheme = 1u << 6;
+
+    constexpr int kStampGlass = 0;
+    constexpr int kStampOpenGlass = 1;
+    constexpr int kStampSecureUxTheme = 2;
+
+    const wchar_t* LegacyStampKey(int slot) noexcept
+    {
+        switch (slot)
+        {
+            case kStampOpenGlass: return L"OpenGlassUpdateLastCheckUtc";
+            case kStampSecureUxTheme: return L"SecureUxThemeUpdateLastCheckUtc";
+            default: return L"GlassUpdateLastCheckUtc";
+        }
+    }
+
+    bool ReadUpdateCheckStateNative(UpdateCheckStateNative& out)
+    {
+        DWORD type = 0;
+        std::vector<BYTE> bytes;
+        if (!ReadSettingBytes(L"UpdateCheckState", type, bytes) || type != REG_BINARY || bytes.size() < 32)
+            return false;
+        uint32_t version = 0;
+        std::memcpy(&version, bytes.data(), sizeof(version));
+        if (version != 1)
+            return false;
+        out.version = version;
+        std::memcpy(&out.flags, bytes.data() + sizeof(uint32_t), sizeof(uint32_t));
+        for (int i = 0; i < 3; ++i)
+            std::memcpy(&out.stamps[i], bytes.data() + 8 + i * sizeof(int64_t), sizeof(int64_t));
+        return true;
+    }
+
+    void WriteUpdateCheckStateNative(const UpdateCheckStateNative& state)
+    {
+        std::vector<BYTE> bytes(32, 0);
+        std::memcpy(bytes.data(), &state.version, sizeof(uint32_t));
+        std::memcpy(bytes.data() + sizeof(uint32_t), &state.flags, sizeof(uint32_t));
+        for (int i = 0; i < 3; ++i)
+            std::memcpy(bytes.data() + 8 + i * sizeof(int64_t), &state.stamps[i], sizeof(int64_t));
+        WriteSettingBinary(L"UpdateCheckState", bytes);
+    }
+
+    // Состояние из структуры; при её отсутствии метки подхватываются из прежних
+    // ISO-ключей (миграция в структуру — при первой записи метки, см. WriteUpdateStamp).
+    UpdateCheckStateNative LoadUpdateCheckState()
+    {
+        UpdateCheckStateNative state;
+        if (ReadUpdateCheckStateNative(state))
+            return state;
+        state.version = 1;
+        for (int slot = 0; slot < 3; ++slot)
+        {
+            ULONGLONG ft = 0;
+            (void)TryParseIsoUtcToFileTime(ReadSettingString(LegacyStampKey(slot)), ft);
+            state.stamps[slot] = static_cast<int64_t>(ft);
+        }
+        return state;
+    }
+
+    [[nodiscard]] ULONGLONG ReadUpdateStamp(int slot)
+    {
+        return static_cast<ULONGLONG>(LoadUpdateCheckState().stamps[slot]);
+    }
+
+    void WriteUpdateStamp(int slot)
+    {
+        UpdateCheckStateNative state = LoadUpdateCheckState();
+        state.stamps[slot] = static_cast<int64_t>(NowFileTimeU64());
+        WriteUpdateCheckStateNative(state);
+        for (int legacySlot = 0; legacySlot < 3; ++legacySlot)
+            DeleteSettingValue(LegacyStampKey(legacySlot));
+    }
+
+    bool IsUpdateDue(int stampSlot, ULONGLONG interval100ns)
+    {
+        const ULONGLONG lastFt = ReadUpdateStamp(stampSlot);
+        if (lastFt == 0)
             return true;
         const ULONGLONG nowFt = NowFileTimeU64();
         if (nowFt <= lastFt)
@@ -1356,6 +1442,40 @@ namespace
         return false;
     }
 
+    // Флаги «есть новая версия» в UpdateCheckState — зеркало фактических pending:
+    // бит комплекта + биты продуктов Glass + биты сторонних продуктов.
+    // Обновление продукта снимает его биты само собой: pending очищается reconcile.
+    void RefreshUpdateFlags()
+    {
+        uint32_t flags = 0;
+        const std::vector<GlassOffer> offers = ReadPendingGlassOffers();
+        for (const auto& offer : offers)
+        {
+            switch (offer.productId)
+            {
+                case kProductPlatform64: flags |= kUpdateFlagPlatform64; break;
+                case kProductPlatform32: flags |= kUpdateFlagPlatform32; break;
+                case kProductSettings64: flags |= kUpdateFlagSettings64; break;
+                case kProductSettings32: flags |= kUpdateFlagSettings32; break;
+                default: break;
+            }
+        }
+        if ((flags & (kUpdateFlagPlatform64 | kUpdateFlagPlatform32)) != 0
+            || (offers.empty() && HasGlassPending()))
+            flags |= kUpdateFlagBundle;
+        if (HasOpenGlassPending())
+            flags |= kUpdateFlagOpenGlass;
+        if (HasSecureUxPending())
+            flags |= kUpdateFlagSecureUxTheme;
+
+        UpdateCheckStateNative state = LoadUpdateCheckState();
+        if (state.flags != flags)
+        {
+            state.flags = flags;
+            WriteUpdateCheckStateNative(state);
+        }
+    }
+
     std::wstring DisplayVersionOf(const std::vector<GlassOffer>& offers)
     {
         bool anyBundle = false;
@@ -1479,18 +1599,7 @@ namespace
         return ids;
     }
 
-    // Исход проверки пакета Glass для короткого замыкания остальных проверок
-    // в RunUpdateCheckInternal: новый пакет (в этом заходе или уже найденный
-    // x64-хостом) делает проверки OpenGlass/SecureUxTheme бессмысленными.
-    enum class GlassPhaseOutcome
-    {
-        CheckedNothingNew,
-        CheckedNew,
-        Deferred,
-        NotDueOrFailed,
-    };
-
-    GlassPhaseOutcome CheckGlass(bool force, ULONGLONG interval100ns)
+    void CheckGlass(bool force, ULONGLONG interval100ns)
     {
         ReconcileGlassPending();
 
@@ -1503,9 +1612,9 @@ namespace
             // Двойная установка на 64-системе: x86-проверка — только после x64
             // и только если x64 не нашла новый комплект целиком.
             if (HasBundlePendingOffer())
-                return GlassPhaseOutcome::CheckedNew;
-            if (IsUpdateDue(L"GlassUpdateLastCheckUtc", interval100ns))
-                return GlassPhaseOutcome::Deferred; // x64 в этом интервале ещё не проверяла
+                return;
+            if (IsUpdateDue(kStampGlass, interval100ns))
+                return; // x64 в этом интервале ещё не проверяла
 
             // x64 уже проверила пакет в этом интервале и нового комплекта нет.
             // Её объёма нет settings32 — его проверяем сейчас сами, не трогая
@@ -1515,20 +1624,20 @@ namespace
             stampLastCheck = false;
         }
 
-        if (!fetchNow && !IsUpdateDue(L"GlassUpdateLastCheckUtc", interval100ns))
-            return GlassPhaseOutcome::NotDueOrFailed;
+        if (!fetchNow && !IsUpdateDue(kStampGlass, interval100ns))
+            return;
 
         std::string body;
         if (!HttpGet(L"github.com", L"/musicstashall/GlassPlatform/releases/latest/download/version.json", body))
         {
             TraceUpdateCheck(L"Glass catalog unreachable");
-            return GlassPhaseOutcome::NotDueOrFailed;
+            return;
         }
         JsonValue root;
         if (!ParseJson(body, root) || root.type != JsonValue::Type::Object)
         {
             TraceUpdateCheck(L"Glass catalog unreadable");
-            return GlassPhaseOutcome::NotDueOrFailed;
+            return;
         }
 
         std::wstring url = Utf8ToWide(root.GetString("url"));
@@ -1550,7 +1659,7 @@ namespace
             if (products->type != JsonValue::Type::Array || products->items.empty())
             {
                 TraceUpdateCheck(L"Glass catalog products schema unsupported");
-                return GlassPhaseOutcome::NotDueOrFailed;
+                return;
             }
             for (const auto& product : products->items)
             {
@@ -1586,7 +1695,7 @@ namespace
             {
                 // Каталог не упомянул ни одного продукта этого хоста — это не
                 // «обновлений нет»: прежний pending и LastCheckUtc не трогаем.
-                return GlassPhaseOutcome::NotDueOrFailed;
+                return;
             }
         }
         else
@@ -1596,7 +1705,7 @@ namespace
             if (glassText.empty())
             {
                 TraceUpdateCheck(L"Glass catalog has no products/glass");
-                return GlassPhaseOutcome::NotDueOrFailed;
+                return;
             }
             const std::wstring glassVersion = Utf8ToWide(glassText);
             for (uint32_t id : { kProductPlatform64, kProductPlatform32 })
@@ -1617,11 +1726,11 @@ namespace
                 }
             }
             if (mentioned.empty())
-                return GlassPhaseOutcome::NotDueOrFailed;
+                return;
         }
 
         if (stampLastCheck)
-            WriteSettingString(L"GlassUpdateLastCheckUtc", IsoUtcNow());
+            WriteUpdateStamp(kStampGlass);
 
         std::vector<GlassOffer> merged;
         for (const auto& previous : ReadPendingGlassOffers())
@@ -1645,8 +1754,6 @@ namespace
             ClearGlassPending();
         else if (!IsBlank(url))
             WriteGlassPending(DisplayVersionOf(merged), url, merged);
-
-        return fresh.empty() ? GlassPhaseOutcome::CheckedNothingNew : GlassPhaseOutcome::CheckedNew;
     }
 
     // ---------- OpenGlass ----------
@@ -1813,7 +1920,7 @@ namespace
         }
 
         const bool repair = installedChannel >= 0 && buildChannel >= 0 && installedChannel != buildChannel;
-        if (!force && !repair && !IsUpdateDue(L"OpenGlassUpdateLastCheckUtc", interval100ns))
+        if (!force && !repair && !IsUpdateDue(kStampOpenGlass, interval100ns))
             return;
 
         std::string body;
@@ -1830,7 +1937,7 @@ namespace
         }
         // Успешный ответ обновляет расписание даже без подходящих релизов —
         // как MarkReached в managed-реализации.
-        WriteSettingString(L"OpenGlassUpdateLastCheckUtc", IsoUtcNow());
+        WriteUpdateStamp(kStampOpenGlass);
 
         struct ReleaseSlot
         {
@@ -1967,7 +2074,7 @@ namespace
                 ClearSecureUxPending();
         }
 
-        if (!force && !IsUpdateDue(L"SecureUxThemeUpdateLastCheckUtc", interval100ns))
+        if (!force && !IsUpdateDue(kStampSecureUxTheme, interval100ns))
             return;
 
         std::string body;
@@ -1992,7 +2099,7 @@ namespace
             return;
         }
 
-        WriteSettingString(L"SecureUxThemeUpdateLastCheckUtc", IsoUtcNow());
+        WriteUpdateStamp(kStampSecureUxTheme);
 
         std::wstring url = Utf8ToWide(root.GetString("html_url"));
         if (IsBlank(url))
@@ -2087,13 +2194,9 @@ namespace
 
     bool WouldNotifyGlass()
     {
-        if (!HasGlassPending())
-            return false;
-        if (IsGlassDismissedForVisible())
-            return false;
-        const std::wstring pendingVersion = ReadSettingString(L"GlassUpdatePendingVersion");
-        const std::wstring notified = ReadSettingString(L"GlassUpdateNotifiedVersion");
-        return !IsBlank(pendingVersion) && !EqualsIgnoreCase(pendingVersion, notified);
+        // Тост повторяется при каждой проверке, пока пользователь не отреагирует
+        // (dismissed-маркеры: закрытие в GlassSettings или кнопка «Пропустить» тоста).
+        return HasGlassPending() && !IsGlassDismissedForVisible();
     }
 
     bool WouldNotifyOpenGlass()
@@ -2112,9 +2215,7 @@ namespace
                 return false;
         }
 
-        const std::wstring identity = ReadOpenGlassPendingIdentity();
-        const std::wstring notified = ReadSettingString(L"OpenGlassUpdateNotifiedVersion");
-        return !IsBlank(identity) && !EqualsIgnoreCase(identity, notified);
+        return !IsBlank(ReadOpenGlassPendingIdentity());
     }
 
     bool WouldNotifySecureUxTheme()
@@ -2124,7 +2225,7 @@ namespace
         const std::wstring pendingVersion = ReadSettingString(L"SecureUxThemeUpdatePendingVersion");
         if (EqualsIgnoreCase(pendingVersion, ReadSettingString(L"SecureUxThemeUpdateNoticeDismissedVersion")))
             return false;
-        return !EqualsIgnoreCase(pendingVersion, ReadSettingString(L"SecureUxThemeUpdateNotifiedVersion"));
+        return true;
     }
 
     bool LaunchSettingsNotifyExe()
@@ -2207,29 +2308,32 @@ namespace
 
         DWORD interval = ReadUpdateCheckInterval();
         if (!force && interval == 3)
-            return FALSE; // Never: ни проверок, ни тостов отсюда (тосты — старт настроек).
+        {
+            // Проверки запрещены: удаляем все флаги и pending (метки сохраняем).
+            ClearGlassPending();
+            ClearOpenGlassPending();
+            ClearSecureUxPending();
+            RefreshUpdateFlags();
+            return FALSE;
+        }
 
         ClearLegacyUpdateKeys();
 
         const ULONGLONG interval100ns = IntervalTo100ns(interval);
 
-        // Сначала весь пакет Glass. Нашёлся новый пакет (или x86 на 64-системе
-        // ещё ждёт заход x64) — остальные проверки в этом заходе пропускаем:
-        // обновление пакета привезёт всё остальное.
-        bool skipOthers = false;
         if (productMask & GlassSettings_UpdateProductGlass)
-        {
-            const GlassPhaseOutcome outcome = CheckGlass(force, interval100ns);
-            skipOthers = outcome == GlassPhaseOutcome::CheckedNew
-                || outcome == GlassPhaseOutcome::Deferred;
-        }
-        if (!skipOthers)
-        {
-            if (productMask & GlassSettings_UpdateProductOpenGlass)
-                CheckOpenGlass(force, interval100ns);
-            if (productMask & GlassSettings_UpdateProductSecureUxTheme)
-                CheckSecureUxTheme(force, interval100ns);
-        }
+            CheckGlass(force, interval100ns);
+
+        // OpenGlass и SecureUxTheme — независимые пакеты (не входят в комплект Glass):
+        // проверяются в штатном режиме, но только главным хостом — тем, чья битность
+        // равна битности системы. Полный цикл Glass на главный статус не влияет.
+        const bool isMainHost = kIs64BitBuild == Is64BitOs();
+        if (productMask & GlassSettings_UpdateProductOpenGlass && (force || isMainHost))
+            CheckOpenGlass(force, interval100ns);
+        if (productMask & GlassSettings_UpdateProductSecureUxTheme && (force || isMainHost))
+            CheckSecureUxTheme(force, interval100ns);
+
+        RefreshUpdateFlags();
 
         const bool shouldNotify = allowNotifyLaunch
             && [&]()

@@ -12,10 +12,10 @@ public static partial class GlassSettingsRegistry
     public const string SecureUxThemeUpdateNoticeDismissedVersionValue = "SecureUxThemeUpdateNoticeDismissedVersion";
 
     public static DateTime? ReadSecureUxThemeUpdateLastCheckUtc() =>
-        ReadUpdateCheckUtc(SecureUxThemeUpdateLastCheckUtcValue);
+        FromUpdateCheckFileTime(ReadUpdateCheckState().LastCheckSecureUxThemeUtc);
 
     public static void WriteSecureUxThemeUpdateLastCheckUtc(DateTime utc) =>
-        WriteUpdateCheckUtc(SecureUxThemeUpdateLastCheckUtcValue, utc);
+        MutateUpdateCheckState(state => state with { LastCheckSecureUxThemeUtc = ToUpdateCheckFileTime(utc) });
 
     public static string? ReadSecureUxThemeUpdatePendingVersion() =>
         ReadString(SecureUxThemeUpdatePendingVersionValue);
@@ -34,6 +34,7 @@ public static partial class GlassSettingsRegistry
         GlassRegistry.WriteString(SubKey, SecureUxThemeUpdatePendingUrlValue, htmlUrl);
         if (!string.Equals(previous, version, StringComparison.OrdinalIgnoreCase))
             ClearSecureUxThemeUpdateNoticeDismissedVersion();
+        RefreshUpdateCheckFlags();
     }
 
     public static string? ReadSecureUxThemeUpdateNoticeDismissedVersion() =>
@@ -50,5 +51,6 @@ public static partial class GlassSettingsRegistry
         GlassRegistry.DeleteValue(SubKey, SecureUxThemeUpdatePendingVersionValue);
         GlassRegistry.DeleteValue(SubKey, SecureUxThemeUpdatePendingUrlValue);
         ClearSecureUxThemeUpdateNoticeDismissedVersion();
+        RefreshUpdateCheckFlags();
     }
 }

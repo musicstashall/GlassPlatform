@@ -27,12 +27,14 @@ assert 'OpenGlass releases unreachable' in native and 'OpenGlass releases schema
 assert 'SecureUxTheme releases unreachable' in native and 'SecureUxTheme releases unsupported tag' in native
 assert 'NativeHostInterop.RunUpdateCheck' in coordinator
 assert 'TryFetchLatestAsync' not in coordinator and 'TryFetchChannelsAsync' not in coordinator
-assert 'ReadUpdateCheckUtc(GlassUpdateLastCheckUtcValue)' in registry
-assert 'ReadUpdateCheckUtc(OpenGlassUpdateLastCheckUtcValue)' in common
+state = read('GlassSettings/Core/Registry/GlassSettingsRegistry.UpdateCheckState.cs')
+assert 'ReadUpdateCheckUtc(GlassUpdateLastCheckUtcValue)' in state
+assert 'ReadUpdateCheckUtc(OpenGlassUpdateLastCheckUtcValue)' in state
+assert 'UpdateCheckState' in state and 'ToFileTimeUtc()' in state and 'FromFileTimeUtc' in state
 assert 'DateTime.TryParseExact(text, "O"' in registry
 assert 'DateTimeStyles.RoundtripKind' in registry
-assert 'utc.ToUniversalTime().ToString("O"' in registry
-assert 'unchecked((uint)utc.ToFileTimeUtc())' not in registry + common
+assert 'unchecked((uint)utc.ToFileTimeUtc())' not in registry + common + state
+assert 'WriteUpdateStamp' in native and 'UpdateCheckState' in native
 # Demonstrate the previous DWORD format could never retain a modern FILETIME.
 now = datetime(2026, 11, 15, tzinfo=timezone.utc)
 filetime = int((now - datetime(1601, 1, 1, tzinfo=timezone.utc)).total_seconds() * 10_000_000)

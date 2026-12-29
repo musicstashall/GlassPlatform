@@ -379,10 +379,10 @@ public static partial class GlassSettingsRegistry
 
 
     public static DateTime? ReadOpenGlassUpdateLastCheckUtc() =>
-        ReadUpdateCheckUtc(OpenGlassUpdateLastCheckUtcValue);
+        FromUpdateCheckFileTime(ReadUpdateCheckState().LastCheckOpenGlassUtc);
 
     public static void WriteOpenGlassUpdateLastCheckUtc(DateTime utc) =>
-        WriteUpdateCheckUtc(OpenGlassUpdateLastCheckUtcValue, utc);
+        MutateUpdateCheckState(state => state with { LastCheckOpenGlassUtc = ToUpdateCheckFileTime(utc) });
 
     public static string? ReadOpenGlassUpdatePendingVersion() =>
 
@@ -433,6 +433,8 @@ public static partial class GlassSettingsRegistry
         if (!string.Equals(previous, version, StringComparison.OrdinalIgnoreCase))
 
             ClearOpenGlassUpdateNoticeDismissedVersion();
+
+        RefreshUpdateCheckFlags();
 
     }
 
@@ -511,6 +513,8 @@ public static partial class GlassSettingsRegistry
         ClearOpenGlassUpdateChannel();
 
         ClearOpenGlassUpdateNoticeDismissedVersion();
+
+        RefreshUpdateCheckFlags();
 
     }
 

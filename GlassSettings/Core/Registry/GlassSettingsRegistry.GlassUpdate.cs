@@ -13,10 +13,10 @@ public static partial class GlassSettingsRegistry
     public const string GlassUpdateDismissedOffersValue = "GlassUpdateDismissedOffers";
 
     public static DateTime? ReadGlassUpdateLastCheckUtc() =>
-        ReadUpdateCheckUtc(GlassUpdateLastCheckUtcValue);
+        FromUpdateCheckFileTime(ReadUpdateCheckState().LastCheckGlassUtc);
 
     public static void WriteGlassUpdateLastCheckUtc(DateTime utc) =>
-        WriteUpdateCheckUtc(GlassUpdateLastCheckUtcValue, utc);
+        MutateUpdateCheckState(state => state with { LastCheckGlassUtc = ToUpdateCheckFileTime(utc) });
 
     private static DateTime? ReadUpdateCheckUtc(string valueName)
     {
@@ -27,10 +27,6 @@ public static partial class GlassSettingsRegistry
             System.Globalization.DateTimeStyles.RoundtripKind, out var value)
             && value.Kind == DateTimeKind.Utc ? value : null;
     }
-
-    private static void WriteUpdateCheckUtc(string valueName, DateTime utc) =>
-        GlassRegistry.WriteString(SubKey, valueName,
-            utc.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture));
 
     public static string? ReadGlassUpdatePendingVersion() =>
         ReadString(GlassUpdatePendingVersionValue);
@@ -150,6 +146,7 @@ public static partial class GlassSettingsRegistry
             GlassRegistry.DeleteValue(SubKey, GlassUpdatePendingOffersValue);
         else
             GlassRegistry.WriteBinary(SubKey, GlassUpdatePendingOffersValue, bytes);
+        RefreshUpdateCheckFlags();
     }
 
     public static string? ReadGlassUpdateNoticeDismissedVersion() =>
@@ -234,10 +231,21 @@ public static partial class GlassSettingsRegistry
     /// </summary>
     internal static void ClearLegacyUpdateCheckState()
     {
+        // Сначала миграция меток в структуру (если ещё не выполнена), потом чистка ключей.
+        _ = ReadUpdateCheckState();
         GlassRegistry.DeleteValue(SubKey, "GlassUpdateLastCheckOk");
         GlassRegistry.DeleteValue(SubKey, "OpenGlassUpdateLastCheckOk");
         GlassRegistry.DeleteValue(SubKey, "SecureUxThemeUpdateLastCheckOk");
         GlassRegistry.DeleteValue(SubKey, "UpdateCheckOfflineNoticeDismissed");
+        // Метки проверок переехали в бинарную структуру UpdateCheckState (миграция при чтении).
+        GlassRegistry.DeleteValue(SubKey, GlassUpdateLastCheckUtcValue);
+        GlassRegistry.DeleteValue(SubKey, OpenGlassUpdateLastCheckUtcValue);
+        GlassRegistry.DeleteValue(SubKey, SecureUxThemeUpdateLastCheckUtcValue);
+        // Notified-маркеры упразднены: тост повторяется при каждой проверке,
+        // пока пользователь не отреагирует (dismissed-маркеры остаются).
+        GlassRegistry.DeleteValue(SubKey, "GlassUpdateNotifiedVersion");
+        GlassRegistry.DeleteValue(SubKey, "OpenGlassUpdateNotifiedVersion");
+        GlassRegistry.DeleteValue(SubKey, "SecureUxThemeUpdateNotifiedVersion");
     }
 
     public static void ClearGlassUpdatePending()
@@ -247,6 +255,7 @@ public static partial class GlassSettingsRegistry
         GlassRegistry.DeleteValue(SubKey, GlassUpdatePendingOffersValue);
         GlassRegistry.DeleteValue(SubKey, GlassUpdateDismissedOffersValue);
         ClearGlassUpdateNoticeDismissedVersion();
+        RefreshUpdateCheckFlags();
     }
 
     private static List<string> SplitOfferTokens(string? text)

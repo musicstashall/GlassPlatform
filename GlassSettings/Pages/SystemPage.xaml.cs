@@ -267,6 +267,15 @@ public sealed partial class SystemPage : Page
 
         Core.Registry.GlassSettingsRegistry.WriteUpdateCheckInterval(
             (Core.Registry.UpdateCheckInterval)UpdateIntervalCombo.SelectedIndex);
+        if ((Core.Registry.UpdateCheckInterval)UpdateIntervalCombo.SelectedIndex
+            == Core.Registry.UpdateCheckInterval.Never)
+        {
+            // Запрет проверок: сразу удаляем все флаги найденных версий и pending.
+            ProductUpdateCoordinator.ClearAllUpdateFlagState();
+            RefreshUpdateNotice();
+            return;
+        }
+
         SettingsRecentSectionsService.RecordChangedPage(typeof(SystemPage));
 
         _ = ProductUpdateCoordinator.RefreshGlassFromNetworkAsync();

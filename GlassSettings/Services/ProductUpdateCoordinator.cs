@@ -75,6 +75,14 @@ public static class ProductUpdateCoordinator
         _startupDone = true;
         MigrateLegacyDismissedTag();
         GlassSettingsRegistry.ClearLegacyUpdateCheckState();
+
+        // Проверки запрещены (Never): все флаги и pending сбрасываем, тосты не показываем.
+        if (GlassSettingsRegistry.ReadUpdateCheckInterval() == UpdateCheckInterval.Never)
+        {
+            ClearAllUpdateFlagState();
+            return;
+        }
+
         ReconcileOpenGlassPendingWithInstalled();
         ReconcileSecureUxThemePendingWithInstalled();
         ReconcileGlassPendingWithInstalled();
@@ -90,9 +98,28 @@ public static class ProductUpdateCoordinator
         NotifyChanged();
     }
 
+    /// <summary>
+    /// Проверки запрещены пользователем: удалить все флаги найденных версий и pending.
+    /// Метки последней проверки сохраняются (при повторном разрешении проверка просрочена).
+    /// </summary>
+    public static void ClearAllUpdateFlagState()
+    {
+        GlassSettingsRegistry.ClearAllUpdateCheckFlagsAndPending();
+        NotifyChanged();
+    }
+
+    private static bool ChecksDisabled()
+    {
+        if (GlassSettingsRegistry.ReadUpdateCheckInterval() != UpdateCheckInterval.Never)
+            return false;
+
+        ClearAllUpdateFlagState();
+        return true;
+    }
+
     public static async Task RefreshOpenGlassFromNetworkAsync()
     {
-        if (!OpenGlassUiPolicy.IsFeatureExposedInUi())
+        if (!OpenGlassUiPolicy.IsFeatureExposedInUi() || ChecksDisabled())
             return;
 
         await RunNativeUpdateCheckAsync(force: true, NativeHostInterop.UpdateProductOpenGlass)
@@ -103,6 +130,9 @@ public static class ProductUpdateCoordinator
 
     public static async Task RefreshSecureUxThemeFromNetworkAsync()
     {
+        if (ChecksDisabled())
+            return;
+
         await RunNativeUpdateCheckAsync(force: true, NativeHostInterop.UpdateProductSecureUxTheme)
             .ConfigureAwait(false);
         WindowsNotificationService.TryNotifyPendingUpdates();
@@ -111,7 +141,7 @@ public static class ProductUpdateCoordinator
 
     public static async Task RefreshGlassFromNetworkAsync()
     {
-        if (!GlassPlatformUiPolicy.ShouldExposePlatformSections())
+        if (!GlassPlatformUiPolicy.ShouldExposePlatformSections() || ChecksDisabled())
             return;
 
         await RunNativeUpdateCheckAsync(force: true, NativeHostInterop.UpdateProductGlass)

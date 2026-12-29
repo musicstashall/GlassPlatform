@@ -220,6 +220,8 @@ def test_source_contracts():
     assert "Toast_UpdateActionOpenChangelog" in notif_svc
     assert "Toast_UpdateActionOpenRelease" in notif_svc
     assert "Toast_UpdateActionInstall" in notif_svc
+    assert "Toast_UpdateActionSkip" in notif_svc
+    assert "skip-update" in notif_svc
     assert "glassplatform-settings" in notif_svc
     assert "GlassMaintenanceSetupLaunchService.TryLaunch()" in notif_svc
     assert "TryParseUriLaunchArgs" in app_cs
