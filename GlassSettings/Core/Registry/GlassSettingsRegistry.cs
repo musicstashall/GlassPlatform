@@ -3,7 +3,6 @@ namespace GlassSettings.Core.Registry;
 
 
 using System.Buffers.Binary;
-using System.Globalization;
 using GlassSettings.Strings;
 
 
@@ -274,9 +273,8 @@ public static partial class GlassSettingsRegistry
             }
         }
 
-        // Одноразовая миграция legacy REG_SZ «v2|Name=XXXXXXXX|…» / «v2|Name=-|…».
-        var legacy = ReadString(LastAppliedThemeDwmFingerprintValue);
-        return legacy is not null ? ParseLegacyFingerprint(legacy) : null;
+        // Миграций нет: небинарное значение трактуется как отсутствующий baseline.
+        return null;
     }
 
     public static void WriteLastAppliedThemeDwmFingerprint(ThemeDwmFingerprint fingerprint)
@@ -294,62 +292,7 @@ public static partial class GlassSettingsRegistry
         GlassRegistry.WriteBinary(SubKey, LastAppliedThemeDwmFingerprintValue, bytes);
     }
 
-    private static ThemeDwmFingerprint? ParseLegacyFingerprint(string text)
-    {
-        var parts = text.Split('|');
-        if (parts.Length < 2 || parts[0].Trim() != "v2")
-            return null;
 
-        uint mask = 0;
-        uint glassType = 0, colorOverride = 0, glassOpacity = 0, colorInactive = 0;
-        uint colorBalance = 0, blurBalance = 0, afterglowBalance = 0;
-        foreach (var token in parts.Skip(1))
-        {
-            var eq = token.IndexOf('=');
-            if (eq <= 0)
-                return null;
-            var name = token[..eq].Trim();
-            var raw = token[(eq + 1)..].Trim();
-            var present = raw != "-";
-            uint value = 0;
-            if (present
-                && !uint.TryParse(raw, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value))
-                return null;
-
-            switch (name)
-            {
-                case "GlassType":
-                    if (present) { mask |= 1u << 0; glassType = value; }
-                    break;
-                case "ColorizationColorOverride":
-                    if (present) { mask |= 1u << 1; colorOverride = value; }
-                    break;
-                case "GlassOpacity":
-                    if (present) { mask |= 1u << 2; glassOpacity = value; }
-                    break;
-                case "ColorizationColorInactive":
-                    if (present) { mask |= 1u << 3; colorInactive = value; }
-                    break;
-                case "ColorizationColorBalanceOverride":
-                    if (present) { mask |= 1u << 4; colorBalance = value; }
-                    break;
-                case "ColorizationBlurBalanceOverride":
-                    if (present) { mask |= 1u << 5; blurBalance = value; }
-                    break;
-                case "ColorizationAfterglowBalanceOverride":
-                    if (present) { mask |= 1u << 6; afterglowBalance = value; }
-                    break;
-                case "ColorizationAfterglowOverride":
-                    if (present) { mask |= 1u << 7; }
-                    break;
-                default:
-                    return null;
-            }
-        }
-
-        return new ThemeDwmFingerprint(2, mask, glassType, colorOverride, glassOpacity,
-            colorInactive, colorBalance, blurBalance, afterglowBalance);
-    }
 
 
 
@@ -386,17 +329,13 @@ public static partial class GlassSettingsRegistry
 
     public static string? ReadOpenGlassUpdatePendingVersion() =>
 
-        ReadString(OpenGlassUpdatePendingVersionValue)
-
-        ?? ReadString(LegacyCachedTagValue);
+        ReadString(OpenGlassUpdatePendingVersionValue);
 
 
 
     public static string? ReadOpenGlassUpdatePendingUrl() =>
 
-        ReadString(OpenGlassUpdatePendingUrlValue)
-
-        ?? ReadString(LegacyCachedUrlValue);
+        ReadString(OpenGlassUpdatePendingUrlValue);
 
 
 

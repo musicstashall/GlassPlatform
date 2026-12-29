@@ -301,8 +301,11 @@ namespace
         DeleteSettingValue(L"OpenGlassUpdateLastCheckOk");
         DeleteSettingValue(L"SecureUxThemeUpdateLastCheckOk");
         DeleteSettingValue(L"UpdateCheckOfflineNoticeDismissed");
-        // Notified-маркеры упразднены (тост — при каждой проверке до реакции).
-        // ISO-метки не трогаем здесь: их мигрирует в структуру первая запись метки.
+        // Notified-маркеры упразднены (тост — при каждой проверке до реакции);
+        // прежние ISO-метки не читаются — единственный источник структура.
+        DeleteSettingValue(L"GlassUpdateLastCheckUtc");
+        DeleteSettingValue(L"OpenGlassUpdateLastCheckUtc");
+        DeleteSettingValue(L"SecureUxThemeUpdateLastCheckUtc");
         DeleteSettingValue(L"GlassUpdateNotifiedVersion");
         DeleteSettingValue(L"OpenGlassUpdateNotifiedVersion");
         DeleteSettingValue(L"SecureUxThemeUpdateNotifiedVersion");
@@ -322,27 +325,6 @@ namespace
         return FileTimeToU64(ft);
     }
 
-    bool TryParseIsoUtcToFileTime(const std::wstring& iso, ULONGLONG& outFt) noexcept
-    {
-        outFt = 0;
-        if (iso.size() < 19)
-            return false;
-        unsigned year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
-        if (swscanf_s(iso.c_str(), L"%u-%u-%uT%u:%u:%u", &year, &month, &day, &hour, &minute, &second) != 6)
-            return false;
-        SYSTEMTIME st{};
-        st.wYear = static_cast<WORD>(year);
-        st.wMonth = static_cast<WORD>(month);
-        st.wDay = static_cast<WORD>(day);
-        st.wHour = static_cast<WORD>(hour);
-        st.wMinute = static_cast<WORD>(minute);
-        st.wSecond = static_cast<WORD>(second);
-        FILETIME ft{};
-        if (!SystemTimeToFileTime(&st, &ft))
-            return false;
-        outFt = FileTimeToU64(ft);
-        return true;
-    }
 
     [[nodiscard]] ULONGLONG IntervalTo100ns(DWORD interval) noexcept
     {
@@ -388,16 +370,6 @@ namespace
     constexpr int kStampOpenGlass = 1;
     constexpr int kStampSecureUxTheme = 2;
 
-    const wchar_t* LegacyStampKey(int slot) noexcept
-    {
-        switch (slot)
-        {
-            case kStampOpenGlass: return L"OpenGlassUpdateLastCheckUtc";
-            case kStampSecureUxTheme: return L"SecureUxThemeUpdateLastCheckUtc";
-            default: return L"GlassUpdateLastCheckUtc";
-        }
-    }
-
     bool ReadUpdateCheckStateNative(UpdateCheckStateNative& out)
     {
         DWORD type = 0;
@@ -425,20 +397,13 @@ namespace
         WriteSettingBinary(L"UpdateCheckState", bytes);
     }
 
-    // Состояние из структуры; при её отсутствии метки подхватываются из прежних
-    // ISO-ключей (миграция в структуру — при первой записи метки, см. WriteUpdateStamp).
+    // Состояние из структуры; миграций нет: отсутствует структура — значит, ещё не проверяли.
     UpdateCheckStateNative LoadUpdateCheckState()
     {
         UpdateCheckStateNative state;
         if (ReadUpdateCheckStateNative(state))
             return state;
         state.version = 1;
-        for (int slot = 0; slot < 3; ++slot)
-        {
-            ULONGLONG ft = 0;
-            (void)TryParseIsoUtcToFileTime(ReadSettingString(LegacyStampKey(slot)), ft);
-            state.stamps[slot] = static_cast<int64_t>(ft);
-        }
         return state;
     }
 
@@ -452,8 +417,6 @@ namespace
         UpdateCheckStateNative state = LoadUpdateCheckState();
         state.stamps[slot] = static_cast<int64_t>(NowFileTimeU64());
         WriteUpdateCheckStateNative(state);
-        for (int legacySlot = 0; legacySlot < 3; ++legacySlot)
-            DeleteSettingValue(LegacyStampKey(legacySlot));
     }
 
     bool IsUpdateDue(int stampSlot, ULONGLONG interval100ns)
@@ -1368,45 +1331,6 @@ namespace
         return data;
     }
 
-    std::vector<GlassOffer> ParseLegacyOffersString(const std::wstring& text)
-    {
-        std::vector<GlassOffer> offers;
-        size_t pos = 0;
-        while (pos <= text.size())
-        {
-            const size_t semi = text.find(L';', pos);
-            const std::wstring token = TrimCopy(text.substr(pos, semi == std::wstring::npos ? std::wstring::npos : semi - pos));
-            if (!token.empty())
-            {
-                std::vector<std::wstring> parts;
-                size_t p = 0;
-                while (p <= token.size())
-                {
-                    const size_t bar = token.find(L'|', p);
-                    parts.push_back(TrimCopy(token.substr(p, bar == std::wstring::npos ? std::wstring::npos : bar - p)));
-                    if (bar == std::wstring::npos)
-                        break;
-                    p = bar + 1;
-                }
-                if (parts.size() == 3 && !parts[2].empty())
-                {
-                    const int32_t id = ProductIdFromName(parts[0]);
-                    if (id >= 0)
-                    {
-                        GlassOffer offer;
-                        offer.productId = static_cast<uint32_t>(id);
-                        offer.arch = EqualsIgnoreCase(parts[1], L"x86") ? 1 : 0;
-                        offer.version = parts[2];
-                        offers.push_back(std::move(offer));
-                    }
-                }
-            }
-            if (semi == std::wstring::npos)
-                break;
-            pos = semi + 1;
-        }
-        return offers;
-    }
 
     std::vector<GlassOffer> ReadPendingGlassOffers()
     {
@@ -1418,9 +1342,8 @@ namespace
             if (ParseOffersBlob(bytes, offers))
                 return offers;
         }
-        // Legacy REG_SZ («id|arch|version;...»): перепишется бинарным блобом
-        // при следующей записи отсюда или из GlassSettings.
-        return ParseLegacyOffersString(ReadSettingString(L"GlassUpdatePendingOffers"));
+        // Миграций нет: небинарное значение трактуется как отсутствующее.
+        return {};
     }
 
     bool HasGlassPending()
@@ -1431,7 +1354,7 @@ namespace
 
     // Есть ли в pending предложение общего билда (platform64/platform32) —
     // признак «новый комплект уже найден», по нему работает очерёдность
-    // x86-проверки после x64 и короткое замыкание остальных проверок.
+    // x86-проверки после x64 на 64-системе.
     bool HasBundlePendingOffer()
     {
         for (const auto& offer : ReadPendingGlassOffers())
@@ -1760,18 +1683,12 @@ namespace
 
     std::wstring ReadOpenGlassPendingVersion()
     {
-        std::wstring version = ReadSettingString(L"OpenGlassUpdatePendingVersion");
-        if (!IsBlank(version))
-            return version;
-        return ReadSettingString(L"OpenGlassUpdateCachedTag");
+        return ReadSettingString(L"OpenGlassUpdatePendingVersion");
     }
 
     std::wstring ReadOpenGlassPendingUrl()
     {
-        std::wstring url = ReadSettingString(L"OpenGlassUpdatePendingUrl");
-        if (!IsBlank(url))
-            return url;
-        return ReadSettingString(L"OpenGlassUpdateCachedUrl");
+        return ReadSettingString(L"OpenGlassUpdatePendingUrl");
     }
 
     bool HasOpenGlassPending()

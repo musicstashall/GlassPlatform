@@ -73,7 +73,6 @@ public static class ProductUpdateCoordinator
             return;
 
         _startupDone = true;
-        MigrateLegacyDismissedTag();
         GlassSettingsRegistry.ClearLegacyUpdateCheckState();
 
         // Проверки запрещены (Never): все флаги и pending сбрасываем, тосты не показываем.
@@ -451,24 +450,6 @@ public static class ProductUpdateCoordinator
                 ProductName(group.Key),
                 GlassReleaseUpdateService.HighestVersion(group.ToList()))));
 
-    private static void MigrateLegacyDismissedTag()
-    {
-        if (GlassSettingsRegistry.IsOpenGlassUpdateNoticeDismissedForPending())
-            return;
-
-        var pending = GlassSettingsRegistry.ReadOpenGlassUpdatePendingVersion();
-        if (string.IsNullOrWhiteSpace(pending))
-            return;
-
-        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
-            RegistryPaths.GlassRoot + "\\GlassSettings", false);
-        var legacy = key?.GetValue("OpenGlassUpdateDismissedTag") as string;
-        if (string.IsNullOrWhiteSpace(legacy))
-            return;
-
-        if (string.Equals(legacy, pending, StringComparison.OrdinalIgnoreCase))
-            GlassSettingsRegistry.WriteOpenGlassUpdateNoticeDismissedVersion(pending);
-    }
 
     private static void ReconcileOpenGlassPendingWithInstalled()
     {

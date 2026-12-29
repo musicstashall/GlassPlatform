@@ -28,12 +28,11 @@ assert 'SecureUxTheme releases unreachable' in native and 'SecureUxTheme release
 assert 'NativeHostInterop.RunUpdateCheck' in coordinator
 assert 'TryFetchLatestAsync' not in coordinator and 'TryFetchChannelsAsync' not in coordinator
 state = read('GlassSettings/Core/Registry/GlassSettingsRegistry.UpdateCheckState.cs')
-assert 'ReadUpdateCheckUtc(GlassUpdateLastCheckUtcValue)' in state
-assert 'ReadUpdateCheckUtc(OpenGlassUpdateLastCheckUtcValue)' in state
+# Миграций нет: прежние ISO-метки не читаются, единственный источник — структура.
+assert 'ReadUpdateCheckUtc' not in state and 'ReadUpdateCheckUtc' not in registry
 assert 'UpdateCheckState' in state and 'ToFileTimeUtc()' in state and 'FromFileTimeUtc' in state
-assert 'DateTime.TryParseExact(text, "O"' in registry
-assert 'DateTimeStyles.RoundtripKind' in registry
 assert 'unchecked((uint)utc.ToFileTimeUtc())' not in registry + common + state
+assert 'LegacyStampKey' not in native and 'ParseLegacyOffersString' not in native
 assert 'WriteUpdateStamp' in native and 'UpdateCheckState' in native
 # Demonstrate the previous DWORD format could never retain a modern FILETIME.
 now = datetime(2026, 11, 15, tzinfo=timezone.utc)

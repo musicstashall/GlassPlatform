@@ -14,8 +14,8 @@ namespace GlassSettings.Core.Registry;
 /// канал OpenGlass) остаются отдельными ключами-нагрузкой.
 ///
 /// Та же структура читается/пишется GlassSettings.Native и предфильтром хоста платформы
-/// (смещения полей фиксированы версией=1). Прежние ISO-метки
-/// *UpdateLastCheckUtc мигрируют сюда один раз при первом чтении отсутствующей структуры.
+/// (смещения полей фиксированы версией=1). Миграций нет: отсутствующая структура —
+/// значит, ещё не проверяли (метки 0, флаги вычисляются из фактических pending).
 /// </summary>
 public readonly record struct UpdateCheckState(
     uint Version,
@@ -56,19 +56,8 @@ public static partial class GlassSettingsRegistry
             }
         }
 
-        // Одноразовая миграция: метки — из прежних ISO-ключей, флаги — из наличия pending.
-        var migrated = new UpdateCheckState(
-            UpdateCheckStateVersion,
-            0,
-            ToUpdateCheckFileTime(ReadUpdateCheckUtc(GlassUpdateLastCheckUtcValue)),
-            ToUpdateCheckFileTime(ReadUpdateCheckUtc(OpenGlassUpdateLastCheckUtcValue)),
-            ToUpdateCheckFileTime(ReadUpdateCheckUtc(SecureUxThemeUpdateLastCheckUtcValue)))
-            with { Flags = ComputeUpdateCheckFlags() };
-        WriteUpdateCheckState(migrated);
-        GlassRegistry.DeleteValue(SubKey, GlassUpdateLastCheckUtcValue);
-        GlassRegistry.DeleteValue(SubKey, OpenGlassUpdateLastCheckUtcValue);
-        GlassRegistry.DeleteValue(SubKey, SecureUxThemeUpdateLastCheckUtcValue);
-        return migrated;
+        // Структуры ещё нет: метки нулевые (проверка просрочена), флаги — из наличия pending.
+        return new UpdateCheckState(UpdateCheckStateVersion, ComputeUpdateCheckFlags(), 0, 0, 0);
     }
 
     private static void WriteUpdateCheckState(UpdateCheckState state)

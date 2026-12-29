@@ -18,16 +18,6 @@ public static partial class GlassSettingsRegistry
     public static void WriteGlassUpdateLastCheckUtc(DateTime utc) =>
         MutateUpdateCheckState(state => state with { LastCheckGlassUtc = ToUpdateCheckFileTime(utc) });
 
-    private static DateTime? ReadUpdateCheckUtc(string valueName)
-    {
-        // Legacy DWORD held only the low 32 bits of FILETIME and cannot be recovered.
-        // Ignore it; the next successful check replaces it with a complete UTC value.
-        var text = ReadString(valueName);
-        return DateTime.TryParseExact(text, "O", System.Globalization.CultureInfo.InvariantCulture,
-            System.Globalization.DateTimeStyles.RoundtripKind, out var value)
-            && value.Kind == DateTimeKind.Utc ? value : null;
-    }
-
     public static string? ReadGlassUpdatePendingVersion() =>
         ReadString(GlassUpdatePendingVersionValue);
 
@@ -49,8 +39,7 @@ public static partial class GlassSettingsRegistry
     /// <summary>
     /// Предложения каталога Glass строкой токенов «id|arch|version» через «;» —
     /// внутреннее представление для парсера/закрытий; в реестре это бинарный блоб
-    /// (см. выше). Legacy REG_SZ-значение читается как есть и мигрирует при
-    /// следующей записи.
+    /// (см. выше). Миграций нет: небинарное значение трактуется как отсутствующее.
     /// </summary>
     public static string? ReadGlassUpdatePendingOffers()
     {
@@ -58,7 +47,7 @@ public static partial class GlassSettingsRegistry
         if (bytes is not null && TryDecodeGlassOffersBlob(bytes, out var tokens) && tokens.Count > 0)
             return string.Join(';', tokens);
 
-        return ReadString(GlassUpdatePendingOffersValue);
+        return null;
     }
 
     private static bool TryDecodeGlassOffersBlob(byte[] bytes, out List<string> tokens)
@@ -231,13 +220,11 @@ public static partial class GlassSettingsRegistry
     /// </summary>
     internal static void ClearLegacyUpdateCheckState()
     {
-        // Сначала миграция меток в структуру (если ещё не выполнена), потом чистка ключей.
-        _ = ReadUpdateCheckState();
         GlassRegistry.DeleteValue(SubKey, "GlassUpdateLastCheckOk");
         GlassRegistry.DeleteValue(SubKey, "OpenGlassUpdateLastCheckOk");
         GlassRegistry.DeleteValue(SubKey, "SecureUxThemeUpdateLastCheckOk");
         GlassRegistry.DeleteValue(SubKey, "UpdateCheckOfflineNoticeDismissed");
-        // Метки проверок переехали в бинарную структуру UpdateCheckState (миграция при чтении).
+        // Прежние ISO-метки проверок не читаются: структура UpdateCheckState — единственный источник.
         GlassRegistry.DeleteValue(SubKey, GlassUpdateLastCheckUtcValue);
         GlassRegistry.DeleteValue(SubKey, OpenGlassUpdateLastCheckUtcValue);
         GlassRegistry.DeleteValue(SubKey, SecureUxThemeUpdateLastCheckUtcValue);
