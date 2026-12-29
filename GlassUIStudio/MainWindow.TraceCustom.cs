@@ -789,7 +789,7 @@ public sealed partial class MainWindow
         }
         _traceAnalysisRunning = true;
         UpdateTraceButtonState();
-        ShowTraceAnalysisOverlay(T("Trace_ViewRebuilding"));
+        ShowTraceViewBuildPanel(T("Trace_ViewRebuilding"));
         IProgress<double> progress = new Progress<double>(ReportTraceViewProgress);
         progress.Report(0);
         try
@@ -821,7 +821,7 @@ public sealed partial class MainWindow
         }
         finally
         {
-            HideTraceAnalysisOverlay();
+            HideTraceViewBuildPanel();
             _traceAnalysisRunning = false;
             ApplyTraceViewVisibility();
             StudioLog.Info($"trace view={_traceView} flatThreads={_flatThreads.Count} flatRows={_flatTotal} " +
@@ -830,9 +830,37 @@ public sealed partial class MainWindow
         }
     }
 
-    // Доля работы (0..1) -> полоска общей шторки карточки; текст не меняется.
-    private void ReportTraceViewProgress(double fraction) =>
-        SetTraceAnalysisProgress(Math.Clamp(fraction, 0, 1) * 100);
+    // Перестройка вида: список карточки очищается, показываются бублик, полоска и строка.
+    private bool _traceViewBuildActive;
+
+    private void ShowTraceViewBuildPanel(string text)
+    {
+        if (TraceViewBuildPanel is null)
+            return;
+        _traceViewBuildActive = true;
+        TraceViewBuildBar.Value = 0;
+        TraceViewBuildText.Text = text;
+        TraceViewBuildRing.IsActive = true;
+        TraceViewBuildPanel.Visibility = Visibility.Visible;
+        UpdateTraceUiState();
+    }
+
+    // Доля работы (0..1) -> полоска панели.
+    private void ReportTraceViewProgress(double fraction)
+    {
+        if (TraceViewBuildBar is null)
+            return;
+        TraceViewBuildBar.Value = Math.Clamp(fraction, 0, 1) * 100;
+    }
+
+    private void HideTraceViewBuildPanel()
+    {
+        _traceViewBuildActive = false;
+        if (TraceViewBuildPanel is null)
+            return;
+        TraceViewBuildRing.IsActive = false;
+        TraceViewBuildPanel.Visibility = Visibility.Collapsed;
+    }
 
     // Дерево материализуется асинхронно: TreeView появляется на проходе
     // раскладки, узлы строятся по Loaded/LayoutUpdated с низким приоритетом.

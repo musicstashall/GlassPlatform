@@ -542,6 +542,17 @@
                                    TextWrapping="Wrap" TextAlignment="Center"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Visibility="Visible" IsHitTestVisible="False" />
+                        <!-- Перестройка вида: список очищен, по центру области — бублик, полоска и строка.
+                             Без шторки: ничего под ней не просвечивает, потому что списки скрыты. -->
+                        <StackPanel x:Name="TraceViewBuildPanel" Grid.Row="1" Visibility="Collapsed"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center" Width="260" Spacing="12">
+                            <ProgressRing x:Name="TraceViewBuildRing" Width="40" Height="40"
+                                          HorizontalAlignment="Center" IsActive="False" />
+                            <ProgressBar x:Name="TraceViewBuildBar" Width="220" Height="4"
+                                         Minimum="0" Maximum="100" Value="0" IsIndeterminate="False" />
+                            <TextBlock x:Name="TraceViewBuildText" Style="{StaticResource HintStyle}"
+                                       TextAlignment="Center" TextWrapping="Wrap" />
+                        </StackPanel>
                         <!-- Шторка карточки «Снимок трассы»: сбор трассы в автоматическом режиме
                              и перестройка вида дерева/списка. Непрозрачная заливка общая
                              со шторками студии (ApplyBusyOverlayFills): под ней ничего не видно. -->

@@ -21,6 +21,8 @@ public sealed partial class MainWindow
     private int _traceTreeBuildDone;
     private int _traceTreeBuildTotal;
     private Stopwatch _traceTreeBuildWatch = new();
+    private readonly Stopwatch _traceTreeSliceWatch = new();
+    private const int TraceTreeSliceBudgetMs = 30;
 
     private bool IsTraceTreeBuilding(TreeView tree) => _traceTreeBuilds.ContainsKey(tree);
 
@@ -67,7 +69,9 @@ public sealed partial class MainWindow
         _traceTreeBuildDone = 0;
         _traceTreeBuildTotal = Math.Max(1, thread.Rows.Count);
         _traceTreeBuildWatch = Stopwatch.StartNew();
+        _traceTreeSliceWatch.Restart();
         var watch = _traceTreeBuildWatch;
+        var attachMs = 0L;
         try
         {
             // Узлы строятся вне дерева (оно пустое и не раскладывается), поэтому
@@ -78,8 +82,10 @@ public sealed partial class MainWindow
                 roots.Add(await BuildTraceNativeNodeSlicedAsync(root, cts.Token, onProgress));
             }
             cts.Token.ThrowIfCancellationRequested();
+            var attachWatch = Stopwatch.StartNew();
             foreach (var node in roots)
                 tree.RootNodes.Add(node);
+            attachMs = attachWatch.ElapsedMilliseconds;
             _traceTreeBuiltFor[tree] = thread;
         }
         catch (OperationCanceledException)
@@ -110,7 +116,7 @@ public sealed partial class MainWindow
         }
         EnsureTraceLogScrollSync(tree);
         StudioLog.Info($"trace tree built thread={thread.ThreadId} rows={thread.Rows.Count} " +
-                       $"rootNodes={tree.RootNodes.Count} ms={watch.ElapsedMilliseconds}");
+                       $"rootNodes={tree.RootNodes.Count} ms={watch.ElapsedMilliseconds} attachMs={attachMs}");
         SynchronizeTraceLogSelection(tree);
         RefreshTraceLogHeaders();
         EnqueueTraceThreadWidthRefresh(tree);
@@ -159,15 +165,18 @@ public sealed partial class MainWindow
         token.ThrowIfCancellationRequested();
         var native = new TraceLogTreeNode(row);
         row.NativeNode = native;
-        if (++_traceTreeBuildDone % TraceTreeNodesPerSlice == 0)
+        // Отдаём UI-поток по времени, а не по числу узлов: каждая отдача ждёт кадр,
+        // поэтому частые отдачи съедали время сборки.
+        if (++_traceTreeBuildDone % TraceTreeNodesPerSlice == 0 &&
+            _traceTreeSliceWatch.ElapsedMilliseconds >= TraceTreeSliceBudgetMs)
         {
             var fraction = Math.Min(1.0, (double)_traceTreeBuildDone / _traceTreeBuildTotal);
             onProgress?.Invoke(fraction);
-            // Метрика для разбора медленных сборок: каждые 64 порции (~32k узлов).
             if (_traceTreeBuildDone % (TraceTreeNodesPerSlice * 64) == 0)
                 StudioLog.Info($"trace tree slice nodes={_traceTreeBuildDone} total={_traceTreeBuildTotal} " +
                                $"elapsedMs={_traceTreeBuildWatch.ElapsedMilliseconds}");
             await Task.Yield();
+            _traceTreeSliceWatch.Restart();
         }
         foreach (var child in row.Children)
             native.Children.Add(await BuildTraceNativeNodeSlicedAsync(child, token, onProgress));

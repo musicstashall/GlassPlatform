@@ -303,15 +303,19 @@ public sealed partial class MainWindow : Window
         // Во время записи список показывается сразу, даже пока строк нет:
         // иначе он появился бы только после деактивации.
         var showList = hasSnapshot || _customCapturing;
-        TraceEmptyText.Visibility = showList ? Visibility.Collapsed : Visibility.Visible;
-        TraceThreadTabView.Visibility = hasSnapshot && _traceView == TraceViewKind.Tree ? Visibility.Visible : Visibility.Collapsed;
+        // Пока идёт перестройка вида, область списка очищена под панель прогресса.
+        var listsHidden = _traceViewBuildActive;
+        TraceEmptyText.Visibility = !listsHidden && !showList ? Visibility.Visible : Visibility.Collapsed;
+        TraceThreadTabView.Visibility = hasSnapshot && _traceView == TraceViewKind.Tree && !listsHidden
+            ? Visibility.Visible : Visibility.Collapsed;
         // Во время записи вкладки нельзя закрыть (трасса потока собирается).
         foreach (var thread in TraceThreads)
             thread.CanClose = !_customCapturing;
         foreach (var thread in _flatThreads)
             thread.CanClose = !_customCapturing;
         if (TraceFlatHost is not null)
-            TraceFlatHost.Visibility = showList && _traceView == TraceViewKind.Flat ? Visibility.Visible : Visibility.Collapsed;
+            TraceFlatHost.Visibility = showList && _traceView == TraceViewKind.Flat && !listsHidden
+                ? Visibility.Visible : Visibility.Collapsed;
         CallCard.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
         CallParamsList.Visibility = Visibility.Visible;
         // Новый выбранный вызов перестраивает строки карточки: анимацию
