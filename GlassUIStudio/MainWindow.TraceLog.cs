@@ -1272,16 +1272,27 @@ public sealed partial class MainWindow : Window
         var total = Math.Max(1, _traceTotal);
         StudioLog.Info($"trace log projection start threads={traces.Count} raw={_traceTotal}");
         var projectionWatch = System.Diagnostics.Stopwatch.StartNew();
-        var projection = new List<TraceThreadLogViewModel>();
-        var done = 0;
-        foreach (var trace in traces)
+        // Проекции потоков независимы (каждая — только своя трасса, без UI),
+        // поэтому строятся параллельно на пуле потоков. Результаты складываются
+        // по индексу, порядок вкладок совпадает с порядком потоков.
+        var parts = new List<TraceThreadLogViewModel>[traces.Count];
+        var done = 0L;
+        var tasks = new Task[traces.Count];
+        for (var i = 0; i < traces.Count; i++)
         {
-            var entries = trace.Entries;
-            var part = await Task.Run(() => BuildTraceLogProjection(entries, options));
-            projection.AddRange(part);
-            done += entries.Count;
-            progress?.Report(0.75 * done / total);
+            var index = i;
+            var entries = traces[i].Entries;
+            tasks[i] = Task.Run(() =>
+            {
+                parts[index] = BuildTraceLogProjection(entries, options);
+                var now = Interlocked.Add(ref done, entries.Count);
+                progress?.Report(0.75 * now / total);
+            });
         }
+        await Task.WhenAll(tasks);
+        var projection = new List<TraceThreadLogViewModel>();
+        foreach (var part in parts)
+            projection.AddRange(part);
         StudioLog.Info($"trace log projection built threads={traces.Count} raw={_traceTotal} ms={projectionWatch.ElapsedMilliseconds}");
         SetTraceAnalysisProgress(92);
         var applyWatch = System.Diagnostics.Stopwatch.StartNew();
