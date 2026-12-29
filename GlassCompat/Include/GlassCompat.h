@@ -60,7 +60,17 @@ namespace GlassCompat
     /// дальше тишина). Без этого у процесса нет ни GUI-потока, ни minimal watcher'а —
     /// после стопа он держит наши модули вечно. Вызывается из DllMain (attach).
     void EnsureAttachWatcher() noexcept;
+    /// S3: асинхронный вариант для DllMain — watcher стартует в отдельном потоке,
+    /// вне loader lock; DllMain возвращается через мс.
+    void EnsureAttachWatcherDeferred() noexcept;
     /// DIAG (NC latency): GetTickCount64() на входе DllMain PROCESS_ATTACH; 0 — не выставлялся.
     ULONGLONG DllMainTick() noexcept;
+    /// DIAG (NC latency): GetTickCount64() на выходе DllMain PROCESS_ATTACH; 0 — attach
+    /// не дошёл до конца (gate-отказ).
+    ULONGLONG DllMainDoneTick() noexcept;
+    /// DIAG-2: длительность gate-блока DllMain (deny-мьютекс + GateAllowsAttach).
+    ULONGLONG DllMainGateMs() noexcept;
+    /// DIAG-2: длительность EnsureAttachWatcher в DllMain.
+    ULONGLONG DllMainWatcherMs() noexcept;
     bool RequestShutdown();
 }
