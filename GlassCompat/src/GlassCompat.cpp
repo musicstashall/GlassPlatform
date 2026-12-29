@@ -2318,8 +2318,6 @@ namespace
     extern std::atomic<ULONGLONG> g_ewCreateMs;
     extern std::atomic<ULONGLONG> g_lastInitMs;
     extern std::atomic<ULONGLONG> g_lastBlockMs; // DIAG-5
-    extern std::atomic<ULONGLONG> g_lastGuardMs; // DIAG-6
-    extern std::atomic<ULONGLONG> g_lastBeginLogMs; // DIAG-6
 
     void DoInitialize(HMODULE hSelf)
     {
@@ -2576,11 +2574,9 @@ namespace
         const ULONGLONG d3rEwCreate = g_ewCreateMs.load();
         const ULONGLONG d3rInit = g_lastInitMs.load();
         const ULONGLONG d3rBlock = g_lastBlockMs.load();
-        const ULONGLONG d3rGuard = g_lastGuardMs.load();
-        const ULONGLONG d3rBeginLog = g_lastBeginLogMs.load();
         DebugLog(
             DBG_IMPORTANT,
-            L"[GlassCompat][Diag] doinit pid=%u tick=%llu totalMs=%llu wndLoadMs=%llu wndInitMs=%llu uiMs=%llu dllmainMs=%llu watcherMs=%llu ewCheckMs=%llu ewSlotMs=%llu ewCreateMs=%llu initMs=%llu blockMs=%llu guardMs=%llu beginLogMs=%llu",
+            L"[GlassCompat][Diag] doinit pid=%u tick=%llu totalMs=%llu wndLoadMs=%llu wndInitMs=%llu uiMs=%llu dllmainMs=%llu watcherMs=%llu ewCheckMs=%llu ewSlotMs=%llu ewCreateMs=%llu initMs=%llu blockMs=%llu",
             static_cast<unsigned>(GetCurrentProcessId()),
             static_cast<unsigned long long>(tDoInit0),
             static_cast<unsigned long long>(GetTickCount64() - tDoInit0),
@@ -2593,9 +2589,7 @@ namespace
             static_cast<unsigned long long>(d3rEwSlot),
             static_cast<unsigned long long>(d3rEwCreate),
             static_cast<unsigned long long>(d3rInit),
-            static_cast<unsigned long long>(d3rBlock),
-            static_cast<unsigned long long>(d3rGuard),
-            static_cast<unsigned long long>(d3rBeginLog));
+            static_cast<unsigned long long>(d3rBlock));
         {
             const std::uint32_t bits = CurrentModuleBits();
             const std::wstring exe = GetProcessBaseName();
@@ -3805,9 +3799,6 @@ namespace
     std::atomic<ULONGLONG> g_lastInitMs{0};
     // DIAG-5: blockMs из Initialize (bootstrap-поток) для надёжной строки doinit.
     std::atomic<ULONGLONG> g_lastBlockMs{0};
-    // DIAG-6: guardMs/beginLogMs из Initialize (bootstrap-поток) для doinit.
-    std::atomic<ULONGLONG> g_lastGuardMs{0};
-    std::atomic<ULONGLONG> g_lastBeginLogMs{0};
 
     void StartMinimalUnloadWatcher(ULONGLONG path) noexcept
     {
@@ -4160,7 +4151,6 @@ namespace GlassCompat
             reinterpret_cast<uintptr_t>(g_hSelf)
         ).c_str());
         const ULONGLONG beginLogMs = GetTickCount64() - tBeginLog0;
-        g_lastBeginLogMs.store(beginLogMs, std::memory_order_release); // DIAG-6
 
         const ULONGLONG preMs = GetTickCount64() - tPre0;
 
@@ -4168,7 +4158,6 @@ namespace GlassCompat
         const ULONGLONG tGuard0 = GetTickCount64();
         GlassCompat::InstallProcessCrashGuard();
         const ULONGLONG guardMs = GetTickCount64() - tGuard0;
-        g_lastGuardMs.store(guardMs, std::memory_order_release); // DIAG-6
 
         const ULONGLONG tGui0 = GetTickCount64();
         StartGuiThreadIfNeeded();
@@ -4252,96 +4241,27 @@ namespace GlassCompat
         StartMinimalUnloadWatcher(4);
     }
 
-    // S3/S3b (NC latency): EnsureAttachWatcher стоил ~0.9 с ВНУТРИ DllMain под loader
-    // lock (холодный SEH), сериализуя inject-путь. S3 вынес в стартер-поток, но
-    // watcherMs в doinit остался ~500 мс — CreateThread в DllMain (или его отказ с
-    // синхронным fallback) платит на потоке загрузки. S3b: в DllMain только
-    // CreateEvent + QueueUserWorkItem; воркер ждёт gate-событие, которое DllMain
-    // сигналит в самом конце attach (loader lock вот-вот отпустят), затем греет
-    // лог-воркер и стартует watcher — вне loader lock и параллельно с ожиданием
-    // хоста. Проигрыш гонки с GUI-потоком = штатный early-return (DoInitialize сам
-    // пишет слот ActiveGui; выгрузкой владеет GUI-поток). R12 fallback: отказ
-    // очереди/события/пина = стартер-поток S3; отказ потока = синхронный путь.
-    namespace
-    {
-        HANDLE g_attachWatcherGate = nullptr;
-
-        struct AttachWatcherGatePack
-        {
-            HANDLE gate;
-            HMODULE module;
-        };
-
-        DWORD WINAPI AttachWatcherGateProc(LPVOID pv) noexcept
-        {
-            auto* pack = static_cast<AttachWatcherGatePack*>(pv);
-            const HANDLE gate = pack->gate;
-            const HMODULE module = pack->module;
-            delete pack;
-            (void)WaitForSingleObject(gate, INFINITE);
-            CloseHandle(gate);
-#if defined(GLASS_ENABLE_LOGGING) && !defined(GLASS_LOG_SERVER)
-            Shared::Log::GlassLogClient::Instance().Preconnect();
-#endif
-            EnsureAttachWatcher();
-            if (module)
-                FreeLibrary(module);
-            return 0;
-        }
-    }
-
-    // S3-fallback: стартер-поток (прежнее поведение S3) + прогрев лог-воркера.
+    // S3 (NC latency): EnsureAttachWatcher стоил ~0.9 с ВНУТРИ DllMain под loader
+    // lock (холодный SEH), сериализуя inject-путь. Выносим в стартер-поток:
+    // DllMain возвращается через мс, watcher догоняет параллельно с пост-загрузкой
+    // хоста и bootstrap. Проигрыш гонки с GUI-потоком = штатный early-return
+    // (DoInitialize сам пишет слот ActiveGui; выгрузкой владеет GUI-поток).
+    // CreateThread здесь уже использовался (StartMinimalUnloadWatcher) — новых
+    // рисков нет. Fallback при отказе CreateThread = сегодняшнее поведение.
     DWORD WINAPI AttachWatcherStarterProc(LPVOID) noexcept
     {
-#if defined(GLASS_ENABLE_LOGGING) && !defined(GLASS_LOG_SERVER)
-        Shared::Log::GlassLogClient::Instance().Preconnect();
-#endif
         EnsureAttachWatcher();
         return 0;
     }
 
     void EnsureAttachWatcherDeferred() noexcept
     {
-        const HANDLE gate = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        HMODULE hRef = nullptr;
-        bool queued = false;
-        if (gate && GetModuleHandleExW(
-                        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-                        reinterpret_cast<LPCWSTR>(&AttachWatcherGateProc),
-                        &hRef))
-        {
-            auto* pack = new (std::nothrow) AttachWatcherGatePack{ gate, hRef };
-            if (pack)
-            {
-                queued = QueueUserWorkItem(&AttachWatcherGateProc, pack, WT_EXECUTEDEFAULT) != FALSE;
-                if (!queued)
-                    delete pack;
-            }
-            if (!queued)
-                FreeLibrary(hRef);
-        }
-        if (queued)
-        {
-            g_attachWatcherGate = gate; // DllMain сигналит в конце attach
-            return;
-        }
-        if (gate)
-            CloseHandle(gate);
-        // R12 fallback: стартер-поток; отказ потока = синхронный watcher здесь же.
         const HANDLE hStarter = CreateThread(
             nullptr, 0, AttachWatcherStarterProc, nullptr, 0, nullptr);
         if (hStarter)
             CloseHandle(hStarter);
         else
             EnsureAttachWatcher();
-    }
-
-    // S3b: DllMain сигналит gate в конце attach; воркер threadpool стартует
-    // watcher уже вне loader lock. Нет gate (fallback-путь) — no-op.
-    void SignalAttachWatcherGate() noexcept
-    {
-        if (g_attachWatcherGate)
-            (void)SetEvent(g_attachWatcherGate);
     }
 
     bool RequestShutdown()

@@ -393,12 +393,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved)
         // R12: страховка от «DLL есть, watcher'а нет». Процесс из глобального хука может
         // никогда не получить WinEventProc → Initialize не вызовется → модули не выгрузятся.
         g_glassDllMainWatcherMs = GetTickCount64();
-        // S3b: gate-событие + QueueUserWorkItem вне loader lock — DllMain
-        // возвращается через мс; цена watcher видна в ewCheckMs/ewSlotMs/ewCreateMs
-        // (doinit/END). Gate сигналим здесь же, в конце attach.
+        // S3: стартер-поток вне loader lock — DllMain возвращается через мс;
+        // цена watcher видна в ewCheckMs/ewSlotMs/ewCreateMs (doinit/END).
         GlassCompat::EnsureAttachWatcherDeferred();
         g_glassDllMainWatcherMs = GetTickCount64() - g_glassDllMainWatcherMs;
-        GlassCompat::SignalAttachWatcherGate();
         g_glassDllMainDoneTickMs = GetTickCount64();
         break;
     case DLL_PROCESS_DETACH:
