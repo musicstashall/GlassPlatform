@@ -1301,7 +1301,8 @@ public sealed partial class MainWindow : Window
         ApplyTraceLogProjection(projection);
         // Версия ставится после применения: очистка вкладок её сбрасывает.
         _treeBuiltVersion = _traceVersion;
-        progress?.Report(0.85);
+        // Деревья всех вкладок строятся здесь же, под шторкой (не при переключении вкладки).
+        await BuildAllThreadTreesUnderVeilAsync(progress);
         UpdateCustomStatus();
         StudioLog.Info($"trace log applied ms={applyWatch.ElapsedMilliseconds}");
     }
@@ -1755,6 +1756,9 @@ public sealed partial class MainWindow : Window
                 // пока колбэк ждал в очереди: пересобираем только актуальную пару.
                 if (!TraceThreads.Any(candidate => ReferenceEquals(candidate, thread)) ||
                     !ReferenceEquals(TraceThreadForTree(tree), thread))
+                    return;
+                // Уже строится для этой трассы — не перезапускаем (иначе отменяется чужая сборка).
+                if (IsTraceTreeBuildingFor(tree, thread))
                     return;
                 ConfigureTraceLogHorizontalScroll(tree);
                 _ = RebuildTraceTreeChunkedAsync(tree, thread);

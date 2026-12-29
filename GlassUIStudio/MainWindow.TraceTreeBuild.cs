@@ -13,16 +13,23 @@ public sealed partial class MainWindow
 {
     private const int TraceTreeNodesPerSlice = 512;
 
-    private readonly Dictionary<TreeView, CancellationTokenSource> _traceTreeBuilds = [];
+    private sealed record TraceTreeBuildRun(CancellationTokenSource Cts, TraceThreadLogViewModel Thread);
+
+    private readonly Dictionary<TreeView, TraceTreeBuildRun> _traceTreeBuilds = [];
     private int _traceTreeBuildDone;
     private int _traceTreeBuildTotal;
+    private Stopwatch _traceTreeBuildWatch = new();
 
     private bool IsTraceTreeBuilding(TreeView tree) => _traceTreeBuilds.ContainsKey(tree);
 
+    // Сборка этого же дерева для этой же трассы уже идёт: повторный запуск не нужен.
+    private bool IsTraceTreeBuildingFor(TreeView tree, TraceThreadLogViewModel thread) =>
+        _traceTreeBuilds.TryGetValue(tree, out var run) && ReferenceEquals(run.Thread, thread);
+
     private void CancelTraceTreeBuild(TreeView tree)
     {
-        if (_traceTreeBuilds.Remove(tree, out var cts))
-            cts.Cancel();
+        if (_traceTreeBuilds.Remove(tree, out var run))
+            run.Cts.Cancel();
         _suppressTraceTreeEvents.Remove(tree);
     }
 
@@ -34,11 +41,12 @@ public sealed partial class MainWindow
 
     // Полная пересборка дерева потока порциями. По окончании — выделение,
     // заголовки и ширины, как у синхронной RebuildTraceTree.
-    private async Task RebuildTraceTreeChunkedAsync(TreeView tree, TraceThreadLogViewModel thread)
+    private async Task RebuildTraceTreeChunkedAsync(
+        TreeView tree, TraceThreadLogViewModel thread, Action<double>? onProgress = null)
     {
         CancelTraceTreeBuild(tree);
         var cts = new CancellationTokenSource();
-        _traceTreeBuilds[tree] = cts;
+        _traceTreeBuilds[tree] = new TraceTreeBuildRun(cts, thread);
         _suppressTraceTreeEvents.Add(tree);
 
         var scroll = FindDescendant<ScrollViewer>(tree);
@@ -54,13 +62,14 @@ public sealed partial class MainWindow
         tree.RootNodes.Clear();
         _traceTreeBuildDone = 0;
         _traceTreeBuildTotal = Math.Max(1, thread.Rows.Count);
-        var watch = Stopwatch.StartNew();
+        _traceTreeBuildWatch = Stopwatch.StartNew();
+        var watch = _traceTreeBuildWatch;
         try
         {
             foreach (var root in thread.RootRows.ToList())
             {
                 cts.Token.ThrowIfCancellationRequested();
-                var node = await BuildTraceNativeNodeSlicedAsync(root, cts.Token);
+                var node = await BuildTraceNativeNodeSlicedAsync(root, cts.Token, onProgress);
                 cts.Token.ThrowIfCancellationRequested();
                 tree.RootNodes.Add(node);
             }
@@ -77,7 +86,7 @@ public sealed partial class MainWindow
         }
         finally
         {
-            if (_traceTreeBuilds.TryGetValue(tree, out var current) && ReferenceEquals(current, cts))
+            if (_traceTreeBuilds.TryGetValue(tree, out var current) && ReferenceEquals(current.Cts, cts))
             {
                 _traceTreeBuilds.Remove(tree);
                 _suppressTraceTreeEvents.Remove(tree);
@@ -99,15 +108,61 @@ public sealed partial class MainWindow
         EnqueueTraceThreadWidthRefresh(tree);
     }
 
-    private async Task<TreeViewNode> BuildTraceNativeNodeSlicedAsync(TraceLogRowViewModel row, CancellationToken token)
+    // Деревья всех вкладок — под шторкой переключения вида: каждая вкладка
+    // выбирается (её презентер отрисовывается), дерево строится порциями, по
+    // окончании выбор возвращается на первую вкладку. Прогресс — по строкам всех потоков.
+    private async Task BuildAllThreadTreesUnderVeilAsync(IProgress<double>? progress)
+    {
+        var threads = TraceThreads.ToList();
+        if (threads.Count == 0)
+            return;
+        var totalRows = Math.Max(1, threads.Sum(thread => thread.Rows.Count));
+        var doneRows = 0;
+        try
+        {
+            for (var i = 0; i < threads.Count; i++)
+            {
+                var thread = threads[i];
+                if (TraceThreadTabView.SelectedIndex != i)
+                    TraceThreadTabView.SelectedIndex = i;
+                TraceThreadTabView.UpdateLayout();
+                await Task.Yield();
+                var tree = FindTraceLogTrees(thread).FirstOrDefault();
+                if (tree is null || IsTraceTreeBuildingFor(tree, thread))
+                    continue;
+                var baseRows = doneRows;
+                var rows = thread.Rows.Count;
+                await RebuildTraceTreeChunkedAsync(tree, thread, fraction =>
+                    progress?.Report(0.85 + 0.15 * (baseRows + rows * fraction) / totalRows));
+                doneRows += rows;
+                progress?.Report(0.85 + 0.15 * doneRows / totalRows);
+            }
+        }
+        finally
+        {
+            if (TraceThreadTabView.SelectedIndex != 0)
+                TraceThreadTabView.SelectedIndex = 0;
+        }
+    }
+
+    private async Task<TreeViewNode> BuildTraceNativeNodeSlicedAsync(
+        TraceLogRowViewModel row, CancellationToken token, Action<double>? onProgress)
     {
         token.ThrowIfCancellationRequested();
         var native = new TraceLogTreeNode(row);
         row.NativeNode = native;
         if (++_traceTreeBuildDone % TraceTreeNodesPerSlice == 0)
+        {
+            var fraction = Math.Min(1.0, (double)_traceTreeBuildDone / _traceTreeBuildTotal);
+            onProgress?.Invoke(fraction);
+            // Метрика для разбора медленных сборок: каждые 64 порции (~32k узлов).
+            if (_traceTreeBuildDone % (TraceTreeNodesPerSlice * 64) == 0)
+                StudioLog.Info($"trace tree slice nodes={_traceTreeBuildDone} total={_traceTreeBuildTotal} " +
+                               $"elapsedMs={_traceTreeBuildWatch.ElapsedMilliseconds}");
             await Task.Yield();
+        }
         foreach (var child in row.Children)
-            native.Children.Add(await BuildTraceNativeNodeSlicedAsync(child, token));
+            native.Children.Add(await BuildTraceNativeNodeSlicedAsync(child, token, onProgress));
         // Листья не раскрываются, как и в BuildTraceNativeNode.
         native.IsExpanded = row.Node.Expanded && row.ShowExpander;
         return native;
