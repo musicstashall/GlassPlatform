@@ -359,10 +359,21 @@ public sealed partial class MainWindow
 
     private void EnsureFlatListBound()
     {
-        if (TraceFlatTabView is not null && !ReferenceEquals(TraceFlatTabView.TabItemsSource, _flatThreads))
-            TraceFlatTabView.TabItemsSource = _flatThreads;
+        BindFlatTabs();
         FillFlatHeaderLabels();
         ApplyFlatColumnWidths();
+    }
+
+    // Привязка вкладок к потокам и выбор первой. Выбор на непривязанном TabView
+    // не сохраняется, поэтому вызывается и после привязки, и после каждого добавления.
+    private void BindFlatTabs()
+    {
+        if (TraceFlatTabView is null)
+            return;
+        if (!ReferenceEquals(TraceFlatTabView.TabItemsSource, _flatThreads))
+            TraceFlatTabView.TabItemsSource = _flatThreads;
+        if (_flatThreads.Count > 0 && TraceFlatTabView.SelectedItem is null)
+            TraceFlatTabView.SelectedItem = _flatThreads[0];
     }
 
     private void FillFlatHeaderLabels()
@@ -404,8 +415,7 @@ public sealed partial class MainWindow
         };
         _flatThreadById[threadId] = thread;
         _flatThreads.Add(thread);
-        if (TraceFlatTabView is not null && TraceFlatTabView.SelectedIndex < 0)
-            TraceFlatTabView.SelectedIndex = 0;
+        BindFlatTabs();
         return thread;
     }
 
@@ -451,6 +461,9 @@ public sealed partial class MainWindow
     // пакетами на UI с отдачей кадров — шторка с бубликом продолжает крутиться.
     private async Task RebuildFlatRowsAsync(IReadOnlyList<TraceRawEntry> raw)
     {
+        // Вкладки должны быть привязаны до добавления потоков: иначе выбор
+        // вкладки теряется, и список остаётся пустым.
+        BindFlatTabs();
         var anchor = TraceLogTimeAnchor.Capture();
         var rows = await Task.Run(() =>
         {
@@ -571,6 +584,8 @@ public sealed partial class MainWindow
             HideTraceViewOverlay();
             _traceAnalysisRunning = false;
             ApplyTraceViewVisibility();
+            StudioLog.Info($"trace view={_traceView} flatThreads={_flatThreads.Count} flatRows={_flatTotal} " +
+                           $"treeRows={TraceThreads.Sum(t => t.Rows.Count)}");
             UpdateTraceButtonState();
         }
     }
