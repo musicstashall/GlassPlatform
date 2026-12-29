@@ -398,8 +398,25 @@ public sealed partial class MainWindow
         list.ContainerContentChanging -= TraceFlatList_ContainerContentChanging;
         list.ContainerContentChanging += TraceFlatList_ContainerContentChanging;
         _flatViews[thread] = list;
+        // Горизонтальная прокрутка списка синхронизирует шапку потока.
+        if (FindVisualDescendant<ScrollViewer>(list) is { } inner)
+        {
+            inner.ViewChanged -= FlatInnerScroll_ViewChanged;
+            inner.ViewChanged += FlatInnerScroll_ViewChanged;
+        }
         FillFlatHeaderLabels();
         ApplyFlatColumnWidths();
+    }
+
+    private void FlatInnerScroll_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (sender is not ScrollViewer inner || FindTagAncestor(inner, "FlatThreadRoot") is not { } root)
+            return;
+        foreach (var header in CollectByTag<ScrollViewer>(root, "FlatHeaderScroll"))
+        {
+            if (Math.Abs(header.HorizontalOffset - inner.HorizontalOffset) > 0.5)
+                header.ChangeView(inner.HorizontalOffset, null, null, true);
+        }
     }
 
     private TraceFlatThread? SelectedFlatThread() =>

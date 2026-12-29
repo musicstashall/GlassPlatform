@@ -337,11 +337,17 @@ public sealed partial class MainWindow : Window
             header.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
             header.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
         }
-        foreach (var grid in CollectFlatRowGrids())
-            ApplyFlatWidthsToRow(grid);
-        // Ширина содержимого — как у дерева: контейнеры растягиваются по ней.
+        // Ширина содержимого — как у дерева: строки не уже своего потока.
         foreach (var thread in _flatThreads)
             thread.ContentWidth = FlatThreadContentWidth(thread);
+        foreach (var (thread, list) in _flatViews)
+        {
+            foreach (var grid in CollectByTag<Grid>(list, "FlatRowGrid"))
+            {
+                ApplyFlatWidthsToRow(grid);
+                grid.MinWidth = thread.ContentWidth;
+            }
+        }
     }
 
     private void ApplyFlatWidthsToRow(Grid grid)
@@ -356,8 +362,11 @@ public sealed partial class MainWindow : Window
         ContainerContentChangingEventArgs args)
     {
         var grid = FindFlatRowGrid(args.ItemContainer);
-        if (grid is not null)
-            ApplyFlatWidthsToRow(grid);
+        if (grid is null)
+            return;
+        ApplyFlatWidthsToRow(grid);
+        if (sender.DataContext is TraceFlatThread thread)
+            grid.MinWidth = thread.ContentWidth;
     }
 
     private static Grid? FindFlatRowGrid(DependencyObject root)
