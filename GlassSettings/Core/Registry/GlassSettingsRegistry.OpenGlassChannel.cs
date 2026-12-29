@@ -5,7 +5,6 @@ public static partial class GlassSettingsRegistry
     public const string OpenGlassUpdatePendingChannelValue = "OpenGlassUpdatePendingChannel";
     public const string OpenGlassUpdatePendingRepairValue = "OpenGlassUpdatePendingRepair";
     public const string OpenGlassUpdatePendingWindowsBuildValue = "OpenGlassUpdatePendingWindowsBuild";
-    public const string OpenGlassUpdateLastCheckOkValue = "OpenGlassUpdateLastCheckOk";
 
     /// <summary>current, legacy или null, если канал ещё не записан.</summary>
     public static string? ReadOpenGlassUpdateChannelId()
@@ -71,10 +70,4 @@ public static partial class GlassSettingsRegistry
         GlassRegistry.DeleteValue(SubKey, OpenGlassUpdatePendingRepairValue);
         GlassRegistry.DeleteValue(SubKey, OpenGlassUpdatePendingWindowsBuildValue);
     }
-
-    public static void WriteOpenGlassUpdateLastCheckOk(bool ok) =>
-        GlassRegistry.WriteDword(SubKey, OpenGlassUpdateLastCheckOkValue, ok ? 1u : 0u);
-
-    public static bool IsOpenGlassUpdateLastCheckFailed() =>
-        GlassRegistry.ReadDword(SubKey, OpenGlassUpdateLastCheckOkValue) == 0;
 }

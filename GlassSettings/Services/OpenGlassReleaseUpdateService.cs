@@ -281,17 +281,12 @@ public static class OpenGlassReleaseUpdateService
         return current;
     }
 
-    private static OpenGlassChannelCheck MarkUnreachable()
-    {
-        GlassSettingsRegistry.WriteOpenGlassUpdateLastCheckOk(false);
-        return new OpenGlassChannelCheck { Reached = false };
-    }
+    // Неудача намеренно не обновляет LastCheckUtc: следующий запуск повторит проверку.
+    private static OpenGlassChannelCheck MarkUnreachable() =>
+        new() { Reached = false };
 
-    private static void MarkReached()
-    {
+    private static void MarkReached() =>
         GlassSettingsRegistry.WriteOpenGlassUpdateLastCheckUtc(DateTime.UtcNow);
-        GlassSettingsRegistry.WriteOpenGlassUpdateLastCheckOk(true);
-    }
 
     private static TimeSpan GetCheckInterval() =>
         GlassSettingsRegistry.ReadUpdateCheckInterval() switch

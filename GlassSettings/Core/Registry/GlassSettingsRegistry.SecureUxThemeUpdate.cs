@@ -7,7 +7,6 @@ namespace GlassSettings.Core.Registry;
 public static partial class GlassSettingsRegistry
 {
     public const string SecureUxThemeUpdateLastCheckUtcValue = "SecureUxThemeUpdateLastCheckUtc";
-    public const string SecureUxThemeUpdateLastCheckOkValue = "SecureUxThemeUpdateLastCheckOk";
     public const string SecureUxThemeUpdatePendingVersionValue = "SecureUxThemeUpdatePendingVersion";
     public const string SecureUxThemeUpdatePendingUrlValue = "SecureUxThemeUpdatePendingUrl";
     public const string SecureUxThemeUpdateNoticeDismissedVersionValue = "SecureUxThemeUpdateNoticeDismissedVersion";
@@ -17,9 +16,6 @@ public static partial class GlassSettingsRegistry
 
     public static void WriteSecureUxThemeUpdateLastCheckUtc(DateTime utc) =>
         WriteUpdateCheckUtc(SecureUxThemeUpdateLastCheckUtcValue, utc);
-
-    public static void WriteSecureUxThemeUpdateLastCheckOk(bool ok) =>
-        GlassRegistry.WriteDword(SubKey, SecureUxThemeUpdateLastCheckOkValue, ok ? 1u : 0u);
 
     public static string? ReadSecureUxThemeUpdatePendingVersion() =>
         ReadString(SecureUxThemeUpdatePendingVersionValue);

@@ -1144,10 +1144,10 @@ namespace
         if (g_lastUpdateLaunchMs != 0 && (nowTickMs - g_lastUpdateLaunchMs) < kUpdateLaunchCooldownMs)
             return;
 
-        DWORD notifyEnabled = 0;
-        if (!ReadHkcuDword(L"WindowsNotificationsEnabled", notifyEnabled) || notifyEnabled == 0)
-            return;
-
+        // Проверка обновлений не зависит от WindowsNotificationsEnabled: эта опция
+        // управляет только показом тостов внутри GlassSettings. Расписание здесь —
+        // лишь грубый предфильтр перед запуском воркера; точную проверку по каждому
+        // установленному продукту и его LastCheckUtc выполняет ProductUpdateCoordinator.
         DWORD interval = 0; // 0=Daily, 1=Weekly, 2=Monthly, 3=Never
         (void)ReadHkcuDword(L"UpdateCheckInterval", interval);
         if (interval >= 3)
@@ -1169,7 +1169,9 @@ namespace
                 || (nowFt - lastCheckFt) >= interval100ns;
         };
 
-        if (!isValueDue(L"GlassUpdateLastCheckUtc") && !isValueDue(L"SecureUxThemeUpdateLastCheckUtc"))
+        if (!isValueDue(L"GlassUpdateLastCheckUtc")
+            && !isValueDue(L"OpenGlassUpdateLastCheckUtc")
+            && !isValueDue(L"SecureUxThemeUpdateLastCheckUtc"))
             return;
 
         const std::wstring exe = ResolveGlassSettingsExePath();

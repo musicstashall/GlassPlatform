@@ -369,7 +369,7 @@ Useful checks: closing a pinned mirror hides only the mirror and keeps the strip
 
 ## Update-check failures without user-facing banners
 
-Network/HTTP/JSON failures during version checks do not create a Yellow notice on Overview or System and do not offer Setup when no update was found. Show only real pending Glass/OpenGlass/SecureUxTheme offers. A failed request preserves previous pending offers and is not treated as a successful check. Legacy HKCU `LastCheckOk=0` / `OfflineNoticeDismissed` values may remain for compatibility but do not control notices.
+Network/HTTP/JSON failures during version checks do not create a Yellow notice on Overview or System and do not offer Setup when no update was found. Show only real pending Glass/OpenGlass/SecureUxTheme offers. A failed request preserves previous pending offers and is not treated as a successful check. Legacy HKCU `LastCheckOk` / `OfflineNoticeDismissed` values were write-only and are deleted on the next startup check (`ClearLegacyUpdateCheckState`); a failed check is represented solely by `LastCheckUtc` not advancing.
 
 Debug trace `[UpdateCheck]` distinguishes product, HTTP status, invalid schema, JSON, and exception type (including timeout/transport failures). Without this trace from the user's machine, the exact cause of a previous banner cannot be determined; earlier branches used one stored error flag for all failures. Launching from `Build` is not a condition for the banner and does not change the network-check URL.
 

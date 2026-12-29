@@ -356,17 +356,12 @@ public static class GlassReleaseUpdateService
             .ThenBy(item => item.Architecture, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-    private static GlassCatalogCheck MarkUnreachable(GlassCatalogCheckKind kind = GlassCatalogCheckKind.Offline)
-    {
-        GlassSettingsRegistry.WriteGlassUpdateLastCheckOk(false);
-        return new GlassCatalogCheck { Kind = kind };
-    }
+    // Неудача намеренно не обновляет LastCheckUtc: следующий запуск повторит проверку.
+    private static GlassCatalogCheck MarkUnreachable(GlassCatalogCheckKind kind = GlassCatalogCheckKind.Offline) =>
+        new() { Kind = kind };
 
-    private static void MarkReached()
-    {
+    private static void MarkReached() =>
         GlassSettingsRegistry.WriteGlassUpdateLastCheckUtc(DateTime.UtcNow);
-        GlassSettingsRegistry.WriteGlassUpdateLastCheckOk(true);
-    }
 
     private static TimeSpan GetCheckInterval() =>
         GlassSettingsRegistry.ReadUpdateCheckInterval() switch

@@ -143,17 +143,12 @@ public static class SecureUxThemeReleaseUpdateService
         return true;
     }
 
-    private static SecureUxThemeReleaseCheck MarkUnreachable()
-    {
-        GlassSettingsRegistry.WriteSecureUxThemeUpdateLastCheckOk(false);
-        return new SecureUxThemeReleaseCheck { Reached = false };
-    }
+    // Неудача намеренно не обновляет LastCheckUtc: следующий запуск повторит проверку.
+    private static SecureUxThemeReleaseCheck MarkUnreachable() =>
+        new() { Reached = false };
 
-    private static void MarkReached()
-    {
+    private static void MarkReached() =>
         GlassSettingsRegistry.WriteSecureUxThemeUpdateLastCheckUtc(DateTime.UtcNow);
-        GlassSettingsRegistry.WriteSecureUxThemeUpdateLastCheckOk(true);
-    }
 
     private static TimeSpan GetCheckInterval() =>
         GlassSettingsRegistry.ReadUpdateCheckInterval() switch

@@ -71,10 +71,16 @@ public static class ProductUpdateCoordinator
 
         _startupDone = true;
         MigrateLegacyDismissedTag();
+        GlassSettingsRegistry.ClearLegacyUpdateCheckState();
         ReconcileOpenGlassPendingWithInstalled();
         ReconcileSecureUxThemePendingWithInstalled();
         ReconcileGlassPendingWithInstalled();
 
+        // Каждый продукт проверяется только при включённом интервале
+        // (UpdateCheckInterval != Never — внутри ShouldRefreshNetworkCheck) и при
+        // установленном продукте: OpenGlass — найденная DLL, SecureUxTheme — MSI
+        // (гейт в CheckNetworkForSecureUxThemeAsync), Glass — установленная платформа.
+        // WindowsNotificationsEnabled проверку не отключает, а только скрывает тосты.
         if (OpenGlassReleaseUpdateService.ShouldRefreshNetworkCheck() || NeedsOpenGlassRepairCheck())
             await CheckNetworkForOpenGlassAsync().ConfigureAwait(false);
 

@@ -235,17 +235,17 @@ public static partial class CrashDumpReportService
 
     /// <summary>
     /// Тихая проверка обновлений, запускаемая хостом платформы по расписанию
-    /// (<c>GlassSettings.exe --check-updates-silent</c>), с отправкой Windows-уведомлений.
+    /// (<c>GlassSettings.exe --check-updates-silent</c>). Сама проверка выполняется
+    /// независимо от WindowsNotificationsEnabled; тосты при этом по-прежнему
+    /// показываются только при включённой опции (гейт внутри
+    /// <see cref="WindowsNotificationService.TryNotifyPendingUpdates"/>, которую
+    /// уже вызывает <see cref="ProductUpdateCoordinator.RunStartupAsync"/>).
     /// </summary>
     public static int ExecuteSilentUpdateCheck()
     {
         try
         {
-            if (!GlassSettingsRegistry.ReadWindowsNotificationsEnabled())
-                return 0;
-
             ProductUpdateCoordinator.RunStartupAsync().GetAwaiter().GetResult();
-            WindowsNotificationService.TryNotifyPendingUpdates();
             return 0;
         }
         catch (Exception ex)

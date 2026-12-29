@@ -68,7 +68,12 @@ public static partial class GlassSettingsRegistry
     /// <summary>Accent baseline исходной темы (0xAARRGGBB) для Default на Colors.</summary>
     public const string LastAppliedThemeAccentColorValue = "LastAppliedThemeAccentColor";
 
-    /// <summary>Fingerprint DWM (GlassType/Override) после apply темы — baseline для кнопки «Сохранить».</summary>
+    /// <summary>
+    /// Fingerprint DWM после apply темы — baseline для кнопки «Сохранить».
+    /// Формат: «v2|GlassType=XXXXXXXX|…» (8 слотов: значение DWORD или «-»; у
+    /// AfterglowOverride — только наличие). Это составная строка для сравнения с
+    /// живым fingerprint по равенству; бинарный тип здесь не нужен и не помогает.
+    /// </summary>
     public const string LastAppliedThemeDwmFingerprintValue = "LastAppliedThemeDwmFingerprint";
 
 

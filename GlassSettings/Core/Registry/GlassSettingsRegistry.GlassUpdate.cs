@@ -8,8 +8,6 @@ public static partial class GlassSettingsRegistry
     public const string GlassUpdatePendingOffersValue = "GlassUpdatePendingOffers";
     public const string GlassUpdateNoticeDismissedVersionValue = "GlassUpdateNoticeDismissedVersion";
     public const string GlassUpdateDismissedOffersValue = "GlassUpdateDismissedOffers";
-    public const string GlassUpdateLastCheckOkValue = "GlassUpdateLastCheckOk";
-    public const string UpdateCheckOfflineNoticeDismissedValue = "UpdateCheckOfflineNoticeDismissed";
 
     public static DateTime? ReadGlassUpdateLastCheckUtc() =>
         ReadUpdateCheckUtc(GlassUpdateLastCheckUtcValue);
@@ -31,19 +29,18 @@ public static partial class GlassSettingsRegistry
         GlassRegistry.WriteString(SubKey, valueName,
             utc.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture));
 
-    public static void WriteGlassUpdateLastCheckOk(bool ok) =>
-        GlassRegistry.WriteDword(SubKey, GlassUpdateLastCheckOkValue, ok ? 1u : 0u);
-
-    /// <summary>0 записан после неудачной проверки. Отсутствие значения — проверки ещё не было.</summary>
-    public static bool IsGlassUpdateLastCheckFailed() =>
-        GlassRegistry.ReadDword(SubKey, GlassUpdateLastCheckOkValue) == 0;
-
     public static string? ReadGlassUpdatePendingVersion() =>
         ReadString(GlassUpdatePendingVersionValue);
 
     public static string? ReadGlassUpdatePendingUrl() =>
         ReadString(GlassUpdatePendingUrlValue);
 
+    /// <summary>
+    /// Предложения каталога Glass: токены «id|arch|version» через «;», напр.
+    /// «platform64|x64|1.2.3;settings64|x64|1.2.4». Переменная длина и число записей
+    /// делают REG_SZ правильным типом: DWORD не вмещает список, а REG_BINARY лишь
+    /// прячет тот же текст. Пишется координатором, читается парсером каталога.
+    /// </summary>
     public static string? ReadGlassUpdatePendingOffers() =>
         ReadString(GlassUpdatePendingOffersValue);
 
@@ -142,14 +139,19 @@ public static partial class GlassSettingsRegistry
         return true;
     }
 
-    public static void WriteUpdateCheckOfflineNoticeDismissed() =>
-        GlassRegistry.WriteDword(SubKey, UpdateCheckOfflineNoticeDismissedValue, 1);
-
-    public static void ClearUpdateCheckOfflineNoticeDismissed() =>
-        GlassRegistry.DeleteValue(SubKey, UpdateCheckOfflineNoticeDismissedValue);
-
-    public static bool IsUpdateCheckOfflineNoticeDismissed() =>
-        GlassRegistry.ReadDword(SubKey, UpdateCheckOfflineNoticeDismissedValue) == 1;
+    /// <summary>
+    /// Удаляет мёртвые write-only ключи прежних версий: *UpdateLastCheckOk фиксировали
+    /// только исход последней сетевой проверки и никем не читались, а
+    /// UpdateCheckOfflineNoticeDismissed не управлял уже никакими уведомлениями.
+    /// Неудача проверки и так не обновляет LastCheckUtc, поэтому отдельная метка не нужна.
+    /// </summary>
+    internal static void ClearLegacyUpdateCheckState()
+    {
+        GlassRegistry.DeleteValue(SubKey, "GlassUpdateLastCheckOk");
+        GlassRegistry.DeleteValue(SubKey, "OpenGlassUpdateLastCheckOk");
+        GlassRegistry.DeleteValue(SubKey, "SecureUxThemeUpdateLastCheckOk");
+        GlassRegistry.DeleteValue(SubKey, "UpdateCheckOfflineNoticeDismissed");
+    }
 
     public static void ClearGlassUpdatePending()
     {
