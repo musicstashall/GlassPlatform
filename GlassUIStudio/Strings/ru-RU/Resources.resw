@@ -160,4 +160,19 @@
   <data name="TreeMenu_Hide" xml:space="preserve"><value>Скрыть</value></data>
   <data name="TreeMenu_Show" xml:space="preserve"><value>Отобразить</value></data>
   <data name="TreeMenu_SetRule" xml:space="preserve"><value>Задать правило</value></data>
+  <data name="Trace_StimulusHintCustom" xml:space="preserve"><value>Ручной режим: зонд ставится кнопкой «Активировать зонд», запись — кнопкой «Записать» и «Остановить». Стимуляция не отправляется; вызовы появляются в плоском списке в реальном времени, дерево строится по запросу.</value></data>
+  <data name="Trace_ViewFlat" xml:space="preserve"><value>Плоский</value></data>
+  <data name="Trace_ViewTree" xml:space="preserve"><value>Дерево</value></data>
+  <data name="Trace_ViewRebuilding" xml:space="preserve"><value>Перестройка вида…</value></data>
+  <data name="Trace_CustomActivate" xml:space="preserve"><value>Активировать зонд</value></data>
+  <data name="Trace_CustomRecord" xml:space="preserve"><value>Записать</value></data>
+  <data name="Trace_CustomStop" xml:space="preserve"><value>Остановить запись</value></data>
+  <data name="Trace_CustomDeactivate" xml:space="preserve"><value>Снять зонд</value></data>
+  <data name="Trace_CaptureStatusActive" xml:space="preserve"><value>Зонд активен · записей: {0}</value></data>
+  <data name="Trace_CaptureStatusRecording" xml:space="preserve"><value>Запись: {0} из {1}</value></data>
+  <data name="Trace_CaptureStatusStopped" xml:space="preserve"><value>Записей: {0}</value></data>
+  <data name="Trace_StopManual" xml:space="preserve"><value>остановлено вручную</value></data>
+  <data name="Trace_StopLimit" xml:space="preserve"><value>достигнут лимит записей</value></data>
+  <data name="Trace_StopOverflow" xml:space="preserve"><value>кольцо переполнено: часть вызовов потеряна</value></data>
+  <data name="Trace_StopTargetGone" xml:space="preserve"><value>процесс цели завершился</value></data>
 </root>

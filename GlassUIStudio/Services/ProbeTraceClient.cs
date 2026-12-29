@@ -775,6 +775,25 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     // при DisposeAsync. 0 — зондов нет.
     private uint _lastProbePid;
 
+    // ── Ручной (Custom) режим ────────────────────────────────────────────────
+    // Зонд ставится один раз и живёт до явной деактивации: детуры остаются
+    // висеть, запись включается/выключается флагом traceEnabled в секции.
+    // Одноразовый TraceAsync при активном custom-зонде запрещён, чтобы не
+    // инжектить поверх уже установленного зонда.
+    private readonly SemaphoreSlim _customGate = new(1, 1);
+    private PatchSessionClient? _customSession;
+    private IntPtr _customMarker;
+    private IntPtr _customRemoteBase;
+    private string? _customCorePath;
+    private uint _customPid;
+    private bool _customActive;
+
+    public bool IsCustomActive => _customActive;
+    // Сессия ручного зонда для живого читателя кольца (владелец — этот клиент).
+    public PatchSessionClient? CustomSession => _customActive ? _customSession : null;
+    public uint CustomPid => _customPid;
+    public bool HasCustomSession => _customSession is not null;
+
     // Поколение последнего захвата, реально прошедшего под _gate.
     // Фоновая остановка зонда после снапшота сверяет курсоры кольца;
     // исправление публикуется, только пока его поколение актуально.
@@ -808,6 +827,10 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
             return new TraceResult(false,
                 $"architecture mismatch: studio {PatchPaths.Arch} cannot trace {arch} target", []);
+        // Ручной зонд уже установлен: одноразовый снимок поверх него запрещён
+        // (повторный инжект/фильтр/attach ломает активную live-сессию).
+        if (_customActive)
+            return new TraceResult(false, "custom probe is active; deactivate it before a snapshot trace", []);
         // null means "all APIs" for callers that do not use the tree. An
         // explicitly empty tree selection is not the same thing: native
         // ProbeApiFilter.count == 0 means all, so reject it instead of
@@ -1713,6 +1736,11 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     // посреди сбора. Возвращает true, если вызов ProbeStop завершился.
     public async Task<bool> StopProbeAsync(uint pid)
     {
+        if (_customActive)
+        {
+            StudioLog.Warn($"stop probe pid={pid}: custom probe is active; deactivate it first");
+            return false;
+        }
         await _gate.WaitAsync();
         try
         {
@@ -1741,6 +1769,210 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
     }
 
+    // ── Ручной (Custom) режим: постоянный зонд ──────────────────────────────
+    // Активация ставит детуры один раз (инжект + фильтр + ProbeOnlyInit) и
+    // оставляет их висеть; запись включается/выключается флагом traceEnabled
+    // в секции. Целевой поток при этом не блокируется никогда: и запись в
+    // кольцо, и чтение идут в своих ритмах.
+    public async Task<(bool Ok, string Error)> ActivateAsync(uint pid, string arch, IntPtr hwnd,
+        IReadOnlyList<uint>? apiFilter)
+    {
+        if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
+            return (false, $"architecture mismatch: studio {PatchPaths.Arch} cannot trace {arch} target");
+        if (apiFilter is { Count: 0 })
+            return (false, "no probe APIs selected; enable at least one API");
+        if (PlatformLauncher.HasControlWindow(pid))
+            return (false, "platform present (control window): use platform session");
+        await _customGate.WaitAsync();
+        try
+        {
+            if (_customActive)
+                return (true, "");
+            var corePath = FindCoreDll();
+            if (corePath is null)
+                return (false, "GlassCore.dll not found near studio");
+
+            var session = new PatchSessionClient(pid);
+            var marker = IntPtr.Zero;
+            var remoteBase = IntPtr.Zero;
+            var moduleLoaded = false;
+            try
+            {
+                session.SetTraceTarget(hwnd);
+                session.SetTraceEnabled(false);
+                session.ResetTraceDbg();
+
+                marker = NativeMethods.CreateFileMappingW(IntPtr.Zero, IntPtr.Zero,
+                    NativeMethods.PAGE_READWRITE, 0, 4, $"Local\\GlassCore.ProbeOnly.{pid}");
+                if (marker == IntPtr.Zero)
+                    return (false, $"CreateFileMapping(ProbeOnly,{pid}) failed: {Marshal.GetLastWin32Error()}");
+
+                var preExistingBase = FindModuleBaseOnce(pid, "GlassCore.dll");
+                var injectError = InjectDll(pid, corePath);
+                if (injectError is not null)
+                    return (false, injectError);
+                moduleLoaded = true;
+
+                remoteBase = preExistingBase != IntPtr.Zero
+                    ? preExistingBase
+                    : WaitForModuleBase(pid, "GlassCore.dll", 5000);
+                if (remoteBase == IntPtr.Zero)
+                    return (false, "GlassCore.dll did not load in target");
+
+                if (preExistingBase != IntPtr.Zero &&
+                    (!StopProbeRemote(pid, corePath, remoteBase, out var prevErr) || prevErr is not null))
+                    return (false, $"could not reset previous probe: {prevErr ?? "ProbeStop failed"}");
+
+                if (apiFilter is not null &&
+                    !SetRemoteApiFilter(pid, corePath, remoteBase, apiFilter, out var filterErr))
+                    return (false, $"probe api filter failed: {filterErr}");
+
+                if (!CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeOnlyInit",
+                        out var initOk, out var initErr))
+                    return (false, initErr ?? "GlassCore_ProbeOnlyInit call failed");
+                if (!initOk)
+                    return (false, "GlassCore_ProbeOnlyInit returned failure");
+
+                _customSession = session;
+                _customMarker = marker;
+                _customRemoteBase = remoteBase;
+                _customCorePath = corePath;
+                _customPid = pid;
+                _customActive = true;
+                _lastProbePid = pid;
+                StudioLog.Info($"custom probe activated pid={pid} hwnd=0x{hwnd.ToInt64():X} " +
+                               $"filter={(apiFilter is null ? "all" : apiFilter.Count.ToString())}");
+                return (true, "");
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message);
+            }
+            finally
+            {
+                // Успех: ресурсы перешли в поля и живут до DeactivateAsync.
+                // Ошибка (или уже успешная параллельная активация) — уборка.
+                if (!_customActive || !ReferenceEquals(_customSession, session))
+                {
+                    try { session.SetTraceEnabled(false); } catch { }
+                    if (moduleLoaded)
+                    {
+                        var baseForStop = remoteBase != IntPtr.Zero
+                            ? remoteBase : WaitForModuleBase(pid, "GlassCore.dll", 1000);
+                        if (baseForStop != IntPtr.Zero)
+                            StopProbeRemote(pid, corePath, baseForStop, out _);
+                        if (UnloadAfterTrace)
+                            UnloadProbeDll(pid);
+                    }
+                    if (marker != IntPtr.Zero)
+                        CloseHandle(marker);
+                    session.Dispose();
+                }
+            }
+        }
+        finally
+        {
+            _customGate.Release();
+        }
+    }
+
+    public async Task<(bool Ok, string Error)> StartCaptureAsync()
+    {
+        await _customGate.WaitAsync();
+        try
+        {
+            if (!_customActive || _customSession is null)
+                return (false, "custom probe is not active");
+            _customSession.WaitForRingQuiet();
+            _customSession.ResetTraceRing();
+            _customSession.ResetTraceDbg();
+            _customSession.SetTraceEnabled(true);
+            StudioLog.Info($"custom capture started pid={_customPid}");
+            return (true, "");
+        }
+        finally
+        {
+            _customGate.Release();
+        }
+    }
+
+    public async Task<(bool Ok, string Error)> StopCaptureAsync()
+    {
+        await _customGate.WaitAsync();
+        try
+        {
+            if (!_customActive || _customSession is null)
+                return (false, "custom probe is not active");
+            _customSession.SetTraceEnabled(false);
+            _customSession.WaitForRingQuiet();
+            StudioLog.Info($"custom capture stopped pid={_customPid}");
+            return (true, "");
+        }
+        finally
+        {
+            _customGate.Release();
+        }
+    }
+
+    // Деактивация: снять детуры и (по тумблеру) выгрузить образ. Платформа
+    // не выгружается — она использует тот же GlassCore.dll (UnloadProbeDll сам
+    // проверяет control-окно).
+    public async Task DeactivateAsync(bool unload)
+    {
+        await _customGate.WaitAsync();
+        try
+        {
+            var session = _customSession;
+            var pid = _customPid;
+            var corePath = _customCorePath ?? FindCoreDll();
+            var remoteBase = _customRemoteBase;
+            var marker = _customMarker;
+            if (session is null && !_customActive)
+                return;
+            // Цель уже завершилась: удалённые вызовы и выгрузка бессмысленны,
+            // секцию просто закрываем.
+            var alive = session is not null && session.IsTargetAlive();
+            try { session?.SetTraceEnabled(false); } catch { }
+            if (alive && session is not null && remoteBase != IntPtr.Zero && corePath is not null)
+                StopProbeRemote(pid, corePath, remoteBase, out var stopErr);
+            if (alive && unload && !PlatformLauncher.HasControlWindow(pid))
+                UnloadProbeDll(pid);
+            if (marker != IntPtr.Zero)
+                CloseHandle(marker);
+            session?.Dispose();
+            if (_lastProbePid == pid)
+                _lastProbePid = 0;
+            _customSession = null;
+            _customMarker = IntPtr.Zero;
+            _customRemoteBase = IntPtr.Zero;
+            _customCorePath = null;
+            _customPid = 0;
+            _customActive = false;
+            StudioLog.Info($"custom probe deactivated pid={pid} unload={unload}");
+        }
+        finally
+        {
+            _customGate.Release();
+        }
+    }
+
+    private static bool StopProbeRemote(uint pid, string corePath, IntPtr remoteBase, out string? error)
+    {
+        var called = CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out var ok, out error);
+        if (!called)
+        {
+            error ??= "GlassCore_ProbeStop call failed";
+            return false;
+        }
+        if (!ok)
+        {
+            error = error ?? "GlassCore_ProbeStop returned failure";
+            return false;
+        }
+        error = null;
+        return true;
+    }
+
     // Синхронная выгрузка при закрытии студии: fire-and-forget
     // DisposeAsync() не успевал — процесс уходил раньше, чем
     // удалённый FreeLibrary завершился, и зонд оставался в цели.
@@ -1749,6 +1981,17 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     public void Dispose()
     {
         var gateTaken = false;
+        try
+        {
+            // Ручной зонд должен быть снят до освобождения _gate: иначе
+            // выгрузка образа пойдёт под ещё висящие детуры.
+            if (_customActive)
+                DeactivateAsync(unload: UnloadAfterTrace).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("custom probe deactivate on close failed: " + ex.Message);
+        }
         try
         {
             // Идущая трасса владеет _gate: выгрузка посреди TraceCore
@@ -1785,6 +2028,8 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_customActive)
+            await DeactivateAsync(UnloadAfterTrace);
         await _gate.WaitAsync();
         try
         {

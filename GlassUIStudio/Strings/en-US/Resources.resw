@@ -160,4 +160,19 @@
   <data name="TreeMenu_Hide" xml:space="preserve"><value>Hide</value></data>
   <data name="TreeMenu_Show" xml:space="preserve"><value>Show</value></data>
   <data name="TreeMenu_SetRule" xml:space="preserve"><value>Set rule</value></data>
+  <data name="Trace_StimulusHintCustom" xml:space="preserve"><value>Manual mode: the probe is armed with «Activate probe», recording is started and stopped with the record button. No stimulus is sent; calls appear in the flat list live, the tree is built on demand.</value></data>
+  <data name="Trace_ViewFlat" xml:space="preserve"><value>Flat</value></data>
+  <data name="Trace_ViewTree" xml:space="preserve"><value>Tree</value></data>
+  <data name="Trace_ViewRebuilding" xml:space="preserve"><value>Rebuilding view…</value></data>
+  <data name="Trace_CustomActivate" xml:space="preserve"><value>Activate probe</value></data>
+  <data name="Trace_CustomRecord" xml:space="preserve"><value>Record</value></data>
+  <data name="Trace_CustomStop" xml:space="preserve"><value>Stop recording</value></data>
+  <data name="Trace_CustomDeactivate" xml:space="preserve"><value>Deactivate probe</value></data>
+  <data name="Trace_CaptureStatusActive" xml:space="preserve"><value>Probe active · records: {0}</value></data>
+  <data name="Trace_CaptureStatusRecording" xml:space="preserve"><value>Recording: {0} of {1}</value></data>
+  <data name="Trace_CaptureStatusStopped" xml:space="preserve"><value>Records: {0}</value></data>
+  <data name="Trace_StopManual" xml:space="preserve"><value>stopped manually</value></data>
+  <data name="Trace_StopLimit" xml:space="preserve"><value>record limit reached</value></data>
+  <data name="Trace_StopOverflow" xml:space="preserve"><value>ring overflow: some calls were lost</value></data>
+  <data name="Trace_StopTargetGone" xml:space="preserve"><value>target process exited</value></data>
 </root>

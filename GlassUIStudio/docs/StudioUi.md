@@ -540,3 +540,42 @@ that HDC, searching an HDC also returns the opener entries themselves.
 Right-clicking a row cell opens a menu: **Copy cell** copies the value of the
 column under the cursor (number / time / module / API line), and **Copy row**
 copies all columns tab-separated. The clicked row becomes selected.
+
+## Manual (Custom) trace mode and trace view
+
+The trace path combo has a fifth item, **Custom**. It has no stimulus: the
+probe is armed and recorded by hand, and the trace button changes meaning:
+
+1. **Activate probe** (`ProbeTraceClient.ActivateAsync`) injects `GlassCore.dll`,
+   applies the API filter, runs `GlassCore_ProbeOnlyInit`, and leaves the detours
+   installed. Recording stays off. The target thread is never blocked.
+2. **Record** (`StartCaptureAsync`) resets the shared ring and sets `traceEnabled`.
+   A `TraceRingReader` polls the ring tail (`[consumed, traceCount)`) and passes
+   batches to the UI, which appends rows to the flat list without rebuilding it.
+3. **Stop recording** (`StopCaptureAsync`) clears `traceEnabled`, drains the ring
+   tail, and waits until the queued UI batches have been applied.
+4. **Deactivate probe** (`DeactivateAsync`, also `Снять зонд` button) stops the
+   probe and unloads it by the usual toggle. Leaving Custom mode, or closing the
+   studio, deactivates the probe too.
+
+Limits and stops:
+
+- The collected trace is capped at 300 000 records (`CustomTraceMaxRecords`).
+  The native ring stays at 16384 entries and only buffers between the target and
+  the reader. A reader gap (ring overwritten before it was read) also stops recording,
+  so loss is never shown as normal.
+- A 1 s timer checks that the target process is alive. If it has exited, recording
+  stops and the probe is deactivated.
+- The status line in the card header shows records and the stop reason.
+
+View switch (`Плоский` / `Дерево`, paired toggles at the top right of the trace card):
+
+- While recording, only the flat list is shown. Its rows are appended live.
+- The tree is never built during recording. After recording it is built on demand
+  when **Дерево** is chosen. The build runs under the trace shroud with a spinner.
+  The tree is kept until the trace changes, so switching back is instant.
+- Switching to **Плоский** after an automatic trace builds the flat rows from the
+  collected trace, also under the shroud. Automatic traces still open as a tree.
+- Selecting a flat row drives the same call card as the tree.
+- Both toggles are disabled while recording or while another operation is running.
+- Ctrl+F search works on the tree only.

@@ -301,7 +301,9 @@ public sealed partial class MainWindow : Window
         row ??= _selectedTraceLogRow;
         var hasSnapshot = HasTraceSnapshot();
         TraceEmptyText.Visibility = hasSnapshot ? Visibility.Collapsed : Visibility.Visible;
-        TraceThreadTabView.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
+        TraceThreadTabView.Visibility = hasSnapshot && _traceView == TraceViewKind.Tree ? Visibility.Visible : Visibility.Collapsed;
+        if (TraceFlatHost is not null)
+            TraceFlatHost.Visibility = hasSnapshot && _traceView == TraceViewKind.Flat ? Visibility.Visible : Visibility.Collapsed;
         CallCard.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
         CallParamsList.Visibility = Visibility.Visible;
         // Новый выбранный вызов перестраивает строки карточки: анимацию
@@ -957,6 +959,9 @@ public sealed partial class MainWindow : Window
         _traceLogScrollOwners.Clear();
         TraceThreads.Clear();
         _currentTraceRaw = [];
+        _treeRawBuilt = null;
+        _flatRawBuilt = null;
+        _flatTraceRows.Clear();
         UpdateTraceUiState();
     }
 

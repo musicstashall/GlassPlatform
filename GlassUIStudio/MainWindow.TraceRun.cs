@@ -82,7 +82,7 @@ public sealed partial class MainWindow : Window
             _probe.MoveCursorAwayOnLock = _autoProbe;
         // При включённой авто-трассировке ручная кнопка не нужна: трасса
         // собирается автоматически при захвате цели.
-        TraceButton.IsEnabled = !_autoProbe && !_traceAnalysisRunning;
+        UpdateTraceButtonState();
         StudioLog.Info($"auto probe {(_autoProbe ? "on" : "off")}");
     }
 
@@ -132,13 +132,13 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"activate window dwellMs={_activateWindowDwellMs}");
     }
 
-    private bool ShowTraceAnalysisOverlay()
+    private bool ShowTraceAnalysisOverlay(string? text = null)
     {
         if (_traceAnalysisOverlayDepth++ > 0)
             return false;
         try
         {
-            TraceAnalysisProgressText.Text = T("Trace_AnalysisRunning");
+            TraceAnalysisProgressText.Text = text ?? T("Trace_AnalysisRunning");
             TraceAnalysisProgressBar.Value = 0;
             TraceAnalysisProgressRing.IsActive = true;
             TraceAnalysisOverlay.Visibility = Visibility.Visible;
@@ -228,6 +228,12 @@ public sealed partial class MainWindow : Window
     {
         if (_traceAnalysisRunning)
             return;
+        // Ручной режим: кнопка сама выбирает активацию / запись / стоп.
+        if (IsCustomMode)
+        {
+            await RunCustomTraceButtonAsync(_selected);
+            return;
+        }
         if (_selected is null || !NativeMethods.IsWindow(_selected.Hwnd))
         {
             return;
@@ -314,8 +320,8 @@ public sealed partial class MainWindow : Window
             // Курсор освобождён и при неудачном сборе: студия возвращается
             // в foreground (на успешном пути выше — no-op, уже активна).
             ActivateStudioWindow("after trace collection");
-            TraceButton.IsEnabled = !_autoProbe;
             _traceAnalysisRunning = false;
+            UpdateTraceButtonState();
         }
     }
 

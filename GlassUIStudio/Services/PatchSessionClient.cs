@@ -35,7 +35,7 @@ public sealed class PatchSessionClient : IDisposable
     private const int TraceEntrySize = 624; // v4: v3 + rectPointer/objectHandle в хвосте (GlassPatchSession.h)
     // Mirror kGlassPatchSessionTraceCapacity. The larger ring keeps the observed
     // 7272-record capture, including its opening BeginPaint.
-    private const int TraceCapacity = 16384;
+    internal const int TraceCapacity = 16384;
     private const int TraceDbgCapacityCount = 8; // kGlassPatchTraceDbgCapacity
     private const int TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize; // хвост (этап 1)
     private const int SectionSize = TraceDbgOffset + TraceDbgCapacityCount * 4;
@@ -57,7 +57,7 @@ public sealed class PatchSessionClient : IDisposable
     // Имена API в каталожной форме "модуль!Имя" (как Probe-трасса): каталог и
     // вердикт Auto считают группы по этим строкам.
     // Порядок — зеркало GlassShared::GlassPatchTraceApi (GlassPatchSession.h).
-    private static readonly string[] TraceApiNames =
+    internal static readonly string[] TraceApiNames =
     {
         "", "user32!BeginPaint", "user32!EndPaint", "user32!GetDC", "user32!ReleaseDC",
         "gdi32!ExtTextOutW", "user32!DrawTextW", "user32!DrawTextExW", "gdi32!TextOutW",
@@ -403,29 +403,103 @@ public sealed class PatchSessionClient : IDisposable
         for (var k = 0; k < count; k++)
         {
             var entryOffset = ((firstSlot + k) % TraceCapacity) * TraceEntrySize;
-            var apiId = (uint)BitConverter.ToInt32(buffer, entryOffset);
-            if (apiId == 0 || apiId >= (uint)TraceApiNames.Length)
-                continue;
-            var reserved1 = (uint)BitConverter.ToInt32(buffer, entryOffset + 68);
-            var hasCallDepth = (reserved1 & 8) != 0;
-            var callerBase = BitConverter.ToInt64(buffer, entryOffset + 56);
-            result.Add(new TraceRawEntry(
-                TraceApiNames[apiId],
-                BitConverter.ToInt32(buffer, entryOffset + 24), BitConverter.ToInt32(buffer, entryOffset + 28),
-                BitConverter.ToInt32(buffer, entryOffset + 32), BitConverter.ToInt32(buffer, entryOffset + 36),
-                (uint)BitConverter.ToInt32(buffer, entryOffset + 40),
-                BitConverter.ToInt32(buffer, entryOffset + 44), BitConverter.ToInt32(buffer, entryOffset + 48),
-                callerBase,
-                (uint)BitConverter.ToInt32(buffer, entryOffset + 64),
-                (reserved1 >> 4) & 0x00FFFFFFu, (reserved1 & 1) != 0, "", (reserved1 & 2) != 0, (reserved1 & 4) != 0,
-                BitConverter.ToInt64(buffer, entryOffset + 8), BitConverter.ToInt64(buffer, entryOffset + 16),
-                BitConverter.ToInt64(buffer, entryOffset + 72), BitConverter.ToInt64(buffer, entryOffset + 80),
-                hasCallDepth ? (int)((reserved1 >> 28) & 0x0F) : 0, hasCallDepth,
-                (uint)BitConverter.ToInt32(buffer, entryOffset + 4),
-                ReadTraceText(buffer, entryOffset), (uint)BitConverter.ToInt32(buffer, entryOffset + 600),
-                BitConverter.ToUInt64(buffer, entryOffset + 608), BitConverter.ToUInt64(buffer, entryOffset + 616)));
+            var entry = DecodeTraceEntry(buffer, entryOffset);
+            if (entry is not null)
+                result.Add(entry);
         }
         return new TraceSnapshot(result, debug, head, total);
+    }
+
+    // Декодер одной записи кольца (общая часть снимка и live-читателя).
+    // Возвращает null для пустого/неизвестного apiId — такой слот просто
+    // пропускается (он мог быть переиспользован или ещё не заполнен).
+    internal static TraceRawEntry? DecodeTraceEntry(byte[] buffer, int entryOffset)
+    {
+        if (buffer.Length < entryOffset + TraceEntrySize)
+            return null;
+        var apiId = (uint)BitConverter.ToInt32(buffer, entryOffset);
+        if (apiId == 0 || apiId >= (uint)TraceApiNames.Length)
+            return null;
+        var reserved1 = (uint)BitConverter.ToInt32(buffer, entryOffset + 68);
+        var hasCallDepth = (reserved1 & 8) != 0;
+        var callerBase = BitConverter.ToInt64(buffer, entryOffset + 56);
+        return new TraceRawEntry(
+            TraceApiNames[apiId],
+            BitConverter.ToInt32(buffer, entryOffset + 24), BitConverter.ToInt32(buffer, entryOffset + 28),
+            BitConverter.ToInt32(buffer, entryOffset + 32), BitConverter.ToInt32(buffer, entryOffset + 36),
+            (uint)BitConverter.ToInt32(buffer, entryOffset + 40),
+            BitConverter.ToInt32(buffer, entryOffset + 44), BitConverter.ToInt32(buffer, entryOffset + 48),
+            callerBase,
+            (uint)BitConverter.ToInt32(buffer, entryOffset + 64),
+            (reserved1 >> 4) & 0x00FFFFFFu, (reserved1 & 1) != 0, "", (reserved1 & 2) != 0, (reserved1 & 4) != 0,
+            BitConverter.ToInt64(buffer, entryOffset + 8), BitConverter.ToInt64(buffer, entryOffset + 16),
+            BitConverter.ToInt64(buffer, entryOffset + 72), BitConverter.ToInt64(buffer, entryOffset + 80),
+            hasCallDepth ? (int)((reserved1 >> 28) & 0x0F) : 0, hasCallDepth,
+            (uint)BitConverter.ToInt32(buffer, entryOffset + 4),
+            ReadTraceText(buffer, entryOffset), (uint)BitConverter.ToInt32(buffer, entryOffset + 600),
+            BitConverter.ToUInt64(buffer, entryOffset + 608), BitConverter.ToUInt64(buffer, entryOffset + 616));
+    }
+
+    // Live-читатель: прочитать `count` записей, начиная с порядкового номера
+    // `firstSeq` (0 — первая запись кольца). Слот — firstSeq % capacity.
+    // Безопасно во время записи: вызывающий гарантирует, что firstSeq + count
+    // не превышает traceCount (запись с номером < traceCount уже видна
+    // целиком, потому что traceCount инкрементируется последней).
+    public IReadOnlyList<TraceRawEntry> ReadTraceEntries(long firstSeq, int count)
+    {
+        if (count <= 0 || _view == IntPtr.Zero)
+            return Array.Empty<TraceRawEntry>();
+        var result = new List<TraceRawEntry>(count);
+        var buffer = new byte[TraceEntrySize];
+        for (var k = 0; k < count; k++)
+        {
+            var seq = firstSeq + k;
+            if (seq < 0)
+                continue;
+            var slot = (int)(seq % TraceCapacity);
+            Marshal.Copy(IntPtr.Add(_view, OffTrace + slot * TraceEntrySize), buffer, 0, TraceEntrySize);
+            var entry = DecodeTraceEntry(buffer, 0);
+            if (entry is not null)
+                result.Add(entry);
+        }
+        return result;
+    }
+
+    // Ожидание тишины курсоров кольца (сброс/стоп записи без гонки с
+    // детуром, успевшим пройти проверку RecordingNow до выключения флага).
+    public void WaitForRingQuiet(int quietMs = 30, int timeoutMs = 1000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        var head = TraceHeadRaw;
+        var total = TraceCountRaw;
+        var lastChange = Environment.TickCount64;
+        while (Environment.TickCount64 < deadline)
+        {
+            Thread.Sleep(5);
+            var nextHead = TraceHeadRaw;
+            var nextTotal = TraceCountRaw;
+            if (nextHead != head || nextTotal != total)
+            {
+                head = nextHead;
+                total = nextTotal;
+                lastChange = Environment.TickCount64;
+            }
+            else if (Environment.TickCount64 - lastChange >= quietMs)
+                return;
+        }
+    }
+
+    // Жив ли процесс цели (для авто-деактивации live-сессии).
+    public bool IsTargetAlive()
+    {
+        try
+        {
+            return !string.IsNullOrEmpty(WindowProbe.ProcessExeOf(_pid));
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     // v3: текст текстового API — wchar_t text[256] по смещению 88 записи;

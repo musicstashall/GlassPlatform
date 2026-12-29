@@ -76,7 +76,7 @@ public sealed partial class MainWindow : Window
             CommandSaveButton.Label = T("Command_Save");
             CommandApplyButton.Label = T("Command_Apply");
             TraceSearchHintText.Text = T("Trace_SearchHotHint");
-            TraceButton.Content = T("Btn_Trace");
+            UpdateTraceButtonState();
             if (TraceSearchBox is not null)
             {
                 TraceSearchBox.PlaceholderText = T("Trace_SearchHint");
@@ -200,7 +200,7 @@ public sealed partial class MainWindow : Window
         SelectNodeForEditing(info, _treeNodes.TryGetValue(info.Hwnd, out var tn) ? tn.Content as WindowNode : null);
         StatusText.Text = F("Status_LockedFormat", info.DisplayName);
         StudioLog.Info($"tree built: root={(_treeRoot?.ClassName ?? "")} nodes={(_treeRoot is null ? 0 : CountNodes(_treeRoot))}");
-        if (_autoProbe)
+        if (_autoProbe && !IsCustomMode)
             _ = RunTraceAsync();
         else
             StudioLog.Info("auto probe off: tree only; trace on demand via Collect API trace");

@@ -332,17 +332,72 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <Grid HorizontalAlignment="Stretch" Margin="0,0,0,6">
+                        <Grid HorizontalAlignment="Stretch" Margin="0,0,0,6" ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="LogTitleText" Style="{StaticResource SectionTitleStyle}" />
-                            <TextBlock x:Name="TraceSearchHintText" Grid.Column="1" Style="{StaticResource HintStyle}" HorizontalAlignment="Right" TextWrapping="NoWrap" Margin="16,0,0,0" VerticalAlignment="Center" Text="Для поиска нажмите Ctrl+F" />
+                            <TextBlock x:Name="LogTitleText" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TraceCaptureStatusText" Grid.Column="1" Style="{StaticResource HintStyle}" VerticalAlignment="Center" TextWrapping="NoWrap" Visibility="Collapsed" />
+                            <TextBlock x:Name="TraceSearchHintText" Grid.Column="2" Style="{StaticResource HintStyle}" HorizontalAlignment="Right" TextWrapping="NoWrap" VerticalAlignment="Center" Text="Для поиска нажмите Ctrl+F" />
+                            <!-- Вид трассы: сдвоенные переключатели как в выборе продуктов GlassSetup -->
+                            <Border x:Name="TraceViewSwitch" Grid.Column="3" CornerRadius="6" BorderThickness="1" Padding="1"
+                                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="1">
+                                    <ToggleButton x:Name="TraceViewFlatToggle" Click="TraceViewToggle_Click" Padding="8,2" MinHeight="0" MinWidth="0"
+                                                  FontSize="12" CornerRadius="5" BorderThickness="0" />
+                                    <ToggleButton x:Name="TraceViewTreeToggle" Click="TraceViewToggle_Click" Padding="8,2" MinHeight="0" MinWidth="0"
+                                                  FontSize="12" CornerRadius="5" BorderThickness="0" />
+                                </StackPanel>
+                            </Border>
                         </Grid>
                         <local:ThreadTabHost x:Name="TraceThreadTabView" Grid.Row="1" Visibility="Collapsed"
                                  SelectionChanged="TraceThreadTabView_SelectionChanged"
                                  TabCloseRequested="TraceThreadTabView_TabCloseRequested" />
+                        <!-- Плоский живой список: строки добавляются без пересборки дерева -->
+                        <Grid x:Name="TraceFlatHost" Grid.Row="1" Visibility="Collapsed">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Grid Margin="8,0,8,4" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="64" />
+                                    <ColumnDefinition Width="110" />
+                                    <ColumnDefinition Width="200" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="90" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="#" Style="{StaticResource HintStyle}" />
+                                <TextBlock Grid.Column="1" Text="Time" Style="{StaticResource HintStyle}" />
+                                <TextBlock Grid.Column="2" Text="Caller" Style="{StaticResource HintStyle}" />
+                                <TextBlock Grid.Column="3" Text="API" Style="{StaticResource HintStyle}" />
+                                <TextBlock Grid.Column="4" Text="Thread" Style="{StaticResource HintStyle}" />
+                            </Grid>
+                            <ListView x:Name="TraceFlatList" Grid.Row="1" SelectionMode="Single"
+                                      SelectionChanged="TraceFlatList_SelectionChanged" BorderThickness="0" Padding="0">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnSpacing="8" Padding="8,2">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="64" />
+                                                <ColumnDefinition Width="110" />
+                                                <ColumnDefinition Width="200" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="90" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{Binding NumberText}" Style="{StaticResource MonoStyle}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="1" Text="{Binding TimeText}" Style="{StaticResource MonoStyle}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="2" Text="{Binding Caller}" Style="{StaticResource MonoStyle}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="3" Text="{Binding ApiText}" Style="{StaticResource MonoStyle}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="4" Text="{Binding ThreadText}" Style="{StaticResource MonoStyle}" TextTrimming="CharacterEllipsis" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </Grid>
                             <Border x:Name="TraceSearchBar" Visibility="Collapsed" CornerRadius="8" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0" Canvas.ZIndex="1"
                                     Padding="8" Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
                                     BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1"
@@ -474,6 +529,7 @@
                                             <ComboBoxItem Content="Hover" />
                                             <ComboBoxItem Content="Scroll" />
                                             <ComboBoxItem Content="Select" />
+                                            <ComboBoxItem Content="Custom" />
                                         </ComboBox>
                                     </Grid>
                                     <Border x:Name="TraceStimulusHintPlate" Background="#207A8699"
@@ -504,7 +560,10 @@
                                                    ValueChanged="ActivateWindowDwell_ValueChanged" />
                                     </Grid>
                                     <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="0,2,0,0" />
-                                    <Button x:Name="TraceButton" HorizontalAlignment="Right" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" MinWidth="150" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                                        <Button x:Name="TraceCustomDeactivateButton" Click="TraceCustomDeactivate_Click" Visibility="Collapsed" MinWidth="120" />
+                                        <Button x:Name="TraceButton" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" MinWidth="150" />
+                                    </StackPanel>
                                 </StackPanel>
                                 <StackPanel x:Name="HookBlockedPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" Visibility="Collapsed">
                                     <TextBlock x:Name="HookBlockedText" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="280" />

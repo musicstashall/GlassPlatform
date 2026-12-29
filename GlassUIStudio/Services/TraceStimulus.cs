@@ -9,6 +9,8 @@ public enum TraceStimulusMode
     Hover = 1,
     Scroll = 2,
     Select = 3,
+    // Ручной зонд: без стимуляции, запись кнопками старта/стопа (ProbeTraceClient.Activate*/Capture*).
+    Custom = 4,
 }
 
 // Синтетические стимулы отрисовки (ховер/скролл) для записи трассы без

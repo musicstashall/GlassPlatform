@@ -344,6 +344,8 @@ public sealed partial class MainWindow : Window
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        // Живой читатель ручного зонда отпускаем до фоновой выгрузки.
+        CustomShutdownForClose();
         // Выгрузка зонда при закрытии студии может занимать секунды
         // (ожидание _gate + снятие GlassCore.dll из цели): отменяем
         // закрытие, показываем шторку «Завершение работы...» (клики по

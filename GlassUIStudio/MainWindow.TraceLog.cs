@@ -1129,6 +1129,9 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"trace log projection built raw={raw.Count} ms={projectionWatch.ElapsedMilliseconds}");
         SetTraceAnalysisProgress(92);
         var applyWatch = System.Diagnostics.Stopwatch.StartNew();
+        // Дерево построено по этой трассе: вид — дерево, повторная сборка не нужна.
+        _traceView = TraceViewKind.Tree;
+        _treeRawBuilt = raw;
         ApplyTraceLogProjection(projection);
         _currentTraceRaw = raw;
         StudioLog.Info($"trace log applied ms={applyWatch.ElapsedMilliseconds}");
@@ -1769,5 +1772,5 @@ public sealed partial class MainWindow : Window
     }
 
     private bool HasTraceSnapshot() =>
-        TraceThreads.Any(thread => thread.Rows.Count > 0);
+        TraceThreads.Any(thread => thread.Rows.Count > 0) || _flatTraceRows.Count > 0;
 }
