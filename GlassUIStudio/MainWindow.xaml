@@ -68,7 +68,8 @@
                 <ScrollViewer Grid.Row="0" Tag="FlatHeaderScroll"
                               HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden"
                               VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
-                    <Border Margin="0" CornerRadius="4,4,0,0" Padding="0" Width="{x:Bind ContentWidth, Mode=OneWay}"
+                    <!-- MinWidth, как у строк и заголовка дерева: при широком списке заголовок растягивается вместе со строками. -->
+                    <Border Margin="0" CornerRadius="4,4,0,0" Padding="0" MinWidth="{x:Bind ContentWidth, Mode=OneWay}"
                                     Background="{ThemeResource SubtleFillColorSecondaryBrush}">
                                 <!-- Высота заголовка = высоте строки плоского списка (28). -->
                                 <Grid Tag="FlatHeaderGrid" Height="28" MinHeight="28">

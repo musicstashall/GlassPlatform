@@ -375,7 +375,7 @@ public sealed partial class MainWindow
             return "view=none";
         var inner = FindVisualDescendant<ScrollViewer>(view);
         var innerText = inner is null ? "none" : $"{inner.ScrollableHeight:0}/{inner.ActualHeight:0}";
-        var offsetText = inner is null ? "none" : $"{inner.VerticalOffset:0}";
+        var offsetText = inner is null ? "none" : $"{inner.VerticalOffset:0} h={inner.HorizontalOffset:0}";
         return $"view items={view.Items.Count} w={view.ActualWidth:0} h={view.ActualHeight:0} " +
                $"vis={view.Visibility} inner={innerText} off={offsetText}";
     }
