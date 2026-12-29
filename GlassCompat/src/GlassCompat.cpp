@@ -534,18 +534,40 @@ namespace
             pid, Shared::InjectProcessMap::DiagLoader, false);
     }
 
+    // S6: mode-hint хоста через параметр bootstrap-потока (param = mode+1;
+    // 0/nullptr = hint нет). Пишет GlassCompat_RemoteBootstrap, потребляет
+    // первый ReadModeFromRegistry (exchange в -1 — одноразово).
+    std::atomic<int> g_bootstrapModeHint{-1};
+
     // Читает режим из реестра (AttachList), используя имя текущего exe.
     // Заменяет старый ReadModeForPid, который зависел от GlassPlatform.
     static Shared::InjectionMode ReadModeFromRegistry()
     {
         static GlassOnce s_initFlag;
-        GlassCallOnce(s_initFlag, []() { AttachList::Initialize(); });
-
+        const ULONGLONG tInit0 = GetTickCount64();
         std::wstring processName = GetProcessNameLower();
+
+        // S6: чтение реестра (RegEnum в AppContainer — сотни мс) пропускается
+        // ТОЛЬКО если hint совпал со встроенным дефолтом этого exe: результат
+        // побитово тот же, что дал бы полный путь. Иначе — штатный путь ниже.
+        const int hint = g_bootstrapModeHint.exchange(-1, std::memory_order_acq_rel);
+        if (hint >= 0 && hint <= 2)
+        {
+            const Shared::InjectionMode hintMode = static_cast<Shared::InjectionMode>(hint);
+            if (hintMode == AttachList::BuiltinDefaultMode(processName))
+            {
+                DebugLog(L"[GlassCompat][Core] ReadModeFromRegistry: process=%s mode=%u initMs=0 hint=1",
+                    processName.c_str(), static_cast<DWORD>(hintMode));
+                return hintMode;
+            }
+        }
+
+        GlassCallOnce(s_initFlag, []() { AttachList::Initialize(); });
         Shared::InjectionMode mode = AttachList::GetProcessMode(processName);
 
-        DebugLog(L"[GlassCompat][Core] ReadModeFromRegistry: process=%s mode=%u",
-            processName.c_str(), static_cast<DWORD>(mode));
+        DebugLog(L"[GlassCompat][Core] ReadModeFromRegistry: process=%s mode=%u initMs=%llu hint=%d",
+            processName.c_str(), static_cast<DWORD>(mode),
+            static_cast<unsigned long long>(GetTickCount64() - tInit0), hint);
 
         return mode;
     }
@@ -4249,13 +4271,20 @@ __declspec(dllexport) BOOL WINAPI GlassCompat_Initialize(HMODULE hModule)
 }
 
 extern "C"
-__declspec(dllexport) DWORD WINAPI GlassCompat_RemoteBootstrap(LPVOID)
+__declspec(dllexport) DWORD WINAPI GlassCompat_RemoteBootstrap(LPVOID param)
 {
     // DIAG (NC latency): таргет-тики bootstrap. Хост видит только tickCreate/
     // tickWaitDone; эта строка показывает, сколько занял Initialize в процессе.
     const ULONGLONG tBootEntry = GetTickCount64();
     g_bootEntryTickMs = tBootEntry;
     g_remoteLoadLibraryPin.store(true, std::memory_order_release);
+    // S6: hint режима от хоста (param = mode+1; nullptr/0 = нет hint — полный путь).
+    if (param != nullptr)
+    {
+        const int hintMode = static_cast<int>(reinterpret_cast<ULONG_PTR>(param)) - 1;
+        if (hintMode >= 0 && hintMode <= 2)
+            g_bootstrapModeHint.store(hintMode, std::memory_order_release);
+    }
 
     HMODULE hSelf = nullptr;
     GetModuleHandleExW(

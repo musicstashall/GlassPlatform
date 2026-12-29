@@ -277,7 +277,17 @@ Before the first patch `ShellSurfacePanelRegistry` gets property indices from `I
    order). ShellHost does not require PLM thaw. Post-load base resolution walks the
    remote PEB over the already-open process handle (single ms) instead of a Toolhelp
    module snapshot (~235 ms on cold SEH); any anomaly falls back to the snapshot
-   (`load ... res=1/0`).
+   (`load ... res=1/0`). Round F5/S5b/S4/S6: the PEB walk checks name length before
+   reading name buffers (F5 — the walk also used a broken `L'\\0'` terminator literal
+   and never matched, always falling back to the snapshot); `Begin` already-loaded
+   pre-check uses the PEB walk on the prep handle, with the Toolhelp snapshot only
+   as fallback on `OpenProcess` refusal or an anomalous walk (S5b, semantics 1:1);
+   bootstrap reuses the prep process handle instead of a second `OpenProcess` (S4);
+   the host passes its freshly-read `AttachList` mode as the bootstrap thread
+   parameter, and the target skips its `RegEnum` read only when the hint equals the
+   built-in default for that exe (S6). DIAG-4 timers: host `freeMs`/`proMs`/`openMs`
+   in the `load` line, target `ReadModeFromRegistry ... initMs`, WndCompat init
+   sub-phases `darkMs`/`hookMs`/`ctlMs`/`regMs`/`scanMs`.
 3. Bootstrap / DoInitialize: UICompat eager; **GlassCore skip**. DllMain starts the
    attach watcher on a starter thread outside the loader lock, so a cold SEH (~0.9 s
    watcher cost) returns from DllMain in ms while the watcher catches up in parallel;

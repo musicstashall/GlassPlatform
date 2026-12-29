@@ -11,6 +11,8 @@ class AttachList
 {
 public:
     static Shared::InjectionMode GetProcessMode(const std::wstring& exeName);
+    // Встроенный дефолт без реестра (fallback GetProcessMode). S6: сверка hint хоста.
+    static Shared::InjectionMode BuiltinDefaultMode(const std::wstring& exeName);
     static bool IsProcessAllowed(const std::wstring& exeName);
     static void Initialize();
     // Логирует все загруженные записи. Вызывать только в хост-процессе.

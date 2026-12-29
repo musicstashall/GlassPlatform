@@ -75,35 +75,48 @@ void AttachList::GetEntries(std::vector<std::pair<std::wstring, DWORD>>& out)
         out.emplace_back(name, raw);
 }
 
+Shared::InjectionMode AttachList::BuiltinDefaultMode(const std::wstring& exeName)
+{
+    const std::wstring key = Normalize(exeName);
+    if (key == L"logviewer.exe"
+        || key == L"shellexperiencehost.exe"
+        || key == L"shellhost.exe"
+        || key == L"startmenuexperiencehost.exe"
+        || key == L"searchhost.exe"
+        || key == L"searchapp.exe")
+    {
+        return Shared::InjectionMode::Full;
+    }
+    return Shared::InjectionMode::PopupOnly;
+}
+
 Shared::InjectionMode AttachList::GetProcessMode(const std::wstring& exeName)
 {
     std::wstring key = Normalize(exeName);
     auto it = m_allowList.find(key);
     if (it == m_allowList.end())
     {
+        const Shared::InjectionMode defMode = BuiltinDefaultMode(key);
         if (key == L"logviewer.exe")
         {
             DebugLog(DBG_IMPORTANT,
                 L"[GlassCompat][AttachList] %s -> Full (пилот: Tab/Toolbar/ListView в LogViewer)",
                 key.c_str());
-            return Shared::InjectionMode::Full;
         }
-        // UICompat CoreWindow hosts: нужен Full (Attach Special), не PopupOnly по умолчанию.
-        if (key == L"shellexperiencehost.exe"
-            || key == L"shellhost.exe"
-            || key == L"startmenuexperiencehost.exe"
-            || key == L"searchhost.exe"
-            || key == L"searchapp.exe")
+        else if (defMode == Shared::InjectionMode::Full)
         {
+            // UICompat CoreWindow hosts: нужен Full (Attach Special), не PopupOnly по умолчанию.
             DebugLog(DBG_IMPORTANT,
                 L"[GlassCompat][AttachList] %s -> Full (UICompat CoreWindow host)",
                 key.c_str());
-            return Shared::InjectionMode::Full;
         }
-        DebugLog(DBG_NORMAL,
-            L"[GlassCompat][AttachList] %s -> default PopupOnly",
-            key.c_str());
-        return Shared::InjectionMode::PopupOnly;
+        else
+        {
+            DebugLog(DBG_NORMAL,
+                L"[GlassCompat][AttachList] %s -> default PopupOnly",
+                key.c_str());
+        }
+        return defMode;
     }
 
     DWORD raw = it->second;
