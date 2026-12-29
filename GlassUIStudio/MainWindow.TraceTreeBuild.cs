@@ -16,6 +16,8 @@ public sealed partial class MainWindow
     private sealed record TraceTreeBuildRun(CancellationTokenSource Cts, TraceThreadLogViewModel Thread);
 
     private readonly Dictionary<TreeView, TraceTreeBuildRun> _traceTreeBuilds = [];
+    // Дерево уже построено для этой трассы: повторные запросы Loaded/DataContext пропускаются.
+    private readonly Dictionary<TreeView, TraceThreadLogViewModel> _traceTreeBuiltFor = [];
     private int _traceTreeBuildDone;
     private int _traceTreeBuildTotal;
     private Stopwatch _traceTreeBuildWatch = new();
@@ -35,6 +37,7 @@ public sealed partial class MainWindow
 
     private void CancelAllTraceTreeBuilds()
     {
+        _traceTreeBuiltFor.Clear();
         foreach (var tree in _traceTreeBuilds.Keys.ToList())
             CancelTraceTreeBuild(tree);
     }
@@ -60,19 +63,24 @@ public sealed partial class MainWindow
             row.AnimationOpacity = 1;
         }
         tree.RootNodes.Clear();
+        var roots = new List<TreeViewNode>(thread.RootRows.Count);
         _traceTreeBuildDone = 0;
         _traceTreeBuildTotal = Math.Max(1, thread.Rows.Count);
         _traceTreeBuildWatch = Stopwatch.StartNew();
         var watch = _traceTreeBuildWatch;
         try
         {
+            // Узлы строятся вне дерева (оно пустое и не раскладывается), поэтому
+            // порции не вызывают раскладку TreeView. Корни добавляются разом ниже.
             foreach (var root in thread.RootRows.ToList())
             {
                 cts.Token.ThrowIfCancellationRequested();
-                var node = await BuildTraceNativeNodeSlicedAsync(root, cts.Token, onProgress);
-                cts.Token.ThrowIfCancellationRequested();
-                tree.RootNodes.Add(node);
+                roots.Add(await BuildTraceNativeNodeSlicedAsync(root, cts.Token, onProgress));
             }
+            cts.Token.ThrowIfCancellationRequested();
+            foreach (var node in roots)
+                tree.RootNodes.Add(node);
+            _traceTreeBuiltFor[tree] = thread;
         }
         catch (OperationCanceledException)
         {

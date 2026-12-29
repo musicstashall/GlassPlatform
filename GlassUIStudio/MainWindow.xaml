@@ -542,18 +542,21 @@
                                    TextWrapping="Wrap" TextAlignment="Center"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Visibility="Visible" IsHitTestVisible="False" />
-                        <!-- Шторка только на карточке «Снимок трассы»: перестройка вида дерева/списка.
-                             Полноэкранная TraceAnalysisOverlay для этого не используется. -->
-                        <Border x:Name="TraceViewOverlay" Grid.Row="0" Grid.RowSpan="2" CornerRadius="8"
+                        <!-- Шторка карточки «Снимок трассы»: сбор трассы в автоматическом режиме
+                             и перестройка вида дерева/списка. Непрозрачная заливка общая
+                             со шторками студии (ApplyBusyOverlayFills): под ней ничего не видно. -->
+                        <Border x:Name="TraceAnalysisOverlay" Grid.Row="0" Grid.RowSpan="2" CornerRadius="8"
                                 Canvas.ZIndex="10" IsHitTestVisible="True" Visibility="Collapsed">
                             <Grid>
-                                <Rectangle Fill="{ThemeResource LayerFillColorDefaultBrush}" Opacity="0.78" />
+                                <!-- Маскирующая кисть: непрозрачный слой темы, под ним ничего не видно. -->
+                                <Rectangle x:Name="TraceAnalysisMaskFill" Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                                <Rectangle x:Name="TraceAnalysisShroudFill" Fill="{ThemeResource LayerFillColorDefaultBrush}" Opacity="0.78" />
                                 <StackPanel Width="260" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
-                                    <ProgressRing x:Name="TraceViewProgressRing" Width="40" Height="40"
+                                    <ProgressRing x:Name="TraceAnalysisProgressRing" Width="40" Height="40"
                                                   HorizontalAlignment="Center" IsActive="False" />
-                                    <ProgressBar x:Name="TraceViewProgressBar" Width="220" Height="4"
+                                    <ProgressBar x:Name="TraceAnalysisProgressBar" Width="220" Height="4"
                                                  Minimum="0" Maximum="100" Value="0" IsIndeterminate="False" />
-                                    <TextBlock x:Name="TraceViewProgressText" Style="{StaticResource HintStyle}"
+                                    <TextBlock x:Name="TraceAnalysisProgressText" Style="{StaticResource HintStyle}"
                                                TextAlignment="Center" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Grid>
@@ -797,22 +800,6 @@
                 Background="{ThemeResource LayerFillColorDefaultBrush}">
             <TextBlock x:Name="StatusText" Style="{StaticResource HintStyle}" />
         </Border>
-
-        <!-- Full-window busy shroud used while a trace snapshot is captured and
-             its API call list is analyzed. It is last in Z-order and blocks
-             repeated trace requests while the worker is busy. -->
-        <Grid x:Name="TraceAnalysisOverlay" Grid.Row="0" Grid.RowSpan="4"
-              Canvas.ZIndex="100" Background="Transparent" IsHitTestVisible="True" Visibility="Collapsed">
-            <Rectangle x:Name="TraceAnalysisShroudFill" Fill="{ThemeResource LayerFillColorDefaultBrush}" Opacity="0.78" />
-            <StackPanel Width="320" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
-                <ProgressRing x:Name="TraceAnalysisProgressRing" Width="48" Height="48"
-                              HorizontalAlignment="Center" IsActive="True" />
-                <ProgressBar x:Name="TraceAnalysisProgressBar" Width="280" Height="4"
-                             Minimum="0" Maximum="100" Value="0" IsIndeterminate="False" />
-                <TextBlock x:Name="TraceAnalysisProgressText" Style="{StaticResource HintStyle}"
-                           TextAlignment="Center" TextWrapping="Wrap" />
-            </StackPanel>
-        </Grid>
 
         <!-- Shutdown shroud: covers the window while the probe is unloaded
              during studio close (can take seconds), blocking input until

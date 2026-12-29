@@ -789,7 +789,7 @@ public sealed partial class MainWindow
         }
         _traceAnalysisRunning = true;
         UpdateTraceButtonState();
-        ShowTraceViewOverlay(T("Trace_ViewRebuilding"));
+        ShowTraceAnalysisOverlay(T("Trace_ViewRebuilding"));
         IProgress<double> progress = new Progress<double>(ReportTraceViewProgress);
         progress.Report(0);
         try
@@ -821,7 +821,7 @@ public sealed partial class MainWindow
         }
         finally
         {
-            HideTraceViewOverlay();
+            HideTraceAnalysisOverlay();
             _traceAnalysisRunning = false;
             ApplyTraceViewVisibility();
             StudioLog.Info($"trace view={_traceView} flatThreads={_flatThreads.Count} flatRows={_flatTotal} " +
@@ -830,33 +830,9 @@ public sealed partial class MainWindow
         }
     }
 
-    // Шторка карточки «Снимок трассы» (не полноэкранная): только на время
-    // перестройки вида. Показ/скрытие — из UI-потока.
-    private void ShowTraceViewOverlay(string text)
-    {
-        if (TraceViewOverlay is null)
-            return;
-        TraceViewProgressBar.Value = 0;
-        TraceViewProgressText.Text = text;
-        TraceViewProgressRing.IsActive = true;
-        TraceViewOverlay.Visibility = Visibility.Visible;
-    }
-
-    // Доля работы (0..1) -> только полоска; текст вида не меняется.
-    private void ReportTraceViewProgress(double fraction)
-    {
-        if (TraceViewProgressBar is null)
-            return;
-        TraceViewProgressBar.Value = Math.Clamp(fraction, 0, 1) * 100;
-    }
-
-    private void HideTraceViewOverlay()
-    {
-        if (TraceViewOverlay is null)
-            return;
-        TraceViewProgressRing.IsActive = false;
-        TraceViewOverlay.Visibility = Visibility.Collapsed;
-    }
+    // Доля работы (0..1) -> полоска общей шторки карточки; текст не меняется.
+    private void ReportTraceViewProgress(double fraction) =>
+        SetTraceAnalysisProgress(Math.Clamp(fraction, 0, 1) * 100);
 
     // Дерево материализуется асинхронно: TreeView появляется на проходе
     // раскладки, узлы строятся по Loaded/LayoutUpdated с низким приоритетом.

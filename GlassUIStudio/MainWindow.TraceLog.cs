@@ -1760,6 +1760,9 @@ public sealed partial class MainWindow : Window
                 // Уже строится для этой трассы — не перезапускаем (иначе отменяется чужая сборка).
                 if (IsTraceTreeBuildingFor(tree, thread))
                     return;
+                if (ReferenceEquals(_traceTreeBuiltFor.GetValueOrDefault(tree), thread) &&
+                    tree.RootNodes.Count == thread.RootRows.Count)
+                    return;
                 ConfigureTraceLogHorizontalScroll(tree);
                 _ = RebuildTraceTreeChunkedAsync(tree, thread);
             });
