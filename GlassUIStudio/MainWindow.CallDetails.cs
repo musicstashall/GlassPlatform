@@ -305,6 +305,8 @@ public sealed partial class MainWindow : Window
         var showList = hasSnapshot || _customCapturing;
         TraceEmptyText.Visibility = showList ? Visibility.Collapsed : Visibility.Visible;
         TraceThreadTabView.Visibility = hasSnapshot && _traceView == TraceViewKind.Tree ? Visibility.Visible : Visibility.Collapsed;
+        // Во время записи вкладки нельзя закрыть (трасса потока собирается).
+        TraceThreadTabView.AllowTabClose = !_customCapturing;
         if (TraceFlatHost is not null)
             TraceFlatHost.Visibility = showList && _traceView == TraceViewKind.Flat ? Visibility.Visible : Visibility.Collapsed;
         CallCard.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;

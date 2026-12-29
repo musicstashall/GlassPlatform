@@ -103,8 +103,20 @@ public sealed partial class ThreadTabHost : UserControl
             SetSelectedIndex(tabStrip.SelectedIndex, raiseEvent: true);
     }
 
+    // Во время записи закрытие вкладки недопустимо: кнопка скрыта, и запрос отбрасывается.
+    public static readonly DependencyProperty AllowTabCloseProperty = DependencyProperty.Register(
+        nameof(AllowTabClose), typeof(bool), typeof(ThreadTabHost), new PropertyMetadata(true));
+
+    public bool AllowTabClose
+    {
+        get => (bool)GetValue(AllowTabCloseProperty);
+        set => SetValue(AllowTabCloseProperty, value);
+    }
+
     private void TabStrip_TabCloseRequested(object sender, TabViewTabCloseRequestedEventArgs e)
     {
+        if (!AllowTabClose)
+            return;
         var thread = e.Item as TraceThreadLogViewModel
                      ?? e.Tab.Tag as TraceThreadLogViewModel;
         if (thread is not null)
