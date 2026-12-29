@@ -85,10 +85,9 @@ Crash-dump report generation and Windows Notification Center integration are opt
 | `CrashReportIncludeModules` | `DWORD` | `1` | Includes loaded modules and PDB RSDS identifiers in crash reports. |
 | `CrashReportIncludeExtendedContext` | `DWORD` | `1` | Includes `MINIDUMP_USER_STREAM` `0x474C0001` (`GlassCrashSnapshotV1`), CrashGuard breadcrumbs when available, unloaded modules, hook/overlay hints, `.managed.log`, and raw stack `CALL` candidates. |
 | `CrashReportRedactUserPaths` | `DWORD` | `1` | Redacts `%USERPROFILE%` and `\Users\<name>\` segments in generated reports. |
-| `WindowsNotificationsEnabled` | `DWORD` | `0` | Enables Windows Notification Center toast notifications for auto-generated crash reports and pending product updates (`GlassPlatform`, `OpenGlass`, `SecureUxTheme`), and allows `HostCrashAutoReport` to trigger background update checks according to `UpdateCheckInterval`. |
-| `GlassUpdateNotifiedVersion` | `REG_SZ` | — | Last pending `GlassPlatform` version already notified via Windows toast. |
-| `OpenGlassUpdateNotifiedVersion` | `REG_SZ` | — | Last pending `OpenGlass` update identity already notified via Windows toast. |
-| `SecureUxThemeUpdateNotifiedVersion` | `REG_SZ` | — | Last pending `SecureUxTheme` version already notified via Windows toast. |
+| `WindowsNotificationsEnabled` | `DWORD` | `0` | Enables Windows Notification Center toast notifications for auto-generated crash reports and pending product updates (`GlassPlatform`, `OpenGlass`, `SecureUxTheme`). Background update checks are scheduled by `UpdateCheckInterval` independently of this switch. |
+
+The legacy `*UpdateNotifiedVersion` values are no longer used — toasts repeat at every check until the user dismisses them — and are deleted by startup cleanup.
 
 Enabling `CrashReportEnabled` in GlassSettings initializes missing child values to `1` and preserves explicit `0` and `1` values. The native host independently defaults a missing `CrashReportAutoGenerate` to `1` only when the master is enabled. Windows notifications remain a separate opt-in.
 

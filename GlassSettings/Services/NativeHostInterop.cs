@@ -145,6 +145,21 @@ public static partial class NativeHostInterop
         return !string.IsNullOrWhiteSpace(fullPath);
     }
 
+    // Маски продуктов единой проверки обновлений в Native (GlassSettings_RunUpdateCheck).
+    public const uint UpdateProductGlass = 1u << 0;
+    public const uint UpdateProductOpenGlass = 1u << 1;
+    public const uint UpdateProductSecureUxTheme = 1u << 2;
+    public const uint UpdateProductAll = UpdateProductGlass | UpdateProductOpenGlass | UpdateProductSecureUxTheme;
+
+    /// <summary>
+    /// Проверка обновлений в GlassSettings.Native (WinHTTP, каталоги, запись pending).
+    /// Хост платформы вызывает тот же механизм через rundll32; этот процесс не показывает
+    /// тосты сам (allowNotifyLaunch=false) — вызывающий координатор показывает их после возврата.
+    /// Расписание и битность продуктов решает Native.
+    /// </summary>
+    public static bool RunUpdateCheck(bool force, uint productMask) =>
+        Native_RunUpdateCheck(force, false, productMask);
+
     [DllImport(Dll, EntryPoint = "GlassSettings_IsShellExtensionRegistered")]
     private static extern bool Native_IsShellExtensionRegistered();
 
@@ -222,4 +237,7 @@ public static partial class NativeHostInterop
 
     [DllImport(Dll, EntryPoint = "GlassSettings_CanShowTextVisualTuningDialog")]
     private static extern bool Native_CanShowTextVisualTuningDialog();
+
+    [DllImport(Dll, EntryPoint = "GlassSettings_RunUpdateCheck")]
+    private static extern bool Native_RunUpdateCheck(bool force, bool allowNotifyLaunch, uint productMask);
 }

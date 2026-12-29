@@ -17,18 +17,23 @@ for page in ('HomePage', 'SystemPage'):
 for language in ('ru-RU', 'en-US'):
     resources = ET.fromstring(read(f'GlassSettings/Strings/{language}/Resources.resw'))
     assert resources.find("data[@name='Home_UpdateCheckOffline']") is None
-assert 'if (check.Kind != GlassCatalogCheckKind.Ready)\n            return;' in coordinator
-assert 'if (!check.Reached)\n            return;' in coordinator
-assert '[UpdateCheck]' in glass and '[UpdateCheck]' in og
-assert 'Glass catalog HTTP {0}' in glass and 'schema is unsupported' in glass
-assert 'catch (JsonException error)' in glass
-assert 'OpenGlass releases HTTP {0}' in og
-assert 'ReadUpdateCheckUtc(GlassUpdateLastCheckUtcValue)' in registry
-assert 'ReadUpdateCheckUtc(OpenGlassUpdateLastCheckUtcValue)' in common
-assert 'DateTime.TryParseExact(text, "O"' in registry
-assert 'DateTimeStyles.RoundtripKind' in registry
-assert 'utc.ToUniversalTime().ToString("O"' in registry
-assert 'unchecked((uint)utc.ToFileTimeUtc())' not in registry + common
+# Сеть и каталоги живут в GlassSettings.Native: неудача не обновляет LastCheckUtc
+# и не стирает pending (следующий запуск повторит проверку), а coordinator
+# только делегирует проверку в Native и показывает тосты.
+native = read('GlassSettings/Native/UpdateCheckNative.cpp')
+assert 'GlassSettings_RunUpdateCheck' in native
+assert 'Glass catalog unreachable' in native and 'Glass catalog unreadable' in native
+assert 'OpenGlass releases unreachable' in native and 'OpenGlass releases schema: expected array' in native
+assert 'SecureUxTheme releases unreachable' in native and 'SecureUxTheme releases unsupported tag' in native
+assert 'NativeHostInterop.RunUpdateCheck' in coordinator
+assert 'TryFetchLatestAsync' not in coordinator and 'TryFetchChannelsAsync' not in coordinator
+state = read('GlassSettings/Core/Registry/GlassSettingsRegistry.UpdateCheckState.cs')
+# Миграций нет: прежние ISO-метки не читаются, единственный источник — структура.
+assert 'ReadUpdateCheckUtc' not in state and 'ReadUpdateCheckUtc' not in registry
+assert 'UpdateCheckState' in state and 'ToFileTimeUtc()' in state and 'FromFileTimeUtc' in state
+assert 'unchecked((uint)utc.ToFileTimeUtc())' not in registry + common + state
+assert 'LegacyStampKey' not in native and 'ParseLegacyOffersString' not in native
+assert 'WriteUpdateStamp' in native and 'UpdateCheckState' in native
 # Demonstrate the previous DWORD format could never retain a modern FILETIME.
 now = datetime(2026, 11, 15, tzinfo=timezone.utc)
 filetime = int((now - datetime(1601, 1, 1, tzinfo=timezone.utc)).total_seconds() * 10_000_000)

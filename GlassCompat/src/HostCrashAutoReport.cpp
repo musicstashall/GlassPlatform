@@ -1,5 +1,6 @@
 #include "CompatPch.h"
 #include "HostCrashAutoReport.h"
+#include "UpdateCheckState.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -235,11 +236,6 @@ namespace
         }
 
         return {};
-    }
-
-    [[nodiscard]] std::wstring ResolveGlassSettingsExePath()
-    {
-        return ResolveInstalledGlassPath(L"GlassSettings\\GlassSettings.exe", L"GlassSettings.exe");
     }
 
     [[nodiscard]] std::wstring ResolveGlassSettingsNativeDllPath()
@@ -526,48 +522,6 @@ namespace
         return FileTimeToU64(ft);
     }
 
-    bool LaunchGlassSettingsDetached(const std::wstring& exePath, const std::wstring& args) noexcept
-    {
-        if (exePath.empty())
-            return false;
-
-        try
-        {
-            std::wstring cmdLine = L"\"" + exePath + L"\" " + args;
-            std::vector<wchar_t> mutableCmd(cmdLine.begin(), cmdLine.end());
-            mutableCmd.push_back(L'\0');
-
-            STARTUPINFOW si{};
-            si.cb = sizeof(si);
-            si.dwFlags = STARTF_USESHOWWINDOW;
-            si.wShowWindow = SW_HIDE;
-
-            PROCESS_INFORMATION pi{};
-            const std::wstring workDir = ParentDirectory(exePath);
-            const BOOL ok = CreateProcessW(
-                exePath.c_str(),
-                mutableCmd.data(),
-                nullptr,
-                nullptr,
-                FALSE,
-                CREATE_NO_WINDOW | DETACHED_PROCESS,
-                nullptr,
-                workDir.empty() ? nullptr : workDir.c_str(),
-                &si,
-                &pi);
-            if (!ok)
-                return false;
-
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-            return true;
-        }
-        catch (...)
-        {
-            return false;
-        }
-    }
-
     // Сбор отчёта о падении выполняет GlassSettings.Native (бесэкранный вход
     // через rundll32), а НЕ GlassSettings.exe: exe — UI-приложение, его запуск
     // на каждый дамп давал всплывающие окна. Параметры — только через окружение
@@ -640,6 +594,61 @@ namespace
                      ok ? 1 : 0, static_cast<unsigned long>(createErr),
                      rundll.c_str(), nativeDllPath.c_str(), mutableCmd.data());
 #endif
+            if (!ok)
+                return false;
+
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            return true;
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
+
+    // Тихая проверка обновлений — тоже GlassSettings.Native через rundll32
+    // (без параметров и окружения: расписание и битность решает Native).
+    // rundll32 берётся из системного каталога этого процесса, поэтому x86-хост
+    // загружает x86 Native, x64-хост — x64.
+    bool LaunchNativeUpdateCheckDetached(const std::wstring& nativeDllPath) noexcept
+    {
+        if (nativeDllPath.empty())
+            return false;
+
+        try
+        {
+            wchar_t sysDir[MAX_PATH]{};
+            const DWORD n = GetSystemDirectoryW(sysDir, MAX_PATH);
+            if (n == 0 || n >= MAX_PATH)
+                return false;
+            const std::wstring rundll = std::wstring(sysDir, n) + L"\\rundll32.exe";
+            if (!IsExistingFile(rundll))
+                return false;
+
+            std::wstring cmdLine = L"\"" + rundll + L"\" \"" + nativeDllPath +
+                L",GlassSettings_CheckUpdatesSilentRundll\"";
+            std::vector<wchar_t> mutableCmd(cmdLine.begin(), cmdLine.end());
+            mutableCmd.push_back(L'\0');
+
+            STARTUPINFOW si{};
+            si.cb = sizeof(si);
+            si.dwFlags = STARTF_USESHOWWINDOW;
+            si.wShowWindow = SW_HIDE;
+
+            PROCESS_INFORMATION pi{};
+            const std::wstring workDir = ParentDirectory(nativeDllPath);
+            const BOOL ok = CreateProcessW(
+                rundll.c_str(),
+                mutableCmd.data(),
+                nullptr,
+                nullptr,
+                FALSE,
+                CREATE_NO_WINDOW | DETACHED_PROCESS,
+                nullptr,
+                workDir.empty() ? nullptr : workDir.c_str(),
+                &si,
+                &pi);
             if (!ok)
                 return false;
 
@@ -1105,29 +1114,32 @@ namespace
         }
     }
 
-    [[nodiscard]] bool TryParseIsoUtcToFileTime(const std::wstring& iso, ULONGLONG& outFt) noexcept
+    // Метки последней проверки из консолидированной структуры UpdateCheckState
+    // (REG_BINARY 32 байта: версия u32, флаги u32, три FILETIME-метки с offset 8/16/24:
+    // Glass/OpenGlass/SecureUxTheme). Структуры нет — возвращаем false, и вызывающий
+    // считает проверку просроченной: Native мигрирует метки из прежних ISO-ключей
+    // и сам решает по расписанию.
+    [[nodiscard]] bool ReadUpdateCheckStamps(ULONGLONG& glassFt, ULONGLONG& openGlassFt, ULONGLONG& secureUxFt) noexcept
     {
-        outFt = 0;
-        if (iso.size() < 19)
+        glassFt = openGlassFt = secureUxFt = 0;
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, kSettingsKeyPath, 0, KEY_READ, &hKey) != ERROR_SUCCESS)
+            return false;
+        BYTE buffer[32]{};
+        DWORD cb = sizeof(buffer);
+        DWORD type = 0;
+        const LSTATUS st = RegQueryValueExW(hKey, L"UpdateCheckState", nullptr, &type, buffer, &cb);
+        RegCloseKey(hKey);
+        if (st != ERROR_SUCCESS || type != REG_BINARY || cb < sizeof(buffer))
             return false;
 
-        unsigned year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
-        if (swscanf_s(iso.c_str(), L"%u-%u-%uT%u:%u:%u", &year, &month, &day, &hour, &minute, &second) != 6)
+        Shared::UpdateCheckState::State state;
+        if (!Shared::UpdateCheckState::TryParse(buffer, cb, state))
             return false;
 
-        SYSTEMTIME st{};
-        st.wYear = static_cast<WORD>(year);
-        st.wMonth = static_cast<WORD>(month);
-        st.wDay = static_cast<WORD>(day);
-        st.wHour = static_cast<WORD>(hour);
-        st.wMinute = static_cast<WORD>(minute);
-        st.wSecond = static_cast<WORD>(second);
-
-        FILETIME ft{};
-        if (!SystemTimeToFileTime(&st, &ft))
-            return false;
-
-        outFt = FileTimeToU64(ft);
+        glassFt = static_cast<ULONGLONG>(state.stamps[Shared::UpdateCheckState::StampGlass]);
+        openGlassFt = static_cast<ULONGLONG>(state.stamps[Shared::UpdateCheckState::StampOpenGlass]);
+        secureUxFt = static_cast<ULONGLONG>(state.stamps[Shared::UpdateCheckState::StampSecureUxTheme]);
         return true;
     }
 
@@ -1144,10 +1156,12 @@ namespace
         if (g_lastUpdateLaunchMs != 0 && (nowTickMs - g_lastUpdateLaunchMs) < kUpdateLaunchCooldownMs)
             return;
 
-        DWORD notifyEnabled = 0;
-        if (!ReadHkcuDword(L"WindowsNotificationsEnabled", notifyEnabled) || notifyEnabled == 0)
-            return;
-
+        // Проверка обновлений не зависит от WindowsNotificationsEnabled: эта опция
+        // управляет только показом тостов. Расписание здесь — лишь грубый предфильтр;
+        // точную проверку по продуктам своей битности выполняет GlassSettings.Native
+        // (rundll32-вход GlassSettings_CheckUpdatesSilentRundll), как и краш-отчёты:
+        // хост не запускает GlassSettings.exe. Каждый хост опрашивает сам (без
+        // watcher-role): x64 — общий билд Glass и свои продукты, x86 — свою битность.
         DWORD interval = 0; // 0=Daily, 1=Weekly, 2=Monthly, 3=Never
         (void)ReadHkcuDword(L"UpdateCheckInterval", interval);
         if (interval >= 3)
@@ -1160,22 +1174,23 @@ namespace
             intervalHours = 24 * 30;
         const ULONGLONG interval100ns = intervalHours * 3600ULL * 10'000'000ULL;
 
+        ULONGLONG glassFt = 0, openGlassFt = 0, secureUxFt = 0;
+        const bool hasStamps = ReadUpdateCheckStamps(glassFt, openGlassFt, secureUxFt);
         const ULONGLONG nowFt = NowFileTimeU64();
-        auto isValueDue = [&](const wchar_t* valueName) -> bool {
-            const std::wstring iso = ReadRegString(HKEY_CURRENT_USER, kSettingsKeyPath, valueName);
-            ULONGLONG lastCheckFt = 0;
-            return !TryParseIsoUtcToFileTime(iso, lastCheckFt)
-                || nowFt <= lastCheckFt
-                || (nowFt - lastCheckFt) >= interval100ns;
+        auto isStampDue = [&](ULONGLONG lastFt) -> bool {
+            return lastFt == 0 || nowFt <= lastFt || (nowFt - lastFt) >= interval100ns;
         };
 
-        if (!isValueDue(L"GlassUpdateLastCheckUtc") && !isValueDue(L"SecureUxThemeUpdateLastCheckUtc"))
+        if (hasStamps
+            && !isStampDue(glassFt)
+            && !isStampDue(openGlassFt)
+            && !isStampDue(secureUxFt))
             return;
 
-        const std::wstring exe = ResolveGlassSettingsExePath();
-        if (!exe.empty())
+        const std::wstring nativeDll = ResolveGlassSettingsNativeDllPath();
+        if (!nativeDll.empty())
         {
-            if (LaunchGlassSettingsDetached(exe, L"--check-updates-silent"))
+            if (LaunchNativeUpdateCheckDetached(nativeDll))
                 g_lastUpdateLaunchMs = nowTickMs;
         }
     }
@@ -1190,11 +1205,14 @@ void GlassCompat::HostPollCrashAutoReport() noexcept
             return;
         g_nextDumpPollMs = now + kDumpPollPeriodMs;
 
+        // Обновления опрашивает каждый хост свою битность (без watcher-role),
+        // скан дампов остаётся за единственным владельцем роли.
+        PollScheduledUpdateCheck(now);
+
         if (!TryAcquireHostWatcherRole())
             return;
 
         ScanDumpFolders(now, /*immediateFlush=*/false);
-        PollScheduledUpdateCheck(now);
     }
     catch (...)
     {

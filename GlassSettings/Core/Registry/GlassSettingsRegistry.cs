@@ -2,6 +2,7 @@ namespace GlassSettings.Core.Registry;
 
 
 
+using System.Buffers.Binary;
 using GlassSettings.Strings;
 
 
@@ -21,6 +22,29 @@ public enum UpdateCheckInterval
     Never = 3
 
 }
+
+
+
+/// <summary>
+/// Бинарный fingerprint контролируемых DWM-значений после apply темы (REG_BINARY, 36 байт):
+/// поля подряд в little-endian: version (=2), presentMask, 7 DWORD-слотов
+/// (см. OpenGlassThemeSection.ComputeSaveDirtyFingerprint).
+/// Биты presentMask: 0 GlassType, 1 ColorizationColorOverride, 2 GlassOpacity,
+/// 3 ColorizationColorInactive, 4 ColorizationColorBalanceOverride,
+/// 5 ColorizationBlurBalanceOverride, 6 ColorizationAfterglowBalanceOverride,
+/// 7 — наличие ColorizationAfterglowOverride (значение темы не хранится).
+/// Отсутствие слота = бит сброшен, значение поля — 0.
+/// </summary>
+public readonly record struct ThemeDwmFingerprint(
+    uint Version,
+    uint PresentMask,
+    uint GlassType,
+    uint GlassColorOverride,
+    uint GlassOpacity,
+    uint ColorizationColorInactive,
+    uint ColorBalanceOverride,
+    uint BlurBalanceOverride,
+    uint AfterglowBalanceOverride);
 
 
 
@@ -68,7 +92,7 @@ public static partial class GlassSettingsRegistry
     /// <summary>Accent baseline исходной темы (0xAARRGGBB) для Default на Colors.</summary>
     public const string LastAppliedThemeAccentColorValue = "LastAppliedThemeAccentColor";
 
-    /// <summary>Fingerprint DWM (GlassType/Override) после apply темы — baseline для кнопки «Сохранить».</summary>
+    /// <summary>Fingerprint DWM после apply темы — baseline кнопки «Сохранить» (REG_BINARY, см. ThemeDwmFingerprint).</summary>
     public const string LastAppliedThemeDwmFingerprintValue = "LastAppliedThemeDwmFingerprint";
 
 
@@ -224,16 +248,51 @@ public static partial class GlassSettingsRegistry
     public static void WriteLastAppliedThemeAccentColor(uint colorRefDword) =>
         GlassRegistry.WriteDword(SubKey, LastAppliedThemeAccentColorValue, colorRefDword);
 
-    public static string? ReadLastAppliedThemeDwmFingerprint() =>
-        ReadString(LastAppliedThemeDwmFingerprintValue);
+    // Бинарный fingerprint: 9 DWORD подряд little-endian (36 байт) —
+    // version, presentMask, 7 слотов. См. ThemeDwmFingerprint.
+    private const int ThemeDwmFingerprintByteCount = 36;
 
-    public static void WriteLastAppliedThemeDwmFingerprint(string fingerprint)
+    public static ThemeDwmFingerprint? ReadLastAppliedThemeDwmFingerprint()
     {
-        if (string.IsNullOrWhiteSpace(fingerprint))
-            return;
+        var bytes = GlassRegistry.ReadBinary(SubKey, LastAppliedThemeDwmFingerprintValue);
+        if (bytes is not null && bytes.Length >= ThemeDwmFingerprintByteCount)
+        {
+            var version = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(0, 4));
+            if (version == 2)
+            {
+                return new ThemeDwmFingerprint(
+                    version,
+                    BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4, 4)),
+                    BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8, 4)),
+                    BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12, 4)),
+                    BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(16, 4)),
+                    BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(20, 4)),
+                    BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(24, 4)),
+                    BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(28, 4)),
+                    BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(32, 4)));
+            }
+        }
 
-        GlassRegistry.WriteString(SubKey, LastAppliedThemeDwmFingerprintValue, fingerprint);
+        // Миграций нет: небинарное значение трактуется как отсутствующий baseline.
+        return null;
     }
+
+    public static void WriteLastAppliedThemeDwmFingerprint(ThemeDwmFingerprint fingerprint)
+    {
+        var bytes = new byte[ThemeDwmFingerprintByteCount];
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(0, 4), fingerprint.Version);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4, 4), fingerprint.PresentMask);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(8, 4), fingerprint.GlassType);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(12, 4), fingerprint.GlassColorOverride);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(16, 4), fingerprint.GlassOpacity);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(20, 4), fingerprint.ColorizationColorInactive);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(24, 4), fingerprint.ColorBalanceOverride);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(28, 4), fingerprint.BlurBalanceOverride);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(32, 4), fingerprint.AfterglowBalanceOverride);
+        GlassRegistry.WriteBinary(SubKey, LastAppliedThemeDwmFingerprintValue, bytes);
+    }
+
+
 
 
 
@@ -263,28 +322,31 @@ public static partial class GlassSettingsRegistry
 
 
     public static DateTime? ReadOpenGlassUpdateLastCheckUtc() =>
-        ReadUpdateCheckUtc(OpenGlassUpdateLastCheckUtcValue);
+        FromUpdateCheckFileTime(ReadUpdateCheckState().LastCheckOpenGlassUtc);
 
     public static void WriteOpenGlassUpdateLastCheckUtc(DateTime utc) =>
-        WriteUpdateCheckUtc(OpenGlassUpdateLastCheckUtcValue, utc);
+        MutateUpdateCheckState(state => state with { LastCheckOpenGlassUtc = ToUpdateCheckFileTime(utc) });
 
     public static string? ReadOpenGlassUpdatePendingVersion() =>
 
-        ReadString(OpenGlassUpdatePendingVersionValue)
-
-        ?? ReadString(LegacyCachedTagValue);
+        ReadString(OpenGlassUpdatePendingVersionValue);
 
 
 
     public static string? ReadOpenGlassUpdatePendingUrl() =>
 
-        ReadString(OpenGlassUpdatePendingUrlValue)
-
-        ?? ReadString(LegacyCachedUrlValue);
+        ReadString(OpenGlassUpdatePendingUrlValue);
 
 
 
-    public static bool HasOpenGlassUpdatePending()
+    /// <summary>Первоисточник существования pending — флаг структуры UpdateCheckState.</summary>
+    public static bool HasOpenGlassUpdatePending() =>
+
+        (ReadUpdateCheckState().Flags & UpdateFlagOpenGlass) != 0;
+
+
+
+    private static bool HasOpenGlassUpdatePendingPayload()
 
     {
 
@@ -317,6 +379,8 @@ public static partial class GlassSettingsRegistry
         if (!string.Equals(previous, version, StringComparison.OrdinalIgnoreCase))
 
             ClearOpenGlassUpdateNoticeDismissedVersion();
+
+        RefreshUpdateCheckFlags();
 
     }
 
@@ -395,6 +459,8 @@ public static partial class GlassSettingsRegistry
         ClearOpenGlassUpdateChannel();
 
         ClearOpenGlassUpdateNoticeDismissedVersion();
+
+        RefreshUpdateCheckFlags();
 
     }
 

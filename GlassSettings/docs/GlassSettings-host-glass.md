@@ -330,21 +330,21 @@ Coordinator: [`ProductUpdateCoordinator`](../../GlassSettings/Services/ProductUp
 
 | Value | Purpose |
 |---|---|
-| `UpdateCheckInterval` | Network check interval in days |
-| `OpenGlassUpdateLastCheckUtc` | UTC timestamp of the last GitHub API request |
+| `UpdateCheckInterval` | Network check interval mode (daily / weekly / monthly / never) |
+| `UpdateCheckState` | Consolidated `REG_BINARY` struct: found-version flags (Glass bundle, platform64/32, settings64/32, OpenGlass, SecureUxTheme) + last successful check FILETIME stamps per product group |
 | `OpenGlassUpdatePendingVersion` | Version of the discovered release |
 | `OpenGlassUpdatePendingUrl` | Download URL |
 | `OpenGlassUpdateNoticeDismissedVersion` | Pending version whose notice the user dismissed; suppress notice while it still matches pending |
 
-Legacy `OpenGlassUpdateCachedTag` / `CachedUrl` / `DismissedTag` values migrate at startup; if `DismissedTag` matches pending, migrate it to `NoticeDismissedVersion`.
+Legacy `OpenGlassUpdateCachedTag` / `CachedUrl` / `DismissedTag` values are not read (no migrations) and are deleted when the pending offer is next written or cleared.
 
 ### Startup flow
 
 1. **Reconcile:** compare installed OpenGlass version with `PendingVersion`; clear pending when `installed >= pending`.
-2. **Network:** when the interval expires, [`OpenGlassReleaseUpdateService`](../../GlassSettings/Services/OpenGlassReleaseUpdateService.cs) queries the legacy release; for a new version, write `LastCheckUtc` + pending version/URL.
+2. **Network:** when the interval expires, the check runs inside `GlassSettings.Native` (`GlassSettings_RunUpdateCheck`): it queries the GitHub releases API for the channel matching the installed DLL variant, stamps `UpdateCheckState` on success only, and writes the pending version/URL plus the OpenGlass flag bit. OpenGlass is an independent package checked on schedule by the main host only (host bitness == OS bitness).
 3. **UI:** raise `PendingUpdatesChanged`; show notices on Overview/System; cards read pending state through `TryReadPendingRelease()`.
 
-Updates for the Glass bundle and individual Glass products are read by [`GlassReleaseUpdateService`](../../GlassSettings/Services/GlassReleaseUpdateService.cs) from published `version.json`; the button launches the cached Setup.
+Updates for the Glass bundle and individual Glass products are checked by `GlassSettings.Native` against the published `version.json` catalog; the button launches the cached Setup. See [`docs/registry.md`](../../docs/registry.md) for the full update-check registry layout.
 
 See [GlassSettings-notices.md](GlassSettings-notices.md) for update notices and cards.
 

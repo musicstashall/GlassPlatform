@@ -55,7 +55,6 @@ public sealed record CrashDumpWorkerRequest(
 public static partial class CrashDumpReportService
 {
     public const string WorkerArgFlag = "--analyze-dump";
-    public const string CheckUpdatesSilentArgFlag = "--check-updates-silent";
 
     private const int CdbTimeoutMs = 120_000;
     private const int WorkerTimeoutMs = 240_000;
@@ -229,31 +228,6 @@ public static partial class CrashDumpReportService
 
     public static bool IsWorkerCommandLine(string[] args) =>
         args.Any(a => string.Equals(a, WorkerArgFlag, StringComparison.OrdinalIgnoreCase));
-
-    public static bool IsSilentUpdateCheckCommandLine(string[] args) =>
-        args.Any(a => string.Equals(a, CheckUpdatesSilentArgFlag, StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>
-    /// Тихая проверка обновлений, запускаемая хостом платформы по расписанию
-    /// (<c>GlassSettings.exe --check-updates-silent</c>), с отправкой Windows-уведомлений.
-    /// </summary>
-    public static int ExecuteSilentUpdateCheck()
-    {
-        try
-        {
-            if (!GlassSettingsRegistry.ReadWindowsNotificationsEnabled())
-                return 0;
-
-            ProductUpdateCoordinator.RunStartupAsync().GetAwaiter().GetResult();
-            WindowsNotificationService.TryNotifyPendingUpdates();
-            return 0;
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine(ex.Message);
-            return 1;
-        }
-    }
 
     public static bool TryParseWorkerArgs(string[] args, out CrashDumpWorkerRequest? request)
     {

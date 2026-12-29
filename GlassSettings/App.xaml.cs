@@ -45,17 +45,6 @@ public partial class App : Application
             return;
         }
 
-        if (CrashDumpReportService.IsSilentUpdateCheckCommandLine(cmdArgs))
-        {
-            UiLanguageService.ApplyAtStartup();
-            _ = Task.Run(() =>
-            {
-                var code = CrashDumpReportService.ExecuteSilentUpdateCheck();
-                Environment.Exit(code);
-            });
-            return;
-        }
-
         if (WindowsNotificationService.TryParseUriLaunchArgs(cmdArgs, out var launchUri) &&
             !string.IsNullOrWhiteSpace(launchUri))
         {

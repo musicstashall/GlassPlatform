@@ -7,19 +7,15 @@ namespace GlassSettings.Core.Registry;
 public static partial class GlassSettingsRegistry
 {
     public const string SecureUxThemeUpdateLastCheckUtcValue = "SecureUxThemeUpdateLastCheckUtc";
-    public const string SecureUxThemeUpdateLastCheckOkValue = "SecureUxThemeUpdateLastCheckOk";
     public const string SecureUxThemeUpdatePendingVersionValue = "SecureUxThemeUpdatePendingVersion";
     public const string SecureUxThemeUpdatePendingUrlValue = "SecureUxThemeUpdatePendingUrl";
     public const string SecureUxThemeUpdateNoticeDismissedVersionValue = "SecureUxThemeUpdateNoticeDismissedVersion";
 
     public static DateTime? ReadSecureUxThemeUpdateLastCheckUtc() =>
-        ReadUpdateCheckUtc(SecureUxThemeUpdateLastCheckUtcValue);
+        FromUpdateCheckFileTime(ReadUpdateCheckState().LastCheckSecureUxThemeUtc);
 
     public static void WriteSecureUxThemeUpdateLastCheckUtc(DateTime utc) =>
-        WriteUpdateCheckUtc(SecureUxThemeUpdateLastCheckUtcValue, utc);
-
-    public static void WriteSecureUxThemeUpdateLastCheckOk(bool ok) =>
-        GlassRegistry.WriteDword(SubKey, SecureUxThemeUpdateLastCheckOkValue, ok ? 1u : 0u);
+        MutateUpdateCheckState(state => state with { LastCheckSecureUxThemeUtc = ToUpdateCheckFileTime(utc) });
 
     public static string? ReadSecureUxThemeUpdatePendingVersion() =>
         ReadString(SecureUxThemeUpdatePendingVersionValue);
@@ -27,7 +23,11 @@ public static partial class GlassSettingsRegistry
     public static string? ReadSecureUxThemeUpdatePendingUrl() =>
         ReadString(SecureUxThemeUpdatePendingUrlValue);
 
+    /// <summary>Первоисточник существования pending — флаг структуры UpdateCheckState.</summary>
     public static bool HasSecureUxThemeUpdatePending() =>
+        (ReadUpdateCheckState().Flags & UpdateFlagSecureUxTheme) != 0;
+
+    private static bool HasSecureUxThemeUpdatePendingPayload() =>
         !string.IsNullOrWhiteSpace(ReadSecureUxThemeUpdatePendingUrl())
         && !string.IsNullOrWhiteSpace(ReadSecureUxThemeUpdatePendingVersion());
 
@@ -38,6 +38,7 @@ public static partial class GlassSettingsRegistry
         GlassRegistry.WriteString(SubKey, SecureUxThemeUpdatePendingUrlValue, htmlUrl);
         if (!string.Equals(previous, version, StringComparison.OrdinalIgnoreCase))
             ClearSecureUxThemeUpdateNoticeDismissedVersion();
+        RefreshUpdateCheckFlags();
     }
 
     public static string? ReadSecureUxThemeUpdateNoticeDismissedVersion() =>
@@ -54,5 +55,6 @@ public static partial class GlassSettingsRegistry
         GlassRegistry.DeleteValue(SubKey, SecureUxThemeUpdatePendingVersionValue);
         GlassRegistry.DeleteValue(SubKey, SecureUxThemeUpdatePendingUrlValue);
         ClearSecureUxThemeUpdateNoticeDismissedVersion();
+        RefreshUpdateCheckFlags();
     }
 }

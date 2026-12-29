@@ -27,6 +27,7 @@ public static class WindowsNotificationService
     private const string AumidRegPath = @"Software\Classes\AppUserModelId\" + AppUserModelId;
     private const string ProtocolRegPath = @"Software\Classes\" + ProtocolScheme;
     private const string InstallUpdateActionHost = "install-update";
+    private const string SkipUpdateActionHost = "skip-update";
     private const string CrashExcludeActionHost = "crash-exclude";
     private const string ToastGroupCrashReports = "gp_crash";
     private const string ToastGroupUpdates = "gp_updates";
@@ -119,6 +120,24 @@ public static class WindowsNotificationService
                 }
 
                 return 1;
+            }
+
+            if (string.Equals(uri.Host, SkipUpdateActionHost, StringComparison.OrdinalIgnoreCase))
+            {
+                // Кнопка «Пропустить» в тосте о новой версии: пользователь отреагировал —
+                // записываем dismissed-маркер версии (как закрытие уведомления в GlassSettings),
+                // и этот продукт больше не напоминает о той же версии.
+                var product = TryGetQueryValue(uri, "product");
+                if (string.Equals(product, "glass", StringComparison.OrdinalIgnoreCase))
+                    ProductUpdateCoordinator.DismissGlassNotice();
+                else if (string.Equals(product, "openglass", StringComparison.OrdinalIgnoreCase))
+                    ProductUpdateCoordinator.DismissOpenGlassNotice();
+                else if (string.Equals(product, "secureuxtheme", StringComparison.OrdinalIgnoreCase))
+                    ProductUpdateCoordinator.DismissSecureUxThemeNotice();
+                else
+                    return 1;
+
+                return 0;
             }
 
             if (string.Equals(uri.Host, InstallUpdateActionHost, StringComparison.OrdinalIgnoreCase))
@@ -255,8 +274,9 @@ public static class WindowsNotificationService
     }
 
     /// <summary>
-    /// Проверяет ожидающие обновления продуктов и однократно показывает Windows-уведомление
-    /// для каждой новой версии, о которой ещё не уведомляли.
+    /// Проверяет ожидающие обновления продуктов и показывает Windows-уведомление
+    /// при каждой проверке, пока пользователь не отреагирует: нажмёт «Пропустить»
+    /// на самом тосте или закроет уведомление в GlassSettings (dismissed-маркеры).
     /// </summary>
     public static void TryNotifyPendingUpdates()
     {
@@ -280,12 +300,7 @@ public static class WindowsNotificationService
             if (string.IsNullOrWhiteSpace(version))
                 return;
 
-            var lastNotified = GlassSettingsRegistry.ReadGlassUpdateNotifiedVersion();
-            if (string.Equals(lastNotified, version, StringComparison.OrdinalIgnoreCase))
-                return;
-
-            if (ShowGlassUpdateToast(version))
-                GlassSettingsRegistry.WriteGlassUpdateNotifiedVersion(version);
+            ShowGlassUpdateToast(version);
         }
         catch (Exception ex)
         {
@@ -328,12 +343,7 @@ public static class WindowsNotificationService
             if (string.IsNullOrWhiteSpace(identity) || string.IsNullOrWhiteSpace(version))
                 return;
 
-            var lastNotified = GlassSettingsRegistry.ReadOpenGlassUpdateNotifiedVersion();
-            if (string.Equals(lastNotified, identity, StringComparison.OrdinalIgnoreCase))
-                return;
-
-            if (ShowOpenGlassUpdateToast(version, url))
-                GlassSettingsRegistry.WriteOpenGlassUpdateNotifiedVersion(identity);
+            ShowOpenGlassUpdateToast(version, url);
         }
         catch (Exception ex)
         {
@@ -374,12 +384,7 @@ public static class WindowsNotificationService
             if (string.IsNullOrWhiteSpace(version))
                 return;
 
-            var lastNotified = GlassSettingsRegistry.ReadSecureUxThemeUpdateNotifiedVersion();
-            if (string.Equals(lastNotified, version, StringComparison.OrdinalIgnoreCase))
-                return;
-
-            if (ShowSecureUxThemeUpdateToast(version, url))
-                GlassSettingsRegistry.WriteSecureUxThemeUpdateNotifiedVersion(version);
+            ShowSecureUxThemeUpdateToast(version, url);
         }
         catch (Exception ex)
         {
@@ -427,6 +432,8 @@ public static class WindowsNotificationService
             var installUri = $"{ProtocolScheme}://{InstallUpdateActionHost}?product={Uri.EscapeDataString(productId)}";
             actions.Add((GlassSettingsResources.Get("Toast_UpdateActionInstall"), installUri));
         }
+        var skipUri = $"{ProtocolScheme}://{SkipUpdateActionHost}?product={Uri.EscapeDataString(productId)}";
+        actions.Add((GlassSettingsResources.Get("Toast_UpdateActionSkip"), skipUri));
 
         return ShowProtocolToast(
             tag: tag,
