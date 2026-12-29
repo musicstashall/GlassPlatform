@@ -960,16 +960,36 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"trace tree rebuilt thread={thread.ThreadId} rootRows={thread.RootRows.Count} rootNodes={tree.RootNodes.Count}");
     }
 
+    // Ленивое дерево: строки глубже TraceTreeExpandedLevels свёрнуты по умолчанию,
+    // их дети создаются только при раскрытии (TraceLogTree_Expanding).
+    private static bool IsLazyTraceTreeRow(TraceLogRowViewModel row) =>
+        row.Level >= TraceTreeExpandedLevels && row.Children.Count > 0;
+
     private static TreeViewNode BuildTraceNativeNode(TraceLogRowViewModel row)
     {
         var native = new TraceLogTreeNode(row);
         row.NativeNode = native;
+        if (IsLazyTraceTreeRow(row))
+        {
+            row.Node.Expanded = false;
+            native.IsExpanded = false;
+            native.HasUnrealizedChildren = true;
+            return native;
+        }
         foreach (var child in row.Children)
             native.Children.Add(BuildTraceNativeNode(child));
         // Leaves are not expandable even though their model defaults to
         // Expanded=true; this keeps native Left/Right navigation predictable.
         native.IsExpanded = row.Node.Expanded && row.ShowExpander;
         return native;
+    }
+
+    // Дети ленивого узла: строятся на раскрытии, один раз.
+    private static void PopulateLazyTraceChildren(TreeViewNode native, TraceLogRowViewModel row)
+    {
+        native.HasUnrealizedChildren = false;
+        foreach (var child in row.Children)
+            native.Children.Add(BuildTraceNativeNode(child));
     }
 
     private void ClearTraceThreads()
@@ -1286,6 +1306,9 @@ public sealed partial class MainWindow : Window
 
     private void TraceLogTree_Expanding(TreeView sender, TreeViewExpandingEventArgs args)
     {
+        // Ленивый узел: дети достраиваются до раскрытия, даже при подавленных событиях.
+        if (args.Node.HasUnrealizedChildren && args.Node.Content is TraceLogRowViewModel lazyRow)
+            PopulateLazyTraceChildren(args.Node, lazyRow);
         if (_suppressTraceTreeEvents.Contains(sender) || _traceLogAnimating.Contains(sender) ||
             args.Node.Content is not TraceLogRowViewModel row)
             return;

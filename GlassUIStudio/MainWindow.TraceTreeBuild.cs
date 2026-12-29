@@ -12,6 +12,8 @@ namespace GlassUIStudio;
 public sealed partial class MainWindow
 {
     private const int TraceTreeNodesPerSlice = 512;
+    // Уровни 0 и 1 раскрыты, глубже (Level >= 2) свёрнуты и строятся по раскрытию.
+    public const int TraceTreeExpandedLevels = 2;
 
     private sealed record TraceTreeBuildRun(CancellationTokenSource Cts, TraceThreadLogViewModel Thread);
 
@@ -167,6 +169,13 @@ public sealed partial class MainWindow
         row.NativeNode = native;
         // Отдаём UI-поток по времени, а не по числу узлов: каждая отдача ждёт кадр,
         // поэтому частые отдачи съедали время сборки.
+        if (IsLazyTraceTreeRow(row))
+        {
+            row.Node.Expanded = false;
+            native.IsExpanded = false;
+            native.HasUnrealizedChildren = true;
+            return native;
+        }
         if (++_traceTreeBuildDone % TraceTreeNodesPerSlice == 0 &&
             _traceTreeSliceWatch.ElapsedMilliseconds >= TraceTreeSliceBudgetMs)
         {
