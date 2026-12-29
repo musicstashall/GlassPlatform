@@ -287,7 +287,15 @@ Before the first patch `ShellSurfacePanelRegistry` gets property indices from `I
    parameter, and the target skips its `RegEnum` read only when the hint equals the
    built-in default for that exe (S6). DIAG-4 timers: host `freeMs`/`proMs`/`openMs`
    in the `load` line, target `ReadModeFromRegistry ... initMs`, WndCompat init
-   sub-phases `darkMs`/`hookMs`/`ctlMs`/`regMs`/`scanMs`.
+   sub-phases `darkMs`/`hookMs`/`ctlMs`/`regMs`/`scanMs`. Round 2 (DIAG-5+B1+C1):
+   the target's initial `ProcessBlockList` load is built-in-only — the registry is
+   merged on the first `Reload()`, since the DllMain gate already applied the list
+   at load time (B1; the host gate generation still uses the full `Initialize()`);
+   the resolved mode is cached after the first resolution and refreshed by
+   `ReloadAttachListFromRegistry`, so later `ReadModeFromRegistry` calls do not pay
+   a second registry enumeration (C1); `blockMs` is published to the `doinit` line,
+   WndCompat reports `preMs`/`midMs` gaps, and the AttachExisting chain carries
+   cross-process tick stamps (`attachExPost` → `attachExGui` → IXDE `tick`) (DIAG-5).
 3. Bootstrap / DoInitialize: UICompat eager; **GlassCore skip**. DllMain starts the
    attach watcher on a starter thread outside the loader lock, so a cold SEH (~0.9 s
    watcher cost) returns from DllMain in ms while the watcher catches up in parallel;

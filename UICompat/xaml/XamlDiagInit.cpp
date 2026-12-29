@@ -430,8 +430,9 @@ namespace
         {
             DebugLog(
                 DBG_IMPORTANT,
-                L"[UICompat][XamlDiag] ShellSurface IXDE OK endpoint=%s",
-                kEndpointName);
+                L"[UICompat][XamlDiag] ShellSurface IXDE OK endpoint=%s tick=%llu",
+                kEndpointName,
+                static_cast<unsigned long long>(GetTickCount64()));
             return hr;
         }
         if (static_cast<HRESULT>(hr) != HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
@@ -458,8 +459,9 @@ namespace
             {
                 DebugLog(
                     DBG_IMPORTANT,
-                    L"[UICompat][XamlDiag] ShellSurface IXDE OK endpoint=%s",
-                    name);
+                    L"[UICompat][XamlDiag] ShellSurface IXDE OK endpoint=%s tick=%llu",
+                    name,
+                    static_cast<unsigned long long>(GetTickCount64()));
                 return hr;
             }
             if (static_cast<HRESULT>(hr) != HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
