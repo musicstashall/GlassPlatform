@@ -116,6 +116,7 @@
                           ScrollViewer.HorizontalScrollMode="Enabled" ScrollViewer.HorizontalScrollBarVisibility="Hidden"
                           SelectionMode="Single"
                           SelectionChanged="TraceFlatList_SelectionChanged" Loaded="TraceFlatList_Loaded"
+                          ContextRequested="TraceFlatList_ContextRequested"
                           BorderThickness="0" Padding="0,0,0,18"
                           Background="Transparent" HorizontalContentAlignment="Stretch">
                     <ListView.ItemContainerStyle>
@@ -247,12 +248,35 @@
                             <AppBarButton x:Name="CommandApplyButton" Icon="Accept" Click="CommandBar_Apply_Click" />
                         </CommandBar.PrimaryCommands>
                     </CommandBar>
-                    <CommandBar Grid.Column="1" DefaultLabelPosition="Right" Background="Transparent">
-                        <CommandBar.PrimaryCommands>
-                            <AppBarToggleButton x:Name="PlatformToggleButton" Icon="Play"
-                                                Checked="PlatformToggle_Checked" Unchecked="PlatformToggle_Unchecked" />
-                        </CommandBar.PrimaryCommands>
-                    </CommandBar>
+                    <Grid Grid.Column="1">
+                        <CommandBar DefaultLabelPosition="Right" Background="Transparent" HorizontalAlignment="Left">
+                            <CommandBar.PrimaryCommands>
+                                <AppBarToggleButton x:Name="PlatformToggleButton" Icon="Play"
+                                                    Checked="PlatformToggle_Checked" Unchecked="PlatformToggle_Unchecked" />
+                            </CommandBar.PrimaryCommands>
+                        </CommandBar>
+                        <!-- Уведомления трассы: средняя часть полосы, 440 px, видна только при событии. -->
+                        <Border x:Name="TraceNoticeCard" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Width="440" MinHeight="44" Padding="10,6" CornerRadius="6" BorderThickness="0">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon x:Name="TraceNoticeIcon" FontSize="16" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock x:Name="TraceNoticeTitle" FontWeight="SemiBold" FontSize="13" TextWrapping="WrapWholeWords" />
+                                    <TextBlock x:Name="TraceNoticeBody" FontSize="12" TextWrapping="WrapWholeWords"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" MinWidth="32" MinHeight="32"
+                                        Padding="0" VerticalAlignment="Center" Click="TraceNoticeClose_Click">
+                                    <FontIcon Glyph="&#xE711;" FontSize="10" />
+                                </Button>
+                            </Grid>
+                        </Border>
+                    </Grid>
                 </Grid>
             </Grid>
         </Border>

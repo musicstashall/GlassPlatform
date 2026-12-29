@@ -5,6 +5,7 @@ using GlassUIStudio.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 
 namespace GlassUIStudio;
@@ -172,6 +173,7 @@ public sealed partial class MainWindow
             _currentTraceTargetClass = info.ClassName;
             _customStopNote = "";
             _customStopRequested = false;
+            HideTraceNotice();
             ResetCustomTraceData();
 
             _customAliveTimer ??= DispatcherQueue.CreateTimer();
@@ -224,6 +226,11 @@ public sealed partial class MainWindow
     private async Task CustomDeactivateCoreAsync(string reasonKey)
     {
         _customStopNote = reasonKey;
+        // Остановка по переполнению или лимиту — явное уведомление; ручная остановка — без него.
+        if (reasonKey == "Trace_StopOverflow")
+            ShowTraceNotice(T("Trace_NoticeOverflowTitle"), T("Trace_NoticeOverflowBody"));
+        else if (reasonKey == "Trace_StopLimit")
+            ShowTraceNotice(T("Trace_NoticeLimitTitle"), T("Trace_NoticeLimitBody"));
         _customAliveTimer?.Stop();
         if (_customCapturing)
             await StopRecordingCoreAsync();
@@ -617,6 +624,51 @@ public sealed partial class MainWindow
         _treeBuiltVersion = -1;
     }
 
+    // Уведомления: карточка в средней части полосы под заголовком (как уведомления
+    // GlassSettings по цвету: критично — красная подложка, без зеркального положения).
+    private void ShowTraceNotice(string title, string body)
+    {
+        if (TraceNoticeCard is null)
+            return;
+        TraceNoticeCard.Background = NoticeBrush("SystemFillColorCriticalBackgroundBrush");
+        TraceNoticeIcon.Glyph = "\uE783";
+        TraceNoticeIcon.Foreground = NoticeBrush("SystemFillColorCriticalBrush");
+        TraceNoticeTitle.Text = title;
+        TraceNoticeBody.Text = body;
+        TraceNoticeCard.Visibility = Visibility.Visible;
+    }
+
+    private void HideTraceNotice()
+    {
+        if (TraceNoticeCard is not null)
+            TraceNoticeCard.Visibility = Visibility.Collapsed;
+    }
+
+    private void TraceNoticeClose_Click(object sender, RoutedEventArgs e) => HideTraceNotice();
+
+    private static Brush? NoticeBrush(string key) =>
+        Application.Current.Resources.TryGetValue(key, out var value) ? value as Brush : null;
+
+    // Контекстное меню плоского списка: то же, что у дерева (копирование ячейки/строки, экспорт).
+    private void TraceFlatList_ContextRequested(object sender, ContextRequestedEventArgs e)
+    {
+        if (sender is not ListView list || e.OriginalSource is not DependencyObject source ||
+            FindAncestor<ListViewItem>(source) is not { } item || item.Content is not TraceFlatRow row)
+            return;
+        list.SelectedItem = row;
+        var x = e.TryGetPosition(item, out var position) ? position.X : 0;
+        // Границы колонок: №, время, вызыватель (колонка «Модуль»), API; разделители по 6 px.
+        var numberEnd = _logNumberWidth + 6;
+        var timeEnd = numberEnd + _logTimeWidth + 6;
+        var callerEnd = timeEnd + _logModuleWidth + 6;
+        var cell = x < numberEnd ? row.NumberText
+                 : x < timeEnd ? row.TimeText
+                 : x < callerEnd ? row.Caller
+                 : row.ApiText;
+        ShowTraceRowMenu(item, e, cell,
+            $"{row.NumberText}\t{row.TimeText}\t{row.Caller}\t{row.ApiText}");
+    }
+
     private void ClearFlatThreads()
     {
         _flatThreads.Clear();
@@ -868,8 +920,6 @@ public sealed partial class MainWindow
                 text = F("Trace_CaptureStatusActive", count);
             else if (_traceTotal > 0)
                 text = F("Trace_CaptureStatusStopped", count);
-            if (text.Length > 0 && !string.IsNullOrEmpty(_customStopNote) && !_customCapturing)
-                text += " · " + T(_customStopNote);
         }
         else if (_traceTotal > 0)
             text = F("Trace_CaptureStatusStopped", _traceTotal.ToString("N0", CultureInfo.CurrentCulture));

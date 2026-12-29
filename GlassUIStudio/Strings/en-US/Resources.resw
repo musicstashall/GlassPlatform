@@ -172,5 +172,9 @@
   <data name="Trace_StopManual" xml:space="preserve"><value>stopped manually</value></data>
   <data name="Trace_StopLimit" xml:space="preserve"><value>record limit reached</value></data>
   <data name="Trace_StopOverflow" xml:space="preserve"><value>ring overflow: some calls were lost</value></data>
+  <data name="Trace_NoticeOverflowTitle" xml:space="preserve"><value>Trace buffer overflowed</value></data>
+  <data name="Trace_NoticeOverflowBody" xml:space="preserve"><value>Some calls were lost. The probe is stopped; the trace is kept.</value></data>
+  <data name="Trace_NoticeLimitTitle" xml:space="preserve"><value>Record limit reached</value></data>
+  <data name="Trace_NoticeLimitBody" xml:space="preserve"><value>The probe is stopped at the record limit; the trace is kept.</value></data>
   <data name="Trace_StopTargetGone" xml:space="preserve"><value>target process exited</value></data>
 </root>

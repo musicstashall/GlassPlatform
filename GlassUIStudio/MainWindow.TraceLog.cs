@@ -1243,7 +1243,7 @@ public sealed partial class MainWindow : Window
         return projection;
     }
 
-    // Автоматический режим: общий снимок делится на трассы потоков, дерево строится по ним.
+    // Автоматический режим: снимок делится на трассы потоков; дерево — лениво (см. выше).
     private async Task RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw, bool activateStudioBeforeAnalysis = false,
         IProgress<double>? progress = null)
     {
@@ -1253,7 +1253,10 @@ public sealed partial class MainWindow : Window
         if (activateStudioBeforeAnalysis)
             ActivateStudioWindowBeforeAnalysis();
         ReplaceTraceStore(raw);
-        await BuildTreeFromTracesAsync(progress);
+        // Дерево строится только при виде «дерево»; при виде «список» оно строится
+        // при переключении (SetTraceViewAsync), когда версия трассы отличается.
+        if (_traceView == TraceViewKind.Tree)
+            await BuildTreeFromTracesAsync(progress);
     }
 
     // Дерево: каждый поток строится из своей трассы (без общего снимка).

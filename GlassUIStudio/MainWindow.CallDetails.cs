@@ -717,11 +717,17 @@ public sealed partial class MainWindow : Window
         if (row.NativeNode is not null)
             tree.SelectedNode = row.NativeNode;
         var cell = TraceLogCellValue(row, e.TryGetPosition(item, out var position) ? position.X : 0);
+        ShowTraceRowMenu(item, e, cell,
+            $"{row.Number.ToString(CultureInfo.InvariantCulture)}\t{row.TimeText}\t{row.Module}\t{row.ApiText}");
+    }
+
+    // Общее меню строки трассы (дерево и плоский список): копирование ячейки и строки, экспорт.
+    private void ShowTraceRowMenu(FrameworkElement item, ContextRequestedEventArgs e, string cell, string rowText)
+    {
         var cellItem = new MenuFlyoutItem { Text = "Копировать ячейку" };
         cellItem.Click += (_, _) => CopyTextToClipboard(cell);
         var rowItem = new MenuFlyoutItem { Text = "Копировать строку" };
-        rowItem.Click += (_, _) => CopyTextToClipboard(
-            $"{row.Number.ToString(CultureInfo.InvariantCulture)}\t{row.TimeText}\t{row.Module}\t{row.ApiText}");
+        rowItem.Click += (_, _) => CopyTextToClipboard(rowText);
         var exportItem = new MenuFlyoutItem { Text = "Экспортировать в файл" };
         exportItem.Click += async (_, _) => await ExportTraceToFileAsync();
         var flyout = new MenuFlyout();

@@ -172,5 +172,9 @@
   <data name="Trace_StopManual" xml:space="preserve"><value>остановлено вручную</value></data>
   <data name="Trace_StopLimit" xml:space="preserve"><value>достигнут лимит записей</value></data>
   <data name="Trace_StopOverflow" xml:space="preserve"><value>кольцо переполнено: часть вызовов потеряна</value></data>
+  <data name="Trace_NoticeOverflowTitle" xml:space="preserve"><value>Кольцо трассы переполнено</value></data>
+  <data name="Trace_NoticeOverflowBody" xml:space="preserve"><value>Часть вызовов потеряна. Зонд остановлен, трасса сохранена.</value></data>
+  <data name="Trace_NoticeLimitTitle" xml:space="preserve"><value>Достигнут лимит записей</value></data>
+  <data name="Trace_NoticeLimitBody" xml:space="preserve"><value>Зонд остановлен на лимите записей, трасса сохранена.</value></data>
   <data name="Trace_StopTargetGone" xml:space="preserve"><value>процесс цели завершился</value></data>
 </root>
