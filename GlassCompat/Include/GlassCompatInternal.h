@@ -7,6 +7,8 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <InjectionMode.h>
+#include <InjectProcessMap.h>
 
 namespace GlassCompat::Detail
 {
@@ -57,4 +59,32 @@ namespace GlassCompat::Detail
 
     // --- Функции GlassCompatShutdown.cpp, вызываемые из ядра ---
     void ExecuteShutdown();
+
+    // --- Состояние (LazyLoad/DoInitialize) ---
+    extern HMODULE g_hSelf;
+    extern DWORD g_guiThreadId;
+    extern Shared::InjectionMode g_mode;
+    extern std::atomic<bool> g_shutdownComplete;
+    extern std::atomic<bool> g_shutdownStarted;
+
+    // --- Функции ядра, вызываемые из GlassCompatLazyLoad.cpp ---
+    [[nodiscard]] bool IsWin11OrNewerBuild() noexcept;
+    std::wstring GetModuleDirectory(HMODULE hSelf);
+    [[nodiscard]] std::wstring ResolvePeerDllPath(HMODULE hSelf, const wchar_t* fileName) noexcept;
+    std::wstring GetProcessBaseName();
+    [[nodiscard]] std::uint32_t CurrentModuleBits() noexcept;
+    void InjectMapUpsert(Shared::InjectProcessMap::Kind kind, std::uint8_t path,
+                         Shared::InjectProcessMap::State state, std::uint32_t moduleBits) noexcept;
+    void RepublishDiagFlagsFromLoadedModules() noexcept;
+    HMODULE LoadOptionalModule(const std::wstring& fullPath, const wchar_t* tag);
+    void CallGlassCoreEnsureEngine(void (*pEnsure)()) noexcept;
+
+    // --- Функции GlassCompatLazyLoad.cpp, вызываемые из ядра ---
+    void DoInitialize(HMODULE hSelf);
+    void TryLoadAndInitTaskbarCompat() noexcept;
+    void EnsureTaskbarCompatLoadedImpl() noexcept;
+    void TryLoadAndInitExplorerCompat() noexcept;
+    void EnsureExplorerCompatLoadedImpl() noexcept;
+    void TryLoadAndInitUICompat() noexcept;
+    void EnsureUICompatLoadedImpl() noexcept;
 }

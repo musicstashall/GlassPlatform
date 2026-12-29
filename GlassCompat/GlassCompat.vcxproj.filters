@@ -31,6 +31,9 @@
     <ClCompile Include="src\GlassCompatShutdown.cpp">
       <Filter>src</Filter>
     </ClCompile>
+    <ClCompile Include="src\GlassCompatLazyLoad.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
     <ClCompile Include="src\HostCrashAutoReport.cpp">
       <Filter>src</Filter>
     </ClCompile>

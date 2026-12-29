@@ -104,6 +104,14 @@ namespace GlassCompat::Detail
     //   exclusive — в ExecuteShutdown перед FreeLibrary(g_hWndCompat/g_hExplorer)
     // Также защищает g_hExplorer / g_pfnExplorerHandleWinEvent (гонка с WinEvent).
     SRWLOCK g_wndCompatLock = SRWLOCK_INIT;
+
+    HMODULE g_hSelf = nullptr;
+    DWORD  g_guiThreadId = 0;
+    Shared::InjectionMode g_mode = Shared::InjectionMode::Full;
+    std::atomic<bool> g_shutdownComplete{ false };
+    // Единый предохранитель: ExecuteShutdown должен стартовать только один раз
+    // даже если почти одновременно пришли StopEvent и HostLivenessLost.
+    std::atomic<bool> g_shutdownStarted{ false };
 }
 
 using namespace GlassCompat::Detail;
@@ -112,21 +120,11 @@ namespace
 {
     // ---------------- Глобальное состояние ----------------
 #include <UnloadResult.h>
-    HMODULE g_hSelf = nullptr;
-
-    [[nodiscard]] bool IsWin11OrNewerBuild() noexcept
-    {
-        return Shared::SystemHelper::g_buildNumber >= 22000;
-    }
 
     std::atomic<bool> g_initialized{ false };
     std::atomic<bool> g_shutdownRequested{ false };
-    std::atomic<bool> g_shutdownComplete{ false };
     // CreateRemoteThread(LoadLibrary) даёт лишний pin; FreeSelf должен снять его отдельно.
     std::atomic<bool> g_remoteLoadLibraryPin{ false };
-    // Единый предохранитель: ExecuteShutdown должен стартовать только один раз
-    // даже если почти одновременно пришли StopEvent и HostLivenessLost.
-    std::atomic<bool> g_shutdownStarted{ false };
 
     constexpr size_t kWinEventCallbackTargetCapacity = 64;
 
@@ -268,7 +266,6 @@ namespace
     std::atomic<bool> g_softModulesUnloaded{ false };
 
     HANDLE g_guiThreadHandle = nullptr;
-    DWORD  g_guiThreadId = 0;
 
     HANDLE g_shutdownEvent = nullptr;
 
@@ -281,148 +278,11 @@ namespace
 
     // ---------------- InjectionMode ----------------
 
-    Shared::InjectionMode g_mode = Shared::InjectionMode::Full;
 
     // Вперёд-объявление (определение после GetProcessNameLower)
     static Shared::InjectionMode ReadModeFromRegistry();
 
     // ---------------- Утилиты ----------------
-
-    std::wstring GetModuleDirectory(HMODULE hSelf)
-    {
-        wchar_t path[MAX_PATH]{};
-        if (!GetModuleFileNameW(hSelf, path, MAX_PATH))
-            return {};
-
-        std::wstring full = path;
-        auto pos = full.find_last_of(L"\\/");
-        if (pos != std::wstring::npos)
-            full.resize(pos + 1);
-
-        return full;
-    }
-
-    [[nodiscard]] std::wstring ResolvePeerDllPath(HMODULE hSelf, const wchar_t* fileName) noexcept
-    {
-        return GlassShared::GlassModulePath::ResolveGlassModulePathNextToModule(hSelf, fileName);
-    }
-
-    /// Basename для InjectMap UI — без смены регистра (как Toolhelp после stop).
-    std::wstring GetProcessBaseName()
-    {
-        wchar_t path[MAX_PATH]{};
-        if (!GetModuleFileNameW(nullptr, path, MAX_PATH))
-            return {};
-
-        std::wstring full = path;
-        auto pos = full.find_last_of(L"\\/");
-        return (pos != std::wstring::npos) ? full.substr(pos + 1) : full;
-    }
-
-    [[nodiscard]] std::uint32_t CurrentModuleBits() noexcept
-    {
-        using namespace Shared::InjectProcessMap;
-        std::uint32_t bits = ModuleCompat;
-        if (g_hCore)
-            bits |= ModuleCore;
-        if (g_hWndCompat)
-            bits |= ModuleWnd;
-        if (g_hExplorer)
-            bits |= ModuleExplorer;
-        if (g_hTaskbar)
-            bits |= ModuleTaskbar;
-        if (g_hUICompat)
-            bits |= ModuleUICompat;
-        return bits;
-    }
-
-    void InjectMapUpsert(
-        Shared::InjectProcessMap::Kind kind,
-        std::uint8_t path,
-        Shared::InjectProcessMap::State state,
-        std::uint32_t moduleBits) noexcept
-    {
-        const std::wstring exe = GetProcessBaseName();
-        (void)Shared::InjectProcessMap::TryUpsert(
-            GetCurrentProcessId(),
-            kind,
-            path,
-            state,
-            moduleBits,
-            exe.c_str());
-    }
-
-    /// Диаг-флаги пишутся из Core/Explorer Startup до финального Upsert — без слота теряются (H3).
-    void RepublishDiagFlagsFromLoadedModules() noexcept
-    {
-        const DWORD pid = GetCurrentProcessId();
-        if (g_hCore)
-        {
-            (void)Shared::InjectProcessMap::TrySetDiagFlag(
-                pid, Shared::InjectProcessMap::DiagHooks, true);
-            (void)Shared::InjectProcessMap::TrySetDiagFlag(
-                pid, Shared::InjectProcessMap::DiagPaintDispatcher, true);
-            (void)Shared::InjectProcessMap::TrySetDiagFlag(
-                pid, Shared::InjectProcessMap::DiagModuleHandler, true);
-        }
-        if (g_hExplorer)
-        {
-            (void)Shared::InjectProcessMap::TrySetDiagFlag(
-                pid, Shared::InjectProcessMap::DiagExplorer, true);
-        }
-        if (g_hTaskbar)
-        {
-            (void)Shared::InjectProcessMap::TrySetDiagFlag(
-                pid, Shared::InjectProcessMap::DiagTaskbar, true);
-
-            using GetTaskbarVisualTreeDiagStateFn = DWORD(WINAPI*)();
-            const auto getVisualTreeState = reinterpret_cast<GetTaskbarVisualTreeDiagStateFn>(
-                GetProcAddress(g_hTaskbar, "TaskbarCompat_GetXamlVisualTreeDiagState"));
-            const DWORD visualTreeState = getVisualTreeState ? getVisualTreeState() : 0;
-            // 3=exhausted: оба бита false (Inactive + warning-точка в GlassSettings) —
-            // намеренно НЕ lifecycle, иначе вечный «Starting» в матрице подсистем.
-            (void)Shared::InjectProcessMap::TrySetDiagFlag(
-                pid,
-                Shared::InjectProcessMap::DiagTaskbarVisualTree,
-                visualTreeState == 2);
-            (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
-                pid,
-                Shared::InjectProcessMap::DiagLifecycleTaskbarVisualTree,
-                visualTreeState == 1);
-
-            using GetIconEffectsDiagStateFn = DWORD(WINAPI*)();
-            const auto getIconEffectsState = reinterpret_cast<GetIconEffectsDiagStateFn>(
-                GetProcAddress(g_hTaskbar, "TaskbarCompat_GetIconEffectsDiagState"));
-            const DWORD iconEffectsState = getIconEffectsState ? getIconEffectsState() : 0;
-            (void)Shared::InjectProcessMap::TrySetDiagFlag(
-                pid,
-                Shared::InjectProcessMap::DiagTaskbarIconEffects,
-                iconEffectsState == 2);
-            (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
-                pid,
-                Shared::InjectProcessMap::DiagLifecycleTaskbarIconEffects,
-                iconEffectsState == 1);
-        }
-        if (g_hUICompat)
-        {
-            (void)Shared::InjectProcessMap::TrySetDiagFlag(
-                pid, Shared::InjectProcessMap::DiagUICompat, true);
-        }
-        if (GlassCompat::IsProcessCrashGuardInstalled())
-        {
-            (void)Shared::InjectProcessMap::TrySetDiagFlag(
-                pid, Shared::InjectProcessMap::DiagCrashGuard, true);
-        }
-        // WinEventProc: колбэк GlassCompat_WinEventProc (host SetWinEventHook → INCONTEXT).
-        (void)Shared::InjectProcessMap::TrySetDiagFlag(
-            pid, Shared::InjectProcessMap::DiagWinEventProc, true);
-        // Loader: модули загружены (Running → зелёный).
-        if (g_hCore || g_hWndCompat || g_hSelf)
-        {
-            (void)Shared::InjectProcessMap::TrySetDiagFlag(
-                pid, Shared::InjectProcessMap::DiagLoader, true);
-        }
-    }
 
     void ClearDiagFlagsInMap() noexcept
     {
@@ -565,59 +425,6 @@ namespace
         return (attr != INVALID_FILE_ATTRIBUTES) && !(attr & FILE_ATTRIBUTE_DIRECTORY);
     }
 
-    HMODULE LoadOptionalModule(const std::wstring& fullPath, const wchar_t* tag)
-    {
-        if (!FileExists(fullPath))
-        {
-            DebugLog(std::format(
-                L"[GlassCompat][Core] {}: file not found: {}",
-                tag, fullPath
-            ).c_str());
-            return nullptr;
-        }
-
-        DebugLog(std::format(
-            L"[GlassCompat][Core] {}: LoadLibrary: {}",
-            tag, fullPath
-        ).c_str());
-
-        HMODULE h = LoadLibraryW(fullPath.c_str());
-        if (!h)
-        {
-            DebugLog(std::format(
-                L"[GlassCompat][Core] {}: LoadLibrary FAILED (err={}): {}",
-                tag, GetLastError(), fullPath
-            ).c_str());
-            return nullptr;
-        }
-
-        DebugLog(std::format(
-            L"[GlassCompat][Core] {}: loaded at 0x{:X}",
-            tag, reinterpret_cast<uintptr_t>(h)
-        ).c_str());
-
-        return h;
-    }
-
-    // Отдельная функция: __try нельзя в ExecuteShutdown/DoInitialize (C++ unwind).
-    // H54: AV/сбой внутри GlassCore_Shutdown не должен сорвать FreeLibrary/FreeSelf Compat.
-    void CallGlassCoreEnsureEngine(void (*pEnsure)()) noexcept
-    {
-        if (!pEnsure)
-            return;
-
-        __try
-        {
-            pEnsure();
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            DebugLog(
-                L"[GlassCompat][Core] GlassCore_HostUiEnsureEngine SEH code=0x%08X — keep owned g_hCore",
-                GetExceptionCode());
-        }
-    }
-
     [[nodiscard]] ULONGLONG GlassToolhelpBits() noexcept
     {
         ULONGLONG bits = 0;
@@ -731,621 +538,7 @@ namespace
     // ---------------- Ядро shutdown — вынесено в GlassCompatShutdown.cpp ----------------
     // (см. GlassCompatInternal.h; ExecuteShutdown — GlassCompat::Detail::ExecuteShutdown)
 
-    // ---------------- TaskbarCompat / ExplorerCompat: lazy load (Win11) ----------------
-
-    void TryLoadAndInitTaskbarCompat() noexcept
-    {
-        if (g_hTaskbar)
-            return;
-
-        if (!IsWin11OrNewerBuild())
-        {
-            DebugLog(L"[GlassCompat][Core] TryLoadAndInitTaskbarCompat: skip (Win10)");
-            g_taskbarEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        if (g_mode != Shared::InjectionMode::Full || !g_hWndCompat)
-        {
-            DebugLog(
-                L"[GlassCompat][Core] TryLoadAndInitTaskbarCompat: skip (mode=%u wnd=%d)",
-                static_cast<DWORD>(g_mode),
-                g_hWndCompat ? 1 : 0);
-            g_taskbarEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        const std::wstring processName = GetProcessNameLower();
-        if (processName != L"explorer.exe")
-        {
-            DebugLog(L"[GlassCompat][Core] TryLoadAndInitTaskbarCompat: skip (not explorer)");
-            g_taskbarEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        HMODULE hSelf = g_hSelf ? g_hSelf : GetModuleHandleW(L"GlassCompat.dll");
-        const std::wstring taskbarPath = ResolvePeerDllPath(hSelf, L"TaskbarCompat.dll");
-
-        g_hTaskbar = GetModuleHandleW(L"TaskbarCompat.dll");
-        if (g_hTaskbar)
-        {
-            DebugLog(L"[GlassCompat][Core] TaskbarCompat already loaded — skipping LoadLibrary");
-        }
-        else if (!taskbarPath.empty())
-        {
-            g_hTaskbar = LoadOptionalModule(taskbarPath, L"TaskbarCompat");
-        }
-
-        if (!g_hTaskbar)
-        {
-            // Нет файла (типично Win10 layout) — soft skip; posted сброшен для редкого retry.
-            g_taskbarEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        auto pInitTaskbar = reinterpret_cast<TaskbarCompatInitFn>(
-            GetProcAddress(g_hTaskbar, "TaskbarCompat_Initialize"));
-        if (!pInitTaskbar)
-        {
-            DebugLog(L"[GlassCompat][Core] TaskbarCompat_Initialize not found, unloading");
-            FreeLibrary(g_hTaskbar);
-            g_hTaskbar = nullptr;
-            g_taskbarEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        DebugLog(L"[GlassCompat][Core] Calling TaskbarCompat_Initialize (Tray-attach path)");
-        const BOOL ok = pInitTaskbar(hSelf);
-        if (!ok)
-        {
-            DebugLog(L"[GlassCompat][Core] TaskbarCompat_Initialize returned FALSE, unloading");
-            FreeLibrary(g_hTaskbar);
-            g_hTaskbar = nullptr;
-            g_taskbarEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        InjectMapUpsert(
-            Shared::InjectProcessMap::Kind::ActiveGui,
-            1,
-            Shared::InjectProcessMap::State::Alive,
-            CurrentModuleBits());
-        RepublishDiagFlagsFromLoadedModules();
-    }
-
-    void EnsureTaskbarCompatLoadedImpl() noexcept
-    {
-        if (g_hTaskbar)
-            return;
-
-        if (!IsWin11OrNewerBuild())
-            return;
-
-        if (g_shutdownStarted.load(std::memory_order_acquire)
-            || g_shutdownComplete.load(std::memory_order_acquire))
-            return;
-
-        const DWORD tid = g_guiThreadId;
-        if (tid == 0)
-        {
-            DebugLog(L"[GlassCompat][Core] EnsureTaskbarCompatLoaded: no GlassGuiThread yet");
-            return;
-        }
-
-        bool expected = false;
-        if (!g_taskbarEnsurePosted.compare_exchange_strong(
-                expected, true, std::memory_order_acq_rel))
-            return;
-
-        if (!PostThreadMessageW(tid, GlassCompatMsg::WM_GLASS_ENSURE_TASKBAR_COMPAT, 0, 0))
-        {
-            g_taskbarEnsurePosted.store(false, std::memory_order_release);
-            DebugLog(
-                DBG_WARNING,
-                L"[GlassCompat][Core] EnsureTaskbarCompatLoaded: PostThreadMessage failed GLE=%u",
-                GetLastError());
-        }
-    }
-
-    void TryLoadAndInitExplorerCompat() noexcept
-    {
-        if (g_hExplorer)
-            return;
-
-        if (!IsWin11OrNewerBuild())
-        {
-            DebugLog(L"[GlassCompat][Core] TryLoadAndInitExplorerCompat: skip (Win10)");
-            g_explorerEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        if (g_mode != Shared::InjectionMode::Full || !g_hWndCompat)
-        {
-            DebugLog(
-                L"[GlassCompat][Core] TryLoadAndInitExplorerCompat: skip (mode=%u wnd=%d)",
-                static_cast<DWORD>(g_mode),
-                g_hWndCompat ? 1 : 0);
-            g_explorerEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        const std::wstring processName = GetProcessNameLower();
-        if (processName != L"explorer.exe")
-        {
-            DebugLog(L"[GlassCompat][Core] TryLoadAndInitExplorerCompat: skip (not explorer)");
-            g_explorerEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        HMODULE hSelf = g_hSelf ? g_hSelf : GetModuleHandleW(L"GlassCompat.dll");
-        const std::wstring explorerPath = ResolvePeerDllPath(hSelf, L"ExplorerCompat.dll");
-
-        g_hExplorer = GetModuleHandleW(L"ExplorerCompat.dll");
-        if (g_hExplorer)
-        {
-            DebugLog(L"[GlassCompat][Core] ExplorerCompat already loaded — skipping LoadLibrary");
-        }
-        else if (!explorerPath.empty())
-        {
-            g_hExplorer = LoadOptionalModule(explorerPath, L"ExplorerCompat");
-        }
-
-        if (!g_hExplorer)
-        {
-            g_explorerEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        auto pInit = reinterpret_cast<ExplorerCompatInitFn>(
-            GetProcAddress(g_hExplorer, "ExplorerCompat_Initialize"));
-        if (!pInit)
-        {
-            DebugLog(L"[GlassCompat][Core] ExplorerCompat_Initialize not found, unloading");
-            FreeLibrary(g_hExplorer);
-            g_hExplorer = nullptr;
-            g_explorerEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        DebugLog(L"[GlassCompat][Core] Calling ExplorerCompat_Initialize (FileExplorerShellRoot path)");
-        bool ok = false;
-        try
-        {
-            ok = pInit(hSelf);
-        }
-        catch (...)
-        {
-            DebugLog(L"[GlassCompat][Core] EXCEPTION in ExplorerCompat_Initialize");
-            ok = false;
-        }
-
-        if (!ok)
-        {
-            DebugLog(L"[GlassCompat][Core] ExplorerCompat_Initialize returned FALSE, unloading");
-            FreeLibrary(g_hExplorer);
-            g_hExplorer = nullptr;
-            g_explorerEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        InjectMapUpsert(
-            Shared::InjectProcessMap::Kind::ActiveGui,
-            1,
-            Shared::InjectProcessMap::State::Alive,
-            CurrentModuleBits());
-        RepublishDiagFlagsFromLoadedModules();
-    }
-
-    void EnsureExplorerCompatLoadedImpl() noexcept
-    {
-        if (g_hExplorer)
-            return;
-
-        if (!IsWin11OrNewerBuild())
-            return;
-
-        if (g_shutdownStarted.load(std::memory_order_acquire)
-            || g_shutdownComplete.load(std::memory_order_acquire))
-            return;
-
-        const DWORD tid = g_guiThreadId;
-        if (tid == 0)
-        {
-            DebugLog(L"[GlassCompat][Core] EnsureExplorerCompatLoaded: no GlassGuiThread yet");
-            return;
-        }
-
-        bool expected = false;
-        if (!g_explorerEnsurePosted.compare_exchange_strong(
-                expected, true, std::memory_order_acq_rel))
-            return;
-
-        if (!PostThreadMessageW(tid, GlassCompatMsg::WM_GLASS_ENSURE_EXPLORER_COMPAT, 0, 0))
-        {
-            g_explorerEnsurePosted.store(false, std::memory_order_release);
-            DebugLog(
-                DBG_WARNING,
-                L"[GlassCompat][Core] EnsureExplorerCompatLoaded: PostThreadMessage failed GLE=%u",
-                GetLastError());
-        }
-    }
-
-    void TryLoadAndInitUICompat() noexcept
-    {
-        if (g_hUICompat)
-            return;
-
-        if (!IsWin11OrNewerBuild())
-        {
-            DebugLog(L"[GlassCompat][Core] TryLoadAndInitUICompat: skip (Win10)");
-            g_uiCompatEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        if (!Shared::RootBackdropPolicy::IsCoreWindowHostProcess())
-        {
-            DebugLog(L"[GlassCompat][Core] TryLoadAndInitUICompat: skip (not CoreWindow host)");
-            g_uiCompatEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        // SEH/ShellHost: UICompat обязателен даже без WndCompat (IXDE TAP-only иначе
-        // Shutdown no-op → NC без restore). Full+Wnd — как раньше для прочих.
-        if (g_mode != Shared::InjectionMode::Full)
-        {
-            DebugLog(
-                L"[GlassCompat][Core] TryLoadAndInitUICompat: skip (mode=%u)",
-                static_cast<DWORD>(g_mode));
-            g_uiCompatEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        HMODULE hSelf = g_hSelf ? g_hSelf : GetModuleHandleW(L"GlassCompat.dll");
-        const std::wstring uiPath = ResolvePeerDllPath(hSelf, L"UICompat.dll");
-
-        // Remote inject мог LoadLibrary UICompat до Ensure. GetModuleHandle НЕ
-        // держит ref → CoFree/soft FreeLibrary снимает единственный pin без
-        // UICompat_Shutdown → NC кастом остаётся (лог Stop: no_uicompat, нет restore_all).
-        // GetModuleHandleEx(0) инкрементирует refcount (как наш LoadLibrary).
-        {
-            HMODULE pinned = nullptr;
-            if (GetModuleHandleExW(0, L"UICompat.dll", &pinned) && pinned)
-            {
-                g_hUICompat = pinned;
-                DebugLog(
-                    L"[GlassCompat][Core] UICompat already loaded — pinned via GetModuleHandleEx");
-            }
-            else if (!uiPath.empty())
-            {
-                const DWORD attr = GetFileAttributesW(uiPath.c_str());
-                (void)attr;
-                SetLastError(0);
-                g_hUICompat = LoadOptionalModule(uiPath, L"UICompat");
-            }
-        }
-
-        if (!g_hUICompat)
-        {
-            g_uiCompatEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        auto pInit = reinterpret_cast<UICompatInitFn>(
-            GetProcAddress(g_hUICompat, "UICompat_Initialize"));
-        if (!pInit)
-        {
-            DebugLog(L"[GlassCompat][Core] UICompat_Initialize not found, unloading");
-            FreeLibrary(g_hUICompat);
-            g_hUICompat = nullptr;
-            g_uiCompatEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        DebugLog(L"[GlassCompat][Core] Calling UICompat_Initialize (CoreWindow host path)");
-        if (!pInit(hSelf))
-        {
-            DebugLog(L"[GlassCompat][Core] UICompat_Initialize returned FALSE, unloading");
-            FreeLibrary(g_hUICompat);
-            g_hUICompat = nullptr;
-            g_uiCompatEnsurePosted.store(false, std::memory_order_release);
-            return;
-        }
-
-        const std::uint32_t bits = CurrentModuleBits();
-        const std::wstring exe = GetProcessBaseName();
-        const bool upsertOk = Shared::InjectProcessMap::TryUpsert(
-            GetCurrentProcessId(),
-            Shared::InjectProcessMap::Kind::ActiveGui,
-            1,
-            Shared::InjectProcessMap::State::Alive,
-            bits,
-            exe.c_str());
-        RepublishDiagFlagsFromLoadedModules();
-
-    }
-
-    void EnsureUICompatLoadedImpl() noexcept
-    {
-        if (g_hUICompat)
-            return;
-
-        if (!IsWin11OrNewerBuild())
-            return;
-
-        if (g_shutdownStarted.load(std::memory_order_acquire)
-            || g_shutdownComplete.load(std::memory_order_acquire))
-            return;
-
-        const DWORD tid = g_guiThreadId;
-        if (tid == 0)
-        {
-            DebugLog(L"[GlassCompat][Core] EnsureUICompatLoaded: no GlassGuiThread yet");
-            return;
-        }
-
-        bool expected = false;
-        if (!g_uiCompatEnsurePosted.compare_exchange_strong(
-                expected, true, std::memory_order_acq_rel))
-            return;
-
-        if (!PostThreadMessageW(tid, GlassCompatMsg::WM_GLASS_ENSURE_UI_COMPAT, 0, 0))
-        {
-            g_uiCompatEnsurePosted.store(false, std::memory_order_release);
-            DebugLog(
-                DBG_WARNING,
-                L"[GlassCompat][Core] EnsureUICompatLoaded: PostThreadMessage failed GLE=%u",
-                GetLastError());
-        }
-    }
-
-    // ---------------- Инициализация (в GUI‑потоке) ----------------
-
-
-    void DoInitialize(HMODULE hSelf)
-    {
-        DebugLog(std::format(
-            L"[GlassCompat][Core] DoInitialize: BEGIN (hSelf=0x{:X})",
-            reinterpret_cast<uintptr_t>(hSelf)
-        ).c_str());
-
-        // читаем режим до загрузки модулей
-
-        DebugLog(L"[GlassCompat][Core] InjectionMode=%u", static_cast<DWORD>(g_mode));
-
-        Shared::ThemeHelper::TryEnableProcessDarkMode();
-
-        std::wstring dir = GetModuleDirectory(hSelf);
-        std::wstring processName = GetProcessNameLower();
-        ProcessBlockList::InitializeBuiltinOnly(); // B1: без реестра до первого Reload
-        if (ProcessBlockList::IsBlocked(processName))
-        {
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassCompat][Core] DoInitialize: blocked process — skip peer modules");
-            return;
-        }
-        // Центр патчей (этап 3): один раз на процесс, до GlassCore и WndCompat.
-        // Только индекс хоста в общей памяти — файлы Patches не читаются.
-        GlassCompat::PatchStore::LoadForCurrentProcess();
-
-        const std::wstring corePath = ResolvePeerDllPath(hSelf, L"GlassCore.dll");
-        const std::wstring wndPath = ResolvePeerDllPath(hSelf, L"WndCompat.dll");
-        DebugLog(std::format(L"[GlassCompat][Core] Process name: {}", processName).c_str());
-        DebugLog(std::format(L"[GlassCompat][Core] Module directory: {}", dir).c_str());
-        DebugLog(std::format(L"[GlassCompat][Core] GlassCore path: {}", corePath).c_str());
-
-        // Слот до LoadLibrary(Core): иначе TrySetDiagFlag в Startup → no_slot (H3).
-        InjectMapUpsert(
-            Shared::InjectProcessMap::Kind::ActiveGui,
-            1,
-            Shared::InjectProcessMap::State::Alive,
-            Shared::InjectProcessMap::ModuleCompat);
-
-        // Loader: начало загрузки модулей (Starting → жёлтый).
-        (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
-            GetCurrentProcessId(),
-            Shared::InjectProcessMap::DiagLifecycleLoader,
-            true);
-
-        // ---------------------------------------------------------
-        // 1. GlassCore — всегда LoadLibrary (свой ref). H64: init в DllMain под SEH + EnsureEngine.
-        // HWiNFO: AV → LoadLibrary OK, engine not ready → FreeLibrary с таймаутом на Stop.
-        // H32: SEH/ShellHost/SMEH (AppContainer) — НЕ грузим GlassCore: IAT/Immersive ломают
-        // CoreWindow (SHOW→HIDE в логе; SMEH PID-churn). UICompat работает без Core ModuleHandler.
-        // ---------------------------------------------------------
-        g_coreEngineReady = false;
-        const bool skipCoreForCwHost = Shared::RootBackdropPolicy::IsCoreWindowHostProcess();
-        if (skipCoreForCwHost)
-        {
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassCompat][Core] CoreWindow host — GlassCore skipped (UICompat-only path)");
-        }
-        else
-        {
-            g_hCore = corePath.empty() ? nullptr : LoadOptionalModule(corePath, L"GlassCore");
-
-            wchar_t thPath[MAX_PATH]{};
-            const HMODULE thCore = FindModuleViaToolhelp(L"GlassCore.dll", thPath, MAX_PATH);
-            const bool zombieToolhelp =
-                !g_hCore && thCore && thPath[0] && _wcsicmp(thPath, corePath.c_str()) == 0;
-
-            if (zombieToolhelp)
-            {
-                DebugLog(
-                    L"[GlassCompat][Core] HWiNFO-style zombie GlassCore in Toolhelp — leave mapped "
-                    L"(no orphan FreeLibrary; see H60/H61 crash evidence)");
-            }
-
-            if (g_hCore)
-            {
-                auto pEnsure = reinterpret_cast<void (*)()>(
-                    GetProcAddress(g_hCore, "GlassCore_HostUiEnsureEngine"));
-                CallGlassCoreEnsureEngine(pEnsure);
-
-                // GPA по короткому имени: GlassCore.def (x86 WINAPI иначе _Name@N → null).
-                using IsReadyFn = BOOL(WINAPI*)();
-                auto pReady = reinterpret_cast<IsReadyFn>(
-                    GetProcAddress(g_hCore, "GlassCore_IsEngineReady"));
-                g_coreEngineReady = pReady && pReady();
-                if (!pReady)
-                {
-                    DebugLog(
-                        DBG_IMPORTANT,
-                        L"[GlassCompat][Core] GetProcAddress(GlassCore_IsEngineReady) failed — "
-                        L"rebuild GlassCore with GlassCore.def");
-                }
-
-                // H65 early FreeLibrary ОТКАЧЕН (H66): step=4 Install уже был, Free не снял модуль
-                // (value1=3) → живые IAT без образа → UAF HookHelper + hang Stop. Держим Core mapped.
-                if (g_coreEngineReady)
-                {
-                    using SetModeFn = void(WINAPI*)(DWORD);
-                    auto pSetMode = reinterpret_cast<SetModeFn>(
-                        GetProcAddress(g_hCore, "GlassCore_SetInjectionMode"));
-                    if (pSetMode)
-                        pSetMode(static_cast<DWORD>(g_mode));
-                    else
-                    {
-                        DebugLog(
-                            DBG_IMPORTANT,
-                            L"[GlassCompat][Core] GetProcAddress(GlassCore_SetInjectionMode) failed — "
-                            L"rebuild GlassCore with GlassCore.def");
-                    }
-                }
-                else
-                {
-                    DebugLog(
-                        DBG_IMPORTANT,
-                        L"[GlassCompat][Core] Engine not ready after init AV — keep owned GlassCore "
-                        L"(no early FreeLibrary; H65/H60 evidence)");
-                }
-            }
-        }
-
-        const bool coreShutdownExport =
-            g_hCore && GetProcAddress(g_hCore, "GlassCore_Shutdown") != nullptr;
-        (void)coreShutdownExport;
-
-        // ---------------------------------------------------------
-        // 2. WndCompat — всегда LoadLibrary (свой ref), затем Initialize
-        // ---------------------------------------------------------
-        g_hWndCompat = wndPath.empty() ? nullptr : LoadOptionalModule(wndPath, L"WndCompat");
-
-        // Если WndCompat загружен — вызываем Initialize (идемпотентно внутри DLL)
-        if (g_hWndCompat)
-        {
-            auto pInitWnd = reinterpret_cast<WndCompatInitFn>(
-                GetProcAddress(g_hWndCompat, "WndCompat_Initialize"));
-
-            if (pInitWnd)
-            {
-                DebugLog(L"[GlassCompat][Core] Calling WndCompat_Initialize(mode=%u)",
-                    static_cast<DWORD>(g_mode));
-
-                BOOL ok = FALSE;
-                try
-                {
-                    // передаём mode как DWORD
-                    ok = pInitWnd(static_cast<DWORD>(g_mode));
-                }
-                catch (...)
-                {
-                    DebugLog(L"[GlassCompat][Core] EXCEPTION in WndCompat_Initialize");
-                    ok = FALSE;
-                }
-
-                if (!ok)
-                {
-                    DebugLog(L"[GlassCompat][Core] WndCompat_Initialize returned FALSE, unloading");
-                    FreeLibrary(g_hWndCompat);
-                    g_hWndCompat = nullptr;
-                }
-            }
-            else
-            {
-                DebugLog(L"[GlassCompat][Core] WndCompat_Initialize not found, unloading");
-                FreeLibrary(g_hWndCompat);
-                g_hWndCompat = nullptr;
-            }
-        }
-
-        // ---------------------------------------------------------
-        // 3. ExplorerCompat — НЕ грузим здесь: lazy по FileExplorerShellRoot (Win11)
-        //    (CabinetWClass/ExploreWClass → ExplorerRoot::Attach → EnsureExplorerCompatLoaded).
-        // 4. TaskbarCompat — lazy по Tray-аттачу (Win11)
-        //    (Shell_*TrayWnd → TaskbarHost_Attach → EnsureTaskbarCompatLoaded).
-        // ---------------------------------------------------------
-
-        // ---------------------------------------------------------
-        // Итог
-        // ---------------------------------------------------------
-        DebugLog(L"[GlassCompat][Core] === INITIALIZATION SUMMARY ===");
-        DebugLog(std::format(
-            L"[GlassCompat][Core] InjectionMode: {}",
-            g_mode == Shared::InjectionMode::Full ? L"Full" : L"PopupOnly"
-        ).c_str());
-        DebugLog(std::format(
-            L"[GlassCompat][Core] GlassCore: {}",
-            g_hCore ? L"LOADED" : L"NOT LOADED"
-        ).c_str());
-        DebugLog(std::format(
-            L"[GlassCompat][Core] WndCompat: {}",
-            g_hWndCompat ? L"LOADED" : L"NOT LOADED"
-        ).c_str());
-        DebugLog(std::format(
-            L"[GlassCompat][Core] ExplorerCompat: {} (lazy: FileExplorerShellRoot, Win11)",
-            g_hExplorer ? L"LOADED" : L"PENDING/NOT LOADED"
-        ).c_str());
-        DebugLog(std::format(
-            L"[GlassCompat][Core] TaskbarCompat: {} (lazy: Tray-attach, Win11)",
-            g_hTaskbar ? L"LOADED" : L"PENDING/NOT LOADED"
-        ).c_str());
-        DebugLog(L"[GlassCompat][Core] === END SUMMARY ===");
-
-        GlassCompat::ReassertProcessCrashGuard();
-
-        // Loader: загрузка модулей завершена (Running → зелёный).
-        (void)Shared::InjectProcessMap::TrySetDiagFlag(
-            GetCurrentProcessId(),
-            Shared::InjectProcessMap::DiagLoader,
-            true);
-        (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
-            GetCurrentProcessId(),
-            Shared::InjectProcessMap::DiagLifecycleLoader,
-            false);
-
-        // H35: в SEH/ShellHost/SMEH UICompat иначе никогда не грузится (Ensure ждёт Attach,
-        // Attach ждёт remote SHOW, remote SHOW ждал initDone на чужом потоке → not_ready).
-        if (skipCoreForCwHost && g_hWndCompat)
-        {
-            TryLoadAndInitUICompat();
-            // S3/H49: НЕ AttachExisting синхронно в DoInitialize (WerFault).
-            // HR16: post на GUI после COMPLETE — патч cloaked CW до анимации NC.
-            if (g_guiThreadId != 0)
-            {
-                (void)PostThreadMessageW(
-                    g_guiThreadId,
-                    GlassCompatMsg::WM_GLASS_COREWINDOW_ATTACH_EXISTING,
-                    0,
-                    0);
-            }
-        }
-
-        DebugLog(L"[GlassCompat][Core] DoInitialize: COMPLETE");
-        {
-            const std::uint32_t bits = CurrentModuleBits();
-            const std::wstring exe = GetProcessBaseName();
-            const bool upsertOk = Shared::InjectProcessMap::TryUpsert(
-                GetCurrentProcessId(),
-                Shared::InjectProcessMap::Kind::ActiveGui,
-                1,
-                Shared::InjectProcessMap::State::Alive,
-                bits,
-                exe.c_str());
-            RepublishDiagFlagsFromLoadedModules();
-        }
-    }
+    // ---------------- TaskbarCompat / ExplorerCompat: lazy load — вынесено в GlassCompatLazyLoad.cpp ----------------
 
     // ---------------- GUI‑поток GlassCompat ----------------
 
@@ -2981,6 +2174,200 @@ namespace GlassCompat::Detail
     [[nodiscard]] HMODULE FindModuleViaToolhelp(const wchar_t* moduleFileName) noexcept
     {
         return FindModuleViaToolhelp(moduleFileName, nullptr, 0);
+    }
+
+    [[nodiscard]] bool IsWin11OrNewerBuild() noexcept
+    {
+        return Shared::SystemHelper::g_buildNumber >= 22000;
+    }
+
+    std::wstring GetModuleDirectory(HMODULE hSelf)
+    {
+        wchar_t path[MAX_PATH]{};
+        if (!GetModuleFileNameW(hSelf, path, MAX_PATH))
+            return {};
+
+        std::wstring full = path;
+        auto pos = full.find_last_of(L"\\/");
+        if (pos != std::wstring::npos)
+            full.resize(pos + 1);
+
+        return full;
+    }
+
+    [[nodiscard]] std::wstring ResolvePeerDllPath(HMODULE hSelf, const wchar_t* fileName) noexcept
+    {
+        return GlassShared::GlassModulePath::ResolveGlassModulePathNextToModule(hSelf, fileName);
+    }
+
+    /// Basename для InjectMap UI — без смены регистра (как Toolhelp после stop).
+    std::wstring GetProcessBaseName()
+    {
+        wchar_t path[MAX_PATH]{};
+        if (!GetModuleFileNameW(nullptr, path, MAX_PATH))
+            return {};
+
+        std::wstring full = path;
+        auto pos = full.find_last_of(L"\\/");
+        return (pos != std::wstring::npos) ? full.substr(pos + 1) : full;
+    }
+
+    [[nodiscard]] std::uint32_t CurrentModuleBits() noexcept
+    {
+        using namespace Shared::InjectProcessMap;
+        std::uint32_t bits = ModuleCompat;
+        if (g_hCore)
+            bits |= ModuleCore;
+        if (g_hWndCompat)
+            bits |= ModuleWnd;
+        if (g_hExplorer)
+            bits |= ModuleExplorer;
+        if (g_hTaskbar)
+            bits |= ModuleTaskbar;
+        if (g_hUICompat)
+            bits |= ModuleUICompat;
+        return bits;
+    }
+
+    void InjectMapUpsert(
+        Shared::InjectProcessMap::Kind kind,
+        std::uint8_t path,
+        Shared::InjectProcessMap::State state,
+        std::uint32_t moduleBits) noexcept
+    {
+        const std::wstring exe = GetProcessBaseName();
+        (void)Shared::InjectProcessMap::TryUpsert(
+            GetCurrentProcessId(),
+            kind,
+            path,
+            state,
+            moduleBits,
+            exe.c_str());
+    }
+
+    /// Диаг-флаги пишутся из Core/Explorer Startup до финального Upsert — без слота теряются (H3).
+    void RepublishDiagFlagsFromLoadedModules() noexcept
+    {
+        const DWORD pid = GetCurrentProcessId();
+        if (g_hCore)
+        {
+            (void)Shared::InjectProcessMap::TrySetDiagFlag(
+                pid, Shared::InjectProcessMap::DiagHooks, true);
+            (void)Shared::InjectProcessMap::TrySetDiagFlag(
+                pid, Shared::InjectProcessMap::DiagPaintDispatcher, true);
+            (void)Shared::InjectProcessMap::TrySetDiagFlag(
+                pid, Shared::InjectProcessMap::DiagModuleHandler, true);
+        }
+        if (g_hExplorer)
+        {
+            (void)Shared::InjectProcessMap::TrySetDiagFlag(
+                pid, Shared::InjectProcessMap::DiagExplorer, true);
+        }
+        if (g_hTaskbar)
+        {
+            (void)Shared::InjectProcessMap::TrySetDiagFlag(
+                pid, Shared::InjectProcessMap::DiagTaskbar, true);
+
+            using GetTaskbarVisualTreeDiagStateFn = DWORD(WINAPI*)();
+            const auto getVisualTreeState = reinterpret_cast<GetTaskbarVisualTreeDiagStateFn>(
+                GetProcAddress(g_hTaskbar, "TaskbarCompat_GetXamlVisualTreeDiagState"));
+            const DWORD visualTreeState = getVisualTreeState ? getVisualTreeState() : 0;
+            // 3=exhausted: оба бита false (Inactive + warning-точка в GlassSettings) —
+            // намеренно НЕ lifecycle, иначе вечный «Starting» в матрице подсистем.
+            (void)Shared::InjectProcessMap::TrySetDiagFlag(
+                pid,
+                Shared::InjectProcessMap::DiagTaskbarVisualTree,
+                visualTreeState == 2);
+            (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
+                pid,
+                Shared::InjectProcessMap::DiagLifecycleTaskbarVisualTree,
+                visualTreeState == 1);
+
+            using GetIconEffectsDiagStateFn = DWORD(WINAPI*)();
+            const auto getIconEffectsState = reinterpret_cast<GetIconEffectsDiagStateFn>(
+                GetProcAddress(g_hTaskbar, "TaskbarCompat_GetIconEffectsDiagState"));
+            const DWORD iconEffectsState = getIconEffectsState ? getIconEffectsState() : 0;
+            (void)Shared::InjectProcessMap::TrySetDiagFlag(
+                pid,
+                Shared::InjectProcessMap::DiagTaskbarIconEffects,
+                iconEffectsState == 2);
+            (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
+                pid,
+                Shared::InjectProcessMap::DiagLifecycleTaskbarIconEffects,
+                iconEffectsState == 1);
+        }
+        if (g_hUICompat)
+        {
+            (void)Shared::InjectProcessMap::TrySetDiagFlag(
+                pid, Shared::InjectProcessMap::DiagUICompat, true);
+        }
+        if (GlassCompat::IsProcessCrashGuardInstalled())
+        {
+            (void)Shared::InjectProcessMap::TrySetDiagFlag(
+                pid, Shared::InjectProcessMap::DiagCrashGuard, true);
+        }
+        // WinEventProc: колбэк GlassCompat_WinEventProc (host SetWinEventHook → INCONTEXT).
+        (void)Shared::InjectProcessMap::TrySetDiagFlag(
+            pid, Shared::InjectProcessMap::DiagWinEventProc, true);
+        // Loader: модули загружены (Running → зелёный).
+        if (g_hCore || g_hWndCompat || g_hSelf)
+        {
+            (void)Shared::InjectProcessMap::TrySetDiagFlag(
+                pid, Shared::InjectProcessMap::DiagLoader, true);
+        }
+    }
+
+    HMODULE LoadOptionalModule(const std::wstring& fullPath, const wchar_t* tag)
+    {
+        if (!FileExists(fullPath))
+        {
+            DebugLog(std::format(
+                L"[GlassCompat][Core] {}: file not found: {}",
+                tag, fullPath
+            ).c_str());
+            return nullptr;
+        }
+
+        DebugLog(std::format(
+            L"[GlassCompat][Core] {}: LoadLibrary: {}",
+            tag, fullPath
+        ).c_str());
+
+        HMODULE h = LoadLibraryW(fullPath.c_str());
+        if (!h)
+        {
+            DebugLog(std::format(
+                L"[GlassCompat][Core] {}: LoadLibrary FAILED (err={}): {}",
+                tag, GetLastError(), fullPath
+            ).c_str());
+            return nullptr;
+        }
+
+        DebugLog(std::format(
+            L"[GlassCompat][Core] {}: loaded at 0x{:X}",
+            tag, reinterpret_cast<uintptr_t>(h)
+        ).c_str());
+
+        return h;
+    }
+
+    // Отдельная функция: __try нельзя в ExecuteShutdown/DoInitialize (C++ unwind).
+    // H54: AV/сбой внутри GlassCore_Shutdown не должен сорвать FreeLibrary/FreeSelf Compat.
+    void CallGlassCoreEnsureEngine(void (*pEnsure)()) noexcept
+    {
+        if (!pEnsure)
+            return;
+
+        __try
+        {
+            pEnsure();
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            DebugLog(
+                L"[GlassCompat][Core] GlassCore_HostUiEnsureEngine SEH code=0x%08X — keep owned g_hCore",
+                GetExceptionCode());
+        }
     }
 
 }

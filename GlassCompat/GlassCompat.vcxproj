@@ -178,6 +178,7 @@
     <ClCompile Include="src\EntryRundll.cpp" />
     <ClCompile Include="src\GlassCompat.cpp" />
     <ClCompile Include="src\GlassCompatShutdown.cpp" />
+    <ClCompile Include="src\GlassCompatLazyLoad.cpp" />
     <ClCompile Include="src\PatchStore.cpp" />
   </ItemGroup>
   <ItemGroup>
