@@ -65,11 +65,16 @@ namespace
         RegCloseKey(hKey);
     }
 
-    void LoadBlockListContents()
+    void LoadBuiltInContents()
     {
         g_blockList.clear();
         for (std::size_t i = 0; i < ProcessBlockList::BuiltInCount(); ++i)
             g_blockList.insert(NormalizeName(ProcessBlockList::kBuiltInNames[i]));
+    }
+
+    void LoadBlockListContents()
+    {
+        LoadBuiltInContents();
         LoadFromRegistry();
     }
 }
@@ -84,6 +89,20 @@ namespace ProcessBlockList
             if (!g_blockListReady.load(std::memory_order_relaxed))
             {
                 LoadBlockListContents();
+                g_blockListReady.store(true, std::memory_order_release);
+            }
+            ReleaseSRWLockExclusive(&g_blockListLock);
+        }
+    }
+
+    void InitializeBuiltinOnly()
+    {
+        if (!g_blockListReady.load(std::memory_order_acquire))
+        {
+            AcquireSRWLockExclusive(&g_blockListLock);
+            if (!g_blockListReady.load(std::memory_order_relaxed))
+            {
+                LoadBuiltInContents();
                 g_blockListReady.store(true, std::memory_order_release);
             }
             ReleaseSRWLockExclusive(&g_blockListLock);

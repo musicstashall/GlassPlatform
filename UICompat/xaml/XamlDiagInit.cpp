@@ -477,6 +477,8 @@ namespace
 
     // ShellHost QS (лог H12/H14): ControlCenter SHOW при cx=cy=0; sibling CoreWindow 1×1
     // раньше крал CAS IXDE → Advise на пустом дереве. IXDE только с sized ControlCenterWindow.
+    // (Откат 0x0-исключения: ранний IXDE-burst на dormant CC блокировал UI-поток
+    // посреди открытия QS — лог 19:30: gap 07.549→08.283 на tid 36384.)
     [[nodiscard]] bool ShouldDeferShellHostIxde(HWND hwnd) noexcept
     {
         if (!hwnd || !IsWindow(hwnd))
@@ -604,6 +606,8 @@ namespace
             if (g_ixdeSucceeded.load(std::memory_order_acquire))
                 break;
         }
+        // Поток завершён (успех/исчерпание/abort): разрешаем взвести retry снова.
+        g_sehTallIxdeRetryArmed.store(false, std::memory_order_release);
     }
 
     void ScheduleSehTallIxdeRetry() noexcept
@@ -685,6 +689,8 @@ namespace
             if (g_ixdeSucceeded.load(std::memory_order_acquire))
                 break;
         }
+        // Поток завершён (успех/исчерпание/abort): разрешаем взвести retry снова.
+        g_shellHostSizedIxdeRetryArmed.store(false, std::memory_order_release);
     }
 
     void ScheduleShellHostSizedIxdeRetry() noexcept

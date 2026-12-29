@@ -383,7 +383,10 @@ namespace WndCompat
         DebugLog(L"[WndCompat][Core] Initialize: BEGIN, mode=%u",
             static_cast<DWORD>(mode));
 
+        const ULONGLONG tDark0 = GetTickCount64();
         Shared::ThemeHelper::TryEnableProcessDarkMode();
+        const ULONGLONG tAfterDark = GetTickCount64();
+        const ULONGLONG darkMs = tAfterDark - tDark0;
 
         g_shuttingDown.store(false, std::memory_order_release);
         g_shutdownComplete.store(false, std::memory_order_release);
@@ -448,23 +451,36 @@ namespace WndCompat
                 L"WinEventHook_Initialize всё равно обязателен (иначе Stop без DetachAll)");
         }
 
+        const ULONGLONG tHook0 = GetTickCount64();
         InstallGuiMessageHook(tid);
+        const ULONGLONG hookMs = GetTickCount64() - tHook0;
 
         // Control-окно и снапшот патчей — ДО первого скана окон в
         // WinEventHook_Initialize: иначе уже открытые окна классифицируются
         // без загруженных патчей. Источник — индекс хоста (этап 3), без watcher'а.
+        const ULONGLONG tCtl0 = GetTickCount64();
         Internal::EnsureControlWindow();
+        const ULONGLONG ctlMs = GetTickCount64() - tCtl0;
+        const ULONGLONG tReg0 = GetTickCount64();
         GlassPatchRegistry::Initialize();
+        const ULONGLONG regMs = GetTickCount64() - tReg0;
 
         // mode передаётся в WinEventHook — там определяет поведение WinEventProc.
         // Всегда: иначе HandleWinEvent навешивает субклассы, а Shutdown early-return без Detach.
+        const ULONGLONG tScan0 = GetTickCount64();
         if (!WinEventHook_Initialize(mode))
         {
             DebugLog(L"[WndCompat][ERROR] WinEventHook_Initialize failed");
         }
+        const ULONGLONG scanMs = GetTickCount64() - tScan0;
 
-        DebugLog(L"[WndCompat][Core] Initialize: END ms=%llu",
-            GetTickCount64() - initStartTick);
+        DebugLog(L"[WndCompat][Core] Initialize: END ms=%llu darkMs=%llu hookMs=%llu ctlMs=%llu regMs=%llu scanMs=%llu",
+            GetTickCount64() - initStartTick,
+            static_cast<unsigned long long>(darkMs),
+            static_cast<unsigned long long>(hookMs),
+            static_cast<unsigned long long>(ctlMs),
+            static_cast<unsigned long long>(regMs),
+            static_cast<unsigned long long>(scanMs));
     }
 
     void FinalizeGlassCoreRootActivationVisualUpdate(HWND hRoot, BOOL ncActivateFromWmNcActivate) noexcept

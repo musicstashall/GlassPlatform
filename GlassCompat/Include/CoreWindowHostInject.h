@@ -8,8 +8,13 @@ namespace GlassCompat::CoreWindowHostInject
     void GrantPeerDllsAppPackagesAccess() noexcept;
 
     /// Per-thread INCONTEXT хуки + optional LoadLibrary в SEH/ShellHost/SMEH.
-    /// Вызывать из хост-цикла (не из injected).
+    /// Вызывать из хост-цикла (не из injected). Не блокирует: цепочка инъекции
+    /// каждого CW-хоста идёт в отдельном рабочем потоке, SEH запускается первым.
     void Refresh() noexcept;
+
+    /// Поток хоста: поставить WinEvent-хуки, запрошенные рабочими потоками инъекции
+    /// (хук принадлежит потоку, который вызвал SetWinEventHook). Вызывать в хост-цикле.
+    void PumpHost() noexcept;
 
     /// Снять все per-target хуки до SignalHostShutdown. При остановке задачи
     /// не менять настройки чужих процессов и не посылать им дополнительные wake.

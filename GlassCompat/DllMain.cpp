@@ -277,9 +277,36 @@ static void WriteRejectedSlot(const wchar_t* exeName) noexcept
         exeName);
 }
 
+static ULONGLONG g_glassDllMainTickMs = 0;
+static ULONGLONG g_glassDllMainDoneTickMs = 0;
+static ULONGLONG g_glassDllMainGateMs = 0;
+static ULONGLONG g_glassDllMainWatcherMs = 0;
+
+namespace GlassCompat
+{
+    ULONGLONG DllMainTick() noexcept
+    {
+        return g_glassDllMainTickMs;
+    }
+    ULONGLONG DllMainDoneTick() noexcept
+    {
+        return g_glassDllMainDoneTickMs;
+    }
+    ULONGLONG DllMainGateMs() noexcept
+    {
+        return g_glassDllMainGateMs;
+    }
+    ULONGLONG DllMainWatcherMs() noexcept
+    {
+        return g_glassDllMainWatcherMs;
+    }
+}
+
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved)
 {
     (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH)
+        g_glassDllMainTickMs = GetTickCount64();
 
     switch (reason)
     {
@@ -300,6 +327,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved)
         // C2360: объявления внутри `case` без собственного блока запрещены (метка `case`
         // пересекает инициализацию). Всё тело attach-гейта — в своём блоке.
         {
+            // DIAG-2: gate-блок целиком (OpenMutex + GateAllowsAttach с чтением файла).
+            const ULONGLONG tGate0 = GetTickCount64();
             // Решение об отказе проверяется первым: повторные LoadLibrary от user32 в
             // исключённом процессе (msedge — сотни попыток за сессию) не должны считать
             // гейт заново (файл, реестр, среда). Решение кэшируется мьютексом с именем pid,
@@ -359,10 +388,16 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID reserved)
                     return FALSE;
                 }
             }
+            g_glassDllMainGateMs = GetTickCount64() - tGate0;
         }
         // R12: страховка от «DLL есть, watcher'а нет». Процесс из глобального хука может
         // никогда не получить WinEventProc → Initialize не вызовется → модули не выгрузятся.
-        GlassCompat::EnsureAttachWatcher();
+        g_glassDllMainWatcherMs = GetTickCount64();
+        // S3: стартер-поток вне loader lock — DllMain возвращается через мс;
+        // цена watcher видна в ewCheckMs/ewSlotMs/ewCreateMs (doinit/END).
+        GlassCompat::EnsureAttachWatcherDeferred();
+        g_glassDllMainWatcherMs = GetTickCount64() - g_glassDllMainWatcherMs;
+        g_glassDllMainDoneTickMs = GetTickCount64();
         break;
     case DLL_PROCESS_DETACH:
         // Не Stop() лог-клиента здесь: join воркера под loader lock запрещён.
