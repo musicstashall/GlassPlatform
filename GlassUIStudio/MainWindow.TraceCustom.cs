@@ -523,6 +523,14 @@ public sealed partial class MainWindow
         TraceViewProgressBar.Value = Math.Clamp(fraction, 0, 1) * 100;
     }
 
+    private void HideTraceViewOverlay()
+    {
+        if (TraceViewOverlay is null)
+            return;
+        TraceViewProgressRing.IsActive = false;
+        TraceViewOverlay.Visibility = Visibility.Collapsed;
+    }
+
     // Дерево материализуется асинхронно: TreeView появляется на проходе
     // раскладки, узлы строятся по Loaded/LayoutUpdated с низким приоритетом.
     // Шторку снимаем только после того, как дерево активной вкладки построено,
