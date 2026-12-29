@@ -139,26 +139,61 @@ public sealed partial class MainWindow
             for (var i = 0; i < threads.Count; i++)
             {
                 var thread = threads[i];
+                // Трасса могла смениться (новый сбор, очистка) — дальше строить нечего.
+                if (!TraceThreads.Any(candidate => ReferenceEquals(candidate, thread)))
+                    break;
                 if (TraceThreadTabView.SelectedIndex != i)
                     TraceThreadTabView.SelectedIndex = i;
-                TraceThreadTabView.UpdateLayout();
-                await Task.Yield();
-                var tree = FindTraceLogTrees(thread).FirstOrDefault();
-                if (tree is null || IsTraceTreeBuildingFor(tree, thread))
-                    continue;
                 var baseRows = doneRows;
                 var rows = thread.Rows.Count;
-                await RebuildTraceTreeChunkedAsync(tree, thread, fraction =>
-                    progress?.Report(0.85 + 0.15 * (baseRows + rows * fraction) / totalRows));
+                var tree = await WaitForTraceTreeRealizedAsync(thread, 3000);
+                if (tree is null)
+                {
+                    // Презентер не появился: дерево достроит LayoutUpdated при показе вкладки.
+                    StudioLog.Warn($"trace tree not realized thread={thread.ThreadId}");
+                }
+                else
+                {
+                    // Сборка, уже запущенная очередью (Low), — ждём её, а не запускаем вторую.
+                    if (IsTraceTreeBuildingFor(tree, thread))
+                        await WaitForTraceTreeBuildAsync(tree);
+                    else if (!(ReferenceEquals(_traceTreeBuiltFor.GetValueOrDefault(tree), thread) &&
+                               tree.RootNodes.Count == thread.RootRows.Count))
+                        await RebuildTraceTreeChunkedAsync(tree, thread, fraction =>
+                            progress?.Report(0.85 + 0.15 * (baseRows + rows * fraction) / totalRows));
+                }
                 doneRows += rows;
                 progress?.Report(0.85 + 0.15 * doneRows / totalRows);
             }
         }
         finally
         {
-            if (TraceThreadTabView.SelectedIndex != 0)
+            if (TraceThreadTabView.SelectedIndex != 0 && TraceThreads.Count > 0)
                 TraceThreadTabView.SelectedIndex = 0;
         }
+    }
+
+    // Презентер вкладки создаётся на проходе раскладки после выбора вкладки.
+    // Ждём, пока дерево этой трассы появится и загрузится (ограниченно по времени).
+    private async Task<TreeView?> WaitForTraceTreeRealizedAsync(TraceThreadLogViewModel thread, int timeoutMs)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (true)
+        {
+            TraceThreadTabView.UpdateLayout();
+            var tree = FindTraceLogTrees(thread).FirstOrDefault(candidate => candidate.IsLoaded);
+            if (tree is not null)
+                return tree;
+            if (Environment.TickCount64 >= deadline)
+                return null;
+            await Task.Delay(16);
+        }
+    }
+
+    private async Task WaitForTraceTreeBuildAsync(TreeView tree)
+    {
+        while (IsTraceTreeBuilding(tree))
+            await Task.Delay(16);
     }
 
     private async Task<TreeViewNode> BuildTraceNativeNodeSlicedAsync(
