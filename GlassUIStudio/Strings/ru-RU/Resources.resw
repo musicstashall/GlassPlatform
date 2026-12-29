@@ -160,7 +160,7 @@
   <data name="TreeMenu_Hide" xml:space="preserve"><value>Скрыть</value></data>
   <data name="TreeMenu_Show" xml:space="preserve"><value>Отобразить</value></data>
   <data name="TreeMenu_SetRule" xml:space="preserve"><value>Задать правило</value></data>
-  <data name="Trace_StimulusHintCustom" xml:space="preserve"><value>Ручной режим: «Активировать зонд» ставит зонд и сразу начинает запись, «Деактивировать зонд» останавливает запись и снимает зонд. Стимуляция не отправляется; вызовы появляются в плоском списке в реальном времени, дерево строится по запросу. Авто-трассировка в этом режиме выключена.</value></data>
+  <data name="Trace_StimulusHintCustom" xml:space="preserve"><value>Ручной режим: активируйте зонд, чтобы включить запись трассы в реальном времени, для остановки деактивируйте зонд. В трассу записываются все вызовы во время активного зонда.</value></data>
   <data name="Trace_ViewFlat" xml:space="preserve"><value>Плоский</value></data>
   <data name="Trace_ViewTree" xml:space="preserve"><value>Дерево</value></data>
   <data name="Trace_ViewRebuilding" xml:space="preserve"><value>Перестройка вида…</value></data>

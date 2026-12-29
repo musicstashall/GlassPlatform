@@ -84,7 +84,7 @@ public sealed partial class MainWindow : Window
             TraceStimulusMode.Hover => ((byte)0, (byte)122, (byte)215),
             TraceStimulusMode.Scroll => ((byte)18, (byte)178, (byte)128),
             TraceStimulusMode.Select => ((byte)124, (byte)96, (byte)230),
-            TraceStimulusMode.Custom => ((byte)214, (byte)140, (byte)30),
+            TraceStimulusMode.Custom => ((byte)220, (byte)38, (byte)38),
             _ => ((byte)122, (byte)134, (byte)153),
         };
         TraceStimulusHintPlate.Background =
