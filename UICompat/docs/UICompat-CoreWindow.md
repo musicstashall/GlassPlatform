@@ -276,8 +276,7 @@ Before the first patch `ShellSurfacePanelRegistry` gets property indices from `I
    back to the 150 ms probe only when the bit says frozen/unknown (wake-before-load
    order). ShellHost does not require PLM thaw. Post-load base resolution walks the
    remote PEB over the already-open process handle (single ms) instead of a Toolhelp
-   module snapshot (~235 ms on cold SEH); any anomaly falls back to the snapshot
-   (`load ... res=1/0`). Round F5/S5b/S4/S6: the PEB walk checks name length before
+   module snapshot (~235 ms on cold SEH); any anomaly falls back to the snapshot. Round F5/S5b/S4/S6: the PEB walk checks name length before
    reading name buffers (F5 — the walk also used a broken `L'\\0'` terminator literal
    and never matched, always falling back to the snapshot); `Begin` already-loaded
    pre-check uses the PEB walk on the prep handle, with the Toolhelp snapshot only
@@ -285,24 +284,19 @@ Before the first patch `ShellSurfacePanelRegistry` gets property indices from `I
    bootstrap reuses the prep process handle instead of a second `OpenProcess` (S4);
    the host passes its freshly-read `AttachList` mode as the bootstrap thread
    parameter, and the target skips its `RegEnum` read only when the hint equals the
-   built-in default for that exe (S6). DIAG-4 timers: host `freeMs`/`proMs`/`openMs`
-   in the `load` line, target `ReadModeFromRegistry ... initMs`, WndCompat init
-   sub-phases `darkMs`/`hookMs`/`ctlMs`/`regMs`/`scanMs`. Round 2 (DIAG-5+B1+C1):
+   built-in default for that exe (S6). Round 2 (B1+C1):
    the target's initial `ProcessBlockList` load is built-in-only — the registry is
    merged on the first `Reload()`, since the DllMain gate already applied the list
    at load time (B1; the host gate generation still uses the full `Initialize()`);
    the resolved mode is cached after the first resolution and refreshed by
    `ReloadAttachListFromRegistry`, so later `ReadModeFromRegistry` calls do not pay
-   a second registry enumeration (C1); `blockMs` is published to the `doinit` line,
-   WndCompat reports `preMs`/`midMs` gaps, and the AttachExisting chain carries
-   cross-process tick stamps (`attachExPost` → `attachExGui` → IXDE `tick`) (DIAG-5).
+   a second registry enumeration (C1). The temporary `[Diag]` probe lines that localized this chain (rounds 1-2)
+   were removed once the segments were known; functionally only F5/S5b/S4/S6/B1/C1 remain.
 3. Bootstrap / DoInitialize: UICompat eager; **GlassCore skip**. DllMain starts the
    attach watcher on a starter thread outside the loader lock, so a cold SEH (~0.9 s
    watcher cost) returns from DllMain in ms while the watcher catches up in parallel;
    losing the race to the GUI thread is the normal early-return (DoInitialize writes
-   the ActiveGui slot itself). The `doinit` line duplicates the DllMain/watcher/bootstrap
-   vitals (`dllmainMs`, `watcherMs`, `ewCheckMs`/`ewSlotMs`/`ewCreateMs`, `initMs`) because
-   the `load`/`Initialize: END`/`boot` lines can be lost in log bursts.
+   the ActiveGui slot itself).
 4. `WM_GLASS_COREWINDOW_ATTACH_EXISTING` / OOC SHOW → `CoreWindowHost_Attach` (cloaked OK). Attach on **SHOW/FOREGROUND** (Create is too early for `ControlCenterWindow`).
 5. NC (SEH/ShellHost): `UICompat_NotifyCoreWindow` → UI-thread IXDE (`RunFromWindowThread`, as for ShellSurface) → TAP → VTC + catch-up on the UI thread (`Window::Current` is valid).
    Start/Search: `UICompat_NotifyShellSurfaceWindow` → UI-thread IXDE → TAP → VTC.
