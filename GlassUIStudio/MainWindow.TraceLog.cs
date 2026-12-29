@@ -1864,6 +1864,7 @@ public sealed partial class MainWindow : Window
         }
 
         TraceThreads.RemoveAt(index);
+        RemoveTraceThreadData(thread.ThreadId);
         if (TraceThreads.Count == 0)
         {
             SetSelectedTraceLogRow(null, null);

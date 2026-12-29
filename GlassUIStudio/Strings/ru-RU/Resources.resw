@@ -173,5 +173,4 @@
   <data name="Trace_StopLimit" xml:space="preserve"><value>достигнут лимит записей</value></data>
   <data name="Trace_StopOverflow" xml:space="preserve"><value>кольцо переполнено: часть вызовов потеряна</value></data>
   <data name="Trace_StopTargetGone" xml:space="preserve"><value>процесс цели завершился</value></data>
-  <data name="Log_ColThread" xml:space="preserve"><value>Поток</value></data>
 </root>

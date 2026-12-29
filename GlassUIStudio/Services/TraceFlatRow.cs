@@ -12,6 +12,5 @@ public sealed record TraceFlatRow(
     string TimeText,
     string Caller,
     string ApiText,
-    string ThreadText,
     Visibility StripeVisibility,
     TraceRawEntry Raw);

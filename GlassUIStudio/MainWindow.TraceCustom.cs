@@ -440,8 +440,6 @@ public sealed partial class MainWindow
             text.Text = T("Log_ColModule");
         foreach (var text in CollectByTag<TextBlock>(TraceFlatTabView, "FlatColApi"))
             text.Text = T("Log_ColApi");
-        foreach (var text in CollectByTag<TextBlock>(TraceFlatTabView, "FlatColThread"))
-            text.Text = T("Log_ColThread");
     }
 
     // Список потока создаётся шаблоном вкладки: подключаем подписки и ширины.
@@ -539,26 +537,34 @@ public sealed partial class MainWindow
         var thread = args.Item as TraceFlatThread ?? args.Tab.Tag as TraceFlatThread;
         if (thread is null || !thread.CanClose || !_flatThreads.Contains(thread))
             return;
-        RemoveFlatThread(thread);
+        RemoveTraceThreadData(thread.ThreadId);
     }
 
-    private void RemoveFlatThread(TraceFlatThread thread)
+    // Закрытие вкладки (дерево или плоский список) удаляет трассу потока целиком:
+    // его записи в общей трассе, строки плоского списка и данные дерева.
+    private void RemoveTraceThreadData(uint threadId)
     {
-        _flatThreads.Remove(thread);
-        _flatThreadById.Remove(thread.ThreadId);
-        _flatViews.Remove(thread);
-        _flatScrollOffsets.Remove(thread);
-        _flatTotal -= thread.Rows.Count;
-        _customRaw.RemoveAll(entry => entry.ThreadId == thread.ThreadId);
-        FlatLog($"thread closed id={thread.ThreadId} count={_flatThreads.Count} raw={_customRaw.Count}");
-        if (_flatThreads.Count == 0)
+        if (_flatThreadById.TryGetValue(threadId, out var flat))
         {
-            // Пустая трасса: полный сброс (дерево, данные, статус).
+            _flatThreads.Remove(flat);
+            _flatThreadById.Remove(threadId);
+            _flatViews.Remove(flat);
+            _flatScrollOffsets.Remove(flat);
+            _flatTotal -= flat.Rows.Count;
+        }
+        var remaining = _currentTraceRaw.Where(entry => entry.ThreadId != threadId).ToList();
+        if (ReferenceEquals(_customRaw, _currentTraceRaw))
+            _customRaw = remaining;
+        _currentTraceRaw = remaining;
+        // Дерево и плоский список строятся из трассы заново при следующем переключении.
+        _treeRawBuilt = null;
+        _flatRawBuilt = null;
+        FlatLog($"thread removed id={threadId} remaining={remaining.Count} flatThreads={_flatThreads.Count}");
+        if (remaining.Count == 0)
+        {
             ClearTraceThreads();
             return;
         }
-        // Дерево строится из той же трассы: пересобрать при следующем переключении.
-        _treeRawBuilt = null;
         BindFlatTabs();
         UpdateTraceUiState();
         UpdateCustomStatus();
@@ -579,7 +585,7 @@ public sealed partial class MainWindow
         TraceLogColumnPixels(new GridLength(_logNumberWidth)) +
         TraceLogColumnPixels(new GridLength(_logTimeWidth)) +
         TraceLogColumnPixels(new GridLength(_logModuleWidth)) +
-        24 + 90 + 8 +
+        18 + 8 +
         Math.Min(thread.MaxApiChars, TraceLogApiMaxEstimateChars) * TraceApiCharWidth();
 
     private static TraceFlatRow MakeFlatRow(int number, TraceRawEntry entry, TraceLogTimeAnchor anchor) =>
@@ -588,7 +594,6 @@ public sealed partial class MainWindow
             FormatTraceLogTime(entry.Tick64, anchor),
             string.IsNullOrEmpty(entry.Caller) ? "—" : entry.Caller,
             FormatTraceLogApi(entry),
-            entry.ThreadId.ToString(CultureInfo.InvariantCulture),
             (number & 1) == 0 ? Visibility.Visible : Visibility.Collapsed,
             entry);
 
