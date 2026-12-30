@@ -628,28 +628,30 @@ in the studio log instead of working silently:
 
 ## Settings dialog
 
-The dialog is a hosted surface over the main window with a **fixed** size
-(660 x 580), the same way the GlassSettings window does not resize itself: the
-pages are measured once and the surface keeps its rectangle. A page that is only
-half full therefore leaves the empty space instead of shrinking the dialog, and a
-result line under the project-files card cannot grow the surface either. The
-height is chosen to fit the client area of the smallest allowed studio window
-(620), so the fixed rectangle is never clipped; 133 px go to the chrome (header,
-body margin, footer), 48 px to the tab strip and 384 px to a page.
+The dialog is a hosted surface over the main window, built the same way as the
+GlassSettings dialogs: the width follows the same range (580 to 660, the widest
+value wins) and the height follows the body, so no size is typed in. The only
+ceiling is the room in the window minus the edge margin, applied when the window
+is resized - the counterpart of the effective height that
+`HostedDialogBoundsHelper` computes for GlassSettings; beyond that ceiling the
+body scrolls.
 
 Tabs are the studio's own tab strip, not a `Pivot`: a `TabView` in the header row
 with non-closable items (the same control the trace log uses for its thread
 tabs), and the three pages live in one host below the strip and are switched by
-visibility. Exactly one page is visible at a time and the pages share a minimum
-height, so switching tabs neither resizes nor jumps; a page taller than its share
-scrolls inside the dialog body instead of clipping.
+visibility. Exactly one page is visible at a time, and the host height is the
+**measured maximum of the three pages**: the panel shows the hidden pages for one
+measure pass, takes the tallest desired height and keeps it. That is what makes
+switching to a nearly empty page (hotkeys, trace) leave the dialog unchanged
+without a hard-coded height; the same rule re-measures after a language change or
+a width change, so a longer translation cannot clip a page either.
 
 The pages are General (theme, backdrop, busy overlay, project-file association,
 language), Hotkeys (probe combination and its status) and Trace (how many entries
 the view keeps). The project-files card states only what the switch does - "Open
 `.glassproj` project files" - and the switch itself is a plain on/off pair of
 labels, not a pair of descriptions; the outcome of a change still appears as one
-line under the card and disappears on the next open.
+line under the card.
 
 ## Icons
 

@@ -17,6 +17,10 @@ public sealed partial class MainWindow : Window
     // Дублирующий комбобокс темы в шапке: программные выборы идут под этим guard.
     private bool _syncingThemeCombo;
 
+    // Отступ диалога настроек от краёв окна: высота диалога считается по
+    // содержимому, поэтому её потолок — место в окне минус этот отступ.
+    private const double DialogEdgeMargin = 20;
+
     // Подписка на события панели — один раз из конструктора главного окна.
     private void WireSettingsPanel()
     {
@@ -223,6 +227,24 @@ public sealed partial class MainWindow : Window
     }
 
     private void SettingsDialogClose_Click(object sender, RoutedEventArgs e) => HideSettingsDialog();
+
+    // Высота диалога — по содержимому (как у диалогов GlassSettings), поэтому
+    // единственное ограничение — доступное место: effectiveMaxHeight там же
+    // считается как min(запрошенный потолок, место в контейнере). Своего
+    // потолка у диалога нет, за края окна он не выходит, а лишнее тело
+    // прокручивает своим ScrollViewer.
+    private void SettingsDialogHost_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (SettingsDialogPanel is null || e.NewSize.Height <= 0)
+            return;
+        var ceiling = e.NewSize.Height - DialogEdgeMargin * 2;
+        if (ceiling <= 0)
+            return;
+        // MaxHeight по умолчанию PositiveInfinity: разница с потолком от неё
+        // тоже бесконечна, поэтому первая же раскладка ставит потолок.
+        if (Math.Abs(SettingsDialogPanel.MaxHeight - ceiling) > 0.5)
+            SettingsDialogPanel.MaxHeight = ceiling;
+    }
 
     // Primary футера: настройки применяются сразу, кнопка только закрывает диалог.
     private void SettingsDialogPrimary_Click(object sender, RoutedEventArgs e) => HideSettingsDialog();

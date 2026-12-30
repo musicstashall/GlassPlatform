@@ -903,20 +903,23 @@
         <!-- Hosted-диалог настроек по образцу GlassSettings (HostedDialogHost):
              штора + панель в текущем окне, а не отдельное окно. -->
         <Grid x:Name="SettingsDialogHost" Grid.Row="0" Grid.RowSpan="4"
-              Canvas.ZIndex="102" Visibility="Collapsed">
+              Canvas.ZIndex="102" Visibility="Collapsed"
+              SizeChanged="SettingsDialogHost_SizeChanged">
             <Rectangle x:Name="SettingsDialogScrim" Fill="{ThemeResource LayerFillColorDefaultBrush}"
                        Opacity="0.55" PointerPressed="SettingsScrim_PointerPressed" />
             <!-- Хром hosted-диалога по GlassSettings (docs/GlassSettings-hosted-dialog.md,
                  BuildHostedDialogChrome): surface без бокового паддинга (только верх из
                  ContentDialogPadding), шапка и тело — с inset 24px, разделитель футера
                  во всю ширину без боковых отступов, полоса кнопок 48+12, кнопки 88px. -->
-            <!-- Фиксированный размер, как у окна настроек GlassSettings: вкладки
-                 студии внутри панели не меняют габарит диалога, даже если
-                 страница заполнена наполовину. 660x580: 133 на шапку, тело и
-                 футер, 48 на полосу вкладок, 384 на страницу; в минимальное
-                 окно студии (620) диалог влезает целиком. -->
-            <Border HorizontalAlignment="Center" VerticalAlignment="Center"
-                    Width="660" Height="580"
+            <!-- Ширина — как у диалога настроек GlassSettings (580..660), высота —
+                 по содержимому; своих зашитых размеров у диалога нет. Постоянство
+                 при переключении вкладок даёт панель: высота общей области страниц
+                 считается по самой высокой странице и держится дальше. Потолок
+                 высоты ставится по доступному месту (SettingsDialogHost_SizeChanged),
+                 как effectiveMaxHeight в HostedDialogBoundsHelper GlassSettings. -->
+            <Border x:Name="SettingsDialogPanel"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    MinWidth="580" MaxWidth="660"
                     Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}" BorderThickness="1"
                     CornerRadius="{ThemeResource OverlayCornerRadius}" Padding="0,24,0,0">

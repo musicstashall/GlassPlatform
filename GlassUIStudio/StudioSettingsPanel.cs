@@ -3,6 +3,7 @@ using GlassUIStudio.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using System;
+using Windows.Foundation;
 
 namespace GlassUIStudio;
 
@@ -21,6 +22,9 @@ public sealed partial class StudioSettingsPanel : UserControl
     public event Action<uint, uint>? HotkeyChanged;
 
     private bool _loading;
+    // Идёт замер страниц: выставление видимости и высоты не должно
+    // переиспользовать этот же путь.
+    private bool _measuringPageHeight;
     private bool _probeHotkeyRegistered;
     private bool _probeHudEnabled;
     private uint _hotkeyModifiers;
@@ -34,20 +38,89 @@ public sealed partial class StudioSettingsPanel : UserControl
         RefreshLocalizedContent();
     }
 
-    private void OnLoaded(object? sender, RoutedEventArgs e) => RefreshLocalizedContent();
+    private void OnLoaded(object? sender, RoutedEventArgs e)
+    {
+        RefreshLocalizedContent();
+        RefreshPageHeight();
+    }
 
     // Полоса вкладок только выбирает страницу: контент живёт вне TabView, как в
     // ThreadTabHost, поэтому размер диалога не зависит от того, чем заполнена
-    // страница. Высота страниц задана в XAML одним значением на всех.
+    // страница.
     private void SettingsTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         // Событие приходит и из InitializeComponent, когда страницы ещё не созданы.
         if (GeneralPage is null || HotkeysPage is null || TracePage is null)
             return;
+        if (_measuringPageHeight)
+            return;
+        ApplyPageVisibility();
+    }
+
+    private void ApplyPageVisibility()
+    {
         var index = SettingsTabs.SelectedIndex;
         GeneralPage.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
         HotkeysPage.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
         TracePage.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // Размер диалога выводится из содержимого, как у окон GlassSettings: своих
+    // размеров в разметке нет. Чтобы переключение на пустую страницу не меняло
+    // габарит, высота общей области страниц — максимум по всем страницам: одну
+    // меряем, остальные держим в этой же высоте. Шире/уже окно или другой язык —
+    // пересчёт тем же правилом, поэтому числа нигде не зашиты.
+    private void RefreshPageHeight()
+    {
+        if (_measuringPageHeight ||
+            GeneralPage is null || HotkeysPage is null || TracePage is null ||
+            SettingsPageHost is null || SettingsPanelRoot is null)
+        {
+            return;
+        }
+
+        var width = SettingsPageHost.ActualWidth;
+        if (width <= 1)
+            width = SettingsPanelRoot.MinWidth;
+        if (width <= 1)
+            return;
+
+        var pages = new FrameworkElement[] { GeneralPage, HotkeysPage, TracePage };
+        _measuringPageHeight = true;
+        var previous = new Visibility[pages.Length];
+        try
+        {
+            for (var i = 0; i < pages.Length; i++)
+            {
+                previous[i] = pages[i].Visibility;
+                pages[i].Visibility = Visibility.Visible;
+            }
+            var height = 0.0;
+            foreach (var page in pages)
+            {
+                page.Measure(new Size(width, double.PositiveInfinity));
+                height = Math.Max(height, page.DesiredSize.Height);
+            }
+            // Height по умолчанию NaN (auto): сравнение с ней всегда ложно,
+            // поэтому «ещё не задана» проверяется отдельно.
+            var current = SettingsPageHost.Height;
+            if (height > 0 && (double.IsNaN(current) || Math.Abs(current - height) > 0.5))
+                SettingsPageHost.Height = height;
+        }
+        finally
+        {
+            for (var i = 0; i < pages.Length; i++)
+                pages[i].Visibility = previous[i];
+            _measuringPageHeight = false;
+        }
+        ApplyPageVisibility();
+    }
+
+    // Ширина общей области изменилась (окно, DPI) — высота страниц другая.
+    private void SettingsPageHost_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) > 0.5)
+            RefreshPageHeight();
     }
 
     public void RefreshLocalizedContent()
@@ -55,6 +128,7 @@ public sealed partial class StudioSettingsPanel : UserControl
         ApplyLocalizedStrings();
         PopulateCombos();
         LoadFromRegistry();
+        RefreshPageHeight();
     }
 
     /// <summary>Перечитать значения из реестра (открытие диалога настроек).</summary>
