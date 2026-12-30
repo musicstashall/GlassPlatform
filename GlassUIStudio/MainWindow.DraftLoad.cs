@@ -181,7 +181,13 @@ public sealed partial class MainWindow
     private void LoadStoredTraceForNode(WindowElement info, WindowNode? node = null)
     {
         if (_traceAnalysisRunning || _customCapturing)
+        {
+            // Молча пропущенный клик невозможно отличить от «трассы нет»:
+            // пишем, какой из флагов держит вид занятым.
+            StudioLog.Info($"stored trace skipped for node id={node?.MapId}: " +
+                $"analysis={_traceAnalysisRunning} capturing={_customCapturing}.");
             return;
+        }
         _ = LoadStoredTraceAsync(info, node);
     }
 

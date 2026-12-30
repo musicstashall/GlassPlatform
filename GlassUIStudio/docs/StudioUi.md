@@ -598,6 +598,14 @@ follows whichever the user changes last.
   without stored traces keeps the user's mode and shows an empty list. Nodes of
   a snapshot tree (target gone or minimized) follow the same rule through the
   offline element built from the saved map entry.
+- **Finding the window later** («Find window» in the notice or in the tree root
+  menu, «Restore» for a minimized target) binds the live tree through the same
+  path as the open: the project overlay is put back behind the ids when the shown
+  view is not the project's own, and the trace lists are rebuilt for the newly
+  bound tree exactly as on open. Node clicks therefore load the project's stored
+  traces in both cases — a project opened while its window was missing behaves
+  like one opened with the window already found, and the log names the overlay
+  state of every live bind.
 - **Picking a trace row** in the node menu (chevron on the tree row) moves the
   combo to that row's mode and then loads it. The menu path and the node path
   share one guarded setter, so a programmatic combo change never loads the view

@@ -245,6 +245,30 @@ check("if (_selectedNode is { } selected)" in NODE_PICK and
       "if (treeNode.Content is WindowNode node)" in NODE_PICK,
       "the default node is the selected one, otherwise the first node of the tree")
 
+# A live bind happens twice in a project session - at open and later through
+# «Find window»/«Restore» - and both must leave the same state: the project
+# overlay behind the ids, and the trace lists following the newly bound tree.
+BIND = PROJECT_MODE.split("private async Task<bool> TryBindLiveProjectTargetAsync(")[1] \
+    .split("// First visible top-level window of the target exe in z-order")[0]
+check("if (!_draftViewIsOverlay || _draftViewDir is null ||" in BIND and
+      "BindProjectDraftView();" in BIND,
+      "a live bind must put the project overlay back before ids are handed out")
+check(BIND.index("BindProjectDraftView();") < BIND.index("AssignLiveMapIds(tree);"),
+      "the overlay is rebound before the ids are resolved against it")
+check(BIND.count("BindProjectDraftView();") == 1 and "overlay={_draftViewIsOverlay}" in BIND,
+      "an already correct overlay is kept, and the bind reports it in the log")
+check(PROJECT_MODE.count("ResetTraceListsForProject();") == 3,
+      "the trace lists follow the project at open, on «Find window» and on «Restore»")
+FIND = PROJECT_MODE.split("private async void FindProjectWindow()")[1] \
+    .split("private void RefreshProjectNotices()")[0]
+check("if (!bound)" in FIND and FIND.index("if (!bound)") < FIND.index("ResetTraceListsForProject();"),
+      "a failed find must not reset the lists")
+RESTORE = PROJECT_MODE.split("private async void RestoreProjectTargetWindow()")[1] \
+    .split("private void ShowProjectTargetMissingNotice()")[0]
+check("if (await TryBindLiveProjectTargetAsync(manifest))" in RESTORE and
+      "ResetTraceListsForProject();" in RESTORE,
+      "«Restore» refreshes the lists only when the bind succeeded")
+
 # An empty trace is presented by the hint, in both views and without tabs: a
 # node without a stored trace must not leave a single empty tab behind, and the
 # tree and the flat list must not disagree about being empty.
@@ -256,5 +280,11 @@ check("TraceThreadTabView.Visibility = hasSnapshot && _traceView == TraceViewKin
       "the same empty state covers the tree and the flat view")
 check('x:Name="TraceEmptyText"' in XAML and XAML.count('x:Name="TraceEmptyText"') == 1,
       "one hint element serves both trace views")
+
+# A click that cannot load says why in the log: a stuck analysis/capture flag is
+# otherwise indistinguishable from "this node has no trace".
+check("stored trace skipped for node id={node?.MapId}" in DRAFT_LOAD and
+      "analysis={_traceAnalysisRunning} capturing={_customCapturing}" in DRAFT_LOAD,
+      "a skipped stored-trace load must name the flag holding the view")
 
 print(f"studio_trace_sync_mock: {checks} checks passed")

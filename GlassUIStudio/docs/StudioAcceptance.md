@@ -164,7 +164,10 @@ with the reason. Attach the studio log for every `fail`.
     was not found and asks to start the process; its «Find window» button searches
     again, connects the window when it appears and reports the result. Start the
     process, then use «Find window» in the context menu of the tree root: same
-    result.
+    result. After the window is connected, clicking the tree nodes must load the
+    project's stored traces exactly as in a project whose window was found at open
+    — the lists follow the newly bound tree at once, and a node without a trace
+    shows the empty state, not a stale trace of the snapshot.
 44. Minimize the project target and reopen the project. Expected: a yellow notice
     says the analysis is impossible and offers «Restore»; the button restores the
     window and binds the live tree without reopening the project.

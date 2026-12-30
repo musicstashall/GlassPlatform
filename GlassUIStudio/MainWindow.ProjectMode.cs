@@ -249,7 +249,8 @@ public sealed partial class MainWindow
         }
         if (NativeMethods.IsIconic(root))
             NativeMethods.ShowWindow(root, NativeMethods.SW_RESTORE);
-        await TryBindLiveProjectTargetAsync(manifest);
+        if (await TryBindLiveProjectTargetAsync(manifest))
+            ResetTraceListsForProject();
     }
 
     // Жёлтое уведомление «окно проекта не найдено» с кнопкой «Найти окно»:
@@ -291,6 +292,11 @@ public sealed partial class MainWindow
         if (!bound)
             return;
         HideNotice(TargetMissingNoticeKey);
+        // Дерево сменилось на живое: списки трасс снова принадлежат проекту и
+        // показывают трассу узла с выделением по умолчанию — ровно как при
+        // открытии проекта, когда окно нашлось сразу. Дальше клики по узлам
+        // идут тем же путём, что и там.
+        ResetTraceListsForProject();
         StatusText.Text = F("Project_TargetConnectedFormat", manifest.TargetExe);
     }
 
@@ -309,7 +315,8 @@ public sealed partial class MainWindow
 
     private bool IsShowingSnapshotTree() => _treeRoot is null || _treeRoot.Hwnd == IntPtr.Zero;
 
-    // Открытие проекта: списки трасс принадлежат ему, а не прошлому сеансу.
+    // Списки трасс принадлежат проекту: и при открытии, и когда живое дерево
+    // привязывается позже (кнопки «Найти окно» и «Восстановить»).
     // Строки, вкладки потоков и плоский вид закрываются сразу, а затем
     // показывается сохранённая трасса узла, который выделен по умолчанию, —
     // первого узла показанного дерева. Если у него трассы нет, списки остаются
@@ -401,6 +408,18 @@ public sealed partial class MainWindow
         _selected = null;
         _selectedNode = null;
         _selectedOffline = false;
+        // Привязка id и поиск сохранённых трасс читают черновик проекта
+        // (baseline + draft). Открытие проекта их уже прочитало, но живое
+        // дерево связывается и позже — кнопкой «Найти окно» и «Восстановить»,
+        // когда в виде мог остаться чужой (или пустой) индекс: тогда узлы
+        // получали id, которых нет в проекте, и сохранённые трассы не
+        // находились. Лечим вид здесь, до раздачи id.
+        if (!_draftViewIsOverlay || _draftViewDir is null ||
+            _draftViewIndex is null || _draftViewMap is null)
+        {
+            StudioLog.Warn("project live bind: draft view is not the project overlay; rebinding it.");
+            BindProjectDraftView();
+        }
         _treeRoot = tree;
         AssignLiveMapIds(tree);
         ComputeNodeGlyphs(tree);
@@ -410,7 +429,9 @@ public sealed partial class MainWindow
         StartCaptureAvailabilityMonitoring(info);
         SelectNodeForEditing(info,
             _treeNodes.TryGetValue(info.Hwnd, out var tn) ? tn.Content as WindowNode : null);
-        StudioLog.Info($"project live bound: root={info.ClassName} nodes={CountNodes(tree)}");
+        StudioLog.Info($"project live bound: root={info.ClassName} nodes={CountNodes(tree)} " +
+            $"overlay={_draftViewIsOverlay} map={_draftViewMap?.Entries.Count ?? 0} " +
+            $"index={(_draftViewIndex is null ? "none" : "ok")}");
         return true;
     }
 
