@@ -142,17 +142,18 @@ with the reason. Attach the studio log for every `fail`.
     between the pairs. Between Save and Apply there must be no hairline at all,
     only the gap.
 
-41. Watch a notice appear. Expected: it slides down over the middle column at that
-    column's width and stays there — no timer moves it. Click anywhere in the
-    window (or press a key, or turn the wheel): the mirror slides up and the notice
-    appears below the ribbon, stretched to the full window width. Hovering the
-    window must not move it, and pressing the notice's own buttons must not either.
-    Colours follow the category: red for the bitness mismatch and the trace ring
-    overflow, yellow for a minimized target, the record limit and a missing project
-    window, green for a project that just opened or saved. Close a yellow notice in
-    the mirror with its X: it must vanish at once, without the slide-up, and must
-    never appear below the ribbon. A green notice must never appear there: it
-    leaves with the first activity and is not pinned.
+41. Watch a notice appear. Expected: its bar is already below the ribbon at the
+    full window width, and the card slides down over the middle column at that
+    column's width. With nothing behind it the card stays; click anywhere in the
+    window (or press a key, or turn the wheel) and the card slides up while its bar
+    stays. Hovering must not move it, and pressing the notice's own buttons must
+    not either. Colours follow the category: red for the bitness mismatch and the
+    trace ring overflow, yellow for a minimized target, the record limit and a
+    missing project window, green for a project that just opened or saved. Close a
+    yellow notice in the mirror with its X: the card must vanish at once, without
+    the slide-up, and its bar must disappear too. A green notice never gets a bar:
+    the X or the activity simply removes it. Several notices at once must all have
+    their own bar below the ribbon — nothing replaces anything.
 42. Open a project whose window is closed. Expected: a yellow notice says the window
     was not found and asks to start the process; its «Find window» button searches
     again, connects the window when it appears and reports the result. Start the
@@ -181,16 +182,17 @@ with the reason. Attach the studio log for every `fail`.
     Switch the HUD on: the line becomes the usual ready hint with the chord.
 49. Show a yellow notice with an action («Restore» or «Find window») and press the
     button while its condition still holds (the window is still gone). Pressed in
-    the mirror: the mirror leaves and the notice appears below the ribbon with the
-    same button. Pressed in that bar: the bar stays, with its button, for another
-    try. In both cases the notice disappears only when the window is bound, the
-    project is closed, or its X is pressed.
-50. Save a project and open another one. Expected: a green mirror card confirms
-    each action at once, at the middle column's width, and stays until the user
-    touches the window. A state notice that appears in the same moment (the target
-    window is missing or minimized) must not replace it: that notice appears
-    straight away as a bar below the ribbon, button included. Saving followed by
-    the automatic reopen must confirm once («project saved»), not twice.
+    the mirror: the card leaves and the queue moves on, while the bar below the
+    ribbon keeps the same button. Pressed in that bar: the bar stays with its
+    button for another try. In both cases the notice disappears only when the
+    window is bound, the project is closed, or its X is pressed.
+50. Save a project and open another one. Expected: a green card confirms each
+    action at the middle column's width, and its bar (if it has one) is below the
+    ribbon. When a state notice appears in the same moment (the target window is
+    missing or minimized), that notice already has its own bar below the ribbon,
+    button included; the green card is shown first and the next card takes over
+    after three seconds, not instantly. Saving followed by the automatic reopen
+    must confirm once («project saved»), not twice.
 
 ## 8. What this pass does not cover
 

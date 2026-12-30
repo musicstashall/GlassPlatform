@@ -814,28 +814,30 @@ Three categories, three colours:
 | Caution | yellow | needs attention, usually with an action: target window minimized, record limit reached, project window missing |
 | Success | green | informational: project opened, project saved |
 
-Presentation is two-step, and the step is the user's, not a timer's. A notice
-appears first in the **mirror**: a card that slides down over the middle window
-column and takes exactly that column's width (it follows the splitter). It stays
-there — no dwell, no automatic move — until the first activity in the window: a
-press, the wheel or a key. That activity sends the mirror up behind the edge it
-came from and leaves the notice in the **regular place** below the ribbon, where
-the bar stretches to the full window width. Hovering is not activity: the mirror
-must not vanish from a stray cursor move, and presses inside the card itself
-(the action button, the X) are work with the notice, not a reason to settle it.
-The strip keeps the workspace top offset (the same 10 px the column cards start
-with) and adds no side margins, so the bar is separated from the ribbon divider by
-the same gap that separates it from the cards below — a bar glued to the divider
-looked shifted upwards. Closing the mirror with X cancels the move and hides the
-card at once, without the slide-up: such a notice never reaches the regular place.
-Green notices without an action button follow the GlassSettings rule
-(`IsInformationalMirrorOnly`) and are never pinned at all — they only ever show
-in the mirror and leave with the first activity. They are confirmations the user
-asked for ("project opened", "project saved"), so a state notice that arrives
-next — missing target, minimized target, ring overflow — does not push them out
-of the mirror: it goes straight to the regular place, where it stays, and the
-confirmation remains readable. A save does not announce itself twice: the green
-"project saved" card is followed by an open that stays silent.
+The two places have different jobs. The **regular place** below the ribbon is
+permanent: every notice gets its own bar there the moment it appears, the bars
+accumulate in arrival order and stretch to the full window width, and nothing is
+ever replaced by a newer notice. The strip keeps the workspace top offset (the
+same 10 px the column cards start with) and adds no side margins, so the bar is
+separated from the ribbon divider by the same gap that separates it from the cards
+below — a bar glued to the divider looked shifted upwards.
+
+The **mirror** is the announcement. Notices pass through it one at a time, in
+arrival order, as a card that slides down over the middle window column at exactly
+that column's width (it follows the splitter) and leaves upwards behind the edge it
+came from. A card lives `NoticeMirrorDwellMs` (three seconds) and is replaced by
+the next one in the queue only when something waits behind it — with nothing
+waiting it stays until the user acts, so a queue never moves by itself for no
+reason. The card closes on the first activity in the window (a press, the wheel or
+a key), and the queue then advances; hovering is not activity, and presses inside
+the card itself are work with the notice, not a reason to close it. The X closes
+the card at once, without the slide-up, and removes the notice entirely — bar
+included; that notice does not come back until its condition changes. Green
+notices without an action button follow the GlassSettings rule
+(`IsInformationalMirrorOnly`) and never get a bar at all: they only ever pass
+through the mirror, and the X or the activity simply removes them. A save does not
+announce itself twice: the green "project saved" card is followed by an open that
+stays silent.
 
 A notice that needs the user's decision carries one action button, placed to the
 left of the X with its own gap. The current actions are **Restore** (restore the
@@ -844,8 +846,9 @@ target window again and resume the analysis). Running an action does not close t
 notice: the window may still be gone and the process may still be missing, so the
 button stays available for another try and the notice leaves with its condition
 (the window is bound, the project is closed) or with the X. Pressing the button in
-the **mirror** takes the mirror away — the notice moves to the regular place and
-its button is there for another try; only its X removes it. The same find-window action is in
+the **mirror** closes the card and moves the queue on — the notice itself stays in
+its bar with its button; only its X removes it. The button in the bar itself keeps
+the bar. The same find-window action is in
 the context menu of the tree root, including the offline project snapshot whose
 nodes carry no HWND.
 
@@ -935,19 +938,18 @@ studio can capture at a time, and its input hooks exist only while it owns the
 HUD. The settings panel says so instead of reporting a busy combination: with the
 HUD off it explains that the key works only while the HUD is on.
 
-## Notices
+## Dismissal
 
-Notice bars (architecture mismatch, target outside the project, minimized
-project target) carry a close button. Closing a bar dismisses the notice it
-shows, not the bar itself:
+Both the card's X and a bar's X dismiss the notice itself: the bar disappears and
+the notice is not announced again until its condition changes. The condition is
+the only thing that re-arms it:
 
-- an architecture mismatch is dismissed for that window only; another target
-  with the wrong bitness shows the bar again;
-- a foreign-target notice is dismissed for that window only; hovering a
-  different process of the project scope shows it again, and leaving the foreign
-  target (or closing the project) clears the dismissal;
-- the minimized-target notice is dismissed for the minimized state; restoring
-  the target, locking it, or reopening the project clears the dismissal.
+- an architecture mismatch is dismissed for that window only; another target with
+  the wrong bitness shows it again;
+- the minimized-target notice is dismissed for the minimized state; restoring the
+  target, locking it, or reopening the project clears the dismissal;
+- the missing-window notice is dismissed until the window is found or the project
+  is reopened.
 
-Dismissal never hides a bar for a different condition, and no dismissal is
+Dismissal never hides a notice for a different condition, and no dismissal is
 persisted: a new studio session starts with all notices armed.

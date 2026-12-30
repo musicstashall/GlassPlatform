@@ -6,18 +6,22 @@
 //   Caution  — жёлтый: нужно внимание, часто с кнопкой действия;
 //   Success  — зелёный: общее уведомление, внимания не требует.
 //
-// Показ в два шага. Сначала зеркало — карточка, выезжающая сверху над средней
-// колонкой окна (её ширина равна ширине этой колонки). Своего таймера у зеркала
-// нет: оно висит, пока пользователь не тронул окно. Первая активность в окне
-// (нажатие, колесо, клавиша) уводит зеркало вверх, а уведомление остаётся в
-// штатном месте под лентой (NoticeStripHost) полосой на всю ширину окна.
-// Кнопка действия в зеркале его тоже уводит, но уведомление при этом остаётся:
-// его полоса встаёт в штатное место, и кнопка в ней доступна для повтора.
-// Крестик в зеркале гасит его мгновенно и закрепления не даёт — такое
-// уведомление в штатное место не попадает. Зелёное уведомление без кнопки
-// действия не закрепляется вовсе: как в GlassSettings
-// (IsInformationalMirrorOnly), оно живёт только в зеркале.
+// Мест показа два. Штатное место (NoticeStripHost под лентой) — постоянное:
+// там копятся все уведомления, каждое своей полосой на всю ширину окна, и
+// ничего не заменяется. Зеркало (карточка над средней колонкой, её ширины) —
+// объявление: уведомления проходят через него по очереди, по одному.
+//
+// Карточка выезжает сверху и уходит вверх, за ту же кромку. Закрывается она:
+//   * первой активностью пользователя в окне (нажатие, колесо, клавиша) —
+//     уведомление остаётся своей полосой в штатном месте;
+//   * крестиком — уведомление снимается целиком, как и полосой;
+//   * когда её время вышло, а в очереди ждёт следующее: очередь двигается
+//     только так — NoticeMirrorDwellMs на карточку. Если ждать нечего,
+//     карточка висит до активности: таймер не уводит её сам по себе.
+// Зелёное уведомление без кнопки действия не закрепляется вовсе: как в
+// GlassSettings (IsInformationalMirrorOnly), оно живёт только в зеркале.
 using GlassUIStudio.Services;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -55,7 +59,7 @@ internal sealed class StudioNotice
     /// <summary>Крестик пользователя: уведомление не возвращается до смены состояния.</summary>
     public bool Dismissed;
 
-    /// <summary>Полоса в штатном месте (null — уведомление ещё в зеркале).</summary>
+    /// <summary>Полоса в штатном месте (null — у уведомления её нет).</summary>
     public InfoBar? Bar;
 }
 
@@ -64,18 +68,33 @@ public sealed partial class MainWindow
     // Начальный сдвиг выезда: карточка ~90 px высотой, запас — за верхний край.
     private const double NoticeSlideFromY = -112;
 
-    // Шаг ухода зеркала вверх: та же величина, что и выезд, чтобы карточка
-    // уходила ровно за ту кромку, из-за которой появилась.
+    // Уход — за ту же кромку, откуда приехали.
     private const double NoticeSlideToY = NoticeSlideFromY;
 
+    // Сколько карточка зеркала висит, прежде чем её сменит следующая в очереди.
+    private const int NoticeMirrorDwellMs = 3000;
+
     private readonly Dictionary<string, StudioNotice> _notices = new(StringComparer.Ordinal);
-    private StudioNotice? _mirrorNotice;
+
+    // Очередь зеркала: ключи уведомлений, ждущих своей карточки.
+    private readonly List<string> _mirrorQueue = new();
+
+    // Ключ уведомления, которое сейчас в зеркале, и момент его показа.
+    private string? _mirrorKey;
+    private long _mirrorShownAtMs;
+
+    private DispatcherQueueTimer? _mirrorDwell;
     private Storyboard? _noticeShowBoard;
     private Storyboard? _noticeHideBoard;
     private bool _noticeActivityHooked;
+
     // Карточка уезжает: анимация ухода ещё идёт, и её Completed не должен
     // погасить уведомление, которое уже заняло зеркало.
     private bool _mirrorHiding;
+
+    /// <summary>Уведомление в зеркале (по ключу — объект мог быть заменён обновлением).</summary>
+    private StudioNotice? MirrorNotice =>
+        _mirrorKey is not null && _notices.TryGetValue(_mirrorKey, out var notice) ? notice : null;
 
     // Зелёное уведомление без действия — только зеркало
     // (GlassSettings: NoticePresentationPolicy.IsInformationalMirrorOnly).
@@ -85,14 +104,14 @@ public sealed partial class MainWindow
     // ── Показ и снятие ─────────────────────────────────────────────────────
 
     /// <summary>
-    /// Показывает уведомление: сначала зеркало, затем (кроме зелёных без
-    /// действия) полоса в штатном месте. Повторный вызов с тем же ключом
-    /// обновляет текст уже показанного уведомления — это нужно и для смены
+    /// Показывает уведомление: полоса встаёт в штатное место сразу и остаётся
+    /// там, а зеркало объявляет уведомление в порядке очереди. Повторный вызов
+    /// с тем же ключом обновляет текст уже показанного — это нужно и для смены
     /// языка, и для повторной проверки состояния.
     /// </summary>
     private void ShowNotice(string key, StudioNoticeSeverity severity, string title,
         string message, string actionText = "", Action? action = null,
-        Action? onDismissed = null, bool animate = true)
+        Action? onDismissed = null)
     {
         if (NoticeMirrorCard is null || NoticeStripHost is null)
             return;
@@ -109,63 +128,177 @@ public sealed partial class MainWindow
         if (_notices.TryGetValue(key, out var previous))
         {
             notice.Dismissed = previous.Dismissed;
-            // Уже закреплено: полоса остаётся на месте, меняется только текст.
-            if (previous.Bar is not null)
-            {
-                notice.Bar = previous.Bar;
-                _notices[key] = notice;
-                ApplyNoticeToBar(notice);
+            notice.Bar = previous.Bar;
+            _notices[key] = notice;
+            // Крестик в зеркале или в полосе: до смены состояния не возвращаем.
+            if (notice.Dismissed)
                 return;
-            }
-            // Крестик в зеркале: до смены состояния уведомление не возвращаем.
-            if (previous.Dismissed)
+            // Полоса уже стоит: меняется только текст. Если её не было, а
+            // уведомление теперь не зелёное — заводим.
+            if (notice.Bar is null && !IsMirrorOnlyNotice(notice))
+                PinNotice(notice);
+            ApplyNoticeToBar(notice);
+            if (string.Equals(_mirrorKey, key, StringComparison.Ordinal))
             {
-                _notices[key] = notice;
-                return;
+                // Карточка уже про это уведомление: обновляем текст на месте и
+                // отсчитываем срок показа заново — новый текст надо прочитать.
+                ShowNoticeMirrorCard(notice);
+                _mirrorShownAtMs = Environment.TickCount64;
+                if (_mirrorQueue.Count > 0)
+                    ScheduleMirrorAdvance();
             }
-        }
-        _notices[key] = notice;
-        // Зелёная карточка уже сообщает о результате действия (проект открыт,
-        // файл записан). Уведомление о состоянии — «окно цели не найдено»,
-        // «окно цели свёрнуто», переполнение кольца — не вытесняет её из
-        // зеркала: такое уведомление сразу встаёт полосой в штатное место, где
-        // ему и место, а подтверждение остаётся видимым.
-        if (_mirrorNotice is { } mirror && IsMirrorOnlyNotice(mirror) && !IsMirrorOnlyNotice(notice))
-        {
-            PinNotice(notice);
             return;
         }
-        ShowNoticeMirror(notice, animate);
+        _notices[key] = notice;
+        // Штатное место — постоянное: полоса встаёт сразу и копится со всеми
+        // остальными. Зелёные без действия полосы не получают.
+        if (!IsMirrorOnlyNotice(notice))
+            PinNotice(notice);
+        QueueNoticeMirror(key);
     }
 
-    /// <summary>Снимает уведомление: и зеркало, и полосу (условие ушло).</summary>
+    /// <summary>Снимает уведомление: и полосу, и место в очереди, и карточку.</summary>
     private void HideNotice(string key)
     {
         if (!_notices.TryGetValue(key, out var notice))
             return;
-        if (notice.Bar is { } bar && NoticeStripHost is not null)
-            NoticeStripHost.Children.Remove(bar);
-        notice.Bar = null;
-        if (ReferenceEquals(_mirrorNotice, notice))
-        {
-            _mirrorNotice = null;
-            HideNoticeMirror();
-        }
+        RemoveNoticeBar(notice);
         _notices.Remove(key);
+        _mirrorQueue.Remove(key);
+        if (string.Equals(_mirrorKey, key, StringComparison.Ordinal))
+            AdvanceMirror();
+    }
+
+    // ── Очередь зеркала ────────────────────────────────────────────────────
+
+    private void QueueNoticeMirror(string key)
+    {
+        if (!_mirrorQueue.Contains(key))
+            _mirrorQueue.Add(key);
+        // Зеркало свободно — показываем сразу, иначе ждём своей очереди.
+        if (_mirrorKey is null)
+            ShowNextMirrorNotice();
+        else
+            ScheduleMirrorAdvance();
+    }
+
+    private void ShowNextMirrorNotice()
+    {
+        _mirrorDwell?.Stop();
+        _mirrorDwell = null;
+        while (_mirrorQueue.Count > 0)
+        {
+            var key = _mirrorQueue[0];
+            _mirrorQueue.RemoveAt(0);
+            if (!_notices.TryGetValue(key, out var notice) || notice.Dismissed)
+                continue;
+            _mirrorKey = key;
+            _mirrorShownAtMs = Environment.TickCount64;
+            ShowNoticeMirrorCard(notice);
+            // Пока ждать нечего, карточка висит: очередь двигает её, а не таймер.
+            if (_mirrorQueue.Count > 0)
+                ScheduleMirrorAdvance();
+            return;
+        }
+        _mirrorKey = null;
+    }
+
+    // Карточка закрылась: следующая в очереди выезжает сразу после того, как
+    // предыдущая уехала вверх. instant — крестик: он гасит карточку мгновенно,
+    // без анимации ухода.
+    private void AdvanceMirror(bool instant = false)
+    {
+        _mirrorDwell?.Stop();
+        _mirrorDwell = null;
+        if (_mirrorKey is null)
+        {
+            ShowNextMirrorNotice();
+            return;
+        }
+        _mirrorKey = null;
+        HideNoticeMirror(animate: !instant, onHidden: ShowNextMirrorNotice);
+    }
+
+    // Время показа карточки вышло, а в очереди есть следующее: меняем карточку.
+    private void ScheduleMirrorAdvance()
+    {
+        _mirrorDwell?.Stop();
+        _mirrorDwell = null;
+        if (_mirrorKey is null)
+            return;
+        var remaining = NoticeMirrorDwellMs - (Environment.TickCount64 - _mirrorShownAtMs);
+        if (remaining <= 0)
+        {
+            AdvanceMirror();
+            return;
+        }
+        var key = _mirrorKey;
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(remaining);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            if (string.Equals(_mirrorKey, key, StringComparison.Ordinal))
+                AdvanceMirror();
+        };
+        _mirrorDwell = timer;
+        timer.Start();
+    }
+
+    // ── Активность пользователя ────────────────────────────────────────────
+    //
+    // Первое осознанное действие в окне закрывает карточку (уведомление остаётся
+    // своей полосой), и очередь едет дальше. Слушаем на корне окна с
+    // handledEventsToo: кнопки и списки помечают нажатия обработанными, но
+    // активность пользователя от этого не перестаёт быть активностью. Наведение
+    // мыши действием не считаем — иначе карточка исчезала бы от случайного
+    // движения курсора.
+    private void InstallNoticeActivityHandlers()
+    {
+        if (_noticeActivityHooked || RootGrid is null)
+            return;
+        _noticeActivityHooked = true;
+        RootGrid.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(RootGrid_NoticeActivity), true);
+        RootGrid.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(RootGrid_NoticeActivity), true);
+        RootGrid.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(RootGrid_NoticeActivity), true);
+    }
+
+    private void RootGrid_NoticeActivity(object sender, RoutedEventArgs e)
+    {
+        if (_mirrorKey is null)
+            return;
+        // Нажатие внутри самой карточки — это работа с уведомлением, а не уход
+        // от него: кнопка действия и крестик должны успеть получить клик.
+        if (e.OriginalSource is DependencyObject source && IsInsideNoticeMirror(source))
+            return;
+        AdvanceMirror();
+    }
+
+    private bool IsInsideNoticeMirror(DependencyObject node)
+    {
+        if (NoticeMirrorCard is null)
+            return false;
+        try
+        {
+            for (DependencyObject? current = node; current is not null; current = VisualTreeHelper.GetParent(current))
+            {
+                if (ReferenceEquals(current, NoticeMirrorCard))
+                    return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("notice mirror hit test failed: " + ex.Message);
+        }
+        return false;
     }
 
     // ── Зеркало ────────────────────────────────────────────────────────────
 
-    private void ShowNoticeMirror(StudioNotice notice, bool animate)
+    private void ShowNoticeMirrorCard(StudioNotice notice)
     {
         if (NoticeMirrorCard is null)
             return;
-        // Зеркало одно. Другое уведомление, занимавшее его, уходит в штатное
-        // место: иначе новое просто стёрло бы его с экрана, а условие того
-        // уведомления никуда не делось.
-        if (_mirrorNotice is { } current && !string.Equals(current.Key, notice.Key, StringComparison.Ordinal))
-            SettleNoticeMirror(current);
-        _mirrorNotice = notice;
         var (background, foreground, glyph) = NoticeSkin(notice.Severity);
         NoticeMirrorCard.Background = background;
         NoticeMirrorIcon.Glyph = glyph;
@@ -181,10 +314,7 @@ public sealed partial class MainWindow
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
             NoticeMirrorAction, notice.ActionText);
         PositionNoticeMirror();
-        if (animate)
-            AnimateNoticeMirrorIn();
-        else
-            ShowNoticeMirrorImmediately();
+        AnimateNoticeMirrorIn();
     }
 
     /// <summary>Зеркало стоит над средней колонкой и повторяет её ширину.</summary>
@@ -215,68 +345,6 @@ public sealed partial class MainWindow
     {
         if (NoticeMirrorCard is { Visibility: Visibility.Visible })
             PositionNoticeMirror();
-    }
-
-    // ── Активность пользователя ────────────────────────────────────────────
-    //
-    // Первое осознанное действие в окне уводит зеркало в штатное место. Слушаем
-    // события на корне окна с handledEventsToo: кнопки и списки помечают нажатия
-    // обработанными, но активность пользователя от этого не перестаёт быть
-    // активностью. Наведение мыши действием не считаем — иначе зеркало исчезало
-    // бы от случайного движения курсора.
-    private void InstallNoticeActivityHandlers()
-    {
-        if (_noticeActivityHooked || RootGrid is null)
-            return;
-        _noticeActivityHooked = true;
-        RootGrid.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(RootGrid_NoticeActivity), true);
-        RootGrid.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(RootGrid_NoticeActivity), true);
-        RootGrid.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(RootGrid_NoticeActivity), true);
-    }
-
-    private void RootGrid_NoticeActivity(object sender, RoutedEventArgs e)
-    {
-        if (_mirrorNotice is not { } notice)
-            return;
-        // Нажатие внутри самой карточки — это работа с уведомлением, а не уход
-        // от него: кнопка действия и крестик должны успеть получить клик.
-        if (e.OriginalSource is DependencyObject source && IsInsideNoticeMirror(source))
-            return;
-        SettleNoticeMirror(notice);
-    }
-
-    private bool IsInsideNoticeMirror(DependencyObject node)
-    {
-        if (NoticeMirrorCard is null)
-            return false;
-        try
-        {
-            for (DependencyObject? current = node; current is not null; current = VisualTreeHelper.GetParent(current))
-            {
-                if (ReferenceEquals(current, NoticeMirrorCard))
-                    return true;
-            }
-        }
-        catch (Exception ex)
-        {
-            StudioLog.Warn("notice mirror hit test failed: " + ex.Message);
-        }
-        return false;
-    }
-
-    // Зеркало уходит вверх, уведомление остаётся полосой под лентой. Зелёное
-    // (IsMirrorOnlyNotice) просто уходит: в штатном месте ему делать нечего.
-    private void SettleNoticeMirror(StudioNotice notice)
-    {
-        if (!ReferenceEquals(_mirrorNotice, notice) || notice.Dismissed)
-            return;
-        if (IsMirrorOnlyNotice(notice))
-        {
-            _mirrorNotice = null;
-            HideNoticeMirror();
-            return;
-        }
-        PinNotice(notice);
     }
 
     private void AnimateNoticeMirrorIn()
@@ -317,26 +385,16 @@ public sealed partial class MainWindow
         board.Begin();
     }
 
-    private void ShowNoticeMirrorImmediately()
-    {
-        if (NoticeMirrorCard is null || NoticeMirrorSlide is null)
-            return;
-        _noticeShowBoard?.Stop();
-        _noticeHideBoard?.Stop();
-        _noticeHideBoard = null;
-        _mirrorHiding = false;
-        NoticeMirrorCard.Visibility = Visibility.Visible;
-        NoticeMirrorCard.Opacity = 1;
-        NoticeMirrorSlide.Y = 0;
-    }
-
-    // Уход зеркала: карточка уезжает вверх, откуда пришла. Крестик этого не
-    // ждёт — там зеркало гаснет мгновенно (HideNoticeMirror(animate: false)).
-    private void HideNoticeMirror(bool animate = true)
+    // Уход зеркала: карточка уезжает вверх, откуда пришла. onHidden — что делать
+    // после того, как она уехала (следующая карточка очереди).
+    private void HideNoticeMirror(bool animate = true, Action? onHidden = null)
     {
         if (NoticeMirrorCard is null || NoticeMirrorSlide is null ||
             NoticeMirrorCard.Visibility != Visibility.Visible)
+        {
+            onHidden?.Invoke();
             return;
+        }
         _noticeShowBoard?.Stop();
         _noticeHideBoard?.Stop();
         if (!animate)
@@ -345,6 +403,7 @@ public sealed partial class MainWindow
             NoticeMirrorCard.Visibility = Visibility.Collapsed;
             NoticeMirrorCard.Opacity = 0;
             NoticeMirrorSlide.Y = NoticeSlideToY;
+            onHidden?.Invoke();
             return;
         }
         var board = new Storyboard();
@@ -377,38 +436,35 @@ public sealed partial class MainWindow
                 return;
             _mirrorHiding = false;
             NoticeMirrorCard.Visibility = Visibility.Collapsed;
+            onHidden?.Invoke();
         };
         board.Begin();
     }
 
+    // Крестик гасит карточку мгновенно и снимает уведомление целиком — вместе
+    // с полосой в штатном месте. Очередь едет дальше.
     private void NoticeMirrorClose_Click(object sender, RoutedEventArgs e)
     {
-        var notice = _mirrorNotice;
-        if (notice is null)
+        if (MirrorNotice is { } notice)
         {
-            HideNoticeMirror();
-            return;
+            DismissNotice(notice);
+            StudioLog.Info($"notice dismissed in the mirror: {notice.Key}");
         }
-        // Крестик в зеркале: в штатное место уведомление уже не попадёт,
-        // поэтому зеркало гаснет мгновенно, без анимации ухода.
-        notice.Dismissed = true;
-        _mirrorNotice = null;
-        HideNoticeMirror(animate: false);
-        notice.OnDismissed?.Invoke();
-        StudioLog.Info($"notice dismissed in the mirror: {notice.Key}");
+        AdvanceMirror(instant: true);
     }
 
-    // Кнопка действия в зеркале: зеркало уходит, уведомление остаётся — его
-    // полоса встаёт в штатное место, кнопка в ней снова доступна. Само действие
+    // Кнопка действия в зеркале: карточка уходит, уведомление остаётся — его
+    // полоса стоит в штатном месте, кнопка в ней снова доступна. Само действие
     // выполняется первым: если оно снимет условие, полоса тут же и уйдёт, а не
     // мигнёт на экране.
     private void NoticeMirrorAction_Click(object sender, RoutedEventArgs e)
     {
-        if (_mirrorNotice is not { } notice)
+        if (MirrorNotice is not { } notice)
             return;
         InvokeNoticeAction(notice);
-        if (_notices.TryGetValue(notice.Key, out var current) && !current.Dismissed)
-            SettleNoticeMirror(current);
+        // Действие могло снять уведомление (HideNotice уже закрыл карточку).
+        if (_notices.ContainsKey(notice.Key))
+            AdvanceMirror();
     }
 
     // ── Штатное место под лентой ───────────────────────────────────────────
@@ -417,11 +473,6 @@ public sealed partial class MainWindow
     {
         if (NoticeStripHost is null)
             return;
-        if (ReferenceEquals(_mirrorNotice, notice))
-        {
-            _mirrorNotice = null;
-            HideNoticeMirror();
-        }
         var bar = new InfoBar
         {
             Severity = NoticeSeverityOf(notice.Severity),
@@ -448,6 +499,7 @@ public sealed partial class MainWindow
         }
         bar.CloseButtonClick += (_, _) => DismissPinnedNotice(notice);
         notice.Bar = bar;
+        // Полосы копятся: новое уведомление встаёт последним и ничего не заменяет.
         NoticeStripHost.Children.Add(bar);
         StudioLog.Info($"notice pinned: {notice.Key}");
     }
@@ -466,14 +518,29 @@ public sealed partial class MainWindow
         }
     }
 
-    private void DismissPinnedNotice(StudioNotice notice)
+    private void RemoveNoticeBar(StudioNotice notice)
     {
         if (notice.Bar is { } bar && NoticeStripHost is not null)
             NoticeStripHost.Children.Remove(bar);
         notice.Bar = null;
+    }
+
+    // Крестик полосы: уведомление снимается целиком, как и в зеркале.
+    private void DismissPinnedNotice(StudioNotice notice)
+    {
+        DismissNotice(notice);
+        if (string.Equals(_mirrorKey, notice.Key, StringComparison.Ordinal))
+            AdvanceMirror();
+        StudioLog.Info($"notice dismissed in the strip: {notice.Key}");
+    }
+
+    // Уведомление снимается пользователем: полосы нет, в очередь не возвращается.
+    private void DismissNotice(StudioNotice notice)
+    {
+        RemoveNoticeBar(notice);
+        _mirrorQueue.Remove(notice.Key);
         notice.Dismissed = true;
         notice.OnDismissed?.Invoke();
-        StudioLog.Info($"notice dismissed in the strip: {notice.Key}");
     }
 
     private void InvokeNoticeAction(StudioNotice notice)

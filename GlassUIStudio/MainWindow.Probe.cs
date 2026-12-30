@@ -372,6 +372,13 @@ public sealed partial class MainWindow : Window
         if (_archWarningDismissedHwnd != 0 &&
             _archWarningDismissedHwnd == info.Hwnd.ToInt64())
             return;
+        if (_archWarningDismissedHwnd != 0)
+        {
+            // Другая цель с расхождением: прошлый крестик к ней не относится,
+            // поэтому уведомление для неё показывается снова.
+            HideNotice(key);
+            _archWarningDismissedHwnd = 0;
+        }
         ShowNotice(key, StudioNoticeSeverity.Critical,
             T("ArchWarningTitle"),
             F("ArchWarningMessageFormat", info.ExeName, info.ProcessArch, PatchPaths.Arch),
