@@ -238,7 +238,13 @@ public sealed partial class MainWindow : Window
         _platformTimer.Start();
         RefreshPlatformToggle();
         if (_hotkeyVk != 0 && !_probe.HotkeyRegistered)
+        {
+            // HUD стартует скрытым, поэтому недоступный хоткей оставляет
+            // единственный путь к захвату — тумблер HUD в ленте. Решение:
+            // уведомление, без дополнительных действий.
             StudioLog.Warn($"global hotkey {StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk)} was not registered; HUD only");
+            StatusText.Text = T("Status_HotkeyUnavailable");
+        }
         // Черновики свободного анализа (этап 2): свой корень %TEMP% на PID
         // студии, тихая чистка чужих мёртвых корней.
         InitDraftSupport();

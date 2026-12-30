@@ -609,6 +609,22 @@ follows whichever the user changes last.
 - Nothing is reloaded while a capture or a custom recording is running; the
   loader skips those states and the collected trace stays visible.
 
+## Probe HUD toggle
+
+The ribbon carries a **HUD** toggle left of the platform toggle (a deliberate
+exception to the icon-only rule: it is labelled with a word). It shows or hides
+the probe HUD button, the on-screen grip that arms the probe on click or drag:
+
+- the HUD is hidden when the studio starts and the toggle is never persisted, so
+  every launch begins without the grip; the global probe hotkey keeps working
+  whether the HUD is visible or not;
+- turning the toggle on shows the grip immediately in Idle and Interact; during
+  Aim the grip stays hidden by design (it covers the target and the reticle
+  replaces the pointer);
+- turning it off hides the grip at once; aiming is then hotkey-only, which is why
+  an unregistered hotkey is reported in the log instead of silently leaving the
+  studio without a way to aim.
+
 ## Notices
 
 Notice bars (architecture mismatch, target outside the project, minimized

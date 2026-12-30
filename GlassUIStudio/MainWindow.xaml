@@ -257,6 +257,15 @@
                     </CommandBar>
                     <CommandBar Grid.Column="2" DefaultLabelPosition="Right" Background="Transparent">
                         <CommandBar.PrimaryCommands>
+                            <!-- HUD: исключение из правила «в ленте только иконки» —
+                                 видимость кнопки захвата подписана словом. Состояние
+                                 не сохраняется: при запуске HUD скрыт. -->
+                            <AppBarToggleButton x:Name="HudToggle" IsChecked="False"
+                                                Checked="HudToggle_Checked" Unchecked="HudToggle_Unchecked">
+                                <AppBarToggleButton.Icon>
+                                    <FontIcon Glyph="&#xE7C9;" />
+                                </AppBarToggleButton.Icon>
+                            </AppBarToggleButton>
                             <AppBarToggleButton x:Name="PlatformToggleButton" Icon="Play"
                                                 Checked="PlatformToggle_Checked" Unchecked="PlatformToggle_Unchecked" />
                         </CommandBar.PrimaryCommands>

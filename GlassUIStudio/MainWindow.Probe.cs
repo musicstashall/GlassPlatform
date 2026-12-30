@@ -75,6 +75,8 @@ public sealed partial class MainWindow : Window
             CommandOpenButton.Label = T("Command_Open");
             CommandSaveButton.Label = T("Command_Save");
             CommandApplyButton.Label = T("Command_Apply");
+            HudToggle.Label = T("Hud_ToggleLabel");
+            ToolTipService.SetToolTip(HudToggle, T("Hud_ToggleTooltip"));
             TraceSearchHintText.Text = T("Trace_SearchHotHint");
             UpdateTraceButtonState();
             if (TraceSearchBox is not null)
@@ -321,6 +323,19 @@ public sealed partial class MainWindow : Window
         // Keep checking the last captured target: a probe fault can be the
         // first visible sign that its process or window has disappeared.
         StatusText.Text = F("Status_ProbeErrorFormat", message);
+    }
+
+    // Тумблер HUD в ленте: видимость кнопки захвата. В Aim HUD скрыт по
+    // определению, поэтому включение видно в Idle/Interact.
+    private void HudToggle_Checked(object sender, RoutedEventArgs e) => SetHudEnabled(true);
+
+    private void HudToggle_Unchecked(object sender, RoutedEventArgs e) => SetHudEnabled(false);
+
+    private void SetHudEnabled(bool enabled)
+    {
+        if (_probe is not null)
+            _probe.HudEnabled = enabled;
+        StudioLog.Info($"hud toggle: {(enabled ? "on" : "off")}");
     }
 
     private void OnProbeArchMismatch(WindowElement? info)

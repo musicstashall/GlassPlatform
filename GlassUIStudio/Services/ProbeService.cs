@@ -23,6 +23,7 @@ public sealed class ProbeService : IDisposable
     private const uint WM_PROBE_POLL = 0x8000 + 12; // полл по WM_MOUSEMOVE из хука
     private const uint WM_PROBE_SET_MOUSE_BLOCKED = 0x8000 + 13; // блокировка движения на время трассы (любой режим)
     private const uint WM_PROBE_SET_HOTKEY = 0x8000 + 14; // смена горячей клавиши зонда из настроек
+    private const uint WM_PROBE_SET_HUD = 0x8000 + 15; // видимость HUD-кнопки из ленты
 
     private const int HotkeyId = 1;
     // Назначенная горячая клавиша зонда (реестр студии); модификаторы
@@ -102,6 +103,10 @@ public sealed class ProbeService : IDisposable
     private bool _blockHookInstalled;
     private bool _dragging;
     private bool _hudPressed; // нажата кнопка HUD и удерживается: отпускание = захват под курсором
+    // Видимость HUD-кнопки. Переключается тумблером в ленте, не сохраняется:
+    // старт всегда со скрытым HUD (решение по этапу 7). Поле читается с
+    // overlay-потока, пишется из UI — volatile достаточно для флага.
+    private volatile bool _hudEnabled;
     private bool _disposed;
 
     public event Action<ProbeState>? StateChanged;
@@ -120,6 +125,24 @@ public sealed class ProbeService : IDisposable
 
     public bool HotkeyRegistered => _hotkeyRegistered;
     public ProbeState State => _state;
+
+    // Тумблер HUD в ленте: скрыть/показать кнопку захвата. Замыкание на
+    // активную сессию не влияет — только на видимость HUD в Idle/Interact.
+    public bool HudEnabled
+    {
+        get => _hudEnabled;
+        set
+        {
+            if (_hudEnabled == value)
+                return;
+            _hudEnabled = value;
+            if (_hidden != IntPtr.Zero)
+                NativeMethods.PostMessageW(_hidden, WM_PROBE_SET_HUD,
+                    value ? new IntPtr(1) : IntPtr.Zero, IntPtr.Zero);
+            else
+                StudioLog.Info($"hud enabled={value} (overlay not started)");
+        }
+    }
 
     public ProbeService(DispatcherQueue dispatcher, uint hotkeyModifiers, uint hotkeyVk)
     {
@@ -285,11 +308,9 @@ public sealed class ProbeService : IDisposable
                     _hidden, HotkeyId,
                     _hotkeyModifiers | NativeMethods.MOD_NOREPEAT,
                     _hotkeyVk);
-                var screenW = NativeMethods.GetSystemMetrics(0);
-                RenderHud(interact: false);
-                NativeMethods.SetWindowPos(_hud, NativeMethods.HWND_TOPMOST, Math.Max(0, screenW - HudSize - 28), 28,
-                    HudSize, HudSize, NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
-                NativeMethods.ShowWindow(_hud, NativeMethods.SW_SHOWNOACTIVATE);
+                // HUD стартует скрытым (решение по этапу 7): кнопка захвата
+                // включается тумблером в ленте, состояние не сохраняется.
+                ShowHudRendered(interact: false);
             }
             StudioLog.Info(
                 $"overlay thread ready hidden=0x{_hidden.ToInt64():X} frame=0x{_frame.ToInt64():X} " +
@@ -429,6 +450,9 @@ public sealed class ProbeService : IDisposable
             case WM_PROBE_SET_HOTKEY:
                 HandleSetHotkey((uint)wParam, (uint)lParam);
                 return IntPtr.Zero;
+            case WM_PROBE_SET_HUD:
+                HandleSetHud(wParam != IntPtr.Zero);
+                return IntPtr.Zero;
             case WM_PROBE_SET_HIGHLIGHT:
                 HandleSetHighlight(wParam);
                 return IntPtr.Zero;
@@ -550,11 +574,7 @@ public sealed class ProbeService : IDisposable
         if (_hidden != IntPtr.Zero)
             NativeMethods.KillTimer(_hidden, PollTimerId);
         HideFrame();
-        if (_hud != IntPtr.Zero)
-        {
-            RenderHud(interact: true);
-            NativeMethods.ShowWindow(_hud, NativeMethods.SW_SHOWNOACTIVATE);
-        }
+        ShowHudRendered(interact: true);
         PostToUi(() =>
         {
             HoverChanged?.Invoke(null);
@@ -700,13 +720,47 @@ public sealed class ProbeService : IDisposable
 
     private void ShowHud()
     {
-        if (_hud == IntPtr.Zero)
+        if (!_hudEnabled)
+        {
+            // Тумблер выключен: кнопка захвата не появляется, захват идёт
+            // только с горячей клавиши.
+            if (_hud != IntPtr.Zero)
+                NativeMethods.ShowWindow(_hud, NativeMethods.SW_HIDE);
             return;
-        RenderHud(interact: false);
+        }
+        ShowHudRendered(interact: false);
+    }
+
+    // Единственная точка показа HUD: подпись кнопки зависит от состояния
+    // (в Interact — возврат к прицеливанию), видимость — от тумблера.
+    private void ShowHudRendered(bool interact)
+    {
+        if (_hud == IntPtr.Zero || !_hudEnabled)
+            return;
+        RenderHud(interact);
         var screenW = NativeMethods.GetSystemMetrics(0);
         NativeMethods.SetWindowPos(_hud, NativeMethods.HWND_TOPMOST, Math.Max(0, screenW - HudSize - 28), 28,
             HudSize, HudSize, NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
         NativeMethods.ShowWindow(_hud, NativeMethods.SW_SHOWNOACTIVATE);
+    }
+
+    // Применение тумблера на overlay-потоке: включение показывает HUD в
+    // Idle/Interact (в Aim он скрыт по определению), выключение прячет сразу.
+    private void HandleSetHud(bool enabled)
+    {
+        _hudEnabled = enabled;
+        StudioLog.Info($"hud toggle applied enabled={enabled} state={_state}");
+        if (_hud == IntPtr.Zero)
+            return;
+        if (!enabled)
+        {
+            NativeMethods.ShowWindow(_hud, NativeMethods.SW_HIDE);
+            return;
+        }
+        if (_state == ProbeState.Idle)
+            ShowHudRendered(interact: false);
+        else if (_state == ProbeState.Interact)
+            ShowHudRendered(interact: true);
     }
 
     private void CancelSession()

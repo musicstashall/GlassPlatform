@@ -81,6 +81,7 @@
   <data name="Trace_HandledSuffix" xml:space="preserve"><value> · handled by platform</value></data>
   <data name="Trace_NoCallerSuffix" xml:space="preserve"><value> · caller unknown — row cannot be used in a rule</value></data>
   <data name="Status_ReadyFormat" xml:space="preserve"><value>Ready. {0} — hover a window element; click locks it, Esc cancels.</value></data>
+  <data name="Status_HotkeyUnavailable" xml:space="preserve"><value>The global probe hotkey is unavailable: turn on HUD in the ribbon to arm the probe.</value></data>
   <data name="Status_AimFormat" xml:space="preserve"><value>Aim: click locks the element; {0} — Interact; Esc cancels.</value></data>
   <data name="Status_InteractFormat" xml:space="preserve"><value>Interact: clicks go to the target; {0} or the HUD grip returns to Aim; Esc cancels.</value></data>
   <data name="Status_LockedFormat" xml:space="preserve"><value>Locked: {0}; Esc exits Probe.</value></data>
@@ -161,6 +162,8 @@
   <data name="Command_Open" xml:space="preserve"><value>Open</value></data>
   <data name="Command_Save" xml:space="preserve"><value>Save</value></data>
   <data name="Command_Apply" xml:space="preserve"><value>Apply</value></data>
+  <data name="Hud_ToggleLabel" xml:space="preserve"><value>HUD</value></data>
+  <data name="Hud_ToggleTooltip" xml:space="preserve"><value>Show or hide the probe HUD button</value></data>
   <data name="Trace_PatchConstructorHint" xml:space="preserve"><value>To create a patch, go to a window element and choose “Set rule” in its menu.</value></data>
   <data name="TreeMenu_Redraw" xml:space="preserve"><value>Redraw</value></data>
   <data name="TreeMenu_Hide" xml:space="preserve"><value>Hide</value></data>

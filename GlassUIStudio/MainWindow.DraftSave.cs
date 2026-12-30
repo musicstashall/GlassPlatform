@@ -42,6 +42,9 @@ public sealed partial class MainWindow
             return;
         }
         _workspace = ws;
+        // Визитка экземпляра пишется сразу: маршрутизация двойного клика
+        // (этап 7) ищет открытый проект по session.json, а не по окнам.
+        WriteProjectSessionInfo();
     }
 
     private void ShutdownDraftSupport()

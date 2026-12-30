@@ -20,7 +20,9 @@ its patch-authoring UI is not complete: the library/editor commands and the
 - **Localization** — MRT Core resources are available in `Strings/en-US` and
   `Strings/ru-RU`. `--l10n-check` verifies that both bundles load. Product
   localization is separate from the English technical documentation.
-- **Probe overlay** — a dedicated message thread owns a non-activating HUD.
+- **Probe overlay** — a dedicated message thread owns a non-activating HUD. The
+  HUD starts hidden and is shown by the labelled **HUD** toggle in the ribbon;
+  its visibility is not persisted, and the global hotkey works regardless.
   **Aim** mode tracks the HWND under the cursor and locks it on a click;
   **Interact** mode lets the target application receive input. The overlay uses
   an embedded reticle cursor, a layered highlight frame and low-level input
@@ -54,6 +56,11 @@ its patch-authoring UI is not complete: the library/editor commands and the
   API signature instead of dumping every non-zero ring field. Independent DC
   sessions are kept separate from a later `BeginPaint` session; `GetDC` and
   `GetDCEx` rows use a distinct session color.
+- **Project files** — `.glassproj` archives open through the command bar or from
+  the command line. A double-click on a project that is already open in another
+  live studio instance activates that window and closes the second process
+  instead of starting a duplicate session. File association, the settings card
+  and the installer entry are not implemented in this head.
 - **Platform control** — the command bar can start or stop GlassPlatform when
   the corresponding `GlassCompat.dll` is available. Probe and platform lifecycle
   operations are guarded against unsafe unload and active-trace states.
