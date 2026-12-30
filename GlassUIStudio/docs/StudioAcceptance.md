@@ -136,7 +136,10 @@ with the reason. Attach the studio log for every `fail`.
     smaller than the Apply checkmark and the half itself narrower than the labelled
     button, so the two shapes cannot be confused at a glance. Hover both halves and
     open their menus with the keyboard (Tab to them, press Space or Enter): the
-    recent projects list and the save-as item must appear.
+    recent projects list and the save-as item must appear. The chevron must also
+    sit level with the icon of its labelled half, not above it, and the three
+    hairlines must differ in height: half a button inside a pair, a full button
+    height between the pairs, and the whole bar height between the groups.
 
 ## 8. What this pass does not cover
 

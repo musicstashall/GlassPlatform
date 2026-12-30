@@ -144,6 +144,44 @@ check('<AppBarButton x:Name="CommandApplyButton" Icon="Accept"' in XAML,
       "the Apply button keeps the real checkmark, so the two shapes cannot be confused")
 check(XAML.count('Glyph="&#xE70D;" FontSize="9"') == 2,
       "only the two split halves carry the small chevron")
+
+# Both halves of a pair must sit on the same axis. AppBarElementContainer aligns
+# its content to the top by default (VerticalContentAlignment=Top), so the chevron
+# used to stand eight pixels above the icon of the button it belongs to; the
+# containers of the pairs therefore centre their content explicitly.
+for name in ("CommandOpenRecentButton", "CommandSaveMenuButton"):
+    pair = re.search(
+        r'<AppBarElementContainer VerticalContentAlignment="Center">\s*'
+        r'<StackPanel Orientation="Horizontal" VerticalAlignment="Center">.*?'
+        r'<Rectangle Width="1" Height="16"[^>]*/>\s*'
+        r'<Button x:Name="' + name + r'"', XAML, re.S)
+    check(pair is not None,
+          f"{name} must share the ribbon centre line with its labelled half")
+
+# Three divider levels, so the ribbon reads as pairs inside groups:
+# half a button inside a pair, a button between pairs, the whole bar between
+# groups.
+dividers = re.findall(r'<Rectangle Width="1"[^>]*/>', XAML, re.S)
+check(len(dividers) == 4,
+      "the ribbon carries four hairlines: two inside the pairs, one between pairs, one between groups")
+for divider in dividers:
+    check('Fill="{ThemeResource DividerStrokeColorDefaultBrush}"' in divider,
+          "every ribbon divider uses the shared divider brush")
+inside_pair = [d for d in dividers if 'Height="16"' in d]
+between_pairs = [d for d in dividers if 'Height="32"' in d]
+between_groups = [d for d in dividers if 'Height="' not in d]
+check(len(inside_pair) == 2,
+      "the divider inside a pair is half the button height")
+check(len(between_pairs) == 1,
+      "the divider between the pairs is exactly the button height")
+check(len(between_groups) == 1,
+      "the divider between the groups must not reuse a button height")
+check('VerticalAlignment="Stretch"' in between_groups[0],
+      "the divider between the groups spans the whole ribbon bar")
+check('<AppBarElementContainer VerticalContentAlignment="Stretch">' in XAML,
+      "the group divider needs a stretching container, not the top-aligned default")
+check('<AppBarSeparator' not in XAML,
+      "the stock separator cannot carry the three divider levels")
 check('<MenuFlyout x:Name="SaveOptionsMenu">' in XAML and
       '<MenuFlyoutItem x:Name="SaveAsMenuItem"' in XAML and
       'Click="CommandBar_SaveAs_Click"' in XAML,

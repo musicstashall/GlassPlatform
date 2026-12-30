@@ -764,6 +764,24 @@ indistinguishable, so the split half is now narrower and its mark visibly smalle
 than any real command glyph. The halves carry only that mark, so they also set an
 automation name from the same localized string as their tooltip.
 
+The two halves of a pair stand on one axis. `AppBarElementContainer` aligns its
+content to the top by default (`VerticalContentAlignment="Top"`), which put the
+chevron eight pixels above the icon of the button it belongs to; both pair
+containers therefore centre their content explicitly.
+
+Divider weights are graded in three levels, so the ribbon reads as pairs inside
+groups:
+
+- inside a pair — a 1 px hairline of half the button height (16), between the
+  labelled half and its chevron;
+- between the pairs — a 1 px hairline exactly the button height (32);
+- between the groups (file commands | platform commands) — a 1 px hairline
+  stretched over the whole ribbon bar, so it stays visibly stronger than either
+  divider above it.
+
+All three use `DividerStrokeColorDefaultBrush`. The stock `AppBarSeparator` cannot
+carry three different heights, so it is not used here.
+
 - **Open** (`Command_Open`) — the left half opens the file dialog. The right half
   lists the ten most recent projects, newest first, with the full path as the
   tooltip; names that repeat in different folders are disambiguated by their

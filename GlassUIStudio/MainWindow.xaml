@@ -383,38 +383,68 @@
                                  (FontSize 9, ширина 22): штатный AppBarButton
                                  растягивал зону до размера иконки, и шеврон читался
                                  как вторая галочка — рядом с «Применить» (Accept)
-                                 они выглядели одинаково. -->
+                                 они выглядели одинаково.
+                                 У AppBarElementContainer по умолчанию
+                                 VerticalContentAlignment=Top, и содержимое вставало
+                                 к верхнему краю полосы (48): шеврон уезжал на 8 выше
+                                 иконки соседней кнопки. Поэтому у контейнеров пар
+                                 выравнивание задано явно — по центру. -->
                             <AppBarButton x:Name="CommandOpenButton" Icon="OpenFile" Click="CommandBar_Open_Click" />
-                            <AppBarElementContainer>
-                                <Button x:Name="CommandOpenRecentButton"
-                                        Style="{StaticResource SubtleButtonStyle}"
-                                        Width="22" Height="32" Padding="0" MinWidth="0"
-                                        VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xE70D;" FontSize="9" />
-                                    <Button.Flyout>
-                                        <MenuFlyout x:Name="RecentProjectsMenu"
-                                                    Opening="RecentProjectsMenu_Opening" />
-                                    </Button.Flyout>
-                                </Button>
+                            <AppBarElementContainer VerticalContentAlignment="Center">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <!-- Разделитель внутри пары — вдвое ниже кнопок. -->
+                                    <Rectangle Width="1" Height="16" Margin="1,0,1,0"
+                                               VerticalAlignment="Center"
+                                               Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                    <Button x:Name="CommandOpenRecentButton"
+                                            Style="{StaticResource SubtleButtonStyle}"
+                                            Width="22" Height="32" Padding="0" MinWidth="0"
+                                            VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE70D;" FontSize="9" />
+                                        <Button.Flyout>
+                                            <MenuFlyout x:Name="RecentProjectsMenu"
+                                                        Opening="RecentProjectsMenu_Opening" />
+                                        </Button.Flyout>
+                                    </Button>
+                                </StackPanel>
                             </AppBarElementContainer>
-                            <AppBarSeparator />
+                            <!-- Разделитель между парами — ровно в высоту кнопки (32). -->
+                            <AppBarElementContainer VerticalContentAlignment="Center">
+                                <Rectangle Width="1" Height="32" Margin="4,0,4,0"
+                                           VerticalAlignment="Center"
+                                           Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            </AppBarElementContainer>
                             <!-- Сохранить: сплит-секция. Простое нажатие молча пишет в
                                  тот же файл; вторая половина — узкая зона с мелким
                                  шевроном и пунктом «Сохранить как…» (см. выше). -->
                             <AppBarButton x:Name="CommandSaveButton" Icon="Save" Click="CommandBar_Save_Click" />
-                            <AppBarElementContainer>
-                                <Button x:Name="CommandSaveMenuButton"
-                                        Style="{StaticResource SubtleButtonStyle}"
-                                        Width="22" Height="32" Padding="0" MinWidth="0"
-                                        VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xE70D;" FontSize="9" />
-                                    <Button.Flyout>
-                                        <MenuFlyout x:Name="SaveOptionsMenu">
-                                            <MenuFlyoutItem x:Name="SaveAsMenuItem"
-                                                            Click="CommandBar_SaveAs_Click" />
-                                        </MenuFlyout>
-                                    </Button.Flyout>
-                                </Button>
+                            <AppBarElementContainer VerticalContentAlignment="Center">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Rectangle Width="1" Height="16" Margin="1,0,1,0"
+                                               VerticalAlignment="Center"
+                                               Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                    <Button x:Name="CommandSaveMenuButton"
+                                            Style="{StaticResource SubtleButtonStyle}"
+                                            Width="22" Height="32" Padding="0" MinWidth="0"
+                                            VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE70D;" FontSize="9" />
+                                        <Button.Flyout>
+                                            <MenuFlyout x:Name="SaveOptionsMenu">
+                                                <MenuFlyoutItem x:Name="SaveAsMenuItem"
+                                                                Click="CommandBar_SaveAs_Click" />
+                                            </MenuFlyout>
+                                        </Button.Flyout>
+                                    </Button>
+                                </StackPanel>
+                            </AppBarElementContainer>
+                            <!-- Разделитель между группами (файл | платформа) выполнен
+                                 иначе: во всю высоту полосы, поэтому он читается
+                                 сильнее разделителя пар (высота кнопки) и сильнее
+                                 разделителя внутри пары (половина кнопки). -->
+                            <AppBarElementContainer VerticalContentAlignment="Stretch">
+                                <Rectangle Width="1" Margin="10,0,10,0"
+                                           VerticalAlignment="Stretch"
+                                           Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             </AppBarElementContainer>
                             <AppBarButton x:Name="CommandApplyButton" Icon="Accept" Click="CommandBar_Apply_Click" />
                         </CommandBar.PrimaryCommands>
