@@ -838,7 +838,9 @@ minimized project window and bind the live tree) and **Find window** (search the
 target window again and resume the analysis). Running an action does not close the
 notice: the window may still be gone and the process may still be missing, so the
 button stays available for another try and the notice leaves with its condition
-(the window is bound, the project is closed) or with the X. The same find-window action is in
+(the window is bound, the project is closed) or with the X. Pressing the button in
+the **mirror** takes the mirror away — the notice moves to the regular place and
+its button is there for another try; only its X removes it. The same find-window action is in
 the context menu of the tree root, including the offline project snapshot whose
 nodes carry no HWND.
 

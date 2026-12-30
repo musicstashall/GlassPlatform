@@ -99,12 +99,25 @@ def activity(notice: Notice) -> None:
 
 
 def acted(notice: Notice) -> None:
-    """A button press runs the action and leaves the notice in place.
+    """A press on the strip's action button runs the action and keeps the bar.
 
     «Restore» and «Find window» may be needed again - the window did not come
     back, the process is not started yet - so the notice goes away with its
     condition, not with the click.
     """
+
+
+def mirror_acted(notice: Notice) -> None:
+    """A press on the mirror's action button takes the mirror away only.
+
+    The notice itself stays: it appears as a bar in the regular place, with its
+    button available for another try.
+    """
+    if notice.dismissed:
+        return
+    notice.in_mirror = False
+    if not mirror_only(notice):
+        notice.pinned = True
 
 
 red = Notice("critical")
@@ -133,15 +146,16 @@ show(green_action)
 activity(green_action)
 check(green_action.pinned, "a green notice with an action still moves to the strip")
 
-action_notice = Notice("caution", "Restore")
-show(action_notice)
-acted(action_notice)
-check(action_notice.in_mirror and not action_notice.dismissed,
-      "pressing the action button must not close the notice: it may be needed again")
-activity(action_notice)
-acted(action_notice)
-check(action_notice.pinned and not action_notice.dismissed,
-      "the action button keeps the strip notice available for a retry")
+mirror_action = Notice("caution", "Restore")
+show(mirror_action)
+mirror_acted(mirror_action)
+check(not mirror_action.in_mirror and not mirror_action.dismissed,
+      "the mirror's action button hides the mirror")
+check(mirror_action.pinned,
+      "the mirror's action button leaves the notice in the regular place")
+acted(mirror_action)
+check(mirror_action.pinned and not mirror_action.dismissed,
+      "the strip's action button keeps the notice available for a retry")
 
 closed = Notice("caution", "Restore")
 show(closed)
@@ -227,6 +241,9 @@ check("Margin = new Thickness(0, 0, 8, 0)," in NOTICES,
       "the pinned action button keeps its distance from the X")
 check("notice.Action?.Invoke();" in NOTICES and "HideNotice(notice.Key);" not in NOTICES,
       "running the action must not close the notice: the action may be needed again")
+mirror_click = NOTICES.split("private void NoticeMirrorAction_Click")[1].split("// ── Штатное место")[0]
+check("InvokeNoticeAction(notice);" in mirror_click and "SettleNoticeMirror(current);" in mirror_click,
+      "the mirror's action button must settle the mirror and keep the notice")
 
 check("notice.Dismissed = true;" in NOTICES and "notice.OnDismissed?.Invoke();" in NOTICES,
       "the mirror X must dismiss the notice for its condition")

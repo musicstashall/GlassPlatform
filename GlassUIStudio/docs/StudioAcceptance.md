@@ -180,9 +180,11 @@ with the reason. Attach the studio log for every `fail`.
     present the global chord as ready to press; it must not mention another studio.
     Switch the HUD on: the line becomes the usual ready hint with the chord.
 49. Show a yellow notice with an action («Restore» or «Find window») and press the
-    button while its condition still holds (the window is still gone). Expected: the
-    notice stays in place with its button for another try; it disappears only when
-    the window is bound, the project is closed, or its X is pressed.
+    button while its condition still holds (the window is still gone). Pressed in
+    the mirror: the mirror leaves and the notice appears below the ribbon with the
+    same button. Pressed in that bar: the bar stays, with its button, for another
+    try. In both cases the notice disappears only when the window is bound, the
+    project is closed, or its X is pressed.
 
 ## 8. What this pass does not cover
 
