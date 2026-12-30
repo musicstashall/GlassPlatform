@@ -30,6 +30,10 @@ its patch-authoring UI is not complete: the library/editor commands and the
   and no elevation are involved; a foreign association is never touched. Opening a
   project from the shell uses the ordinary command-line path, so a running studio
   takes it over.
+- **Workspace leftovers** — each process works in
+  `%TEMP%\GlassPlatform\GlassUIStudio\<pid>` and removes its root on close; the
+  startup sweep removes the roots of dead (and pid-reused) instances only, keeps
+  anything alive, and logs every decision plus a summary.
 - **Localization** — MRT Core resources are available in `Strings/en-US` and
   `Strings/ru-RU`. `--l10n-check` verifies that both bundles load. Product
   localization is separate from the English technical documentation.

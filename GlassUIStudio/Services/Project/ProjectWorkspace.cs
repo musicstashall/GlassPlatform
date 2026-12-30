@@ -40,7 +40,10 @@ public sealed class ProjectWorkspace : IDisposable
         try
         {
             Directory.CreateDirectory(BaseRoot);
-            SweepOrphans();
+            var sweep = SweepOrphans();
+            if (sweep.Removed > 0 || sweep.Failed > 0)
+                StudioLog.Info($"workspace sweep: removed={sweep.Removed} kept={sweep.Kept} " +
+                               $"failed={sweep.Failed} scanned={sweep.Scanned}");
             var root = Path.Combine(BaseRoot, Environment.ProcessId.ToString());
             if (!TryTakeRoot(root, out var lockStream))
             {
@@ -114,40 +117,72 @@ public sealed class ProjectWorkspace : IDisposable
         }
     }
 
+    // Итог sweep: сколько корней просмотрено, удалено, оставлено живым и не
+    // поддалось удалению. Нужен для журнала: без него пропавший черновик
+    // выглядит как «студия сама всё стёрла».
+    public readonly record struct SweepReport(int Scanned, int Removed, int Kept, int Failed);
+
     // Удаление остатков упавших экземпляров. Сирота: pid мёртв, либо pid
     // переиспользован ОС (время старта процесса не совпало с записанным).
     // Живой pid не трогаем никогда — даже без lock'а (гонка со стартующим
     // экземпляром, который lock ещё не взял).
-    public static void SweepOrphans()
+    public static SweepReport SweepOrphans()
     {
         string[] dirs;
         try
         {
             if (!Directory.Exists(BaseRoot))
-                return;
+                return new SweepReport(0, 0, 0, 0);
             dirs = Directory.GetDirectories(BaseRoot);
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return;
+            StudioLog.Warn("workspace sweep: cannot list " + BaseRoot + ": " + ex.Message);
+            return new SweepReport(0, 0, 0, 0);
         }
+        var scanned = 0;
+        var removed = 0;
+        var kept = 0;
+        var failed = 0;
         foreach (var dir in dirs)
         {
+            scanned++;
+            var name = Path.GetFileName(dir);
             try
             {
-                var name = Path.GetFileName(dir);
                 var pidText = name.Contains('_') ? name[..name.IndexOf('_')] : name;
                 if (!int.TryParse(pidText, out var pid) || pid <= 0)
+                {
+                    // Не наш формат каталога: чужое не удаляем, но и не считаем
+                    // живым — просто оставляем и говорим об этом в журнале.
+                    kept++;
+                    StudioLog.Warn("workspace sweep: skipped foreign directory " + name);
                     continue;
+                }
                 if (IsLiveOwner(pid, dir))
+                {
+                    kept++;
                     continue;
-                TryDeleteTree(dir);
+                }
+                if (TryDeleteTree(dir))
+                {
+                    removed++;
+                    StudioLog.Info($"workspace sweep: removed orphan pid={pid} dir={name}");
+                }
+                else
+                {
+                    failed++;
+                    StudioLog.Warn($"workspace sweep: could not remove orphan pid={pid} dir={name}");
+                }
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // best effort: один битый каталог не останавливает sweep
+                failed++;
+                StudioLog.Warn($"workspace sweep: {name}: {ex.Message}");
             }
         }
+        return new SweepReport(scanned, removed, kept, failed);
     }
 
     public static bool TryDeleteTree(string path)

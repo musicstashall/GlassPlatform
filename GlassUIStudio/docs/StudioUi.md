@@ -609,6 +609,23 @@ follows whichever the user changes last.
 - Nothing is reloaded while a capture or a custom recording is running; the
   loader skips those states and the collected trace stays visible.
 
+## Workspace leftovers of dead instances
+
+Each studio process works in `%TEMP%\GlassPlatform\GlassUIStudio\<pid>` (or
+`<pid>_<tick>` when the plain name is busy) and deletes its own root on close. What
+an abrupt end leaves behind is swept at startup, and the sweep now reports itself
+in the studio log instead of working silently:
+
+- a root is an orphan when its process is gone, or when the OS reused the pid — the
+  process start time no longer matches the value in `session.lock`;
+- a live process keeps its root even when the lock cannot be read yet, so two
+  studios starting at the same moment cannot delete each other's drafts;
+- a directory that does not follow the `<pid>` naming is left alone and reported,
+  and a root that cannot be deleted (a file still held) is counted as failed
+  without stopping the sweep;
+- one summary line (`removed`, `kept`, `failed`, `scanned`) plus a line per
+  decision, so a missing draft can be traced to a concrete run.
+
 ## Project files association
 
 `.glassproj` files can be associated with the studio per Windows user, without the
