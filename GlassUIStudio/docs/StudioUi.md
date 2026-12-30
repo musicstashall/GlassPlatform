@@ -769,18 +769,16 @@ content to the top by default (`VerticalContentAlignment="Top"`), which put the
 chevron eight pixels above the icon of the button it belongs to; both pair
 containers therefore centre their content explicitly.
 
-Divider weights are graded in three levels, so the ribbon reads as pairs inside
-groups:
+Divider weights are graded in two levels, so the ribbon reads as pairs:
 
 - inside a pair — a 1 px hairline of half the button height (16), between the
   labelled half and its chevron;
-- between the pairs — a 1 px hairline exactly the button height (32);
-- between the groups (file commands | platform commands) — a 1 px hairline
-  stretched over the whole ribbon bar, so it stays visibly stronger than either
-  divider above it.
+- between the pairs — a 1 px hairline exactly the button height (32).
 
-All three use `DividerStrokeColorDefaultBrush`. The stock `AppBarSeparator` cannot
-carry three different heights, so it is not used here.
+Both use `DividerStrokeColorDefaultBrush`. The groups themselves (file commands |
+platform commands, that is Save and Apply) are separated by air only: a hairline
+over the whole bar height outweighed the pair dividers, so it was removed. The
+stock `AppBarSeparator` cannot carry the graded heights, so it is not used here.
 
 - **Open** (`Command_Open`) — the left half opens the file dialog. The right half
   lists the ten most recent projects, newest first, with the full path as the

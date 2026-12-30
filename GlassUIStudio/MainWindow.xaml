@@ -437,15 +437,9 @@
                                     </Button>
                                 </StackPanel>
                             </AppBarElementContainer>
-                            <!-- Разделитель между группами (файл | платформа) выполнен
-                                 иначе: во всю высоту полосы, поэтому он читается
-                                 сильнее разделителя пар (высота кнопки) и сильнее
-                                 разделителя внутри пары (половина кнопки). -->
-                            <AppBarElementContainer VerticalContentAlignment="Stretch">
-                                <Rectangle Width="1" Margin="10,0,10,0"
-                                           VerticalAlignment="Stretch"
-                                           Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
-                            </AppBarElementContainer>
+                            <!-- Между группами (файл | платформа) разделителя нет:
+                                 границу читает воздух перед «Применить», а линия во
+                                 всю высоту полосы перевешивала хайрлайны пар. -->
                             <AppBarButton x:Name="CommandApplyButton" Icon="Accept" Click="CommandBar_Apply_Click" />
                         </CommandBar.PrimaryCommands>
                     </CommandBar>

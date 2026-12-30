@@ -158,30 +158,30 @@ for name in ("CommandOpenRecentButton", "CommandSaveMenuButton"):
     check(pair is not None,
           f"{name} must share the ribbon centre line with its labelled half")
 
-# Three divider levels, so the ribbon reads as pairs inside groups:
-# half a button inside a pair, a button between pairs, the whole bar between
-# groups.
+# Two divider heights, so the ribbon reads as pairs: half a button inside a pair,
+# a button between the pairs. The groups have no hairline at all - the divider
+# between Save and Apply was removed on review.
 dividers = re.findall(r'<Rectangle Width="1"[^>]*/>', XAML, re.S)
-check(len(dividers) == 4,
-      "the ribbon carries four hairlines: two inside the pairs, one between pairs, one between groups")
+check(len(dividers) == 3,
+      "the ribbon carries three hairlines: two inside the pairs and one between them")
 for divider in dividers:
     check('Fill="{ThemeResource DividerStrokeColorDefaultBrush}"' in divider,
           "every ribbon divider uses the shared divider brush")
 inside_pair = [d for d in dividers if 'Height="16"' in d]
 between_pairs = [d for d in dividers if 'Height="32"' in d]
-between_groups = [d for d in dividers if 'Height="' not in d]
 check(len(inside_pair) == 2,
       "the divider inside a pair is half the button height")
 check(len(between_pairs) == 1,
       "the divider between the pairs is exactly the button height")
-check(len(between_groups) == 1,
-      "the divider between the groups must not reuse a button height")
-check('VerticalAlignment="Stretch"' in between_groups[0],
-      "the divider between the groups spans the whole ribbon bar")
-check('<AppBarElementContainer VerticalContentAlignment="Stretch">' in XAML,
-      "the group divider needs a stretching container, not the top-aligned default")
+check(all('Height="' in d for d in dividers),
+      "both divider heights are fixed; nothing stretches over the bar")
+check('<AppBarElementContainer VerticalContentAlignment="Stretch">' not in XAML,
+      "no container may stretch its content over the ribbon bar")
+apply_block = XAML.split('<Button x:Name="CommandSaveMenuButton"')[1].split('CommandApplyButton')[0]
+check('<Rectangle' not in apply_block and '<AppBarSeparator' not in apply_block,
+      "Save and Apply are separated by air only, not by a hairline")
 check('<AppBarSeparator' not in XAML,
-      "the stock separator cannot carry the three divider levels")
+      "the stock separator cannot carry the graded divider heights")
 check('<MenuFlyout x:Name="SaveOptionsMenu">' in XAML and
       '<MenuFlyoutItem x:Name="SaveAsMenuItem"' in XAML and
       'Click="CommandBar_SaveAs_Click"' in XAML,
