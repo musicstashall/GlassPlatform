@@ -830,7 +830,12 @@ looked shifted upwards. Closing the mirror with X cancels the move and hides the
 card at once, without the slide-up: such a notice never reaches the regular place.
 Green notices without an action button follow the GlassSettings rule
 (`IsInformationalMirrorOnly`) and are never pinned at all — they only ever show
-in the mirror and leave with the first activity.
+in the mirror and leave with the first activity. They are confirmations the user
+asked for ("project opened", "project saved"), so a state notice that arrives
+next — missing target, minimized target, ring overflow — does not push them out
+of the mirror: it goes straight to the regular place, where it stays, and the
+confirmation remains readable. A save does not announce itself twice: the green
+"project saved" card is followed by an open that stays silent.
 
 A notice that needs the user's decision carries one action button, placed to the
 left of the X with its own gap. The current actions are **Restore** (restore the

@@ -428,8 +428,9 @@ public sealed partial class MainWindow : Window
         }
         StatusText.Text = F("Project_SavedFormat", Path.GetFileName(path));
         // Привязка вида к сохранённому файлу: точки/заголовок/сессия — как
-        // после открытия (свободный анализ тоже становится проектом).
-        OpenProjectFile(path);
+        // после открытия (свободный анализ тоже становится проектом). Зелёное
+        // уведомление уже сказало «проект сохранён», поэтому открытие молчит.
+        OpenProjectFile(path, announce: false);
     }
 
     private void CommandBar_Apply_Click(object sender, RoutedEventArgs e) =>

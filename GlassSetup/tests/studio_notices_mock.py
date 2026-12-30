@@ -107,6 +107,22 @@ def acted(notice: Notice) -> None:
     """
 
 
+def route(mirror: Notice | None, notice: Notice) -> tuple[Notice | None, Notice]:
+    """Mirror of ShowNotice routing: which notice ends up in the mirror.
+
+    A green confirmation ("project opened", "project saved") keeps the mirror: a
+    state notice that arrives next (missing target, minimized target, ring
+    overflow) goes straight to the regular place instead of pushing it out.
+    """
+    if mirror is not None and mirror_only(mirror) and not mirror_only(notice):
+        notice.pinned = True
+        return mirror, notice
+    if mirror is not None and mirror is not notice:
+        activity(mirror)
+    notice.in_mirror = True
+    return notice, notice
+
+
 def mirror_acted(notice: Notice) -> None:
     """A press on the mirror's action button takes the mirror away only.
 
@@ -145,6 +161,20 @@ green_action = Notice("success", "Find window")
 show(green_action)
 activity(green_action)
 check(green_action.pinned, "a green notice with an action still moves to the strip")
+
+confirmation = Notice("success")
+confirmation.in_mirror = True
+state_notice = Notice("caution", "Find window")
+mirror, routed = route(confirmation, state_notice)
+check(mirror is confirmation and confirmation.in_mirror,
+      "a state notice must not push the green confirmation out of the mirror")
+check(state_notice.pinned and not state_notice.in_mirror,
+      "the state notice goes straight to the regular place")
+
+second_confirmation = Notice("success")
+mirror, routed = route(confirmation, second_confirmation)
+check(mirror is second_confirmation and second_confirmation.in_mirror,
+      "a newer confirmation takes the mirror")
 
 mirror_action = Notice("caution", "Restore")
 show(mirror_action)
@@ -269,6 +299,15 @@ check("ShowNotice(\"project-opened\", StudioNoticeSeverity.Success" in PROJECT_M
       "opening a project is a green notice")
 check("ShowNotice(\"project-saved\", StudioNoticeSeverity.Success" in MAIN_CS,
       "saving a project is a green notice")
+check("if (_mirrorNotice is { } mirror && IsMirrorOnlyNotice(mirror) && !IsMirrorOnlyNotice(notice))" in NOTICES and
+      "PinNotice(notice);\n            return;" in NOTICES,
+      "a state notice must not push a green confirmation out of the mirror")
+check("if (announce)" in PROJECT_MODE and "ShowNotice(\"project-opened\"" in PROJECT_MODE,
+      "the opened notice is optional: a save announces itself")
+check("OpenProjectFile(path, announce: false);" in MAIN_CS,
+      "a save must not announce the same thing twice")
+check("public void OpenProjectFile(string filePath, bool announce = true)" in PROJECT_MODE,
+      "opening a project announces itself by default")
 check("ShowNotice(TraceOverflowNoticeKey, StudioNoticeSeverity.Critical" in TRACE_CUSTOM,
       "a ring overflow is a red notice")
 check("ShowNotice(TraceLimitNoticeKey, StudioNoticeSeverity.Caution" in TRACE_CUSTOM,

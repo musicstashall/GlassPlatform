@@ -185,6 +185,12 @@ with the reason. Attach the studio log for every `fail`.
     same button. Pressed in that bar: the bar stays, with its button, for another
     try. In both cases the notice disappears only when the window is bound, the
     project is closed, or its X is pressed.
+50. Save a project and open another one. Expected: a green mirror card confirms
+    each action at once, at the middle column's width, and stays until the user
+    touches the window. A state notice that appears in the same moment (the target
+    window is missing or minimized) must not replace it: that notice appears
+    straight away as a bar below the ribbon, button included. Saving followed by
+    the automatic reopen must confirm once («project saved»), not twice.
 
 ## 8. What this pass does not cover
 

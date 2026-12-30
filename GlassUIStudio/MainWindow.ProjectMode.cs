@@ -82,9 +82,12 @@ public sealed partial class MainWindow
     }
 
     // Test enabler + future association/CLI entry (stage 7 owns routing).
-    public void OpenProjectFile(string filePath) => _ = OpenProjectFileAsync(filePath);
+    // announce: false — открытие сразу после сохранения: зелёное уведомление о
+    // записи файла уже показано, второе на ту же секунду только мигало бы.
+    public void OpenProjectFile(string filePath, bool announce = true) =>
+        _ = OpenProjectFileAsync(filePath, announce);
 
-    private async Task OpenProjectFileAsync(string filePath)
+    private async Task OpenProjectFileAsync(string filePath, bool announce)
     {
         try
         {
@@ -177,8 +180,9 @@ public sealed partial class MainWindow
             StatusText.Text = F("Project_OpenedFormat", projectName, traceCount);
             // Зелёное общее уведомление: проект открыт. Кнопки действия нет,
             // поэтому в штатном месте оно не закрепляется — только зеркало.
-            ShowNotice("project-opened", StudioNoticeSeverity.Success,
-                title: "", message: F("Project_OpenedFormat", projectName, traceCount));
+            if (announce)
+                ShowNotice("project-opened", StudioNoticeSeverity.Success,
+                    title: "", message: F("Project_OpenedFormat", projectName, traceCount));
             // Окно цели не найдено — жёлтое уведомление с кнопкой «Найти окно»:
             // анализ возобновится, как только пользователь запустит процесс.
             if (liveBound || TargetProcessRunning(bundle.Manifest.TargetExe))

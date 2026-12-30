@@ -125,6 +125,16 @@ public sealed partial class MainWindow
             }
         }
         _notices[key] = notice;
+        // Зелёная карточка уже сообщает о результате действия (проект открыт,
+        // файл записан). Уведомление о состоянии — «окно цели не найдено»,
+        // «окно цели свёрнуто», переполнение кольца — не вытесняет её из
+        // зеркала: такое уведомление сразу встаёт полосой в штатное место, где
+        // ему и место, а подтверждение остаётся видимым.
+        if (_mirrorNotice is { } mirror && IsMirrorOnlyNotice(mirror) && !IsMirrorOnlyNotice(notice))
+        {
+            PinNotice(notice);
+            return;
+        }
         ShowNoticeMirror(notice, animate);
     }
 
