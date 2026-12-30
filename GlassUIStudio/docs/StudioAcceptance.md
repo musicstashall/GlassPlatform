@@ -121,6 +121,9 @@ with the reason. Attach the studio log for every `fail`.
     the system mode), the moon switches to an explicit dark. Repeat with a dark
     system theme, where the moon stores System. The pair must never end with both
     sides unlit, and the outline must stay a semicircle at both ends.
+    Zoom in on the switch: the inactive half must blend into the pill (no frame, no
+    background of its own), the active half must be one rounded fill with no seam
+    between the halves, and hovering a half must not produce a jagged inner edge.
 39. Toggle the project-files switch and read the card. Expected: the card says only
     that project files of the extension open with the studio, the switch reads on
     and off, and the result line appears under the card without moving the dialog.

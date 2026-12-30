@@ -81,11 +81,15 @@ public sealed partial class MainWindow : Window
     }
 
     // Режим 0 разворачивается в системную сторону, режимы 1/2 — сами в себя.
+    // Подсветку рисует один «бегунок» за кнопками: красить сами кнопки нельзя —
+    // два скруглённых фона вплотную дают рваный стык, а выключенная сторона
+    // перестаёт сливаться с обоймой.
     private void ApplyThemeHeaderToggleState(int mode)
     {
         var effective = mode == 0 ? StudioTheme.SystemMode() : mode;
         ThemeLightToggle.IsChecked = effective == 1;
         ThemeDarkToggle.IsChecked = effective == 2;
+        Grid.SetColumn(ThemeHeaderThumb, effective == 2 ? 1 : 0);
     }
 
     private void SyncThemeHeaderToggle(int mode)

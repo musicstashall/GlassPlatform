@@ -10,6 +10,9 @@ Contract:
 - two `ToggleButton`s, glyphs E706 (light) and E708 (dark), in a border whose
   corner radius is half its height, with the buttons inset by the padding - so
   the outline is a semicircle at both ends;
+- the lit side is a single rounded thumb behind the buttons, and the buttons paint
+  nothing themselves (no background, no border), so the unchecked side blends into
+  the pill and no seam appears between the halves;
 - the pair always shows exactly the *effective* theme: mode 0 resolves to the
   system side, modes 1 and 2 to themselves;
 - a click stores 0 when the requested side equals the system theme, otherwise 1
@@ -63,12 +66,23 @@ check('Glyph="&#xE708;"' in dark.group(0), "the dark button shows the moon glyph
 for match, label in ((light, "light"), (dark, "dark")):
     tag = match.group(0)
     check('Click="ThemeHeaderToggle_Click"' in tag, f"the {label} button reports clicks")
-    check('MinWidth="0"' in tag and 'MinHeight="0"' in tag, f"the {label} button has no stock minimum")
-    check('BorderThickness="0"' in tag, f"the {label} button draws no frame of its own")
 
-switch = re.search(r'<Border x:Name="ThemeHeaderSwitch".*?>', MAIN_XAML, re.S)
+# The stock minimums and the frame live in the style, not on each button.
+style_setters = re.search(r'<Style x:Key="ThemeHeaderToggleStyle".*?</Style>', MAIN_XAML, re.S)
+check(style_setters is not None, "the segment style exists")
+style_setter_text = style_setters.group(0)
+check('<Setter Property="MinWidth" Value="0" />' in style_setter_text and
+      '<Setter Property="MinHeight" Value="0" />' in style_setter_text,
+      "the segments have no stock minimum")
+check('<Setter Property="BorderThickness" Value="0" />' in style_setter_text,
+      "the segments draw no frame of their own")
+check('<Setter Property="Background" Value="Transparent" />' in style_setter_text,
+      "the segments start fully transparent")
+
+switch = re.search(r'<Border x:Name="ThemeHeaderSwitch".*?\n                            </Border>',
+                   MAIN_XAML, re.S)
 check(switch is not None, "the pair sits in a named border")
-switch_tag = switch.group(0)
+switch_tag = re.search(r'<Border x:Name="ThemeHeaderSwitch".*?>', MAIN_XAML, re.S).group(0)
 radius = re.search(r'CornerRadius="(\d+)"', switch_tag)
 height = re.search(r'Height="(\d+)"', switch_tag)
 padding = re.search(r'Padding="(\d+)"', switch_tag)
@@ -76,13 +90,51 @@ check(radius is not None and height is not None and padding is not None,
       "the border states its radius, height and padding")
 check(radius is not None and height is not None and int(radius.group(1)) * 2 == int(height.group(1)),
       "the border radius is half the height, so both ends are semicircles")
-inner_radius = re.search(r'CornerRadius="(\d+)"', light.group(0))
-check(inner_radius is not None and radius is not None and padding is not None and
-      int(inner_radius.group(1)) == int(radius.group(1)) - int(padding.group(1)),
-      "the button radius is the border radius minus the padding, so the edge stays round")
-check('Orientation="Horizontal"' in MAIN_XAML[MAIN_XAML.index('x:Name="ThemeHeaderSwitch"'):
-                                            MAIN_XAML.index('x:Name="SettingsButton"')],
-      "the two buttons form one row")
+
+# The lit side is one rounded thumb behind the buttons, not a background on the
+# button itself: two rounded backgrounds side by side leave a ragged seam, and the
+# unchecked side would not blend into the container.
+thumb = re.search(r'<Border x:Name="ThemeHeaderThumb".*?/>', MAIN_XAML, re.S)
+check(thumb is not None, "a single thumb marks the active side")
+thumb_tag = thumb.group(0)
+thumb_radius = re.search(r'CornerRadius="(\d+)"', thumb_tag)
+check(thumb_radius is not None and radius is not None and padding is not None and
+      int(thumb_radius.group(1)) == int(radius.group(1)) - int(padding.group(1)),
+      "the thumb radius is the border radius minus the padding, so it fits the pill")
+check('Background="{ThemeResource ControlFillColorSecondaryBrush}"' in thumb_tag,
+      "the thumb is a theme brush, not a colour")
+check('Grid.Column="0"' in thumb_tag, "the thumb starts on the light side")
+check("Grid.SetColumn(ThemeHeaderThumb, effective == 2 ? 1 : 0);" in SETTINGS_CS,
+      "the thumb moves to the active column")
+
+# Both buttons take the flat segment style and add no chrome of their own.
+for match, label in ((light, "light"), (dark, "dark")):
+    tag = match.group(0)
+    check('Style="{StaticResource ThemeHeaderToggleStyle}"' in tag,
+          f"the {label} button uses the flat segment style")
+    for attribute in ("BorderThickness", "BorderBrush", "Background", "Width=", "Height="):
+        check(attribute not in tag, f"the {label} button sets no {attribute.rstrip('=')} itself")
+    check('CornerRadius="14"' in tag, f"the {label} button rounds its hover highlight")
+
+style = re.search(r'<Style x:Key="ThemeHeaderToggleStyle".*?</Style>', MAIN_XAML, re.S)
+check(style is not None, "the flat segment style exists")
+style_text = style.group(0)
+check("<ControlTemplate TargetType=\"ToggleButton\">" in style_text, "the style replaces the template")
+check("<Border" not in style_text, "the template draws no border of its own")
+check("Background=\"Transparent\"" in style_text, "the idle segment is fully transparent")
+check('Value="{ThemeResource SubtleFillColorSecondaryBrush}"' in style_text,
+      "hover is a subtle fill that keeps the pill readable")
+check('x:Name="Unchecked"' in style_text and 'x:Name="Checked"' in style_text,
+      "both check states exist, so checking paints nothing extra")
+check('CornerRadius="{TemplateBinding CornerRadius}"' in style_text,
+      "the hover fill follows the button radius")
+
+# No spacing trick between the halves: they are grid columns of equal width.
+pair = MAIN_XAML[MAIN_XAML.index('x:Name="ThemeHeaderSwitch"'):MAIN_XAML.index('x:Name="SettingsButton"')]
+check("<StackPanel" not in pair, "the halves are not stacked with a gap")
+check(pair.count("<ColumnDefinition") == 2, "the pair is two columns")
+check('Orientation="Horizontal"' not in pair, "no leftover horizontal stacking")
+check('Grid.Column="1"' in pair, "the dark button sits in the second column")
 
 # --- 2. system theme source -----------------------------------------------
 

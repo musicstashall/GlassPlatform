@@ -20,6 +20,73 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
+            <!-- Сегмент пары ToggleButton в заголовке (тема). Свой шаблон нужен
+                 потому, что штатный ToggleButton рисует фон и рамку с обеих
+                 сторон: выключенная кнопка не сливалась с обоймой, а на стыке
+                 с включённой давала рваный край. Здесь сама кнопка не рисует
+                 ни фона, ни рамки — только подсветку под указателем и нажатие;
+                 светится отдельный «бегунок» (ThemeHeaderThumb) за кнопками. -->
+            <Style x:Key="ThemeHeaderToggleStyle" TargetType="ToggleButton">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Grid x:Name="Segment" Background="Transparent"
+                                  CornerRadius="{TemplateBinding CornerRadius}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal">
+                                            <VisualState.Setters>
+                                                <Setter Target="Segment.Background" Value="Transparent" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Segment.Background"
+                                                        Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Segment.Background"
+                                                        Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="Segment.Background" Value="Transparent" />
+                                                <Setter Target="SegmentIcon.Foreground"
+                                                        Value="{ThemeResource TextFillColorDisabledBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="CheckStates">
+                                        <VisualState x:Name="Unchecked" />
+                                        <VisualState x:Name="Checked" />
+                                        <VisualState x:Name="Indeterminate" />
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <!-- Рамки и фона нет: фон сегмента просвечивает из
+                                     обоймы, поэтому у выключенной стороны нет
+                                     собственного края, а у включённой — стыка. -->
+                                <ContentPresenter x:Name="SegmentIcon"
+                                                  Content="{TemplateBinding Content}"
+                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                  Foreground="{TemplateBinding Foreground}"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
             <!-- Подзаголовок студии под названием в TitleBar.LeftHeader. -->
             <Style x:Key="StudioSubtitleStyle" BasedOn="{StaticResource BodyTextBlockStyle}" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -228,20 +295,28 @@
                                     CornerRadius="15" BorderThickness="1"
                                     BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
                                     VerticalAlignment="Center">
-                                <StackPanel Orientation="Horizontal" Spacing="1">
-                                    <ToggleButton x:Name="ThemeLightToggle" Click="ThemeHeaderToggle_Click"
-                                                  MinWidth="0" MinHeight="0" Width="38" Height="28"
-                                                  Padding="0" CornerRadius="14" BorderThickness="0"
-                                                  VerticalAlignment="Center">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="38" />
+                                        <ColumnDefinition Width="38" />
+                                    </Grid.ColumnDefinitions>
+                                    <!-- Подсветка действующей стороны: один скруглённый
+                                         прямоугольник, переезжает в колонку темы. Поэтому
+                                         стыков и внутренних краёв у кнопок нет вовсе. -->
+                                    <Border x:Name="ThemeHeaderThumb" Grid.Column="0"
+                                            CornerRadius="14" Margin="0"
+                                            Background="{ThemeResource ControlFillColorSecondaryBrush}" />
+                                    <ToggleButton x:Name="ThemeLightToggle" Grid.Column="0"
+                                                  Style="{StaticResource ThemeHeaderToggleStyle}"
+                                                  CornerRadius="14" Click="ThemeHeaderToggle_Click">
                                         <FontIcon Glyph="&#xE706;" FontSize="14" />
                                     </ToggleButton>
-                                    <ToggleButton x:Name="ThemeDarkToggle" Click="ThemeHeaderToggle_Click"
-                                                  MinWidth="0" MinHeight="0" Width="38" Height="28"
-                                                  Padding="0" CornerRadius="14" BorderThickness="0"
-                                                  VerticalAlignment="Center">
+                                    <ToggleButton x:Name="ThemeDarkToggle" Grid.Column="1"
+                                                  Style="{StaticResource ThemeHeaderToggleStyle}"
+                                                  CornerRadius="14" Click="ThemeHeaderToggle_Click">
                                         <FontIcon Glyph="&#xE708;" FontSize="14" />
                                     </ToggleButton>
-                                </StackPanel>
+                                </Grid>
                             </Border>
                             <Button x:Name="SettingsButton" Click="Settings_Click" VerticalAlignment="Center"
                                     Style="{StaticResource SubtleButtonStyle}" Width="32" Height="32" Padding="0">

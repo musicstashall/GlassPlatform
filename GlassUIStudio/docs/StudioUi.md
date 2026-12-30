@@ -635,6 +635,14 @@ outline is a semicircle at both ends. The pair behaves as one control - pressing
 side only ever lights that side, and pressing the side that is already lit is not
 a way to turn the theme off.
 
+The halves do not paint themselves. A single rounded thumb (`ThemeHeaderThumb`,
+radius = border radius minus the padding) sits behind them and moves to the active
+column, and both buttons use a flat segment style whose template draws no
+background and no border: the idle side therefore blends into the pill, and the
+two halves cannot produce a seam or a notched inner edge the way two rounded
+backgrounds side by side would. The only thing a button paints is its own hover or
+press fill, rounded to the same radius, so the feedback never reaches the rim.
+
 The pair shows the **effective** theme, not the stored mode, because there are only
 two buttons: mode 0 ("System") is resolved to the current system side through
 `StudioTheme.SystemMode()` (the `Personalize\AppsUseLightTheme` value, the same
