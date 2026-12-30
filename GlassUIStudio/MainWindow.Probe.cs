@@ -326,11 +326,8 @@ public sealed partial class MainWindow : Window
     }
 
     // Тумблер HUD в ленте: видимость кнопки захвата. В Aim HUD скрыт по
-    // определению, поэтому включение видно в Idle/Interact.
-    private void HudToggle_Checked(object sender, RoutedEventArgs e) => SetHudEnabled(true);
-
-    private void HudToggle_Unchecked(object sender, RoutedEventArgs e) => SetHudEnabled(false);
-
+    // определению, поэтому включение видно в Idle/Interact. Захват эксклюзива
+    // и реакция на уступку — MainWindow.HudLease.cs.
     private void SetHudEnabled(bool enabled)
     {
         if (_probe is not null)

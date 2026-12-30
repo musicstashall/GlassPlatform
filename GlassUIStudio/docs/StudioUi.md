@@ -625,6 +625,29 @@ the probe HUD button, the on-screen grip that arms the probe on click or drag:
   an unregistered hotkey is reported in the log instead of silently leaving the
   studio without a way to aim.
 
+The HUD is **exclusive between studio instances**. Windows does not attribute
+low-level input hooks to a process: every process installs its own hook and the
+system calls all of them, so two instances with a visible HUD can end up aiming at
+the same time and fight over the cursor, ESC, clicks and the reticle. The HUD
+therefore holds a named token (`Local\GlassPlatform.GlassUIStudio.Hud`):
+
+- enabling the toggle acquires the token and publishes an owner card (pid,
+  process start time, open project) next to the workspace roots;
+- when the token is held elsewhere, the studio asks that instance to stand down
+  and retries for 1.5 s; the owner turns its own HUD off, the requester enables
+  its HUD, and the status line names the new owner;
+- if the owner does not stand down, the requesting instance stays off and reports
+  who holds the HUD (project and pid);
+- turning the toggle off and closing the studio release the token at once. A
+  crashed studio leaves an abandoned token that the next claimant takes over,
+  and a stale owner card is ignored because it is validated against the recorded
+  process start time.
+
+The global probe hotkey is outside this token: `RegisterHotKey` is already
+system-exclusive, so the second instance cannot register it and falls back to the
+HUD. Aiming itself is not leased yet, which leaves one asymmetric case: an
+instance that owns the hotkey can arm while another instance owns the HUD.
+
 ## Notices
 
 Notice bars (architecture mismatch, target outside the project, minimized

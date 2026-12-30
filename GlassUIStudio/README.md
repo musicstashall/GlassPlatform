@@ -22,7 +22,10 @@ its patch-authoring UI is not complete: the library/editor commands and the
   localization is separate from the English technical documentation.
 - **Probe overlay** — a dedicated message thread owns a non-activating HUD. The
   HUD starts hidden and is shown by the labelled **HUD** toggle in the ribbon;
-  its visibility is not persisted, and the global hotkey works regardless.
+  its visibility is not persisted, and the global hotkey works regardless. The
+  HUD is exclusive across studio instances: a named token plus a stand-down
+  signal keep two studios from aiming at once, and the instance that loses the
+  HUD turns it off and reports the new owner.
   **Aim** mode tracks the HWND under the cursor and locks it on a click;
   **Interact** mode lets the target application receive input. The overlay uses
   an embedded reticle cursor, a layered highlight frame and low-level input
