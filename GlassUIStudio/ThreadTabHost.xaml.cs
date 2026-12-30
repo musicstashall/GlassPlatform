@@ -282,7 +282,6 @@ public sealed partial class ThreadTabHost : UserControl
         {
             WireList(list);
             if (list.IsLoaded)
-                StudioLog.Info($"threadtab list wired already-loaded thread={threadId}");
         }
         var headers = FindDescendants<Border>(presenter).Where(border => border.Tag is string).ToList();
         foreach (var border in headers)
@@ -295,14 +294,11 @@ public sealed partial class ThreadTabHost : UserControl
             _wiredPresenters.Add(presenter);
             _layoutRetryPresenters.Remove(presenter);
             _wireAttempts.Remove(presenter);
-            StudioLog.Info($"threadtab presenter wired thread={threadId} headers={headers.Count}");
             return;
         }
         var attempt = _wireAttempts.GetValueOrDefault(presenter) + 1;
         _wireAttempts[presenter] = attempt;
         if (attempt <= 3 || attempt == TraceWireMaxAttempts)
-            StudioLog.Info($"threadtab presenter pending thread={threadId} attempt={attempt} " +
-                           $"list={(list is null ? "no" : "yes")} headers={headers.Count}");
         // Невыбранный презентер не получает проход раскладки: повтор не нужен,
         // подключение выполнится при показе (UpdateVisibility).
         if (attempt >= TraceWireMaxAttempts || presenter.Visibility != Visibility.Visible)
@@ -324,7 +320,6 @@ public sealed partial class ThreadTabHost : UserControl
                 return;
             if (FindDescendant<ListView>(presenter) is { } list)
             {
-                StudioLog.Info($"threadtab shown refresh thread={(presenter.Content as TraceThreadLogViewModel)?.ThreadId} listLoaded={list.IsLoaded}");
                 TraceListLoaded?.Invoke(list, new RoutedEventArgs());
             }
         });

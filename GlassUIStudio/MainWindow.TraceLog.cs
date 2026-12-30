@@ -40,38 +40,6 @@ public sealed partial class MainWindow : Window
     private Grid? _dragLogHeader;
     private double _dragLogStartX;
     private double _dragLogStartWidth;
-    // Диагностика рассинхрона заголовка (шаг 3, снять после подтверждения):
-    // только редкие события драга/скролла, без работы на каждый кадр.
-    // Читается в LogViewer (StudioLog → pipe GlassPlatform.Log).
-    private int _dragCccStamps;
-    private double _dragLogLastLoggedWidth = double.NaN;
-    private bool _dragLogIsFlat;
-    private bool _dragLogClampLogged;
-
-    private void TraceHeadLog(string message) => StudioLog.Info("tracehead: " + message);
-
-    private static string TraceLogScrollState(ListView? list)
-    {
-        if (list is null)
-            return "list=none";
-        var inner = FindDescendant<ScrollViewer>(list);
-        var header = FindTraceLogHeaderScroll(list);
-        return $"listH={(inner is null ? "none" : inner.HorizontalOffset.ToString("0.0", CultureInfo.InvariantCulture))} " +
-               $"headerH={(header is null ? "none" : header.HorizontalOffset.ToString("0.0", CultureInfo.InvariantCulture))}";
-    }
-    private readonly HashSet<ListView> _traceWidthRefreshQueued = [];
-    private readonly Dictionary<ScrollViewer, ListView> _traceLogScrollOwners = [];
-    // Уровень 0 (корни) раскрыт, с уровня 1 и глубже строки свёрнуты по умолчанию.
-    private const int TraceTreeExpandedLevels = 1;
-    private TraceLogRowViewModel? _selectedTraceLogRow;
-    private readonly List<TraceLogRowViewModel> _traceSearchMatches = [];
-    private int _traceSearchIndex = -1;
-    private bool _traceSearchMatchCase;
-    private bool _traceSearchWrap = true;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _traceSearchTimer;
-    private int _traceSearchGeneration;
-    private ListView? _selectedTraceList;
-
     private static Grid? FindTraceLogHeader(DependencyObject node)
     {
         for (var current = node; current is not null; current = VisualTreeHelper.GetParent(current))
@@ -169,13 +137,6 @@ public sealed partial class MainWindow : Window
         _dragLogThread = header.DataContext as TraceThreadLogViewModel ??
                          (GetActiveTraceList() is { } activeList ? TraceThreadForList(activeList) : null);
         (_dragLogRowGrids, _dragLogSurfaces) = CollectLogDragGrids();
-        _dragCccStamps = 0;
-        _dragLogLastLoggedWidth = _dragLogStartWidth;
-        _dragLogIsFlat = false;
-        _dragLogClampLogged = false;
-        TraceHeadLog($"drag press view=tree kind={kind} startWidth={_dragLogStartWidth:0.0} " +
-                     $"rows={_dragLogRowGrids.Count} headers={_dragLogHeaders.Count} " +
-                     TraceLogScrollState(GetActiveTraceList()));
         border.CapturePointer(e.Pointer);
         SetSplitterCursor(border, "right");
         e.Handled = true;
@@ -207,20 +168,6 @@ public sealed partial class MainWindow : Window
         }
         ApplyLogHeaderWidths();
         ApplyLogDragVisualWidths();
-        if (!double.IsNaN(_dragLogLastLoggedWidth) &&
-            Math.Abs(_dragLogPendingWidth - _dragLogLastLoggedWidth) >= 2)
-        {
-            _dragLogLastLoggedWidth = _dragLogPendingWidth;
-            TraceHeadLog($"drag move view={(_dragLogIsFlat ? "flat" : "tree")} kind={_dragLogColumn} width={_dragLogPendingWidth:0.0}");
-        }
-        // Крайнее положение (упор в минимум): однократный замер позиций —
-        // именно там разделители расходятся, к отпусканию картина заживает.
-        if (_dragLogPendingWidth <= min + 0.5 && !_dragLogClampLogged)
-        {
-            _dragLogClampLogged = true;
-            TraceHeadLog($"drag clamped kind={_dragLogColumn} min={min:0.0}");
-            AuditLogDragPositions("clamped", _dragLogColumn, sender as UIElement);
-        }
         e.Handled = true;
     }
 
@@ -230,13 +177,6 @@ public sealed partial class MainWindow : Window
             return;
         var kind = _dragLogColumn;
         var width = _dragLogPendingWidth;
-        // Аудит — ДО финального применения в модель: именно в этот момент
-        // видны разошедшиеся реализованные строки (устаревшие ширины).
-        TraceHeadLog($"drag release view={(_dragLogIsFlat ? "flat" : "tree")} kind={kind} finalWidth={width:0.0} " +
-                     $"cccStamps={_dragCccStamps} " +
-                     (_dragLogIsFlat ? $"flatLists={_flatViews.Count}" : TraceLogScrollState(GetActiveTraceList())));
-        AuditLogDragWidths(kind, width);
-        AuditLogDragPositions("release", kind, sender as UIElement);
         _dragLogColumn = null;
         _dragLogHeader = null;
         _dragLogHeaders = null;
@@ -344,131 +284,6 @@ public sealed partial class MainWindow : Window
         grid.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
     }
 
-    // Аудит на отпускании: свежий обход реализованных строк и заголовков,
-    // сравнение установленных ширин колонок с текущими значениями модели.
-    // Показывает, какие именно строки отстали (устаревшие ширины) — «лесенку».
-    private void AuditLogDragWidths(string kind, double width)
-    {
-        var detail = new System.Text.StringBuilder();
-        int rows = 0, mismatched = 0;
-        if (_dragLogIsFlat)
-        {
-            foreach (var (thread, list) in _flatViews)
-            {
-                foreach (var grid in CollectByTag<Grid>(list, "FlatRowGrid"))
-                {
-                    rows++;
-                    var triple = FlatRowWidthTriple(grid);
-                    if (Math.Abs(triple.C0 - _logNumberWidth) > 0.5 ||
-                        Math.Abs(triple.C2 - _logTimeWidth) > 0.5 ||
-                        Math.Abs(triple.C4 - _logModuleWidth) > 0.5)
-                    {
-                        mismatched++;
-                        if (mismatched <= 8)
-                            detail.Append($" t{thread.ThreadId}:[{triple.C0:0}/{triple.C2:0}/{triple.C4:0}]");
-                    }
-                }
-            }
-        }
-        else if (GetActiveTraceList() is { } list)
-        {
-            foreach (var grid in CollectByTag<Grid>(list, "LogRowGrid"))
-            {
-                rows++;
-                var c0 = grid.ColumnDefinitions[0].Width.Value;
-                var c2 = grid.ColumnDefinitions[2].Width.Value;
-                var c4 = grid.ColumnDefinitions[4].Width.Value;
-                if (Math.Abs(c0 - _logNumberWidth) > 0.5 ||
-                    Math.Abs(c2 - _logTimeWidth) > 0.5 ||
-                    Math.Abs(c4 - _logModuleWidth) > 0.5)
-                {
-                    mismatched++;
-                    if (mismatched <= 8)
-                    {
-                        var num = FindTraceLogRow(grid)?.Number.ToString() ?? "?";
-                        detail.Append($" #{num}:[{c0:0}/{c2:0}/{c4:0}]");
-                    }
-                }
-            }
-        }
-        var headers = new System.Text.StringBuilder();
-        if (_dragLogHeaders is not null)
-        {
-            foreach (var header in _dragLogHeaders)
-                headers.Append($" [{header.ColumnDefinitions[0].Width.Value:0}/" +
-                               $"{header.ColumnDefinitions[2].Width.Value:0}/" +
-                               $"{header.ColumnDefinitions[4].Width.Value:0}" +
-                               $" min={header.MinWidth:0}]");
-        }
-        TraceHeadLog($"drag audit kind={kind} width={width:0.0} rows={rows} mismatched={mismatched}{detail} " +
-                     $"headers={_dragLogHeaders?.Count ?? -1}{headers}");
-    }
-
-    private static (double C0, double C2, double C4) FlatRowWidthTriple(Grid grid) =>
-        (grid.ColumnDefinitions[0].Width.Value,
-         grid.ColumnDefinitions[2].Width.Value,
-         grid.ColumnDefinitions[4].Width.Value);
-
-    private List<Grid> DragRowGrids()
-    {
-        if (_dragLogIsFlat)
-        {
-            var grids = new List<Grid>();
-            foreach (var (_, flatList) in _flatViews)
-                grids.AddRange(CollectByTag<Grid>(flatList, "FlatRowGrid"));
-            return grids;
-        }
-        return GetActiveTraceList() is { } list
-            ? CollectByTag<Grid>(list, "LogRowGrid")
-            : [];
-    }
-
-    // Правый край перетаскиваемой колонки от начала сетки — с учётом
-    // всех предшествующих колонок (включая 6px разделители).
-    private static double DragColumnEdge(Grid grid, int dataCol)
-    {
-        double edge = 0;
-        for (var i = 0; i <= dataCol && i < grid.ColumnDefinitions.Count; i++)
-            edge += grid.ColumnDefinitions[i].Width.Value;
-        return edge;
-    }
-
-    // Позиционный аудит: ширины совпадают, а разделители визуально
-    // расходятся — меряем экранные X начала сетки заголовка, края колонки,
-    // ширину колонки-разделителя, сам ползунок и края ПЕРВЫХ ВОСЬМИ строк
-    // (лесенка может быть между строками, а не между шапкой и первой).
-    private void AuditLogDragPositions(string stage, string kind, UIElement? divider)
-    {
-        try
-        {
-            if (DragRootElement() is not { } root || _dragLogHeader is null)
-                return;
-            var (dataCol, splitCol) = kind switch { "number" => (0, 1), "time" => (2, 3), _ => (4, 5) };
-            var hp = _dragLogHeader.TransformToVisual(root)
-                .TransformPoint(new Windows.Foundation.Point(0, 0));
-            var line = new System.Text.StringBuilder($"drag pos stage={stage} kind={kind} " +
-                       $"headerX={hp.X:0.0} headerEdge={hp.X + DragColumnEdge(_dragLogHeader, dataCol):0.0} " +
-                       $"headerSplit={_dragLogHeader.ColumnDefinitions[splitCol].Width.Value:0.0} " +
-                       $"dividerX={(divider is null ? "none" : divider.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(0, 0)).X.ToString("0.0"))}");
-            var sampled = 0;
-            foreach (var row in DragRowGrids())
-            {
-                if (sampled >= 8)
-                    break;
-                sampled++;
-                var rp = row.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(0, 0));
-                var num = FindTraceLogRow(row)?.Number.ToString() ?? "?";
-                line.Append($" r{num}@[{rp.X:0.0}/{rp.X + DragColumnEdge(row, dataCol):0.0}]");
-            }
-            line.Append($" rowsSampled={sampled}");
-            TraceHeadLog(line.ToString());
-        }
-        catch (Exception ex)
-        {
-            TraceHeadLog($"drag pos failed: {ex.GetType().Name}");
-        }
-    }
-
     // Новые контейнеры дерева получают текущие ширины при создании — как
     // плоский список своим ContainerContentChanging: переработанный посреди
     // перетаскивания контейнер иначе привязывается к устаревшим ширинам
@@ -481,7 +296,6 @@ public sealed partial class MainWindow : Window
         if (FindLogRowGrid(args.ItemContainer) is { } grid)
         {
             ApplyLogDragColumnWidths(grid);
-            _dragCccStamps++;
         }
     }
 
@@ -542,9 +356,6 @@ public sealed partial class MainWindow : Window
             header.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
             header.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
         }
-        FlatLog($"widths headers={CollectByTag<Grid>(TraceFlatTabView, "FlatHeaderGrid").Count} " +
-                $"lists={_flatViews.Count} threads={_flatThreads.Count} " +
-                $"number={_logNumberWidth:0} time={_logTimeWidth:0} module={_logModuleWidth:0}");
         // Ширина содержимого — как у дерева: строки не уже своего потока.
         foreach (var thread in _flatThreads)
             thread.ContentWidth = FlatThreadContentWidth(thread);
@@ -570,11 +381,6 @@ public sealed partial class MainWindow : Window
         ContainerContentChangingEventArgs args)
     {
         var grid = FindFlatRowGrid(args.ItemContainer);
-        if (++_flatContainerLogCount <= 6)
-        {
-            FlatLog($"container phase={args.Phase} index={args.ItemIndex} rowGrid={(grid is null ? "none" : "found")} " +
-                    $"listThread={(sender.DataContext as TraceFlatThread)?.ThreadId.ToString() ?? "none"}");
-        }
         if (grid is null)
             return;
         ApplyFlatWidthsToRow(grid);
@@ -640,12 +446,6 @@ public sealed partial class MainWindow : Window
         _dragLogThread = null;
         _dragLogSurfaces = [];
         _dragLogRowGrids = CollectFlatRowGrids();
-        _dragCccStamps = 0;
-        _dragLogLastLoggedWidth = _dragLogStartWidth;
-        _dragLogIsFlat = true;
-        _dragLogClampLogged = false;
-        TraceHeadLog($"drag press view=flat kind={kind} startWidth={_dragLogStartWidth:0.0} " +
-                     $"rows={_dragLogRowGrids.Count} headers={_dragLogHeaders.Count}");
         border.CapturePointer(e.Pointer);
         SetSplitterCursor(border, "right");
         e.Handled = true;
@@ -1532,7 +1332,6 @@ public sealed partial class MainWindow : Window
         SetTraceAnalysisProgress(80);
         var traces = _threadTraces.ToList();
         var total = Math.Max(1, _traceTotal);
-        StudioLog.Info($"trace log projection start threads={traces.Count} raw={_traceTotal}");
         var projectionWatch = System.Diagnostics.Stopwatch.StartNew();
         // Проекции потоков независимы (каждая — только своя трасса, без UI),
         // поэтому строятся параллельно на пуле потоков. Результаты складываются
@@ -1555,7 +1354,6 @@ public sealed partial class MainWindow : Window
         var projection = new List<TraceThreadLogViewModel>();
         foreach (var part in parts)
             projection.AddRange(part);
-        StudioLog.Info($"trace log projection built threads={traces.Count} raw={_traceTotal} ms={projectionWatch.ElapsedMilliseconds}");
         SetTraceAnalysisProgress(92);
         var applyWatch = System.Diagnostics.Stopwatch.StartNew();
         _traceView = TraceViewKind.Tree;
@@ -1681,8 +1479,6 @@ public sealed partial class MainWindow : Window
         var visibleWatch = System.Diagnostics.Stopwatch.StartNew();
         foreach (var thread in TraceThreads)
             TraceVisibleRows.Rebuild(thread);
-        StudioLog.Info($"trace visible rows re-raised threads={TraceThreads.Count} " +
-                       $"rows={TraceThreads.Sum(thread => thread.VisibleRows.Count)} ms={visibleWatch.ElapsedMilliseconds}");
         UpdateTraceUiState();
     }
 
@@ -1939,7 +1735,6 @@ public sealed partial class MainWindow : Window
     {
         if (sender is not ListView list || TraceThreadForList(list) is not { } thread)
             return;
-        StudioLog.Info($"trace list loaded thread={thread.ThreadId} rootRows={thread.RootRows.Count} visibleRows={thread.VisibleRows.Count}");
         ConfigureTraceLogHorizontalScroll(list);
         EnsureTraceLogScrollSync(list);
         EnqueueTraceThreadWidthRefresh(list);

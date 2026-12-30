@@ -192,7 +192,6 @@ public sealed partial class StudioSettingsPanel : UserControl
             try { sender.Value = value; }
             finally { _loading = false; }
         }
-        StudioLog.Info($"settings trace limit changed to {value}");
     }
 
     private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

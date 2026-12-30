@@ -806,8 +806,6 @@ public sealed partial class MainWindow : Window
                 var target = thread.VisibleRows.IndexOf(anchor) * TraceLogRowHeight - anchorY;
                 var clamped = Math.Clamp(target, 0, Math.Max(0, scroll.ScrollableHeight));
                 scroll.ChangeView(horizontalBefore, clamped, null, disableAnimation: true);
-                StudioLog.Info($"tracehead: expandAll expanded={expanded} anchor=#{anchor.Number} " +
-                               $"anchorY={anchorY:0.0} target={clamped:0.0}");
             }
             else
             {
@@ -880,8 +878,6 @@ public sealed partial class MainWindow : Window
                 await Task.Run(() => File.WriteAllText(target, json, new System.Text.UTF8Encoding(false)));
                 written.Add(target);
             }
-            StudioLog.Info($"trace exported threads={groups.Count} entries={_traceTotal} " +
-                           $"files=\"{string.Join("; ", written)}\"");
         }
         catch (Exception ex)
         {
@@ -1023,8 +1019,6 @@ public sealed partial class MainWindow : Window
                 var horizontalOffset = Math.Max(0, scroll.HorizontalOffset);
                 if (Math.Abs(header.HorizontalOffset - horizontalOffset) > 0.5)
                 {
-                    StudioLog.Info($"tracehead: scrollsync listH={horizontalOffset:0.0} " +
-                                   $"headerBefore={header.HorizontalOffset:0.0}");
                     header.ChangeView(horizontalOffset, null, null, disableAnimation: true);
                 }
             });
@@ -1115,8 +1109,6 @@ public sealed partial class MainWindow : Window
         {
             App.LogCrash("MainWindow.ToggleTraceListNode", ex);
         }
-        StudioLog.Info($"trace list toggle thread={thread.ThreadId} row={row.Number} " +
-                       $"expand={plan.Expand} visibleRows={thread.VisibleRows.Count} ms={watch.ElapsedMilliseconds}");
     }
 
     private static bool TraceLogAnimationsEnabled()

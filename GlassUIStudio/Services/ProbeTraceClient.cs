@@ -1900,8 +1900,6 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                 _customPid = pid;
                 _customActive = true;
                 _lastProbePid = pid;
-                StudioLog.Info($"custom probe activated pid={pid} hwnd=0x{hwnd.ToInt64():X} " +
-                               $"filter={(apiFilter is null ? "all" : apiFilter.Count.ToString())}");
                 return (true, "");
             }
             catch (Exception ex)
@@ -1947,7 +1945,6 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             _customSession.ResetTraceRing();
             _customSession.ResetTraceDbg();
             _customSession.SetTraceEnabled(true);
-            StudioLog.Info($"custom capture started pid={_customPid}");
             return (true, "");
         }
         finally
@@ -1965,7 +1962,6 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                 return (false, "custom probe is not active");
             _customSession.SetTraceEnabled(false);
             _customSession.WaitForRingQuiet();
-            StudioLog.Info($"custom capture stopped pid={_customPid}");
             return (true, "");
         }
         finally
@@ -2008,7 +2004,6 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             _customCorePath = null;
             _customPid = 0;
             _customActive = false;
-            StudioLog.Info($"custom probe deactivated pid={pid} unload={unload}");
         }
         finally
         {

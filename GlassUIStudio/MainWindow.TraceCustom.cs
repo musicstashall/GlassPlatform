@@ -68,8 +68,6 @@ public sealed partial class MainWindow
     // Последняя известная вертикальная прокрутка списка: уменьшение = пользователь ушёл вверх.
     private readonly Dictionary<TraceFlatThread, double> _flatScrollOffsets = new();
     private int _flatTotal;
-    private int _flatBatchLogCount;
-    private int _flatContainerLogCount;
 
     // Пользовательский выбор авто-трассировки (сохраняется в реестре).
     // _autoProbe — действующее значение: в ручном режиме всегда false.
@@ -155,7 +153,6 @@ public sealed partial class MainWindow
             if (_traceClient.IsCustomActive && _traceClient.CustomPid != info.ProcessId)
                 await CustomDeactivateCoreAsync("Trace_StopManual");
 
-            StudioLog.Info($"custom probe activate pid={info.ProcessId} hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName}");
             var result = await _traceClient.ActivateAsync(info.ProcessId, info.ProcessArch, info.Hwnd, CheckedApiFilterIds());
             if (!result.Ok)
             {
@@ -239,7 +236,6 @@ public sealed partial class MainWindow
         await FlushCustomReaderAsync();
         _customReader = null;
         await _traceClient.DeactivateAsync(_unloadProbeAfterTrace);
-        StudioLog.Info($"custom probe deactivated records={_traceTotal} reason={reasonKey} overflow={_customOverflow}");
     }
 
     // ── Запись (включается активацией, выключается деактивацией) ────────────
@@ -264,8 +260,6 @@ public sealed partial class MainWindow
         // Во время записи вид — плоский список: дерево не строится.
         _traceView = TraceViewKind.Flat;
         ApplyTraceViewVisibility();
-        FlatLog($"capture start view={_traceView} hostVis={TraceFlatHost?.Visibility} tabsBound={TraceFlatTabView?.TabItemsSource is not null}");
-        StudioLog.Info("custom capture started");
         return true;
     }
 
@@ -328,7 +322,6 @@ public sealed partial class MainWindow
             UpdateTraceUiState();
         if (followTail)
             ScrollFlatListToTail();
-        LogFlatBatch(batch, limitHit);
         UpdateCustomStatus();
         if (!_customCapturing || _customStopRequested)
             return;
@@ -376,32 +369,6 @@ public sealed partial class MainWindow
         EnsureFlatListBound();
     }
 
-    // Диагностика плоского вида: строки в журнале студии с префиксом "flat:"
-    // (LogViewer). Батчи записи троттлятся: первые 10, далее каждый 20-й.
-    private void FlatLog(string message) => StudioLog.Info("flat: " + message);
-
-    private string FlatViewState(ListView? view)
-    {
-        if (view is null)
-            return "view=none";
-        var inner = FindVisualDescendant<ScrollViewer>(view);
-        var innerText = inner is null ? "none" : $"{inner.ScrollableHeight:0}/{inner.ActualHeight:0}";
-        var offsetText = inner is null ? "none" : $"{inner.VerticalOffset:0} h={inner.HorizontalOffset:0}";
-        return $"view items={view.Items.Count} w={view.ActualWidth:0} h={view.ActualHeight:0} " +
-               $"vis={view.Visibility} inner={innerText} off={offsetText}";
-    }
-
-    private void LogFlatBatch(TraceRingBatch batch, bool limitHit)
-    {
-        if (++_flatBatchLogCount > 10 && _flatBatchLogCount % 20 != 0)
-            return;
-        var selected = SelectedFlatThread();
-        FlatLog($"batch#{_flatBatchLogCount} entries={batch.Entries.Count} gap={batch.GapCount} " +
-                $"customRaw={_traceTotal} flatTotal={_flatTotal} threads={_flatThreads.Count} " +
-                $"selected={selected?.ThreadId.ToString() ?? "none"} follow={selected?.FollowTail ?? false} limitHit={limitHit} " +
-                FlatViewState(SelectedFlatView()));
-    }
-
     private void EnsureFlatListBound()
     {
         BindFlatTabs();
@@ -420,18 +387,12 @@ public sealed partial class MainWindow
             TraceFlatTabView.TabItemsSource = _flatThreads;
         if (_flatThreads.Count > 0 && TraceFlatTabView.SelectedItem is null)
             TraceFlatTabView.SelectedItem = _flatThreads[0];
-        FlatLog($"tabs bound={bound} rebound={!bound} threads={_flatThreads.Count} " +
-                $"selected={(TraceFlatTabView.SelectedItem as TraceFlatThread)?.ThreadId.ToString() ?? "none"} " +
-                $"tabView vis={TraceFlatTabView.Visibility} host={TraceFlatHost?.Visibility}");
     }
 
     // Выбор вкладки потока: какой список сейчас показан.
     private void TraceFlatTabView_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         var thread = TraceFlatTabView.SelectedItem as TraceFlatThread;
-        FlatLog($"tab selected thread={thread?.ThreadId.ToString() ?? "none"} rows={thread?.Rows.Count ?? 0} " +
-                (thread is not null && _flatViews.TryGetValue(thread, out var view)
-                    ? FlatViewState(view) : "view=not-loaded"));
         // Список на невидимой вкладке не прокручивался: догоняем хвост при показе.
         if (_customCapturing && thread is { FollowTail: true })
             ScrollFlatListToTail();
@@ -457,7 +418,6 @@ public sealed partial class MainWindow
         list.ContainerContentChanging -= TraceFlatList_ContainerContentChanging;
         list.ContainerContentChanging += TraceFlatList_ContainerContentChanging;
         _flatViews[thread] = list;
-        FlatLog($"list loaded thread={thread.ThreadId} rows={thread.Rows.Count} {FlatViewState(list)}");
         // Горизонтальная прокрутка списка синхронизирует шапку потока.
         if (FindVisualDescendant<ScrollViewer>(list) is { } inner)
         {
@@ -492,12 +452,10 @@ public sealed partial class MainWindow
         if (thread.FollowTail && offset < previous - 0.5)
         {
             thread.FollowTail = false;
-            FlatLog($"follow off thread={thread.ThreadId} offset={offset:0} prev={previous:0}");
         }
         else if (!thread.FollowTail && offset >= inner.ScrollableHeight - 40)
         {
             thread.FollowTail = true;
-            FlatLog($"follow on thread={thread.ThreadId} offset={offset:0}");
         }
     }
 
@@ -522,7 +480,6 @@ public sealed partial class MainWindow
         };
         _flatThreadById[threadId] = thread;
         _flatThreads.Add(thread);
-        FlatLog($"thread added id={threadId} count={_flatThreads.Count}");
         BindFlatTabs();
         return thread;
     }
@@ -566,7 +523,6 @@ public sealed partial class MainWindow
             _traceTotal -= trace.Entries.Count;
         }
         BumpTraceVersion(keepFlatInSync: true);
-        FlatLog($"thread removed id={threadId} threads={_threadTraces.Count} records={_traceTotal}");
         if (_threadTraces.Count == 0)
         {
             ClearTraceSession();
@@ -863,8 +819,6 @@ public sealed partial class MainWindow
             HideTraceViewBuildPanel();
             _traceAnalysisRunning = false;
             ApplyTraceViewVisibility();
-            StudioLog.Info($"trace view={_traceView} flatThreads={_flatThreads.Count} flatRows={_flatTotal} " +
-                           $"treeRows={TraceThreads.Sum(t => t.Rows.Count)}");
             UpdateTraceButtonState();
         }
     }

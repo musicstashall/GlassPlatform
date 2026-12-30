@@ -131,17 +131,10 @@ assert "SetAllTraceNodesExpanded" in MAIN_CS
 # is hidden under the stripe rows.
 assert "FlatSelectBorder" in XAML
 assert "SyncFlatSelectionOverlay" in MAIN_CS
-# Header-sync diagnostics go to LogViewer (tracehead: prefix): drag lifecycle,
-# release-time width audit of realized rows/headers, CCC stamp counter.
-assert "TraceHeadLog" in MAIN_CS
-assert "AuditLogDragWidths" in MAIN_CS
-assert "_dragCccStamps" in MAIN_CS
-assert "tracehead: scrollsync" in MAIN_CS
-assert "AuditLogDragPositions" in MAIN_CS
-assert "drag clamped" in MAIN_CS
-assert "drag pos" in MAIN_CS
-assert "DragColumnEdge" in MAIN_CS
-assert "rowsSampled" in MAIN_CS
+# Header drag keeps live width sync for realized rows; diagnostic audit logging removed.
+assert "ApplyLogDragVisualWidths" in MAIN_CS
+assert "TraceList_ContainerContentChanging" in MAIN_CS
+assert "tracehead:" not in MAIN_CS and "TraceHeadLog(" not in MAIN_CS
 # Tree time cells trim like the flat list: an untrimmed timestamp paints past
 # a narrowed column and the eye reads the text edge as the column boundary.
 time_cell = TAB_HOST_XAML.index('Text="{x:Bind TimeText}"')
