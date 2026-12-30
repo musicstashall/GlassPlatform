@@ -629,16 +629,20 @@ in the studio log instead of working silently:
 ## Settings dialog
 
 The dialog is a hosted surface over the main window with a **fixed** size
-(660 x 640), the same way the GlassSettings window does not resize itself: the
+(660 x 580), the same way the GlassSettings window does not resize itself: the
 pages are measured once and the surface keeps its rectangle. A page that is only
 half full therefore leaves the empty space instead of shrinking the dialog, and a
-result line under the project-files card cannot grow the surface either.
+result line under the project-files card cannot grow the surface either. The
+height is chosen to fit the client area of the smallest allowed studio window
+(620), so the fixed rectangle is never clipped; 133 px go to the chrome (header,
+body margin, footer), 48 px to the tab strip and 384 px to a page.
 
 Tabs are the studio's own tab strip, not a `Pivot`: a `TabView` in the header row
 with non-closable items (the same control the trace log uses for its thread
 tabs), and the three pages live in one host below the strip and are switched by
-visibility. Exactly one page is visible at a time; the host has a fixed height of
-396 px, so the pages share one vertical rhythm.
+visibility. Exactly one page is visible at a time and the pages share a minimum
+height, so switching tabs neither resizes nor jumps; a page taller than its share
+scrolls inside the dialog body instead of clipping.
 
 The pages are General (theme, backdrop, busy overlay, project-file association,
 language), Hotkeys (probe combination and its status) and Trace (how many entries

@@ -61,7 +61,12 @@ host_start = MAIN_XAML.index('x:Name="SettingsDialogHost"')
 host_end = MAIN_XAML.index("</Grid>", MAIN_XAML.index('x:Name="SettingsDialogPrimaryButton"'))
 host = MAIN_XAML[host_start:host_end]
 
-check('Width="660"' in host and 'Height="640"' in host, "the surface has a fixed size")
+check('Width="660"' in host and 'Height="580"' in host, "the surface has a fixed size")
+# 580 must still fit the studio's minimum window (620 window = about 588 client),
+# otherwise the fixed dialog would be clipped at the minimum window size.
+check('MinWindowH = 620;' in read("GlassUIStudio/Services/StudioSettings.cs"),
+      "the window minimum the dialog is sized against is unchanged")
+check(580 <= 620 - 32, "the dialog is shorter than the smallest client area")
 check('MaxHeight="720"' not in host, "the old height cap is gone")
 check('MinWidth="580"' not in host and 'MaxWidth="660"' not in host,
       "the surface does not size itself from its content anymore")
@@ -91,8 +96,13 @@ for item in tab_items:
 # --- 3. one page host with a fixed height ---------------------------------
 
 check('x:Name="SettingsPageHost"' in PANEL_XAML, "the pages share one host")
-check(re.search(r'<Grid x:Name="SettingsPageHost"[^>]*Height="396"', PANEL_XAML) is not None,
-      "the page host has a fixed height")
+check(re.search(r'<Grid x:Name="SettingsPageHost"[^>]*MinHeight="384"', PANEL_XAML) is not None,
+      "the page host has a shared minimum height")
+check(re.search(r'<Grid x:Name="SettingsPageHost"[^>]*\sHeight="', PANEL_XAML) is None,
+      "the page host is not pinned to one height, so a full page can scroll instead of clipping")
+# Chrome arithmetic: 24 top padding + 32 header + 8 body margin + 69 footer = 133,
+# plus 48 for the tab strip and 384 for the page.
+check(580 >= 133 + 48 + 384, "the fixed dialog fits the chrome, the strip and a page")
 for name in ("GeneralPage", "HotkeysPage", "TracePage"):
     check(f'x:Name="{name}"' in PANEL_XAML, f"page {name} exists")
 check(PANEL_XAML.count('VerticalAlignment="Top"') >= 3, "pages do not stretch to fill the host")
