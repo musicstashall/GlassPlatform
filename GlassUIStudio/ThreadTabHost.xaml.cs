@@ -240,28 +240,40 @@ public sealed partial class ThreadTabHost : UserControl
         WirePresenterContent(presenter);
     }
 
-    // Шаблон презентера может примениться позже его Loaded — тогда
-    // проводку повторяем на ближайшем LayoutUpdated.
+    // Презентер считается подключённым, только когда найдены ОБА элемента шаблона:
+    // список и три заголовка колонок. Раньше достаточно было заголовков — тогда
+    // повтор на LayoutUpdated пропускался, список не подключался, его Loaded уже
+    // прошёл, и настройка колонок и курсора разделителя не выполнялась до следующего
+    // выбора вкладки. Пока что-то не найдено — повторяем на ближайшем проходе раскладки.
+    private const int TraceHeaderBorderCount = 3;
+
     private void WirePresenterContent(ContentPresenter presenter)
     {
-        var wired = false;
-        if (FindDescendant<ListView>(presenter) is { } list && _wiredLists.Add(list))
+        if (_wiredPresenters.Contains(presenter))
+            return;
+        var threadId = (presenter.Content as TraceThreadLogViewModel)?.ThreadId;
+        var list = FindDescendant<ListView>(presenter);
+        if (list is not null && _wiredLists.Add(list))
         {
             WireList(list);
-            _wiredPresenters.Add(presenter);
             if (list.IsLoaded)
-                StudioLog.Info($"threadtab list wired already-loaded thread={(presenter.Content as TraceThreadLogViewModel)?.ThreadId}");
-            wired = true;
+                StudioLog.Info($"threadtab list wired already-loaded thread={threadId}");
         }
-        foreach (var border in FindDescendants<Border>(presenter))
+        var headers = FindDescendants<Border>(presenter).Where(border => border.Tag is string).ToList();
+        foreach (var border in headers)
         {
-            if (border.Tag is string && _wiredHeaderBorders.Add(border))
-            {
+            if (_wiredHeaderBorders.Add(border))
                 WireHeaderBorder(border);
-                wired = true;
-            }
         }
-        if (!wired && _layoutRetryPresenters.Add(presenter))
+        if (list is not null && headers.Count >= TraceHeaderBorderCount)
+        {
+            _wiredPresenters.Add(presenter);
+            _layoutRetryPresenters.Remove(presenter);
+            StudioLog.Info($"threadtab presenter wired thread={threadId} headers={headers.Count}");
+            return;
+        }
+        StudioLog.Info($"threadtab presenter pending thread={threadId} list={(list is null ? "no" : "yes")} headers={headers.Count}");
+        if (_layoutRetryPresenters.Add(presenter))
             presenter.LayoutUpdated += Presenter_LayoutUpdated;
     }
 
