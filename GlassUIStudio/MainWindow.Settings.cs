@@ -231,9 +231,9 @@ public sealed partial class MainWindow : Window
 
     private void ShowSettingsDialog()
     {
-        // Высоту ставим до показа: при первом открытии SizeChanged придёт уже
-        // после раскладки, и без этого диалог мигнул бы высотой по содержимому.
-        ApplySettingsDialogHeight();
+        // Предел высоты ставим до показа: при первом открытии SizeChanged придёт
+        // уже после раскладки.
+        ApplySettingsDialogMaxHeight();
         SettingsPanel.RefreshFromRegistry();
         SettingsPanel.SetProbeHotkeyRegistered(_probe.HotkeyRegistered, HudToggle.IsChecked == true);
         SettingsDialogHost.Visibility = Visibility.Visible;
@@ -250,12 +250,13 @@ public sealed partial class MainWindow : Window
 
     private void SettingsDialogClose_Click(object sender, RoutedEventArgs e) => HideSettingsDialog();
 
-    // Высота диалога — это доступная высота главного окна минус отступ от краёв:
-    // диалог вытягивается на всё место, которое ему даёт окно, и не зависит от
-    // страницы. Ширина остаётся в диапазоне GlassSettings (580..660, см. XAML).
-    // Что не влезло по высоте — прокручивает ScrollViewer тела, поэтому нижняя
-    // карточка всегда достижима, а переключение вкладок не меняет габарит.
-    private void ApplySettingsDialogHeight()
+    // Своей высоты у диалога нет: он берёт её по содержимому (самая высокая
+    // страница, см. StudioSettingsPanel) и центрируется в окне. Здесь только
+    // предел на случай низкого окна — доступное место минус отступ от краёв, как
+    // effectiveMaxHeight в HostedDialogBoundsHelper GlassSettings. Пока места
+    // хватает (высота окна от ~756 px), предел не действует и диалог стоит
+    // своей полной высотой; ниже — упирается в предел, и тело прокручивается.
+    private void ApplySettingsDialogMaxHeight()
     {
         if (SettingsDialogPanel is null)
             return;
@@ -264,12 +265,9 @@ public sealed partial class MainWindow : Window
             available = RootGrid.ActualHeight;
         if (available <= 1)
             return;
-        var height = Math.Max(DialogMinHeight, available - DialogEdgeMargin * 2);
-        if (double.IsNaN(SettingsDialogPanel.Height) ||
-            Math.Abs(SettingsDialogPanel.Height - height) > 0.5)
-        {
-            SettingsDialogPanel.Height = height;
-        }
+        var ceiling = Math.Max(DialogMinHeight, available - DialogEdgeMargin * 2);
+        if (Math.Abs(SettingsDialogPanel.MaxHeight - ceiling) > 0.5)
+            SettingsDialogPanel.MaxHeight = ceiling;
     }
 
     private void SettingsDialogHost_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -277,7 +275,7 @@ public sealed partial class MainWindow : Window
         if (Math.Abs(e.NewSize.Height - e.PreviousSize.Height) > 0.5 ||
             Math.Abs(e.NewSize.Width - e.PreviousSize.Width) > 0.5)
         {
-            ApplySettingsDialogHeight();
+            ApplySettingsDialogMaxHeight();
         }
     }
 

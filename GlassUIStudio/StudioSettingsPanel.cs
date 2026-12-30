@@ -1,6 +1,8 @@
 using CommunityToolkit.WinUI.Controls;
 using GlassUIStudio.Services;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using System;
 
@@ -50,10 +52,25 @@ public sealed partial class StudioSettingsPanel : UserControl
 
     private void ApplyPageVisibility()
     {
-        var index = SettingsTabs.SelectedIndex;
-        GeneralPage.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
-        HotkeysPage.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
-        TracePage.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
+        // Без выбора (SelectedIndex = -1) показываем первую страницу: пустой
+        // панели быть не должно.
+        var index = SettingsTabs.SelectedIndex < 0 ? 0 : SettingsTabs.SelectedIndex;
+        SetPageActive(GeneralPage, index == 0);
+        SetPageActive(HotkeysPage, index == 1);
+        SetPageActive(TracePage, index == 2);
+    }
+
+    // Неактивная страница остаётся в раскладке, но прозрачна и неинтерактивна:
+    // так общая область всегда высотой с самую высокую страницу — диалог держит
+    // свою полную высоту при переключении вкладок, без замера и без чисел.
+    private static void SetPageActive(FrameworkElement page, bool active)
+    {
+        page.Opacity = active ? 1 : 0;
+        page.IsHitTestVisible = active;
+        page.IsEnabled = active;
+        // Прозрачная страница не должна попадать и в дерево доступности.
+        AutomationProperties.SetAccessibilityView(page,
+            active ? AccessibilityView.Content : AccessibilityView.Raw);
     }
 
     public void RefreshLocalizedContent()

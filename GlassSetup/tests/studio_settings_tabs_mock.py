@@ -7,11 +7,13 @@ change its size when the user switches tabs, and the tabs are the studio's own
 checks read the XAML and the panel code and keep the layout rules in place.
 
 Contract:
-- the width keeps the GlassSettings range (580..660); the height is the room the
-  main window gives minus the edge margin, so the dialog is pulled to the
-  available height and no page can change it;
-- what does not fit scrolls inside the dialog body, so the last card is always
-  reachable (a measured page height used to clip it);
+- the width keeps the GlassSettings range (580..660) and the height comes from the
+  content, so the dialog keeps its full height and is centred in the window; the
+  only ceiling is the room in the window minus the edge margin, and the body
+  scrolls once that ceiling bites (a low window never clips a card);
+- the height is stable across tabs because every page stays in the layout and the
+  inactive ones are transparent and inert, so the host is always as tall as the
+  tallest page - no measure pass and no typed number;
 - the panel uses a `TabView` strip with non-closable items; every page lives
   outside the `TabView` in one host with no height of its own;
 - selecting a tab shows exactly one page (index 0..2), and the handler tolerates
@@ -58,7 +60,7 @@ def resw_value(resw: str, key: str) -> str:
     return match.group(1)
 
 
-# --- 1. width from GlassSettings, height from the main window --------------
+# --- 1. width from GlassSettings, height from the content ------------------
 
 host_start = MAIN_XAML.index('x:Name="SettingsDialogHost"')
 host_end = MAIN_XAML.index("</Grid>", MAIN_XAML.index('x:Name="SettingsDialogPrimaryButton"'))
@@ -66,38 +68,38 @@ host = MAIN_XAML[host_start:host_end]
 
 check('MinWidth="580"' in host and 'MaxWidth="660"' in host,
       "the surface keeps the GlassSettings width range")
-check('x:Name="SettingsDialogPanel"' in host, "the surface is nameable for the height rule")
+check('x:Name="SettingsDialogPanel"' in host, "the surface is nameable for the limit rule")
 panel_tag = re.search(r'<Border x:Name="SettingsDialogPanel".*?>', MAIN_XAML, re.S).group(0)
 for attribute in ("Width", "Height", "MaxHeight", "MinHeight"):
     # MinWidth/MaxWidth are the GlassSettings width range, not a typed size.
     check(re.search(r'(?<![A-Za-z])' + attribute + r'="', panel_tag) is None,
           f"the surface does not hard-code {attribute}")
-check('HorizontalAlignment="Center"' in panel_tag and 'VerticalAlignment="Center"' in panel_tag,
-      "the surface stays centred over the scrim")
+check('VerticalAlignment="Center"' in panel_tag and 'HorizontalAlignment="Center"' in panel_tag,
+      "the dialog is centred, so its own height stays in the middle of the window")
 check('SizeChanged="SettingsDialogHost_SizeChanged"' in MAIN_XAML,
-      "the surface follows the window size")
+      "the limit follows the window size")
 
-# Height = the room the main window gives, minus the edge margin, and never a
-# strip: the window decides, the page does not.
-check("private void ApplySettingsDialogHeight()" in MAIN_CS, "the height rule exists")
+# The dialog keeps its own (content) height and is only capped when the window is
+# short: no stretching to the window, no typed height.
+check("private void ApplySettingsDialogMaxHeight()" in MAIN_CS, "the limit rule exists")
 check("var available = SettingsDialogHost.ActualHeight;" in MAIN_CS,
       "the rule asks the dialog host for its height")
 check("available = RootGrid.ActualHeight;" in MAIN_CS,
       "before the host is laid out the window root is used")
-check("var height = Math.Max(DialogMinHeight, available - DialogEdgeMargin * 2);" in MAIN_CS,
-      "the height fills the window minus the edge margin")
-check("SettingsDialogPanel.Height = height;" in MAIN_CS, "the height is applied to the surface")
+check("var ceiling = Math.Max(DialogMinHeight, available - DialogEdgeMargin * 2);" in MAIN_CS,
+      "the ceiling is the room in the window minus the edge margin")
+check("SettingsDialogPanel.MaxHeight = ceiling;" in MAIN_CS, "the ceiling is applied as a maximum only")
+check("SettingsDialogPanel.Height" not in MAIN_CS, "the dialog is never stretched to the window")
 check("private const double DialogMinHeight = 280;" in MAIN_CS, "a tiny window cannot collapse it")
 show_body = MAIN_CS[MAIN_CS.index("private void ShowSettingsDialog()"):]
 show_body = show_body[: show_body.index("\n    }")]
-check(show_body.index("ApplySettingsDialogHeight();") < show_body.index("SettingsDialogHost.Visibility"),
-      "the height is set before the dialog becomes visible")
-check("ApplySettingsDialogHeight();" in MAIN_CS[MAIN_CS.index("private void SettingsDialogHost_SizeChanged"):][:400],
-      "a window resize re-applies the height")
-check("MaxHeight" not in MAIN_CS, "no ceiling constant survives the switch to filling the window")
+check(show_body.index("ApplySettingsDialogMaxHeight();") < show_body.index("SettingsDialogHost.Visibility"),
+      "the limit is set before the dialog becomes visible")
+check("ApplySettingsDialogMaxHeight();" in MAIN_CS[MAIN_CS.index("private void SettingsDialogHost_SizeChanged"):][:400],
+      "a window resize re-applies the limit")
 check('MaxHeight="720"' not in host, "the old fixed height cap is gone")
 
-# --- 1b. the body scrolls -------------------------------------------------
+# --- 1b. the body still scrolls when the ceiling bites --------------------
 
 scroll = re.search(r'<ScrollViewer Grid.Row="1".*?>', MAIN_XAML, re.S).group(0)
 check('VerticalScrollBarVisibility="Auto"' in scroll, "the dialog body scrolls")
@@ -105,6 +107,8 @@ check('x:Name="SettingsPanel"' in host, "the panel lives inside that scroll view
 check(host.index('<ScrollViewer Grid.Row="1"') < host.index('x:Name="SettingsPanel"'),
       "the panel is the scroll viewer content")
 check('Margin="24,0,24,4"' in host, "the panel keeps a bottom inset inside the scroll area")
+check('<RowDefinition Height="*" />' in host,
+      "the body row takes the room left under the ceiling, so it scrolls instead of clipping")
 
 # --- 2. tabs instead of a Pivot -------------------------------------------
 
@@ -124,7 +128,7 @@ check(len(tab_items) == 3, "exactly three TabViewItems")
 for item in tab_items:
     check("<Grid />" in item, "the TabViewItem hosts nothing but an empty Grid")
 
-# --- 3. pages never dictate the size -------------------------------------
+# --- 3. the tallest page sets the height, without a measure pass ----------
 
 check('x:Name="SettingsPageHost"' in PANEL_XAML, "the pages share one host")
 host_tag = re.search(r'<Grid x:Name="SettingsPageHost".*?>', PANEL_XAML, re.S).group(0)
@@ -133,20 +137,38 @@ check("SizeChanged=" not in host_tag, "the host does not re-measure itself")
 for name in ("GeneralPage", "HotkeysPage", "TracePage"):
     check(f'x:Name="{name}"' in PANEL_XAML, f"page {name} exists")
 check(PANEL_XAML.count('VerticalAlignment="Top"') >= 3, "pages do not stretch to fill the host")
-check(re.search(r'x:Name="HotkeysPage"[^>]*Visibility="Collapsed"', PANEL_XAML, re.S) is not None,
-      "the hotkey page starts hidden")
-check(re.search(r'x:Name="TracePage"[^>]*Visibility="Collapsed"', PANEL_XAML, re.S) is not None,
-      "the trace page starts hidden")
-check(re.search(r'x:Name="GeneralPage"(?![^>]*Visibility="Collapsed")', PANEL_XAML) is not None,
-      "the general page is the visible one")
+for name in ("GeneralPage", "HotkeysPage", "TracePage"):
+    page_tag = re.search(r'<(?:Grid|StackPanel) x:Name="' + name + r'".*?>', PANEL_XAML, re.S).group(0)
+    check('Visibility="Collapsed"' not in page_tag,
+          f"{name} stays in the layout, so the host keeps the tallest height")
+
+# Inactive pages stay laid out but transparent and inert: the host is as tall as
+# the tallest page in every tab, which is what keeps the dialog still.
+for name in ("HotkeysPage", "TracePage"):
+    tag = re.search(r'<StackPanel x:Name="' + name + r'".*?>', PANEL_XAML, re.S).group(0)
+    check('Opacity="0"' in tag, f"{name} starts invisible but laid out")
+    check('IsEnabled="False"' in tag, f"{name} starts inert")
+    check('IsHitTestVisible="False"' in tag, f"{name} starts untouchable")
+general_tag = re.search(r'<Grid x:Name="GeneralPage".*?>', PANEL_XAML, re.S).group(0)
+check('Opacity="0"' not in general_tag, "the general page is the visible one")
+
+check("private static void SetPageActive(FrameworkElement page, bool active)" in PANEL_CS,
+      "one helper switches a page")
+for line in ("page.Opacity = active ? 1 : 0;", "page.IsHitTestVisible = active;",
+             "page.IsEnabled = active;"):
+    check(line in PANEL_CS, f"the helper sets {line.split(' =')[0]}")
+check("active ? AccessibilityView.Content : AccessibilityView.Raw" in PANEL_CS,
+      "an invisible page leaves the accessibility tree")
+check("SetPageActive(GeneralPage, index == 0);" in PANEL_CS and
+      "SetPageActive(HotkeysPage, index == 1);" in PANEL_CS and
+      "SetPageActive(TracePage, index == 2);" in PANEL_CS,
+      "each page follows the selected index")
 check(PANEL_XAML.count('MinWidth="580"') == 1, "only the panel root sets the content width")
 
-# The clipping that a measured page height caused is gone: the panel has no
-# measuring code at all, the visible page simply grows and the body scrolls.
+# No measuring code: the layout answers the question by itself.
 for gone in ("RefreshPageHeight", "SettingsPageHost.Height", "SettingsPageHost_SizeChanged",
-             "_measuringPageHeight", "page.Measure("):
+             "_measuringPageHeight", "page.Measure(", "Math.Max("):
     check(gone not in PANEL_CS, f"the panel no longer contains {gone}")
-check("Math.Max(" not in PANEL_CS, "no height arithmetic is left in the panel")
 
 # --- 4. selection handler -------------------------------------------------
 
@@ -155,15 +177,15 @@ check('SelectionChanged="SettingsTabs_SelectionChanged"' in PANEL_XAML,
 check("private void SettingsTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)"
       in PANEL_CS, "the handler exists")
 for page in ("GeneralPage", "HotkeysPage", "TracePage"):
-    check(f"{page}.Visibility = " in PANEL_CS, f"{page} visibility is switched")
-check(PANEL_CS.count("Visibility.Visible : Visibility.Collapsed") == 3,
-      "each of the three pages toggles both ways")
+    check(f"SetPageActive({page}, " in PANEL_CS, f"{page} is switched")
+check("Visibility.Visible : Visibility.Collapsed" not in PANEL_CS,
+      "pages are not hidden, they are deactivated")
 check("if (GeneralPage is null || HotkeysPage is null || TracePage is null)" in PANEL_CS,
       "the handler survives the event raised during InitializeComponent")
 check("ApplyPageVisibility();" in PANEL_CS, "the handler switches the page")
 check("private void ApplyPageVisibility()" in PANEL_CS and
-      "var index = SettingsTabs.SelectedIndex;" in PANEL_CS,
-      "pages follow the selected index")
+      "var index = SettingsTabs.SelectedIndex < 0 ? 0 : SettingsTabs.SelectedIndex;" in PANEL_CS,
+      "pages follow the selected index, and an empty selection shows the first page")
 
 # --- 5. localized tab headers --------------------------------------------
 

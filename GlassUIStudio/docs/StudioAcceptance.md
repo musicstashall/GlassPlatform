@@ -111,11 +111,13 @@ with the reason. Attach the studio log for every `fail`.
 36. Resize the window with long trace rows. Expected: horizontal scrolling works,
     no clipped columns, the striped tree keeps its striping.
 37. Open the settings dialog and switch all three tabs. Expected: the dialog keeps
-    the same rectangle (the height comes from the window, not from the page); the
-    hotkey and trace pages, which are almost empty, do not shrink it, and the strip
-    shows one selected tab with no close buttons. On the general page scroll the
-    body down: the last card must be fully reachable and not cut at the bottom.
-    Resize the window: the dialog follows the new height.
+    the same rectangle - its height comes from the tallest page, not from the
+    selected one - and sits in the vertical centre of the window; the hotkey and
+    trace pages, which are almost empty, do not shrink it, and the strip shows one
+    selected tab with no close buttons. On the general page the last card must be
+    fully visible, not cut at the bottom. Make the window shorter than about 756 px
+    and scroll the body: the last card must be reachable, and making the window
+    taller again must restore the full height without the dialog growing with it.
 38. Press the theme pair in the title bar with a light system theme: the sun keeps
     the window light and the stored mode becomes System (the settings combo shows
     the system mode), the moon switches to an explicit dark. Repeat with a dark

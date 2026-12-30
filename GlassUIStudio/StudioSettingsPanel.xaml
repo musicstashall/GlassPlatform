@@ -20,10 +20,12 @@
     </UserControl.Resources>
     <!--
         Панель настроек студии: полоса вкладок — настоящий TabView, как в студии
-        (ThreadTabHost), контент страниц живёт отдельно от TabView и
-        переключается видимостью. Высоту панели никто не задаёт: её диктует
-        видимая страница, а высоту диалога — доступное место главного окна, поэтому
-        длинная страница прокручивается телом, а пустая ничего не поджимает.
+        (ThreadTabHost), контент страниц живёт отдельно от TabView. Неактивная
+        страница не скрывается, а остаётся в раскладке прозрачной: общая область
+        всегда имеет высоту самой высокой страницы, поэтому переключение вкладок
+        не меняет габарит, а замерять и задавать числа не нужно. Диалог от этого
+        получает свою полную высоту и центрируется в окне; если окно ниже — его
+        ограничивает MaxHeight, и тело прокручивается.
     -->
     <Grid x:Name="SettingsPanelRoot" MinWidth="580">
         <Grid.RowDefinitions>
@@ -112,7 +114,8 @@
                     </StackPanel>
                 </Border>
             </Grid>
-            <StackPanel x:Name="HotkeysPage" VerticalAlignment="Top" Visibility="Collapsed"
+            <StackPanel x:Name="HotkeysPage" VerticalAlignment="Top" Opacity="0"
+                        IsEnabled="False" IsHitTestVisible="False"
                         Spacing="4" Margin="0,8,0,0">
                 <toolkit:SettingsCard x:Name="HotkeyCard" Header="" Description="">
                     <StackPanel Orientation="Horizontal" Spacing="8">
@@ -128,7 +131,8 @@
                     Margin="4,2,0,0"
                     Style="{StaticResource SecondaryCaptionTextStyle}" />
             </StackPanel>
-            <StackPanel x:Name="TracePage" VerticalAlignment="Top" Visibility="Collapsed"
+            <StackPanel x:Name="TracePage" VerticalAlignment="Top" Opacity="0"
+                        IsEnabled="False" IsHitTestVisible="False"
                         Spacing="4" Margin="0,8,0,0">
                 <toolkit:SettingsCard x:Name="TraceLimitCard" Header="" Description="">
                     <NumberBox

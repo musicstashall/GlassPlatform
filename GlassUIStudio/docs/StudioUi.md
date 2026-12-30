@@ -663,20 +663,23 @@ theme change while the mode is System.
 ## Settings dialog
 
 The dialog is a hosted surface over the main window. Its width keeps the
-GlassSettings range (580 to 660, the widest value wins) and its height is the room
-the main window gives minus the edge margin, so the dialog is pulled to the full
-available height of the window and follows it when the window is resized; a small
-floor keeps a tiny window from collapsing it into a strip. No height is typed for
-the pages, and none is derived from them either: what does not fit scrolls inside
-the dialog body (the scroll viewer between the header and the footer), so the last
-card is always reachable.
+GlassSettings range (580 to 660, the widest value wins) and its height is its own:
+the body sizes to the tallest page, so the dialog takes that full height and is
+centred vertically in the window instead of stretching with it. The only limit is
+the room in the window minus the edge margin, applied when the window resizes
+(with a small floor); while the window is tall enough - around 756 px of window
+height for the current pages - the limit never bites and the dialog keeps its
+height, and below that it stops at the limit and the body scrolls, so a card is
+never clipped.
 
 Tabs are the studio's own tab strip, not a `Pivot`: a `TabView` in the header row
 with non-closable items (the same control the trace log uses for its thread
-tabs), and the three pages live in one host below the strip and are switched by
-visibility. Exactly one page is visible at a time; because the dialog height comes
-from the window, switching to a nearly empty page (hotkeys, trace) leaves the
-dialog unchanged, and a page that grows only makes the body scroll.
+tabs), and the three pages live in one host below the strip. Inactive pages are
+not collapsed: they stay in the layout and are made transparent and inert
+(`Opacity` 0, disabled, not hit-testable, out of the accessibility tree). That is
+what keeps the host as tall as the tallest page in every tab - switching to a
+nearly empty page (hotkeys, trace) cannot shrink the dialog - without a measure
+pass and without a typed height.
 
 The pages are General (theme, backdrop, busy overlay, project-file association,
 language), Hotkeys (probe combination and its status) and Trace (how many entries
