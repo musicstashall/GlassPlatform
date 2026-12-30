@@ -63,7 +63,10 @@ public sealed partial class StudioSettingsPanel : UserControl
     // Неактивная страница остаётся в раскладке, но прозрачна и неинтерактивна:
     // так общая область всегда высотой с самую высокую страницу — диалог держит
     // свою полную высоту при переключении вкладок, без замера и без чисел.
-    private static void SetPageActive(FrameworkElement page, bool active)
+    // Параметр — Control, а не FrameworkElement: IsEnabled объявлен только у
+    // Control (у панелей его нет), и без него Tab заводил бы фокус в прозрачную
+    // страницу. Поэтому страницы в XAML обёрнуты в ContentControl.
+    private static void SetPageActive(Control page, bool active)
     {
         page.Opacity = active ? 1 : 0;
         page.IsHitTestVisible = active;

@@ -138,22 +138,36 @@ for name in ("GeneralPage", "HotkeysPage", "TracePage"):
     check(f'x:Name="{name}"' in PANEL_XAML, f"page {name} exists")
 check(PANEL_XAML.count('VerticalAlignment="Top"') >= 3, "pages do not stretch to fill the host")
 for name in ("GeneralPage", "HotkeysPage", "TracePage"):
-    page_tag = re.search(r'<(?:Grid|StackPanel) x:Name="' + name + r'".*?>', PANEL_XAML, re.S).group(0)
-    check('Visibility="Collapsed"' not in page_tag,
+    page_tag = re.search(r'<ContentControl x:Name="' + name + r'".*?>', PANEL_XAML, re.S)
+    check(page_tag is not None,
+          f"{name} is a ContentControl: IsEnabled exists only on Control, not on a panel")
+    check('Visibility="Collapsed"' not in page_tag.group(0),
           f"{name} stays in the layout, so the host keeps the tallest height")
 
 # Inactive pages stay laid out but transparent and inert: the host is as tall as
 # the tallest page in every tab, which is what keeps the dialog still.
 for name in ("HotkeysPage", "TracePage"):
-    tag = re.search(r'<StackPanel x:Name="' + name + r'".*?>', PANEL_XAML, re.S).group(0)
+    tag = re.search(r'<ContentControl x:Name="' + name + r'".*?>', PANEL_XAML, re.S).group(0)
     check('Opacity="0"' in tag, f"{name} starts invisible but laid out")
     check('IsEnabled="False"' in tag, f"{name} starts inert")
     check('IsHitTestVisible="False"' in tag, f"{name} starts untouchable")
-general_tag = re.search(r'<Grid x:Name="GeneralPage".*?>', PANEL_XAML, re.S).group(0)
+general_tag = re.search(r'<ContentControl x:Name="GeneralPage".*?>', PANEL_XAML, re.S).group(0)
 check('Opacity="0"' not in general_tag, "the general page is the visible one")
 
-check("private static void SetPageActive(FrameworkElement page, bool active)" in PANEL_CS,
-      "one helper switches a page")
+check("private static void SetPageActive(Control page, bool active)" in PANEL_CS,
+      "one helper switches a page, typed as Control so IsEnabled exists")
+check("IsHitTestVisible" in PANEL_XAML and 'IsEnabled="False"' in PANEL_XAML,
+      "the inactive pages carry both gates in XAML")
+# Regression guard for the build error "Unknown member 'IsEnabled' on element
+# 'StackPanel'": only elements that derive from Control may carry it.
+is_enabled_tags = re.findall(r'<[A-Za-z:]+[^>]*IsEnabled="[^"]*"[^>]*>', PANEL_XAML)
+check(len(is_enabled_tags) == 2, "the two inactive pages carry IsEnabled")
+for tag in is_enabled_tags:
+    check(tag.startswith("<ContentControl"),
+          f"only a Control carries IsEnabled, not a panel: {tag.split()[0]}")
+for panel in ("Grid", "StackPanel", "Border"):
+    check(f'<{panel} ' not in " ".join(is_enabled_tags),
+          f"no {panel} carries IsEnabled")
 for line in ("page.Opacity = active ? 1 : 0;", "page.IsHitTestVisible = active;",
              "page.IsEnabled = active;"):
     check(line in PANEL_CS, f"the helper sets {line.split(' =')[0]}")

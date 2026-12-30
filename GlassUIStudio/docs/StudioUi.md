@@ -679,7 +679,10 @@ not collapsed: they stay in the layout and are made transparent and inert
 (`Opacity` 0, disabled, not hit-testable, out of the accessibility tree). That is
 what keeps the host as tall as the tallest page in every tab - switching to a
 nearly empty page (hotkeys, trace) cannot shrink the dialog - without a measure
-pass and without a typed height.
+pass and without a typed height. Each page is wrapped in a `ContentControl`
+rather than being a panel itself: `IsEnabled` is declared on `Control` only, so a
+`Grid` or `StackPanel` page could not be disabled and would keep taking keyboard
+focus while invisible.
 
 The pages are General (theme, backdrop, busy overlay, project-file association,
 language), Hotkeys (probe combination and its status) and Trace (how many entries
