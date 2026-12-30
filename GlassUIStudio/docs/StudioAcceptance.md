@@ -132,6 +132,11 @@ with the reason. Attach the studio log for every `fail`.
 39. Toggle the project-files switch and read the card. Expected: the card says only
     that project files of the extension open with the studio, the switch reads on
     and off, and the result line appears under the card without moving the dialog.
+40. Look at Open/Save next to Apply: the chevron of a split half must be clearly
+    smaller than the Apply checkmark and the half itself narrower than the labelled
+    button, so the two shapes cannot be confused at a glance. Hover both halves and
+    open their menus with the keyboard (Tab to them, press Space or Enter): the
+    recent projects list and the save-as item must appear.
 
 ## 8. What this pass does not cover
 

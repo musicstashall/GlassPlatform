@@ -16,6 +16,8 @@ Contract:
 """
 from __future__ import annotations
 
+import re
+
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -123,6 +125,25 @@ check('<MenuFlyout x:Name="RecentProjectsMenu"' in XAML and
 check('x:Name="CommandSaveButton" Icon="Save" Click="CommandBar_Save_Click"' in XAML,
       "«Сохранить» must keep the plain press")
 check('x:Name="CommandSaveMenuButton"' in XAML, "«Сохранить» needs a split half")
+
+# The split halves are narrow buttons with a small chevron rather than full-size
+# AppBarButton pairs: at icon size the chevron read as a second checkmark next to
+# the Apply button (Accept).
+for name in ("CommandOpenRecentButton", "CommandSaveMenuButton"):
+    tag = re.search(r'<Button x:Name="' + name + r'".*?>(.*?)</Button>', XAML, re.S)
+    check(tag is not None, f"{name} is a plain narrow button")
+    opening = re.search(r'<Button x:Name="' + name + r'"[^>]*>', XAML, re.S).group(0)
+    check('Width="22"' in opening, f"{name} takes a narrow split zone")
+    check('Height="32"' in opening, f"{name} matches the ribbon height")
+    check('Style="{StaticResource SubtleButtonStyle}"' in opening,
+          f"{name} stays a subtle icon button")
+    check('<FontIcon Glyph="&#xE70D;" FontSize="9" />' in tag.group(1),
+          f"{name} draws the chevron small")
+    check("AppBarButton" not in opening, f"{name} is not a full-size AppBarButton")
+check('<AppBarButton x:Name="CommandApplyButton" Icon="Accept"' in XAML,
+      "the Apply button keeps the real checkmark, so the two shapes cannot be confused")
+check(XAML.count('Glyph="&#xE70D;" FontSize="9"') == 2,
+      "only the two split halves carry the small chevron")
 check('<MenuFlyout x:Name="SaveOptionsMenu">' in XAML and
       '<MenuFlyoutItem x:Name="SaveAsMenuItem"' in XAML and
       'Click="CommandBar_SaveAs_Click"' in XAML,

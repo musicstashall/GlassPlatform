@@ -10,6 +10,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.Win32;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -78,6 +79,10 @@ public sealed partial class MainWindow : Window
             // Сплит-секции ленты: вторая половина каждой кнопки.
             ToolTipService.SetToolTip(CommandOpenRecentButton, T("Command_OpenRecent"));
             ToolTipService.SetToolTip(CommandSaveMenuButton, T("Command_SaveMenu"));
+            // Узкие половины сплит-секций несут только мелкий шеврон: без имени
+            // они безымянны и для средств автоматизации, и для диктора.
+            AutomationProperties.SetName(CommandOpenRecentButton, T("Command_OpenRecent"));
+            AutomationProperties.SetName(CommandSaveMenuButton, T("Command_SaveMenu"));
             SaveAsMenuItem.Text = T("Command_SaveAs");
             HudToggle.Label = T("Hud_ToggleLabel");
             ToolTipService.SetToolTip(HudToggle, T("Hud_ToggleTooltip"));

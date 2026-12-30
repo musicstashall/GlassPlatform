@@ -757,6 +757,13 @@ Both project buttons in the ribbon are split sections; the left half does the pl
 action, the right half (the chevron) opens a menu. The visible labels are the
 localized strings `Command_Open` and `Command_Save`.
 
+The chevron half is deliberately not a full-size `AppBarButton`: it is a 22 by 32
+subtle button (inside an `AppBarElementContainer`) with a 9 px chevron. At the
+ribbon's icon size the chevron and the checkmark of **Apply** (`Accept`) were
+indistinguishable, so the split half is now narrower and its mark visibly smaller
+than any real command glyph. The halves carry only that mark, so they also set an
+automation name from the same localized string as their tooltip.
+
 - **Open** (`Command_Open`) — the left half opens the file dialog. The right half
   lists the ten most recent projects, newest first, with the full path as the
   tooltip; names that repeat in different folders are disambiguated by their

@@ -378,32 +378,44 @@
                     <CommandBar Grid.Column="0" DefaultLabelPosition="Right" Background="Transparent">
                         <CommandBar.PrimaryCommands>
                             <!-- Открыть: сплит-секция. Сама кнопка — диалог, вторая
-                                 половина — меню из десяти последних проектов. -->
+                                 половина — меню из десяти последних проектов.
+                                 Половина сделана узкой кнопкой с мелким шевроном
+                                 (FontSize 9, ширина 22): штатный AppBarButton
+                                 растягивал зону до размера иконки, и шеврон читался
+                                 как вторая галочка — рядом с «Применить» (Accept)
+                                 они выглядели одинаково. -->
                             <AppBarButton x:Name="CommandOpenButton" Icon="OpenFile" Click="CommandBar_Open_Click" />
-                            <AppBarButton x:Name="CommandOpenRecentButton">
-                                <AppBarButton.Icon>
-                                    <FontIcon Glyph="&#xE70D;" />
-                                </AppBarButton.Icon>
-                                <AppBarButton.Flyout>
-                                    <MenuFlyout x:Name="RecentProjectsMenu"
-                                                Opening="RecentProjectsMenu_Opening" />
-                                </AppBarButton.Flyout>
-                            </AppBarButton>
+                            <AppBarElementContainer>
+                                <Button x:Name="CommandOpenRecentButton"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        Width="22" Height="32" Padding="0" MinWidth="0"
+                                        VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE70D;" FontSize="9" />
+                                    <Button.Flyout>
+                                        <MenuFlyout x:Name="RecentProjectsMenu"
+                                                    Opening="RecentProjectsMenu_Opening" />
+                                    </Button.Flyout>
+                                </Button>
+                            </AppBarElementContainer>
                             <AppBarSeparator />
                             <!-- Сохранить: сплит-секция. Простое нажатие молча пишет в
-                                 тот же файл; вторая половина — «Сохранить как…». -->
+                                 тот же файл; вторая половина — узкая зона с мелким
+                                 шевроном и пунктом «Сохранить как…» (см. выше). -->
                             <AppBarButton x:Name="CommandSaveButton" Icon="Save" Click="CommandBar_Save_Click" />
-                            <AppBarButton x:Name="CommandSaveMenuButton">
-                                <AppBarButton.Icon>
-                                    <FontIcon Glyph="&#xE70D;" />
-                                </AppBarButton.Icon>
-                                <AppBarButton.Flyout>
-                                    <MenuFlyout x:Name="SaveOptionsMenu">
-                                        <MenuFlyoutItem x:Name="SaveAsMenuItem"
-                                                        Click="CommandBar_SaveAs_Click" />
-                                    </MenuFlyout>
-                                </AppBarButton.Flyout>
-                            </AppBarButton>
+                            <AppBarElementContainer>
+                                <Button x:Name="CommandSaveMenuButton"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        Width="22" Height="32" Padding="0" MinWidth="0"
+                                        VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE70D;" FontSize="9" />
+                                    <Button.Flyout>
+                                        <MenuFlyout x:Name="SaveOptionsMenu">
+                                            <MenuFlyoutItem x:Name="SaveAsMenuItem"
+                                                            Click="CommandBar_SaveAs_Click" />
+                                        </MenuFlyout>
+                                    </Button.Flyout>
+                                </Button>
+                            </AppBarElementContainer>
                             <AppBarButton x:Name="CommandApplyButton" Icon="Accept" Click="CommandBar_Apply_Click" />
                         </CommandBar.PrimaryCommands>
                     </CommandBar>
