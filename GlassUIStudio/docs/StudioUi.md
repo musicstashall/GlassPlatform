@@ -615,7 +615,11 @@ follows whichever the user changes last.
   then follows the node that carries the default selection, the first node of the
   shown tree (or the target root when the project bound a live tree): its stored
   trace is shown for the mode it was captured with, and when it has none the
-  lists stay empty instead of showing somebody else's trace.
+  lists stay empty instead of showing somebody else's trace. Empty means the
+  empty-state hint and nothing else: no tab — not one thread tab, not one empty
+  placeholder tab — is left over from the previous session, and the tree view and
+  the flat view share that one hint, so switching between them cannot expose a
+  stale thread either.
 
 ## Workspace leftovers of dead instances
 

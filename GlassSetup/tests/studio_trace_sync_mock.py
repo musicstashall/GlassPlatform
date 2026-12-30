@@ -33,6 +33,7 @@ WINDOW_TREE = read("GlassUIStudio/MainWindow.WindowTree.cs")
 DRAFT_MARKS = read("GlassUIStudio/MainWindow.DraftMarks.cs")
 PATCH = read("GlassUIStudio/MainWindow.Patch.cs")
 PROJECT_MODE = read("GlassUIStudio/MainWindow.ProjectMode.cs")
+CALL_DETAILS = read("GlassUIStudio/MainWindow.CallDetails.cs")
 PROBE = read("GlassUIStudio/MainWindow.Probe.cs")
 MAIN_XAML_CS = read("GlassUIStudio/MainWindow.xaml.cs")
 XAML = read("GlassUIStudio/MainWindow.xaml")
@@ -243,5 +244,17 @@ check("if (_selectedNode is { } selected)" in NODE_PICK and
       "foreach (var treeNode in WindowTreeView.RootNodes)" in NODE_PICK and
       "if (treeNode.Content is WindowNode node)" in NODE_PICK,
       "the default node is the selected one, otherwise the first node of the tree")
+
+# An empty trace is presented by the hint, in both views and without tabs: a
+# node without a stored trace must not leave a single empty tab behind, and the
+# tree and the flat list must not disagree about being empty.
+check("TraceEmptyText.Visibility = !listsHidden && !showList ? "
+      "Visibility.Visible : Visibility.Collapsed;" in CALL_DETAILS,
+      "an empty trace is presented by the hint, not by an empty list")
+check("TraceThreadTabView.Visibility = hasSnapshot && _traceView == TraceViewKind.Tree" in CALL_DETAILS and
+      "TraceFlatHost.Visibility = showList && _traceView == TraceViewKind.Flat" in CALL_DETAILS,
+      "the same empty state covers the tree and the flat view")
+check('x:Name="TraceEmptyText"' in XAML and XAML.count('x:Name="TraceEmptyText"') == 1,
+      "one hint element serves both trace views")
 
 print(f"studio_trace_sync_mock: {checks} checks passed")

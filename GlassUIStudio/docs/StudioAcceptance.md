@@ -193,9 +193,10 @@ with the reason. Attach the studio log for every `fail`.
     stored trace. Expected: no trace, no thread tab and no flat row of the
     previous session survives the open; the lists show the stored trace of the
     node the tree selected by default (the first one). Open a project whose first
-    node has no stored trace: the lists are empty — never a trace of another
-    experiment — and the mode follows what that node has, not what the combo
-    showed before.
+    node has no stored trace: the lists are empty — the empty-state hint and no
+    tab at all, in the tree view and in the flat view alike, never a trace of
+    another experiment — and the mode follows what that node has, not what the
+    combo showed before.
 51. Show a yellow notice with an action («Restore» or «Find window») and press the
     button while its condition still holds (the window is still gone). No notice
     may ever be visible in the mirror and below the ribbon at the same time: the
