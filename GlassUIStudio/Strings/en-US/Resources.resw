@@ -90,6 +90,7 @@
   <data name="Trace_HandledSuffix" xml:space="preserve"><value> · handled by platform</value></data>
   <data name="Trace_NoCallerSuffix" xml:space="preserve"><value> · caller unknown — row cannot be used in a rule</value></data>
   <data name="Status_ReadyFormat" xml:space="preserve"><value>Ready. {0} — hover a window element; click locks it, Esc cancels.</value></data>
+  <data name="Status_ReadyHudOffFormat" xml:space="preserve"><value>Ready. Turn the HUD on first: aiming and the {0} key work only while the HUD is on.</value></data>
   <data name="Status_HotkeyUnavailable" xml:space="preserve"><value>The global probe hotkey is taken by another app: aiming works through the HUD only.</value></data>
   <data name="Status_AimFormat" xml:space="preserve"><value>Aim: click locks the element; Esc cancels.</value></data>
   <data name="Status_InteractFormat" xml:space="preserve"><value>Clicks go to the target; {0} or the HUD grip returns to Aim; Esc cancels.</value></data>

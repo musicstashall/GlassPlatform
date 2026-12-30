@@ -143,12 +143,16 @@ with the reason. Attach the studio log for every `fail`.
     only the gap.
 
 41. Watch a notice appear. Expected: it slides down over the middle column at that
-    column's width, then moves below the ribbon and stretches to the full window
-    width. Colours follow the category: red for the bitness mismatch and the trace
-    ring overflow, yellow for a minimized target, the record limit and a missing
-    project window, green for a project that just opened or saved. Close a yellow
-    notice in the mirror with its X: it must not appear below the ribbon. A green
-    notice must never appear there, even if the mirror is left alone.
+    column's width and stays there — no timer moves it. Click anywhere in the
+    window (or press a key, or turn the wheel): the mirror slides up and the notice
+    appears below the ribbon, stretched to the full window width. Hovering the
+    window must not move it, and pressing the notice's own buttons must not either.
+    Colours follow the category: red for the bitness mismatch and the trace ring
+    overflow, yellow for a minimized target, the record limit and a missing project
+    window, green for a project that just opened or saved. Close a yellow notice in
+    the mirror with its X: it must vanish at once, without the slide-up, and must
+    never appear below the ribbon. A green notice must never appear there: it
+    leaves with the first activity and is not pinned.
 42. Open a project whose window is closed. Expected: a yellow notice says the window
     was not found and asks to start the process; its «Find window» button searches
     again, connects the window when it appears and reports the result. Start the
@@ -171,6 +175,14 @@ with the reason. Attach the studio log for every `fail`.
     HUD off respectively; start a second studio with its HUD off and switch the HUD
     on there — the first studio reports the takeover with the other pid, while a
     studio whose HUD was already off says nothing about a takeover.
+48. Start the studio with a single instance and read the footer before touching
+    anything. Expected: the ready line asks to switch the HUD on first and does not
+    present the global chord as ready to press; it must not mention another studio.
+    Switch the HUD on: the line becomes the usual ready hint with the chord.
+49. Show a yellow notice with an action («Restore» or «Find window») and press the
+    button while its condition still holds (the window is still gone). Expected: the
+    notice stays in place with its button for another try; it disappears only when
+    the window is bound, the project is closed, or its X is pressed.
 
 ## 8. What this pass does not cover
 

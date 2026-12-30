@@ -90,6 +90,7 @@
   <data name="Trace_HandledSuffix" xml:space="preserve"><value> · обработан платформой</value></data>
   <data name="Trace_NoCallerSuffix" xml:space="preserve"><value> · вызыватель не определён — строку нельзя выбрать в правило</value></data>
   <data name="Status_ReadyFormat" xml:space="preserve"><value>Готово. {0} — наведение на элемент окна; щелчок фиксирует, Esc отменяет.</value></data>
+  <data name="Status_ReadyHudOffFormat" xml:space="preserve"><value>Готово. Сначала включите HUD: прицеливание и клавиша {0} работают только при включённом HUD.</value></data>
   <data name="Status_HotkeyUnavailable" xml:space="preserve"><value>Глобальная горячая клавиша зонда занята другим приложением: прицеливание работает только через HUD.</value></data>
   <data name="Status_AimFormat" xml:space="preserve"><value>Наведение: щелчок фиксирует элемент; Esc — отмена.</value></data>
   <data name="Status_InteractFormat" xml:space="preserve"><value>Клики уходят цели; {0} или ручка HUD — обратно в наведение; Esc — отмена.</value></data>

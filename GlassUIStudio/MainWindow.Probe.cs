@@ -116,7 +116,7 @@ public sealed partial class MainWindow : Window
         UpdateWindowTreeEmptyState();
         UpdateTraceUiState();
         if (resetStatus)
-            StatusText.Text = F("Status_ReadyFormat", ProbeHotkeyText());
+            StatusText.Text = ReadyStatusText();
     }
 
     // ── Probe events ─────────────────────────────────────────────────────────

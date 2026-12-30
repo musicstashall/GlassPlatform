@@ -88,8 +88,8 @@ def mirror_closed(notice: Notice) -> None:
     notice.in_mirror = False
 
 
-def dwell(notice: Notice) -> None:
-    """What the dwell timer does once it fires."""
+def activity(notice: Notice) -> None:
+    """First user activity in the window: the mirror leaves, the notice stays."""
     if not notice.in_mirror or notice.dismissed:
         return
     notice.in_mirror = False
@@ -98,28 +98,55 @@ def dwell(notice: Notice) -> None:
     notice.pinned = True
 
 
+def acted(notice: Notice) -> None:
+    """A button press runs the action and leaves the notice in place.
+
+    «Restore» and «Find window» may be needed again - the window did not come
+    back, the process is not started yet - so the notice goes away with its
+    condition, not with the click.
+    """
+
+
 red = Notice("critical")
 show(red)
 check(red.in_mirror and not red.pinned, "a notice starts in the mirror, not in the strip")
-dwell(red)
-check(red.pinned and not red.in_mirror, "after the dwell the notice moves to the strip")
 check(not mirror_only(red), "a red notice is never mirror-only")
+activity(red)
+check(red.pinned and not red.in_mirror,
+      "the first user activity moves the notice from the mirror to the strip")
+
+waiting = Notice("caution", "Restore")
+show(waiting)
+check(waiting.in_mirror and not waiting.pinned,
+      "the mirror must not move by itself: it waits for the user")
+check(waiting.in_mirror and not waiting.pinned,
+      "no timer decides the move - only user activity does")
 
 green = Notice("success")
 show(green)
-dwell(green)
+activity(green)
 check(not green.pinned and not green.in_mirror,
       "a green notice without an action is mirror-only and is never pinned")
 
 green_action = Notice("success", "Find window")
 show(green_action)
-dwell(green_action)
+activity(green_action)
 check(green_action.pinned, "a green notice with an action still moves to the strip")
+
+action_notice = Notice("caution", "Restore")
+show(action_notice)
+acted(action_notice)
+check(action_notice.in_mirror and not action_notice.dismissed,
+      "pressing the action button must not close the notice: it may be needed again")
+activity(action_notice)
+acted(action_notice)
+check(action_notice.pinned and not action_notice.dismissed,
+      "the action button keeps the strip notice available for a retry")
 
 closed = Notice("caution", "Restore")
 show(closed)
 mirror_closed(closed)
-dwell(closed)
+activity(closed)
 check(not closed.pinned, "closing the mirror cancels pinning")
 check(closed.dismissed, "the closed notice stays dismissed for its condition")
 
@@ -130,15 +157,25 @@ show(print_probe)
 check(not print_probe.in_mirror and not print_probe.pinned,
       "a dismissed notice is not re-shown until its condition changes")
 
-check('private const int NoticeMirrorDwellMs = 3000;' in NOTICES,
-      "the mirror needs a dwell before pinning")
+check("NoticeMirrorDwellMs" not in NOTICES and "_mirrorDwell" not in NOTICES,
+      "the mirror must not carry a dwell timer: it moves only on user activity")
 check('private static bool IsMirrorOnlyNotice(StudioNotice notice) =>' in NOTICES and
       'notice.Severity == StudioNoticeSeverity.Success && notice.Action is null;' in NOTICES,
       "the mirror-only rule must follow the GlassSettings policy")
-check("StartNoticeMirrorDwell(notice);" in NOTICES and "PinNotice(notice);" in NOTICES,
-      "the dwell must end in the strip")
+check("private void SettleNoticeMirror(StudioNotice notice)" in NOTICES and
+      "PinNotice(notice);" in NOTICES,
+      "user activity must settle the notice in the strip")
 check("if (IsMirrorOnlyNotice(notice))" in NOTICES and "HideNoticeMirror();" in NOTICES,
       "green mirror-only notices must leave the mirror without pinning")
+check("InstallNoticeActivityHandlers();" in MAIN_CS and
+      "private void InstallNoticeActivityHandlers()" in NOTICES,
+      "the window root must report the first user activity")
+check("RootGrid.AddHandler(UIElement.PointerPressedEvent" in NOTICES and
+      "RootGrid.AddHandler(UIElement.PointerWheelChangedEvent" in NOTICES and
+      "RootGrid.AddHandler(UIElement.KeyDownEvent" in NOTICES,
+      "a press, the wheel and a key are user activity; hovering is not")
+check("private bool IsInsideNoticeMirror(DependencyObject node)" in NOTICES,
+      "presses inside the mirror must not settle it")
 
 # --- 2. Categories and colours ------------------------------------------------
 for severity, brush in (
@@ -188,12 +225,16 @@ check("bar.ActionButton = action;" in NOTICES,
       "the pinned bar must carry the same action")
 check("Margin = new Thickness(0, 0, 8, 0)," in NOTICES,
       "the pinned action button keeps its distance from the X")
-check("HideNotice(notice.Key);\n        action?.Invoke();" in NOTICES,
-      "running the action closes the notice")
+check("notice.Action?.Invoke();" in NOTICES and "HideNotice(notice.Key);" not in NOTICES,
+      "running the action must not close the notice: the action may be needed again")
 
 check("notice.Dismissed = true;" in NOTICES and "notice.OnDismissed?.Invoke();" in NOTICES,
       "the mirror X must dismiss the notice for its condition")
-check("_mirrorDwell?.Stop();" in NOTICES, "the dwell must stop with the mirror")
+check("private void HideNoticeMirror(bool animate = true)" in NOTICES and
+      "HideNoticeMirror(animate: false);" in NOTICES,
+      "the X hides the mirror at once, while activity and a gone condition animate it out")
+check("To = NoticeSlideToY," in NOTICES and "NoticeSlideToY = NoticeSlideFromY" in NOTICES,
+      "the mirror leaves upwards, behind the same edge it came from")
 
 # --- 5. Where the notices come from -------------------------------------------
 check('const string key = "arch-mismatch";' in PROBE and

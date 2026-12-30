@@ -7,16 +7,18 @@
 //   Success  — зелёный: общее уведомление, внимания не требует.
 //
 // Показ в два шага. Сначала зеркало — карточка, выезжающая сверху над средней
-// колонкой окна (её ширина равна ширине этой колонки). Через
-// NoticeMirrorDwellMs уведомление переезжает в штатное место под лентой
-// (NoticeStripHost) и растягивается по всей ширине окна. Крестик в зеркале
-// отменяет закрепление — в штатное место такое уведомление не попадает.
-// Зелёное уведомление без кнопки действия не закрепляется вовсе: как в
-// GlassSettings (IsInformationalMirrorOnly), оно живёт только в зеркале.
+// колонкой окна (её ширина равна ширине этой колонки). Своего таймера у зеркала
+// нет: оно висит, пока пользователь не тронул окно. Первая активность в окне
+// (нажатие, колесо, клавиша) уводит зеркало вверх, а уведомление остаётся в
+// штатном месте под лентой (NoticeStripHost) полосой на всю ширину окна.
+// Крестик в зеркале гасит его мгновенно и закрепления не даёт — такое
+// уведомление в штатное место не попадает. Зелёное уведомление без кнопки
+// действия не закрепляется вовсе: как в GlassSettings
+// (IsInformationalMirrorOnly), оно живёт только в зеркале.
 using GlassUIStudio.Services;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using System;
@@ -60,14 +62,18 @@ public sealed partial class MainWindow
     // Начальный сдвиг выезда: карточка ~90 px высотой, запас — за верхний край.
     private const double NoticeSlideFromY = -112;
 
-    // Сколько зеркало висит до переезда в штатное место.
-    private const int NoticeMirrorDwellMs = 3000;
+    // Шаг ухода зеркала вверх: та же величина, что и выезд, чтобы карточка
+    // уходила ровно за ту кромку, из-за которой появилась.
+    private const double NoticeSlideToY = NoticeSlideFromY;
 
     private readonly Dictionary<string, StudioNotice> _notices = new(StringComparer.Ordinal);
     private StudioNotice? _mirrorNotice;
-    private DispatcherQueueTimer? _mirrorDwell;
     private Storyboard? _noticeShowBoard;
     private Storyboard? _noticeHideBoard;
+    private bool _noticeActivityHooked;
+    // Карточка уезжает: анимация ухода ещё идёт, и её Completed не должен
+    // погасить уведомление, которое уже заняло зеркало.
+    private bool _mirrorHiding;
 
     // Зелёное уведомление без действия — только зеркало
     // (GlassSettings: NoticePresentationPolicy.IsInformationalMirrorOnly).
@@ -130,7 +136,6 @@ public sealed partial class MainWindow
         notice.Bar = null;
         if (ReferenceEquals(_mirrorNotice, notice))
         {
-            _mirrorDwell?.Stop();
             _mirrorNotice = null;
             HideNoticeMirror();
         }
@@ -143,7 +148,11 @@ public sealed partial class MainWindow
     {
         if (NoticeMirrorCard is null)
             return;
-        _mirrorDwell?.Stop();
+        // Зеркало одно. Другое уведомление, занимавшее его, уходит в штатное
+        // место: иначе новое просто стёрло бы его с экрана, а условие того
+        // уведомления никуда не делось.
+        if (_mirrorNotice is { } current && !string.Equals(current.Key, notice.Key, StringComparison.Ordinal))
+            SettleNoticeMirror(current);
         _mirrorNotice = notice;
         var (background, foreground, glyph) = NoticeSkin(notice.Severity);
         NoticeMirrorCard.Background = background;
@@ -164,7 +173,6 @@ public sealed partial class MainWindow
             AnimateNoticeMirrorIn();
         else
             ShowNoticeMirrorImmediately();
-        StartNoticeMirrorDwell(notice);
     }
 
     /// <summary>Зеркало стоит над средней колонкой и повторяет её ширину.</summary>
@@ -197,36 +205,80 @@ public sealed partial class MainWindow
             PositionNoticeMirror();
     }
 
-    private void StartNoticeMirrorDwell(StudioNotice notice)
+    // ── Активность пользователя ────────────────────────────────────────────
+    //
+    // Первое осознанное действие в окне уводит зеркало в штатное место. Слушаем
+    // события на корне окна с handledEventsToo: кнопки и списки помечают нажатия
+    // обработанными, но активность пользователя от этого не перестаёт быть
+    // активностью. Наведение мыши действием не считаем — иначе зеркало исчезало
+    // бы от случайного движения курсора.
+    private void InstallNoticeActivityHandlers()
     {
-        _mirrorDwell?.Stop();
-        var timer = DispatcherQueue.CreateTimer();
-        timer.Interval = TimeSpan.FromMilliseconds(NoticeMirrorDwellMs);
-        timer.IsRepeating = false;
-        timer.Tick += (_, _) =>
+        if (_noticeActivityHooked || RootGrid is null)
+            return;
+        _noticeActivityHooked = true;
+        RootGrid.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(RootGrid_NoticeActivity), true);
+        RootGrid.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(RootGrid_NoticeActivity), true);
+        RootGrid.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(RootGrid_NoticeActivity), true);
+    }
+
+    private void RootGrid_NoticeActivity(object sender, RoutedEventArgs e)
+    {
+        if (_mirrorNotice is not { } notice)
+            return;
+        // Нажатие внутри самой карточки — это работа с уведомлением, а не уход
+        // от него: кнопка действия и крестик должны успеть получить клик.
+        if (e.OriginalSource is DependencyObject source && IsInsideNoticeMirror(source))
+            return;
+        SettleNoticeMirror(notice);
+    }
+
+    private bool IsInsideNoticeMirror(DependencyObject node)
+    {
+        if (NoticeMirrorCard is null)
+            return false;
+        try
         {
-            if (!ReferenceEquals(_mirrorNotice, notice) || notice.Dismissed)
-                return;
-            // Общее уведомление в штатное место не переезжает.
-            if (IsMirrorOnlyNotice(notice))
+            for (DependencyObject? current = node; current is not null; current = VisualTreeHelper.GetParent(current))
             {
-                _mirrorNotice = null;
-                HideNoticeMirror();
-                return;
+                if (ReferenceEquals(current, NoticeMirrorCard))
+                    return true;
             }
-            PinNotice(notice);
-        };
-        _mirrorDwell = timer;
-        timer.Start();
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("notice mirror hit test failed: " + ex.Message);
+        }
+        return false;
+    }
+
+    // Зеркало уходит вверх, уведомление остаётся полосой под лентой. Зелёное
+    // (IsMirrorOnlyNotice) просто уходит: в штатном месте ему делать нечего.
+    private void SettleNoticeMirror(StudioNotice notice)
+    {
+        if (!ReferenceEquals(_mirrorNotice, notice) || notice.Dismissed)
+            return;
+        if (IsMirrorOnlyNotice(notice))
+        {
+            _mirrorNotice = null;
+            HideNoticeMirror();
+            return;
+        }
+        PinNotice(notice);
     }
 
     private void AnimateNoticeMirrorIn()
     {
         if (NoticeMirrorCard is null || NoticeMirrorSlide is null)
             return;
-        if (NoticeMirrorCard.Visibility == Visibility.Visible)
+        // Уже стоит и никуда не уезжает: меняем только текст.
+        if (NoticeMirrorCard.Visibility == Visibility.Visible && !_mirrorHiding)
             return;
         _noticeHideBoard?.Stop();
+        // Ссылку снимаем: остановленная анимация ухода не должна погасить
+        // карточку, в которую уже встало новое уведомление.
+        _noticeHideBoard = null;
+        _mirrorHiding = false;
         NoticeMirrorCard.Visibility = Visibility.Visible;
         _noticeShowBoard?.Stop();
         var board = new Storyboard();
@@ -259,23 +311,35 @@ public sealed partial class MainWindow
             return;
         _noticeShowBoard?.Stop();
         _noticeHideBoard?.Stop();
+        _noticeHideBoard = null;
+        _mirrorHiding = false;
         NoticeMirrorCard.Visibility = Visibility.Visible;
         NoticeMirrorCard.Opacity = 1;
         NoticeMirrorSlide.Y = 0;
     }
 
-    private void HideNoticeMirror()
+    // Уход зеркала: карточка уезжает вверх, откуда пришла. Крестик этого не
+    // ждёт — там зеркало гаснет мгновенно (HideNoticeMirror(animate: false)).
+    private void HideNoticeMirror(bool animate = true)
     {
         if (NoticeMirrorCard is null || NoticeMirrorSlide is null ||
             NoticeMirrorCard.Visibility != Visibility.Visible)
             return;
         _noticeShowBoard?.Stop();
         _noticeHideBoard?.Stop();
+        if (!animate)
+        {
+            _mirrorHiding = false;
+            NoticeMirrorCard.Visibility = Visibility.Collapsed;
+            NoticeMirrorCard.Opacity = 0;
+            NoticeMirrorSlide.Y = NoticeSlideToY;
+            return;
+        }
         var board = new Storyboard();
         var slide = new DoubleAnimation
         {
             From = 0,
-            To = NoticeSlideFromY,
+            To = NoticeSlideToY,
             Duration = TimeSpan.FromMilliseconds(180),
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn },
         };
@@ -292,10 +356,15 @@ public sealed partial class MainWindow
         board.Children.Add(slide);
         board.Children.Add(fade);
         _noticeHideBoard = board;
+        _mirrorHiding = true;
         board.Completed += (_, _) =>
         {
-            if (ReferenceEquals(_noticeHideBoard, board) && NoticeMirrorCard is not null)
-                NoticeMirrorCard.Visibility = Visibility.Collapsed;
+            // Остановленную анимацию не считаем: зеркало уже показывает другое
+            // уведомление, и гасить его нельзя.
+            if (!ReferenceEquals(_noticeHideBoard, board) || NoticeMirrorCard is null)
+                return;
+            _mirrorHiding = false;
+            NoticeMirrorCard.Visibility = Visibility.Collapsed;
         };
         board.Begin();
     }
@@ -308,11 +377,11 @@ public sealed partial class MainWindow
             HideNoticeMirror();
             return;
         }
-        // Крестик в зеркале: в штатное место уведомление уже не попадёт.
+        // Крестик в зеркале: в штатное место уведомление уже не попадёт,
+        // поэтому зеркало гаснет мгновенно, без анимации ухода.
         notice.Dismissed = true;
-        _mirrorDwell?.Stop();
         _mirrorNotice = null;
-        HideNoticeMirror();
+        HideNoticeMirror(animate: false);
         notice.OnDismissed?.Invoke();
         StudioLog.Info($"notice dismissed in the mirror: {notice.Key}");
     }
@@ -329,7 +398,6 @@ public sealed partial class MainWindow
     {
         if (NoticeStripHost is null)
             return;
-        _mirrorDwell?.Stop();
         if (ReferenceEquals(_mirrorNotice, notice))
         {
             _mirrorNotice = null;
@@ -391,10 +459,10 @@ public sealed partial class MainWindow
 
     private void InvokeNoticeAction(StudioNotice notice)
     {
-        var action = notice.Action;
-        // Действие закрывает уведомление: оно уже выполнено.
-        HideNotice(notice.Key);
-        action?.Invoke();
+        // Действие уведомление не закрывает: «Восстановить» и «Найти окно» могут
+        // понадобиться снова — окно не развернулось, процесс ещё не запущен.
+        // Полосу снимает состояние (окно подключилось, условие ушло), а не клик.
+        notice.Action?.Invoke();
     }
 
     // ── Категория → цвет ───────────────────────────────────────────────────

@@ -301,6 +301,19 @@ check("InstallHudChannel();" in MAIN_CS and "CloseHudChannel();" in MAIN_CS,
       "the channel must be installed and closed with the window")
 check("SetProbeHotkeyRegistered(_probe.HotkeyRegistered, hudOn)" in MAIN_CS,
       "the settings hint must know whether the HUD is on")
+
+# The first line of the footer is the ready hint. Without the HUD the global key
+# does nothing and no hooks are installed, so the hint asks for the HUD instead
+# of offering the chord as ready to press - and it never mentions another studio.
+check("private string ReadyStatusText() =>" in MAIN_CS and
+      'F("Status_ReadyHudOffFormat", ProbeHotkeyText())' in MAIN_CS,
+      "the ready line must ask for the HUD first when it is off")
+check('HudToggle?.IsChecked == true' in MAIN_CS,
+      "the ready line must follow the HUD switch")
+check("StatusText.Text = ReadyStatusText();" in MAIN_PROBE,
+      "the footer must use the HUD-aware ready line")
+check("другой студи" not in read("GlassUIStudio/Strings/ru-RU/Resources.resw").split("Status_ReadyHudOffFormat")[1].split("</data>")[0],
+      "the ready line must not blame another studio for the HUD being off")
 check("RefreshHudOwnerRecord" not in PROJECT_MODE,
       "opening a project must not overwrite a foreign owner record")
 check("HudToggle_Checked" not in MAIN_PROBE,
@@ -315,7 +328,8 @@ for language in ("en-US", "ru-RU"):
     resw = read(f"GlassUIStudio/Strings/{language}/Resources.resw")
     for key in ("Hud_TakenOverFormat", "Hud_TakenOverUnknown", "Hud_TookOverFormat",
                 "Hud_HeldByFormat", "Hud_ReleaseFailed", "Hud_OwnerNotSaved",
-                "Hud_OnStatus", "Hud_OffStatus", "Settings_HotkeyHudHint"):
+                "Hud_OnStatus", "Hud_OffStatus", "Status_ReadyHudOffFormat",
+                "Settings_HotkeyHudHint"):
         check(f'name="{key}"' in resw, f"{language} is missing {key}")
 
 check("release message" in DOCS, "the release message must be documented")

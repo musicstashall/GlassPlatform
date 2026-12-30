@@ -814,23 +814,31 @@ Three categories, three colours:
 | Caution | yellow | needs attention, usually with an action: target window minimized, record limit reached, project window missing |
 | Success | green | informational: project opened, project saved |
 
-Presentation is two-step. A notice appears first in the **mirror**: a card that
-slides down over the middle window column and takes exactly that column's width
-(it follows the splitter). After three seconds it moves to the **regular place**
-below the ribbon, where the bar stretches to the full window width. The strip
-keeps the workspace top offset (the same 10 px the column cards start with) and
-adds no side margins, so the bar is separated from the ribbon divider by the same
-gap that separates it from the cards below — a bar glued to the divider looked
-shifted upwards. Closing the mirror with X cancels the move: such a notice never
-reaches the regular place.
+Presentation is two-step, and the step is the user's, not a timer's. A notice
+appears first in the **mirror**: a card that slides down over the middle window
+column and takes exactly that column's width (it follows the splitter). It stays
+there — no dwell, no automatic move — until the first activity in the window: a
+press, the wheel or a key. That activity sends the mirror up behind the edge it
+came from and leaves the notice in the **regular place** below the ribbon, where
+the bar stretches to the full window width. Hovering is not activity: the mirror
+must not vanish from a stray cursor move, and presses inside the card itself
+(the action button, the X) are work with the notice, not a reason to settle it.
+The strip keeps the workspace top offset (the same 10 px the column cards start
+with) and adds no side margins, so the bar is separated from the ribbon divider by
+the same gap that separates it from the cards below — a bar glued to the divider
+looked shifted upwards. Closing the mirror with X cancels the move and hides the
+card at once, without the slide-up: such a notice never reaches the regular place.
 Green notices without an action button follow the GlassSettings rule
 (`IsInformationalMirrorOnly`) and are never pinned at all — they only ever show
-in the mirror.
+in the mirror and leave with the first activity.
 
 A notice that needs the user's decision carries one action button, placed to the
 left of the X with its own gap. The current actions are **Restore** (restore the
 minimized project window and bind the live tree) and **Find window** (search the
-target window again and resume the analysis). The same find-window action is in
+target window again and resume the analysis). Running an action does not close the
+notice: the window may still be gone and the process may still be missing, so the
+button stays available for another try and the notice leaves with its condition
+(the window is bound, the project is closed) or with the X. The same find-window action is in
 the context menu of the tree root, including the offline project snapshot whose
 nodes carry no HWND.
 
@@ -849,8 +857,10 @@ exception to the icon-only rule: it is labelled with a word). It shows or hides
 the probe HUD button, the on-screen grip that arms the probe on click or drag:
 
 - the HUD is hidden when the studio starts and the toggle is never persisted, so
-  every launch begins without the grip; the global probe hotkey keeps working
-  whether the HUD is visible or not;
+  every launch begins without the grip, and the footer's ready line says so: it
+  asks to switch the HUD on first instead of offering the global chord as ready to
+  press, because without the HUD the studio registers no key and installs no
+  hooks;
 - turning the toggle on shows the grip immediately in Idle and Interact; during
   Aim the grip stays hidden by design (it covers the target and the reticle
   replaces the pointer);

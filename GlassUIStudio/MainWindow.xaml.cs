@@ -170,6 +170,10 @@ public sealed partial class MainWindow : Window
         // экземпляров студии (нужен hwnd, поэтому сразу после его получения).
         InstallHudChannel();
 
+        // Зеркало уведомления уходит в штатное место по первой активности
+        // пользователя в окне, поэтому слушаем корень окна с самого начала.
+        InstallNoticeActivityHandlers();
+
         Activated += OnWindowActivatedApplyTitleBar;
 
         BuildApiTree();
@@ -598,6 +602,14 @@ public sealed partial class MainWindow : Window
         _hotkeyVk == 0
             ? T("Settings_HotkeyNone")
             : StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk);
+
+    // Строка «Готово»: без включённого HUD глобальная клавиша не работает и
+    // хуков нет, поэтому подсказка сначала просит включить HUD, а не подаёт
+    // комбинацию как готовую к нажатию.
+    private string ReadyStatusText() =>
+        HudToggle?.IsChecked == true
+            ? F("Status_ReadyFormat", ProbeHotkeyText())
+            : F("Status_ReadyHudOffFormat", ProbeHotkeyText());
 
     // Подсказки пустых полей («Окно», «Снимок трассы»): комбинация в них —
     // та же переменная ProbeHotkeyText(), чтобы всегда совпадала с настройкой.
