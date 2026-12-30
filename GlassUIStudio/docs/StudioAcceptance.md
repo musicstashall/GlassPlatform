@@ -116,7 +116,12 @@ with the reason. Attach the studio log for every `fail`.
     shows one selected tab with no close buttons. On the general page scroll the
     body down: the last card must be fully reachable and not cut at the bottom.
     Resize the window: the dialog follows the new height.
-38. Toggle the project-files switch and read the card. Expected: the card says only
+38. Press the theme pair in the title bar with a light system theme: the sun keeps
+    the window light and the stored mode becomes System (the settings combo shows
+    the system mode), the moon switches to an explicit dark. Repeat with a dark
+    system theme, where the moon stores System. The pair must never end with both
+    sides unlit, and the outline must stay a semicircle at both ends.
+39. Toggle the project-files switch and read the card. Expected: the card says only
     that project files of the extension open with the studio, the switch reads on
     and off, and the result line appears under the card without moving the dialog.
 

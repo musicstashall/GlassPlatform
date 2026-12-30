@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using GlassUIStudio.Services;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -14,8 +15,9 @@ namespace GlassUIStudio;
 // Панель — StudioSettingsPanel (наследница AppSettingsPanel GlassSettings).
 public sealed partial class MainWindow : Window
 {
-    // Дублирующий комбобокс темы в шапке: программные выборы идут под этим guard.
-    private bool _syncingThemeCombo;
+    // Тема в шапке — пара ToggleButton: программная установка флажков идёт под
+    // этим guard, иначе Click/Checked шли бы обратно в сохранение.
+    private bool _syncingThemeToggle;
 
     // Отступ диалога настроек от краёв окна и нижняя граница высоты (на случай
     // крошечного окна: диалог не схлопывается в полоску).
@@ -29,7 +31,7 @@ public sealed partial class MainWindow : Window
         {
             RootGrid.RequestedTheme = theme;
             ApplyBusyOverlayFills();
-            SyncThemeHeaderCombo(theme switch
+            SyncThemeHeaderToggle(theme switch
             {
                 ElementTheme.Light => 1,
                 ElementTheme.Dark => 2,
@@ -38,7 +40,13 @@ public sealed partial class MainWindow : Window
         };
         SettingsPanel.BackdropChanged += ApplyStudioBackdrop;
         SettingsPanel.BusyOverlayChanged += _ => ApplyBusyOverlayFills();
-        RootGrid.ActualThemeChanged += (_, _) => ApplyBusyOverlayFills();
+        RootGrid.ActualThemeChanged += (_, _) =>
+        {
+            ApplyBusyOverlayFills();
+            // В режиме «Системная» переключение темы ОС — тоже повод переставить
+            // флажки в шапке: они показывают действующую тему, а не режим.
+            SyncThemeHeaderToggle(StudioTheme.Load());
+        };
         SettingsPanel.LanguageChanged += () => ApplyLanguage(resetStatus: true);
         SettingsPanel.HotkeyChanged += (modifiers, vk) =>
         {
@@ -49,57 +57,63 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    // Дубль комбобокса темы слева от кнопки настроек: те же значения
-    // (0/1/2), что в StudioSettingsPanel.ThemeCombo. Выбор делегируется
-    // панели — она сохранит значение и вернёт ThemeChanged единым путём,
-    // а синхронизация обратно сюда идёт под _syncingThemeCombo.
-    private void RefreshThemeHeaderCombo()
+    // Тема в шапке — пара ToggleButton (солнце/луна) вместо комбобокса на три
+    // значения. Обе кнопки показывают действующую тему, а не сохранённый режим:
+    // у «Системной» своей кнопки нет, поэтому выбор стороны, совпавшей с
+    // системной, и сохраняется как режим 0. Значения 0/1/2 — те же, что в
+    // StudioSettingsPanel.ThemeCombo; сохранение и применение идёт через панель,
+    // чтобы не было второго пути записи в реестр.
+    private void RefreshThemeHeaderToggle()
     {
-        _syncingThemeCombo = true;
+        _syncingThemeToggle = true;
         try
         {
-            ThemeHeaderCombo.Items.Clear();
-            ThemeHeaderCombo.Items.Add(new ComboBoxItem { Content = T("Settings_ThemeSystem"), Tag = 0 });
-            ThemeHeaderCombo.Items.Add(new ComboBoxItem { Content = T("Settings_ThemeLight"), Tag = 1 });
-            ThemeHeaderCombo.Items.Add(new ComboBoxItem { Content = T("Settings_ThemeDark"), Tag = 2 });
-            SelectThemeHeaderCombo(StudioTheme.Load());
+            ToolTipService.SetToolTip(ThemeLightToggle, T("Settings_ThemeLight"));
+            ToolTipService.SetToolTip(ThemeDarkToggle, T("Settings_ThemeDark"));
+            AutomationProperties.SetName(ThemeLightToggle, T("Settings_ThemeLight"));
+            AutomationProperties.SetName(ThemeDarkToggle, T("Settings_ThemeDark"));
+            ApplyThemeHeaderToggleState(StudioTheme.Load());
         }
         finally
         {
-            _syncingThemeCombo = false;
+            _syncingThemeToggle = false;
         }
     }
 
-    private void SyncThemeHeaderCombo(int mode)
+    // Режим 0 разворачивается в системную сторону, режимы 1/2 — сами в себя.
+    private void ApplyThemeHeaderToggleState(int mode)
     {
-        _syncingThemeCombo = true;
+        var effective = mode == 0 ? StudioTheme.SystemMode() : mode;
+        ThemeLightToggle.IsChecked = effective == 1;
+        ThemeDarkToggle.IsChecked = effective == 2;
+    }
+
+    private void SyncThemeHeaderToggle(int mode)
+    {
+        _syncingThemeToggle = true;
         try
         {
-            SelectThemeHeaderCombo(mode);
+            ApplyThemeHeaderToggleState(mode);
         }
         finally
         {
-            _syncingThemeCombo = false;
+            _syncingThemeToggle = false;
         }
     }
 
-    private void SelectThemeHeaderCombo(int mode)
+    // Клик по стороне пары: тема, равная системной, сохраняется как «Системная»
+    // (0), иначе — как явная светлая (1) или тёмная (2). Флажки выставляются
+    // сразу, до сохранения: ToggleButton к этому моменту уже снял бы флажок
+    // сам, а пара обязана показывать ровно одну действующую сторону.
+    private void ThemeHeaderToggle_Click(object sender, RoutedEventArgs e)
     {
-        foreach (var item in ThemeHeaderCombo.Items)
-        {
-            if (item is ComboBoxItem { Tag: int tag } && tag == mode)
-            {
-                ThemeHeaderCombo.SelectedItem = item;
-                return;
-            }
-        }
-    }
-
-    private void ThemeHeaderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_syncingThemeCombo || ThemeHeaderCombo.SelectedItem is not ComboBoxItem { Tag: int mode })
+        if (_syncingThemeToggle)
             return;
+        var requested = ReferenceEquals(sender, ThemeDarkToggle) ? 2 : 1;
+        var mode = requested == StudioTheme.SystemMode() ? 0 : requested;
+        SyncThemeHeaderToggle(mode);
         SettingsPanel.SyncThemeSelection(mode);
+        StudioLog.Info($"theme header: requested={requested} mode={mode}");
     }
 
     // Backdrop окна студии: System — без эффекта (обычный фон), далее акрил/mica.

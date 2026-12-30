@@ -32,7 +32,7 @@ public sealed partial class MainWindow : Window
             SettingsDialogTitleText.Text = T("Settings_Title");
             SettingsDialogPrimaryButton.Content = T("Settings_Close");
             SettingsPanel.RefreshLocalizedContent();
-            RefreshThemeHeaderCombo();
+            RefreshThemeHeaderToggle();
 
             TreeTitleText.Text = T("Tree_Title");
             RefreshEmptyTexts();

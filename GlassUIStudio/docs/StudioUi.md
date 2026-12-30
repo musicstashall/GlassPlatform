@@ -626,6 +626,32 @@ in the studio log instead of working silently:
 - one summary line (`removed`, `kept`, `failed`, `scanned`) plus a line per
   decision, so a missing draft can be traced to a concrete run.
 
+## Theme switch in the header
+
+The title bar carries the theme as a pair of `ToggleButton`s, not a combo box: a
+sun (glyph E706, light) and a moon (glyph E708, dark) inside a border whose corner
+radius is half its height, with the buttons inset by that border's padding, so the
+outline is a semicircle at both ends. The pair behaves as one control - pressing a
+side only ever lights that side, and pressing the side that is already lit is not
+a way to turn the theme off.
+
+The pair shows the **effective** theme, not the stored mode, because there are only
+two buttons: mode 0 ("System") is resolved to the current system side through
+`StudioTheme.SystemMode()` (the `Personalize\AppsUseLightTheme` value, the same
+source GlassSettings reads), and modes 1 and 2 to themselves. The third mode stays
+reachable in two ways: the settings panel keeps its three-value combo, and a pick
+that equals the system theme is stored as "System" rather than as an explicit
+light/dark. So with a light system theme, pressing the sun stores System, pressing
+the moon stores dark; with a dark system theme the roles swap. The flags are
+restored before the panel saves, since a `ToggleButton` clears its own flag on the
+click that reports it.
+
+The header never writes the registry: the click calls
+`StudioSettingsPanel.SyncThemeSelection`, which saves the mode and raises the one
+`ThemeChanged` event, and the pair is re-synced from that event, from a language
+change (the tooltips and automation names come from resources) and from a system
+theme change while the mode is System.
+
 ## Settings dialog
 
 The dialog is a hosted surface over the main window. Its width keeps the
