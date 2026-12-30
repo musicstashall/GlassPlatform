@@ -25,6 +25,7 @@
   <data name="Settings_HotkeyCaptureHint" xml:space="preserve"><value>Press a key chord (at least one of Ctrl, Alt, Win is required); Esc cancels.</value></data>
   <data name="Settings_HotkeyNone" xml:space="preserve"><value>Not assigned</value></data>
   <data name="Settings_HotkeyBusyHint" xml:space="preserve"><value>The chord is taken by another app: the probe works through the HUD only.</value></data>
+  <data name="Settings_HotkeyHudHint" xml:space="preserve"><value>The key works only while the HUD is on: with the HUD off the studio installs no hooks at all.</value></data>
   <data name="Settings_HotkeyReset" xml:space="preserve"><value>Reset</value></data>
   <data name="Btn_InspectorToggle" xml:space="preserve"><value>Inspector</value></data>
   <data name="Tree_FilterHint" xml:space="preserve"><value>Tree filter: class or title</value></data>
@@ -163,7 +164,7 @@
   <data name="Command_Save" xml:space="preserve"><value>Save</value></data>
   <data name="Command_Apply" xml:space="preserve"><value>Apply</value></data>
   <data name="Hud_ToggleLabel" xml:space="preserve"><value>HUD</value></data>
-  <data name="Hud_ToggleTooltip" xml:space="preserve"><value>Show or hide the probe HUD button</value></data>
+  <data name="Hud_ToggleTooltip" xml:space="preserve"><value>HUD of the probe: owns aiming, the mouse and keyboard hooks and the global key</value></data>
   <data name="Hud_TakenOverFormat" xml:space="preserve"><value>HUD turned off: another studio (pid {0}) switched it on.</value></data>
   <data name="Hud_HeldByFormat" xml:space="preserve"><value>HUD is not on: the capture belongs to the other studio (pid {0}), it did not release its mouse and keyboard hooks.</value></data>
   <data name="Hud_ReleaseFailed" xml:space="preserve"><value>HUD stayed on: could not release the mouse and keyboard hooks, try again.</value></data>

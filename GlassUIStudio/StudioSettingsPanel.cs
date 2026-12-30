@@ -22,6 +22,7 @@ public sealed partial class StudioSettingsPanel : UserControl
 
     private bool _loading;
     private bool _probeHotkeyRegistered;
+    private bool _probeHudEnabled;
     private uint _hotkeyModifiers;
     private uint _hotkeyVk;
 
@@ -48,11 +49,13 @@ public sealed partial class StudioSettingsPanel : UserControl
     /// <summary>Идёт запись сочетания — Esc в этот момент отменяет запись, а не закрывает диалог.</summary>
     public bool IsCapturingHotkey => HotkeyProbeBox.IsCapturing;
 
-    // Зонд докладывает, удалось ли зарегистрировать текущее сочетание:
-    // занятое другим приложением — остаёмся только на HUD.
-    public void SetProbeHotkeyRegistered(bool registered)
+    // Зонд докладывает, удалось ли зарегистрировать текущее сочетание, и включён
+    // ли HUD: клавиша регистрируется только у владельца HUD, поэтому при
+    // выключенном HUD «не зарегистрирована» — это норма, а не занятость.
+    public void SetProbeHotkeyRegistered(bool registered, bool hudEnabled)
     {
         _probeHotkeyRegistered = registered;
+        _probeHudEnabled = hudEnabled;
         RefreshHotkeyStatus();
     }
 
@@ -210,9 +213,11 @@ public sealed partial class StudioSettingsPanel : UserControl
 
     private void RefreshHotkeyStatus()
     {
-        HotkeyStatusText.Text = _hotkeyVk != 0 && !_probeHotkeyRegistered
-            ? G("Settings_HotkeyBusyHint")
-            : G("Settings_HotkeyCaptureHint");
+        HotkeyStatusText.Text = _hotkeyVk == 0 || _probeHudEnabled ? (
+            _hotkeyVk != 0 && !_probeHotkeyRegistered
+                ? G("Settings_HotkeyBusyHint")
+                : G("Settings_HotkeyCaptureHint"))
+            : G("Settings_HotkeyHudHint");
     }
 
     private void ApplyHotkey(uint modifiers, uint vk)

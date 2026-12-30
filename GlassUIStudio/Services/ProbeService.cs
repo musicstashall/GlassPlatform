@@ -126,8 +126,9 @@ public sealed class ProbeService : IDisposable
     public bool HotkeyRegistered => _hotkeyRegistered;
     public ProbeState State => _state;
 
-    // Тумблер HUD в ленте: скрыть/показать кнопку захвата. Замыкание на
-    // активную сессию не влияет — только на видимость HUD в Idle/Interact.
+    // Тумблер HUD в ленте — глобальное владение: пока он включён, студия держит
+    // горячую клавишу и вправе ставить хуки мыши и клавиатуры; пока выключен, не
+    // регистрируется клавиша и не ставится ни один хук (см. HandleSetHud).
     public bool HudEnabled
     {
         get => _hudEnabled;
@@ -184,16 +185,28 @@ public sealed class ProbeService : IDisposable
 
     private void HandleSetHotkey(uint modifiers, uint vk)
     {
+        _hotkeyModifiers = modifiers;
+        _hotkeyVk = vk;
+        ApplyHotkeyRegistration();
+    }
+
+    // Горячая клавиша живёт ровно пока включён HUD: тумблер HUD — это и есть
+    // глобальное владение, он один разрешает захват и регистрацию клавиши.
+    private void ApplyHotkeyRegistration()
+    {
+        var shouldRegister = _hudEnabled && _hotkeyVk != 0;
+        if (shouldRegister == _hotkeyRegistered)
+            return;
         if (_hotkeyRegistered)
         {
             NativeMethods.UnregisterHotKey(_hidden, HotkeyId);
             _hotkeyRegistered = false;
         }
-        _hotkeyModifiers = modifiers;
-        _hotkeyVk = vk;
-        _hotkeyRegistered = vk != 0 && NativeMethods.RegisterHotKey(
-            _hidden, HotkeyId, modifiers | NativeMethods.MOD_NOREPEAT, vk);
-        StudioLog.Info($"probe hotkey updated registered={_hotkeyRegistered} mod=0x{modifiers:X} vk=0x{vk:X}");
+        _hotkeyRegistered = shouldRegister && NativeMethods.RegisterHotKey(
+            _hidden, HotkeyId, _hotkeyModifiers | NativeMethods.MOD_NOREPEAT, _hotkeyVk);
+        StudioLog.Info(
+            $"probe hotkey registered={_hotkeyRegistered} (hud={_hudEnabled}) " +
+            $"mod=0x{_hotkeyModifiers:X} vk=0x{_hotkeyVk:X}");
         PostToUi(() => HotkeyChanged?.Invoke());
     }
 
@@ -335,10 +348,9 @@ public sealed class ProbeService : IDisposable
             }
             else
             {
-                _hotkeyRegistered = _hotkeyVk != 0 && NativeMethods.RegisterHotKey(
-                    _hidden, HotkeyId,
-                    _hotkeyModifiers | NativeMethods.MOD_NOREPEAT,
-                    _hotkeyVk);
+                // HUD стартует выключенным, значит и клавиша не регистрируется:
+                // захват разрешает только тумблер HUD.
+                ApplyHotkeyRegistration();
                 // HUD стартует скрытым (решение по этапу 7): кнопка захвата
                 // включается тумблером в ленте, состояние не сохраняется.
                 ShowHudRendered(interact: false);
@@ -538,6 +550,13 @@ public sealed class ProbeService : IDisposable
 
     private void AdvanceState()
     {
+        // Захват разрешён только при включённом HUD: тумблер — глобальный
+        // владелец, без него не ставится ни один хук и клавиша не работает.
+        if (!_hudEnabled)
+        {
+            StudioLog.Info("probe toggle ignored: HUD is off (no ownership, no hooks)");
+            return;
+        }
         switch (_state)
         {
             case ProbeState.Idle:
@@ -559,6 +578,11 @@ public sealed class ProbeService : IDisposable
     {
         if (_state != ProbeState.Idle)
             return;
+        if (!_hudEnabled)
+        {
+            StudioLog.Info("arm ignored: HUD is off");
+            return;
+        }
         _state = ProbeState.Aim;
         _hover = null;
         _locked = null;
@@ -781,10 +805,16 @@ public sealed class ProbeService : IDisposable
     {
         _hudEnabled = enabled;
         StudioLog.Info($"hud toggle applied enabled={enabled} state={_state}");
+        // Клавиша регистрируется только у владельца HUD; у остальных она молчит.
+        ApplyHotkeyRegistration();
         if (_hud == IntPtr.Zero)
             return;
         if (!enabled)
         {
+            // Выключили HUD — снимаем захват целиком: и мышиные, и клавишные
+            // хуки, курсор и подсветку. Иначе хуки продолжали бы жить без HUD.
+            CancelSession();
+            RestoreProbeCursor();
             NativeMethods.ShowWindow(_hud, NativeMethods.SW_HIDE);
             return;
         }
@@ -1353,6 +1383,13 @@ public sealed class ProbeService : IDisposable
     // ── hooks ────────────────────────────────────────────────────────────────
     private void InstallMouseHook()
     {
+        // Единственное место, где ставится хука мыши: без включённого HUD хуков
+        // не бывает ни от прицеливания, ни от блокировки движения.
+        if (!_hudEnabled)
+        {
+            StudioLog.Info("mouse hook skipped: HUD is off");
+            return;
+        }
         if (_mouseHook == IntPtr.Zero)
         {
             var module = NativeMethods.GetModuleHandleW(null);
@@ -1363,6 +1400,11 @@ public sealed class ProbeService : IDisposable
 
     private void InstallHooks()
     {
+        if (!_hudEnabled)
+        {
+            StudioLog.Info("hooks skipped: HUD is off");
+            return;
+        }
         var module = NativeMethods.GetModuleHandleW(null);
         if (_keyboardHook == IntPtr.Zero)
         {
@@ -1395,10 +1437,10 @@ public sealed class ProbeService : IDisposable
         if (blocked)
         {
             if (_mouseHook == IntPtr.Zero)
-            {
                 InstallMouseHook();
-                _blockHookInstalled = true;
-            }
+            // Хук мог не поставиться: без включённого HUD блокировка движения
+            // невозможна, и запоминаем именно факт хука.
+            _blockHookInstalled = _mouseHook != IntPtr.Zero;
             StudioLog.Info($"mouse move block on hook={_mouseHook != IntPtr.Zero}");
         }
         else

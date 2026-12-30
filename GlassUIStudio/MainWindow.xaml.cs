@@ -244,14 +244,9 @@ public sealed partial class MainWindow : Window
         };
         _platformTimer.Start();
         RefreshPlatformToggle();
-        if (_hotkeyVk != 0 && !_probe.HotkeyRegistered)
-        {
-            // HUD стартует скрытым, поэтому недоступный хоткей оставляет
-            // единственный путь к захвату — тумблер HUD в ленте. Решение:
-            // уведомление, без дополнительных действий.
-            StudioLog.Warn($"global hotkey {StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk)} was not registered; HUD only");
-            StatusText.Text = T("Status_HotkeyUnavailable");
-        }
+        // Клавиша регистрируется только при включённом HUD (тумблер — глобальное
+        // владение), поэтому на старте её нет: предупреждать не о чем, о
+        // недоступной клавише сообщает включение HUD.
         // Черновики свободного анализа (этап 2): свой корень %TEMP% на PID
         // студии, тихая чистка чужих мёртвых корней.
         InitDraftSupport();
@@ -577,7 +572,14 @@ public sealed partial class MainWindow : Window
             DispatcherQueue.TryEnqueue(RefreshHotkeyTexts);
             return;
         }
-        SettingsPanel.SetProbeHotkeyRegistered(_probe.HotkeyRegistered);
+        var hudOn = HudToggle.IsChecked == true;
+        SettingsPanel.SetProbeHotkeyRegistered(_probe.HotkeyRegistered, hudOn);
+        if (hudOn && _hotkeyVk != 0 && !_probe.HotkeyRegistered)
+        {
+            // HUD включён, но сочетание занято другим приложением: остаётся HUD.
+            StudioLog.Warn($"global hotkey {StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk)} was not registered while the HUD is on");
+            StatusText.Text = T("Status_HotkeyUnavailable");
+        }
         RefreshEmptyTexts();
     }
 

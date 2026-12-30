@@ -328,11 +328,16 @@ public sealed partial class MainWindow : Window
     // Тумблер HUD в ленте: видимость кнопки захвата. В Aim HUD скрыт по
     // определению, поэтому включение видно в Idle/Interact. Захват эксклюзива
     // и реакция на уступку — MainWindow.HudLease.cs.
+    // Тумблер HUD — глобальное владение: включённый HUD разрешает прицеливание,
+    // хуки мыши и клавиатуры и регистрацию горячей клавиши; выключенный не
+    // оставляет ни одного хука.
     private void SetHudEnabled(bool enabled)
     {
         if (_probe is not null)
             _probe.HudEnabled = enabled;
         StudioLog.Info($"hud toggle: {(enabled ? "on" : "off")}");
+        // Подсказка в настройках зависит от того, включён ли HUD.
+        RefreshHotkeyTexts();
     }
 
     private void OnProbeArchMismatch(WindowElement? info)

@@ -22,7 +22,9 @@ its patch-authoring UI is not complete: the library/editor commands and the
   localization is separate from the English technical documentation.
 - **Probe overlay** — a dedicated message thread owns a non-activating HUD. The
   HUD starts hidden and is shown by the labelled **HUD** toggle in the ribbon;
-  its visibility is not persisted, and the global hotkey works regardless. The
+  its visibility is not persisted, and the switch also owns the global hotkey and
+  the input hooks: with the HUD off the studio installs no hooks and registers no
+  key, and turning the HUD off ends a running capture. The
   HUD belongs to the user: studios share one owner record (pid, window handle,
   process start time) in the studio registry key and send a registered release
   message into that window with a synchronous `SendMessage`. Ownership moves only

@@ -669,10 +669,17 @@ Because the send is synchronous, a studio that is busy delays the other one for 
 long as its window procedure is running — that delay is the price of the guarantee
 that the previous hooks are gone before the next ones appear.
 
-The global probe hotkey is outside this channel: `RegisterHotKey` is already
-system-exclusive, so the second studio cannot register it and falls back to the
-HUD. Aiming started from the hotkey while the HUD toggle is off therefore keeps
-its hooks without an owner record — the one remaining asymmetry.
+The HUD switch is the only permit for input capture. While it is on, the studio
+holds the HUD, registers the global probe hotkey (`RegisterHotKey`, exclusive in
+the system) and is the only one that may install `WH_MOUSE_LL` and
+`WH_KEYBOARD_LL`. While it is off, the studio installs no hooks of either kind —
+the two install points refuse, so even the mouse-move block used while tracing
+cannot hook the input — and it does not register the hotkey at all, so the key
+does nothing in that instance. Turning the HUD off cancels a running capture
+session, unhooks the input and restores the cursor. Together with the hand-over above this means exactly one
+studio can capture at a time, and its input hooks exist only while it owns the
+HUD. The settings panel says so instead of reporting a busy combination: with the
+HUD off it explains that the key works only while the HUD is on.
 
 ## Notices
 

@@ -8,6 +8,11 @@ What matters is not the record but the hooks: a studio owns the HUD while its
 WH_MOUSE_LL / WH_KEYBOARD_LL hooks are installed, and Windows calls the hooks of
 every process. One owner record therefore has to mean one hook holder.
 
+The HUD switch is the only permit for input capture: while it is off the studio
+installs no hooks of either kind and does not register the global hotkey; while it
+is on it owns the HUD, the hotkey and the hooks, and turning it off ends a running
+capture.
+
 The channel: the owner publishes its address (pid, hwnd, process start time) into
 the studio registry key. A studio that switches the HUD on reads that address,
 checks that the pid and the window still exist, sends a registered window message
@@ -57,21 +62,40 @@ class Studio:
         self.hud = False
         self.hooks = False       # WH_MOUSE_LL / WH_KEYBOARD_LL installed
         self.can_release = True  # its overlay thread can cancel the session
+        self.hotkey = False      # RegisterHotKey succeeded for this process
         self.ticks = 100 + pid
 
     @property
     def hwnd(self) -> int:
         return 1000 + self.pid
 
-    def start_capture(self) -> None:
+    def set_hud(self, enabled: bool) -> None:
+        """Owner side of the switch: HUD off ends the capture and drops the key."""
+        self.hud = enabled
+        self.hotkey = enabled
+        if not enabled:
+            self.hooks = False
+
+    def block_moves(self) -> bool:
+        """The trace-time move block is a mouse hook, so it needs the HUD as well."""
+        if not self.hud:
+            return False
         self.hooks = True
+        return True
+
+    def start_capture(self) -> bool:
+        """Aim without ownership must stay impossible."""
+        if not self.hud:
+            return False
+        self.hooks = True
+        return True
 
     def release(self, record: dict) -> int:
         """Owner side of the release message: reply 1 only if the hooks are gone."""
         if not self.can_release:
             return 0
-        self.hooks = False          # cancel session == UninstallHooks
-        self.hud = False
+        self.set_hud(False)         # cancel session == UninstallHooks, key released
+        self.hooks = False
         if record.get("pid") == self.pid:
             record.clear()
         return 1
@@ -117,7 +141,21 @@ acquired, holder = claim(a, record, alive, windows)
 check(acquired and holder == 0, "the first studio takes the HUD itself")
 check(a.hud and record["pid"] == 1, "the record points at the first studio")
 
-# The first studio is aiming: its hooks are live.
+# The HUD off means no ownership: no capture, no hotkey, no hooks.
+check(a.start_capture() is True, "the owner may aim")
+check(a.hooks is True, "aiming installs the hooks")
+a.set_hud(False)
+check(a.hooks is False, "turning the HUD off unhooks the input")
+check(a.hotkey is False, "turning the HUD off drops the global key")
+check(a.start_capture() is False, "a studio without the HUD cannot aim")
+check(a.hooks is False, "and installs no hooks at all")
+check(a.block_moves() is False, "the trace-time move block needs the HUD too")
+check(a.hooks is False, "so it installs no mouse hook either")
+a.set_hud(True)
+claim(a, record, alive, windows)
+check(a.hotkey is True, "the switch registers the global key")
+
+# The first studio is aiming again: its hooks are live.
 a.start_capture()
 check(a.hooks is True, "aiming installs the hooks")
 
@@ -125,6 +163,8 @@ acquired, holder = claim(b, record, alive, windows)
 check(acquired and holder == 1, "the second studio asks the first one")
 check(a.hooks is False, "the previous holder released its hooks before the handover")
 check(b.hud is True and a.hud is False, "exactly one studio has the HUD")
+check(a.hotkey is False, "the previous holder lost the global key with the HUD")
+check(a.start_capture() is False, "and cannot start a capture of its own")
 check(record["pid"] == 2, "one record, one holder: it now points at the second studio")
 
 # The holder answers that it could not release: no handover.
@@ -157,6 +197,30 @@ check(a.hud is True and record["pid"] == 1, "the dead record was overwritten in 
 # --- 2. Source: hooks are the contract ------------------------------------
 check("public bool HooksInstalled => _mouseHook != IntPtr.Zero || _keyboardHook != IntPtr.Zero;" in PROBE,
       "the probe must expose whether the hooks are installed")
+advance_body = PROBE.split("private void AdvanceState()")[1].split("private void Arm()")[0]
+check("if (!_hudEnabled)" in advance_body,
+      "a capture must not start while the HUD is off")
+arm_body = PROBE.split("private void Arm()")[1].split("// Aim -> Interact")[0]
+check("if (!_hudEnabled)" in arm_body,
+      "arming must also refuse without the HUD")
+hud_body = PROBE.split("private void HandleSetHud(bool enabled)")[1].split("private void CancelSession()")[0]
+check("CancelSession();" in hud_body and "RestoreProbeCursor();" in hud_body,
+      "turning the HUD off must end the capture and restore the cursor")
+check("ApplyHotkeyRegistration();" in hud_body,
+      "the hotkey must follow the HUD switch")
+hotkey_body = PROBE.split("private void ApplyHotkeyRegistration()")[1].split("public void CancelProbe()")[0]
+check("var shouldRegister = _hudEnabled && _hotkeyVk != 0;" in hotkey_body,
+      "the hotkey may be registered only by the HUD owner")
+check("_hotkeyRegistered = _hotkeyVk != 0 && NativeMethods.RegisterHotKey(" not in PROBE,
+      "no other path may register the hotkey without the HUD")
+mouse_install_body = PROBE.split("private void InstallMouseHook()")[1].split("private void InstallHooks()")[0]
+check("if (!_hudEnabled)" in mouse_install_body,
+      "the single mouse-hook install point must refuse without the HUD")
+hooks_body = PROBE.split("private void InstallHooks()")[1].split("private void ReinstallHooks()")[0]
+check("if (!_hudEnabled)" in hooks_body,
+      "the keyboard hook must refuse without the HUD")
+check("_blockHookInstalled = _mouseHook != IntPtr.Zero;" in PROBE,
+      "the move block must record the real hook state")
 check("public bool ReleaseForHandover()" in PROBE,
       "the owner needs an explicit hook-release path")
 release_body = PROBE.split("public bool ReleaseForHandover()")[1].split("private static void SendOverlay")[0]
@@ -218,6 +282,8 @@ check("NativeMethods.GetWindowThreadProcessId(hwnd, out var windowPid)" in CHANN
       "the window must be checked against the recorded pid")
 check("InstallHudChannel();" in MAIN_CS and "CloseHudChannel();" in MAIN_CS,
       "the channel must be installed and closed with the window")
+check("SetProbeHotkeyRegistered(_probe.HotkeyRegistered, hudOn)" in MAIN_CS,
+      "the settings hint must know whether the HUD is on")
 check("RefreshHudOwnerRecord" not in PROJECT_MODE,
       "opening a project must not overwrite a foreign owner record")
 check("HudToggle_Checked" not in MAIN_PROBE,
@@ -231,11 +297,13 @@ check("public static extern bool SetWindowSubclass(" in NATIVE and
 for language in ("en-US", "ru-RU"):
     resw = read(f"GlassUIStudio/Strings/{language}/Resources.resw")
     for key in ("Hud_TakenOverFormat", "Hud_TakenOverUnknown", "Hud_TookOverFormat",
-                "Hud_HeldByFormat", "Hud_ReleaseFailed", "Hud_OwnerNotSaved"):
+                "Hud_HeldByFormat", "Hud_ReleaseFailed", "Hud_OwnerNotSaved",
+                "Settings_HotkeyHudHint"):
         check(f'name="{key}"' in resw, f"{language} is missing {key}")
 
 check("release message" in DOCS, "the release message must be documented")
 check("hooks" in DOCS, "the docs must say that the hooks are what is being handed over")
 check("RegisterHotKey" in DOCS, "the docs must say how the hotkey relates to the HUD")
+check("installs no hooks" in DOCS, "the docs must say that the HUD off means no hooks")
 
 print(f"studio_hud_channel_mock: {checks} checks passed")

@@ -25,6 +25,7 @@
   <data name="Settings_HotkeyCaptureHint" xml:space="preserve"><value>Нажмите комбинацию клавиш (нужна хотя бы одна из Ctrl, Alt, Win); Esc — отмена.</value></data>
   <data name="Settings_HotkeyNone" xml:space="preserve"><value>Не назначено</value></data>
   <data name="Settings_HotkeyBusyHint" xml:space="preserve"><value>Сочетание занято другим приложением: зонд работает только через HUD.</value></data>
+  <data name="Settings_HotkeyHudHint" xml:space="preserve"><value>Клавиша работает только при включённом HUD: пока HUD выключен, студия не ставит ни один хук.</value></data>
   <data name="Settings_HotkeyReset" xml:space="preserve"><value>Сбросить</value></data>
   <data name="Btn_InspectorToggle" xml:space="preserve"><value>Инспектор</value></data>
   <data name="Tree_FilterHint" xml:space="preserve"><value>Фильтр дерева: класс или заголовок</value></data>
@@ -163,7 +164,7 @@
   <data name="Command_Save" xml:space="preserve"><value>Сохранить</value></data>
   <data name="Command_Apply" xml:space="preserve"><value>Применить</value></data>
   <data name="Hud_ToggleLabel" xml:space="preserve"><value>HUD</value></data>
-  <data name="Hud_ToggleTooltip" xml:space="preserve"><value>Показать или скрыть HUD-кнопку зонда</value></data>
+  <data name="Hud_ToggleTooltip" xml:space="preserve"><value>HUD зонда: владение прицеливанием, хуки мыши и клавиатуры и глобальная клавиша</value></data>
   <data name="Hud_TakenOverFormat" xml:space="preserve"><value>HUD отключён: другая студия (pid {0}) включила его у себя.</value></data>
   <data name="Hud_HeldByFormat" xml:space="preserve"><value>HUD не включён: захват у другой студии (pid {0}), она не освободила хуки мыши и клавиатуры.</value></data>
   <data name="Hud_ReleaseFailed" xml:space="preserve"><value>HUD остался включён: не удалось снять хуки мыши и клавиатуры, попробуйте ещё раз.</value></data>

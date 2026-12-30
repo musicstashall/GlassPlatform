@@ -209,7 +209,7 @@ public sealed partial class MainWindow : Window
     private void ShowSettingsDialog()
     {
         SettingsPanel.RefreshFromRegistry();
-        SettingsPanel.SetProbeHotkeyRegistered(_probe.HotkeyRegistered);
+        SettingsPanel.SetProbeHotkeyRegistered(_probe.HotkeyRegistered, HudToggle.IsChecked == true);
         SettingsDialogHost.Visibility = Visibility.Visible;
         SettingsDialogPrimaryButton.Focus(FocusState.Programmatic);
     }
