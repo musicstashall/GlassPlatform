@@ -15,10 +15,10 @@ its patch-authoring UI is not complete: the library/editor commands and the
 - **Window placement and settings** — Studio settings live in
   `HKCU\Software\StanislavKa\GlassPlatform\GlassUIStudio`. The settings dialog
   provides language, theme, backdrop, busy-overlay, project-file association and
-  probe-hotkey options. Like the GlassSettings dialogs it takes its height from
-  the body (the only ceiling is the room in the window), and its pages sit under
-  the studio's own tab strip with a shared measured height, so switching tabs
-  never resizes it.
+  probe-hotkey options. Its width keeps the GlassSettings range and its height is
+  the room the window gives, so the dialog is pulled to the available height and
+  the body scrolls whatever does not fit; its pages sit under the studio's own tab
+  strip, so switching tabs never resizes it.
   Window placement is restored on the next launch; off-screen rectangles are
   ignored.
 - **Projects in the ribbon** — **Open** is a split section: the button opens the

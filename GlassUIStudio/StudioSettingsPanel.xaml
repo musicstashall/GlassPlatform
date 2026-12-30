@@ -21,9 +21,9 @@
     <!--
         Панель настроек студии: полоса вкладок — настоящий TabView, как в студии
         (ThreadTabHost), контент страниц живёт отдельно от TabView и
-        переключается видимостью. Высоты у страниц в разметке нет: она считается
-        по самой высокой странице (RefreshPageHeight), поэтому пустая страница не
-        поджимает диалог, а размеры не зашиты числами.
+        переключается видимостью. Высоту панели никто не задаёт: её диктует
+        видимая страница, а высоту диалога — доступное место главного окна, поэтому
+        длинная страница прокручивается телом, а пустая ничего не поджимает.
     -->
     <Grid x:Name="SettingsPanelRoot" MinWidth="580">
         <Grid.RowDefinitions>
@@ -43,7 +43,7 @@
                 <Grid />
             </TabViewItem>
         </TabView>
-        <Grid x:Name="SettingsPageHost" Grid.Row="1" SizeChanged="SettingsPageHost_SizeChanged">
+        <Grid x:Name="SettingsPageHost" Grid.Row="1">
             <Grid x:Name="GeneralPage" VerticalAlignment="Top" ColumnSpacing="12" Margin="0,8,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="2*" />

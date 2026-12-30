@@ -17,9 +17,10 @@ public sealed partial class MainWindow : Window
     // Дублирующий комбобокс темы в шапке: программные выборы идут под этим guard.
     private bool _syncingThemeCombo;
 
-    // Отступ диалога настроек от краёв окна: высота диалога считается по
-    // содержимому, поэтому её потолок — место в окне минус этот отступ.
+    // Отступ диалога настроек от краёв окна и нижняя граница высоты (на случай
+    // крошечного окна: диалог не схлопывается в полоску).
     private const double DialogEdgeMargin = 20;
+    private const double DialogMinHeight = 280;
 
     // Подписка на события панели — один раз из конструктора главного окна.
     private void WireSettingsPanel()
@@ -212,6 +213,9 @@ public sealed partial class MainWindow : Window
 
     private void ShowSettingsDialog()
     {
+        // Высоту ставим до показа: при первом открытии SizeChanged придёт уже
+        // после раскладки, и без этого диалог мигнул бы высотой по содержимому.
+        ApplySettingsDialogHeight();
         SettingsPanel.RefreshFromRegistry();
         SettingsPanel.SetProbeHotkeyRegistered(_probe.HotkeyRegistered, HudToggle.IsChecked == true);
         SettingsDialogHost.Visibility = Visibility.Visible;
@@ -228,22 +232,35 @@ public sealed partial class MainWindow : Window
 
     private void SettingsDialogClose_Click(object sender, RoutedEventArgs e) => HideSettingsDialog();
 
-    // Высота диалога — по содержимому (как у диалогов GlassSettings), поэтому
-    // единственное ограничение — доступное место: effectiveMaxHeight там же
-    // считается как min(запрошенный потолок, место в контейнере). Своего
-    // потолка у диалога нет, за края окна он не выходит, а лишнее тело
-    // прокручивает своим ScrollViewer.
+    // Высота диалога — это доступная высота главного окна минус отступ от краёв:
+    // диалог вытягивается на всё место, которое ему даёт окно, и не зависит от
+    // страницы. Ширина остаётся в диапазоне GlassSettings (580..660, см. XAML).
+    // Что не влезло по высоте — прокручивает ScrollViewer тела, поэтому нижняя
+    // карточка всегда достижима, а переключение вкладок не меняет габарит.
+    private void ApplySettingsDialogHeight()
+    {
+        if (SettingsDialogPanel is null)
+            return;
+        var available = SettingsDialogHost.ActualHeight;
+        if (available <= 1)
+            available = RootGrid.ActualHeight;
+        if (available <= 1)
+            return;
+        var height = Math.Max(DialogMinHeight, available - DialogEdgeMargin * 2);
+        if (double.IsNaN(SettingsDialogPanel.Height) ||
+            Math.Abs(SettingsDialogPanel.Height - height) > 0.5)
+        {
+            SettingsDialogPanel.Height = height;
+        }
+    }
+
     private void SettingsDialogHost_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (SettingsDialogPanel is null || e.NewSize.Height <= 0)
-            return;
-        var ceiling = e.NewSize.Height - DialogEdgeMargin * 2;
-        if (ceiling <= 0)
-            return;
-        // MaxHeight по умолчанию PositiveInfinity: разница с потолком от неё
-        // тоже бесконечна, поэтому первая же раскладка ставит потолок.
-        if (Math.Abs(SettingsDialogPanel.MaxHeight - ceiling) > 0.5)
-            SettingsDialogPanel.MaxHeight = ceiling;
+        if (Math.Abs(e.NewSize.Height - e.PreviousSize.Height) > 0.5 ||
+            Math.Abs(e.NewSize.Width - e.PreviousSize.Width) > 0.5)
+        {
+            ApplySettingsDialogHeight();
+        }
     }
 
     // Primary футера: настройки применяются сразу, кнопка только закрывает диалог.

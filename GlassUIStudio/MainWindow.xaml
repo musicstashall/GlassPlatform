@@ -911,12 +911,10 @@
                  BuildHostedDialogChrome): surface без бокового паддинга (только верх из
                  ContentDialogPadding), шапка и тело — с inset 24px, разделитель футера
                  во всю ширину без боковых отступов, полоса кнопок 48+12, кнопки 88px. -->
-            <!-- Ширина — как у диалога настроек GlassSettings (580..660), высота —
-                 по содержимому; своих зашитых размеров у диалога нет. Постоянство
-                 при переключении вкладок даёт панель: высота общей области страниц
-                 считается по самой высокой странице и держится дальше. Потолок
-                 высоты ставится по доступному месту (SettingsDialogHost_SizeChanged),
-                 как effectiveMaxHeight в HostedDialogBoundsHelper GlassSettings. -->
+            <!-- Ширина — диапазон диалога настроек GlassSettings (580..660, берётся
+                 максимум). Высота не зашита: её выставляет окно по доступной высоте
+                 (ApplySettingsDialogHeight), поэтому диалог вытянут на всё место и не
+                 зависит от страницы. Что не влезло — прокручивает ScrollViewer тела. -->
             <Border x:Name="SettingsDialogPanel"
                     HorizontalAlignment="Center" VerticalAlignment="Center"
                     MinWidth="580" MaxWidth="660"
@@ -947,8 +945,10 @@
                     <ScrollViewer Grid.Row="1" Margin="0,8,0,0"
                                   HorizontalScrollBarVisibility="Disabled"
                                   VerticalScrollBarVisibility="Auto">
+                        <!-- Нижний отступ: последняя карточка не должна упираться в
+                             край прокручиваемой области. -->
                         <local:StudioSettingsPanel x:Name="SettingsPanel"
-                                                 Margin="24,0,24,0" HorizontalAlignment="Stretch" />
+                                                 Margin="24,0,24,4" HorizontalAlignment="Stretch" />
                     </ScrollViewer>
                     <StackPanel Grid.Row="2" Spacing="0">
                         <Border Height="1" Margin="0,8,0,0"

@@ -111,10 +111,11 @@ with the reason. Attach the studio log for every `fail`.
 36. Resize the window with long trace rows. Expected: horizontal scrolling works,
     no clipped columns, the striped tree keeps its striping.
 37. Open the settings dialog and switch all three tabs. Expected: the dialog keeps
-    the same rectangle; the hotkey and trace pages, which are almost empty, do not
-    shrink it, and the strip shows one selected tab with no close buttons. Then
-    switch the language to the other one: the dialog may change once, to the new
-    height of the tallest page, and must not change on the following switches.
+    the same rectangle (the height comes from the window, not from the page); the
+    hotkey and trace pages, which are almost empty, do not shrink it, and the strip
+    shows one selected tab with no close buttons. On the general page scroll the
+    body down: the last card must be fully reachable and not cut at the bottom.
+    Resize the window: the dialog follows the new height.
 38. Toggle the project-files switch and read the card. Expected: the card says only
     that project files of the extension open with the studio, the switch reads on
     and off, and the result line appears under the card without moving the dialog.
