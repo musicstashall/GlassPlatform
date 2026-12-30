@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 
 namespace GlassUIStudio;
 
@@ -86,7 +87,8 @@ public sealed partial class MainWindow
         if (!IsCustomMode)
         {
             TraceButton.Content = T("Btn_Trace");
-            TraceButton.IsEnabled = !_autoProbe && !busy;
+            // Этап 4: на офлайн-заглушке (мёртвый HWND) собирать нечего.
+            TraceButton.IsEnabled = !_autoProbe && !busy && !_selectedOffline;
         }
         else if (_traceClient.IsCustomActive)
         {
@@ -96,7 +98,7 @@ public sealed partial class MainWindow
         else
         {
             TraceButton.Content = T("Trace_CustomActivate");
-            TraceButton.IsEnabled = !busy && _selected is not null;
+            TraceButton.IsEnabled = !busy && _selected is not null && !_selectedOffline;
         }
         UpdateTraceViewToggles();
         UpdateCustomStatus();
@@ -147,6 +149,8 @@ public sealed partial class MainWindow
     private async Task CustomActivateAsync(WindowElement info)
     {
         _traceAnalysisRunning = true;
+        // Этап 2: прошлая цель недействительна, пока новая не зафиксирована ниже.
+        _customDraftTarget = null;
         UpdateTraceButtonState();
         try
         {
@@ -169,6 +173,18 @@ public sealed partial class MainWindow
             _currentTraceTargetPid = info.ProcessId;
             _currentTraceTargetHwnd = info.Hwnd.ToInt64();
             _currentTraceTargetClass = info.ClassName;
+            // Этап 2: замораживаем цель записи — выбор за время записи может
+            // смениться, а трасса привязана к окну активации.
+            // Этап 5b: привязка — WindowId карты окон, путь — замороженный
+            // отображаемый текст для заголовка трассы.
+            var customId = MapIdForTarget(info);
+            if (customId is null)
+                StudioLog.Warn("custom draft disabled: target is not bound to the window map.");
+            else
+                _customDraftTarget = new DraftTarget(
+                    info.ProcessId, info.ExeName, info.ProcessArch,
+                    info.Hwnd.ToInt64(), info.ClassName,
+                    customId, DisplayPathOrId(customId));
             _customStopNote = "";
             _customStopRequested = false;
             _customMaxRecords = StudioTraceLimit.Load();
@@ -236,6 +252,13 @@ public sealed partial class MainWindow
         await FlushCustomReaderAsync();
         _customReader = null;
         await _traceClient.DeactivateAsync(_unloadProbeAfterTrace);
+        // Этап 2: запись уходит в слот Custom окна активации (молча заменяет
+        // старую). Пустую запись не сохраняем — она не должна затирать трассу.
+        if (_customDraftTarget is not null)
+        {
+            var entries = _threadTraces.SelectMany(t => t.Entries).ToList();
+            await SaveCustomTraceAsync(entries, _customAnchor ?? TraceLogTimeAnchor.Capture());
+        }
     }
 
     // ── Запись (включается активацией, выключается деактивацией) ────────────
@@ -579,28 +602,98 @@ public sealed partial class MainWindow
     {
         ClearTraceThreads();
         ClearTraceStore();
+        // Этап 4: сессия сброшена — выбора нет, офлайн-флаг тоже.
+        _selectedOffline = false;
+        // Якорь принадлежит содержимому: новая цель/сбор — новый якорь
+        // (иначе построение подхватило бы чужое время через ??=).
+        _traceLogTimeAnchor = null;
         _flatBuiltVersion = _traceVersion;
         _treeBuiltVersion = -1;
     }
 
-    // Уведомления: карточка в средней части полосы под заголовком (как уведомления
-    // GlassSettings по цвету: критично — красная подложка, без зеркального положения).
+    // Уведомления: popup-карточка поверх окна (NoticePopupHost, ширина 500;
+    // цвета — как уведомления GlassSettings: критично — красная подложка).
+    // Появление — выездом сверху вниз (сдвиг + проявление 260 мс); скрытие —
+    // симметрично вверх с затуханием (180 мс). Повторный показ поверх видимой
+    // карточки только меняет текст. Раскадровки останавливают друг друга,
+    // чтобы быстрые пары событий не оставляли карточку в полусостоянии.
+    private Storyboard? _noticeShowBoard;
+    private Storyboard? _noticeHideBoard;
+    // Начальный сдвиг выезда: карточка ~90 px высотой, запас — за верхний край.
+    private const double NoticeSlideFromY = -112;
+
     private void ShowTraceNotice(string title, string body)
     {
-        if (TraceNoticeCard is null)
+        if (TraceNoticeCard is null || TraceNoticeSlide is null)
             return;
         TraceNoticeCard.Background = NoticeBrush("SystemFillColorCriticalBackgroundBrush");
         TraceNoticeIcon.Glyph = "\uE783";
         TraceNoticeIcon.Foreground = NoticeBrush("SystemFillColorCriticalBrush");
         TraceNoticeTitle.Text = title;
         TraceNoticeBody.Text = body;
+        if (TraceNoticeCard.Visibility == Visibility.Visible)
+            return;
+        _noticeHideBoard?.Stop();
         TraceNoticeCard.Visibility = Visibility.Visible;
+        _noticeShowBoard?.Stop();
+        var board = new Storyboard();
+        var slide = new DoubleAnimation
+        {
+            From = NoticeSlideFromY,
+            To = 0,
+            Duration = TimeSpan.FromMilliseconds(260),
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+        };
+        Storyboard.SetTarget(slide, TraceNoticeSlide);
+        Storyboard.SetTargetProperty(slide, "Y");
+        var fade = new DoubleAnimation
+        {
+            From = 0,
+            To = 1,
+            Duration = TimeSpan.FromMilliseconds(260),
+        };
+        Storyboard.SetTarget(fade, TraceNoticeCard);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        board.Children.Add(slide);
+        board.Children.Add(fade);
+        _noticeShowBoard = board;
+        board.Begin();
     }
 
     private void HideTraceNotice()
     {
-        if (TraceNoticeCard is not null)
-            TraceNoticeCard.Visibility = Visibility.Collapsed;
+        if (TraceNoticeCard is null || TraceNoticeSlide is null ||
+            TraceNoticeCard.Visibility != Visibility.Visible)
+            return;
+        _noticeShowBoard?.Stop();
+        _noticeHideBoard?.Stop();
+        var board = new Storyboard();
+        var slide = new DoubleAnimation
+        {
+            From = 0,
+            To = NoticeSlideFromY,
+            Duration = TimeSpan.FromMilliseconds(180),
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn },
+        };
+        Storyboard.SetTarget(slide, TraceNoticeSlide);
+        Storyboard.SetTargetProperty(slide, "Y");
+        var fade = new DoubleAnimation
+        {
+            From = 1,
+            To = 0,
+            Duration = TimeSpan.FromMilliseconds(180),
+        };
+        Storyboard.SetTarget(fade, TraceNoticeCard);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        board.Children.Add(slide);
+        board.Children.Add(fade);
+        _noticeHideBoard = board;
+        board.Completed += (s, e) =>
+        {
+            if (ReferenceEquals(_noticeHideBoard, board))
+                TraceNoticeCard.Visibility = Visibility.Collapsed;
+        };
+        board.Begin();
     }
 
     private void TraceNoticeClose_Click(object sender, RoutedEventArgs e) => HideTraceNotice();
@@ -659,12 +752,14 @@ public sealed partial class MainWindow
     // Плоский список для уже собранной трассы (после записи или для
     // автоматической трассы). Строки готовятся на рабочем потоке, а добавляются
     // пакетами на UI с отдачей кадров — шторка с бубликом продолжает крутиться.
-    private async Task RebuildFlatRowsAsync()
+    private async Task RebuildFlatRowsAsync(TraceLogTimeAnchor? timeAnchor = null)
     {
         // Вкладки должны быть привязаны до добавления потоков: иначе выбор
         // вкладки теряется, и список остаётся пустым.
         BindFlatTabs();
-        var anchor = TraceLogTimeAnchor.Capture();
+        // Снапшот из черновика (этап 3) передаёт свой якорь, чтобы время
+        // совпало с исходным сбором; свежие построения — как раньше.
+        var anchor = timeAnchor ?? TraceLogTimeAnchor.Capture();
         var traces = _threadTraces.ToList();
         var rows = await Task.Run(() =>
         {

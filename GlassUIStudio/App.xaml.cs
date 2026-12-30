@@ -59,6 +59,19 @@ public partial class App : Application
             _window.Activate();
             StudioLog.Info("main window activated");
             StudioLog.Info("build stamp: probe-guards eb08333");
+            // Stage 5 test enabler (full association + single-instance
+            // routing is stage 7): GlassUIStudio.exe <file.glassproj>
+            // opens the project at launch.
+            if (commandLine.Length >= 2 &&
+                commandLine[1].EndsWith(
+                    GlassUIStudio.Services.Project.StudioProjectFormat.Extension,
+                    StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(commandLine[1]) &&
+                _window is MainWindow studio)
+            {
+                StudioLog.Info("opening project from command line: " + commandLine[1]);
+                studio.OpenProjectFile(Path.GetFullPath(commandLine[1]));
+            }
         }
         catch (Exception ex)
         {

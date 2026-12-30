@@ -1327,6 +1327,9 @@ public sealed partial class MainWindow : Window
         // открыться перед глазами, а не под чужим окном.
         if (activateStudioBeforeAnalysis)
             ActivateStudioWindowBeforeAnalysis();
+        // Свежий сбор — свежий якорь: построение ниже захватывает новый,
+        // а не подхватывает якорь ранее загруженного снапшота (этап 3).
+        _traceLogTimeAnchor = null;
         ReplaceTraceStore(raw);
         // Дерево строится только при виде «дерево»; при виде «список» оно строится
         // при переключении (SetTraceViewAsync), когда версия трассы отличается.
@@ -1336,11 +1339,14 @@ public sealed partial class MainWindow : Window
 
     // Дерево: каждый поток строится из своей трассы (без общего снимка).
     // Вызывается только при переключении на дерево или после автоматического разбора.
-    private async Task BuildTreeFromTracesAsync(IProgress<double>? progress = null)
+    private async Task BuildTreeFromTracesAsync(IProgress<double>? progress = null,
+        TraceLogTimeAnchor? timeAnchor = null)
     {
         // Capture the layout values and one wall-clock/uptime anchor on the UI
         // thread, then build the complete plain projection away from UI.
-        _traceLogTimeAnchor = TraceLogTimeAnchor.Capture();
+        // A stored snapshot (stage 3) passes its own anchor so the time
+        // column matches the original capture; fresh collects capture anew.
+        _traceLogTimeAnchor = timeAnchor ?? TraceLogTimeAnchor.Capture();
         var options = CurrentTraceLogBuildOptions();
         SetTraceAnalysisProgress(80);
         var traces = _threadTraces.ToList();

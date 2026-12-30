@@ -170,6 +170,16 @@
   <data name="Trace_ViewFlat" xml:space="preserve"><value>Flat</value></data>
   <data name="Trace_ViewTree" xml:space="preserve"><value>Tree</value></data>
   <data name="Trace_ViewRebuilding" xml:space="preserve"><value>Rebuilding view…</value></data>
+  <data name="Trace_NodeDeleteTrace" xml:space="preserve"><value>Delete this trace</value></data>
+  <data name="Trace_NodeDeleteAll" xml:space="preserve"><value>Delete all traces of this node</value></data>
+  <data name="Status_OfflineNodeTrace" xml:space="preserve"><value>The window is gone — showing the stored trace.</value></data>
+  <data name="Project_ForeignTargetTitle" xml:space="preserve"><value>Target is outside the project</value></data>
+  <data name="Project_ForeignTargetBody" xml:space="preserve"><value>Project “{0}” targets {1}; capturing {2} is blocked.</value></data>
+  <data name="Project_OpenedFormat" xml:space="preserve"><value>Project “{0}” opened ({1} traces).</value></data>
+  <data name="Project_OpenFailed" xml:space="preserve"><value>Project open failed: {0}</value></data>
+  <data name="Project_NothingToSave" xml:space="preserve"><value>Nothing to save: capture a window first.</value></data>
+  <data name="Project_SavedFormat" xml:space="preserve"><value>Project saved to {0}.</value></data>
+  <data name="Project_SaveFailed" xml:space="preserve"><value>Project save failed: {0}</value></data>
   <data name="Trace_CustomActivate" xml:space="preserve"><value>Activate probe</value></data>
   <data name="Trace_CustomDeactivate" xml:space="preserve"><value>Deactivate probe</value></data>
   <data name="Trace_CaptureStatusActive" xml:space="preserve"><value>Probe active · records: {0}</value></data>

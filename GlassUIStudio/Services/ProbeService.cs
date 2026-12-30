@@ -53,8 +53,25 @@ public sealed class ProbeService : IDisposable
     private bool _cursorReplaced;
     private CursorMode _cursorMode = CursorMode.None;
     private IntPtr _mismatchHwnd;
+    // Отклонение чужого процесса в режиме проекта (этап 5): окно под
+    // курсором, уже показанное через TargetRejectedChanged, и кэш
+    // результата фильтра для него (валидируется IsWindow от повтора HWND).
+    private IntPtr _rejectedHwnd;
+    private IntPtr _filterHwnd;
+    private bool _filterAllowed = true;
     private IntPtr _mouseHook;
     private IntPtr _keyboardHook;
+    // Watchdog саможивучести хуков: Windows начиная с 7 silently снимает
+    // LL-хук, чей колбэк не уложился в LowLevelHooksTimeout, оставляя
+    // протухший ненулевой хендл. Оверлейный таймер от хука не зависит,
+    // поэтому движение курсора без событий хука доказывает его смерть.
+    private long _lastHookEventTick;
+    private NativeMethods.POINT _lastPollCursor = new() { X = int.MinValue, Y = int.MinValue };
+    private long _hookGraceUntil;
+    private int _hookReinstalls;
+    private const int HookWatchdogGraceMs = 2000;
+    private const int HookWatchdogSilenceMs = 1000;
+    private const int HookWatchdogMaxReinstalls = 3;
     private bool _classRegistered;
     private bool _hotkeyRegistered;
     private ProbeState _state = ProbeState.Idle;
@@ -93,6 +110,11 @@ public sealed class ProbeService : IDisposable
     public event Action? Cancelled;
     public event Action<string>? Faulted;
     public event Action<WindowElement?>? ArchMismatchChanged;
+    // Этап 5: в режиме проекта фильтр отклоняет чужие процессы при наведении
+    // (жёлтый InfoBar в UI) и запрещает захват (HitTestTarget).
+    // В свободном режиме null — разрешено всё, поведение без изменений.
+    public event Action<WindowElement?>? TargetRejectedChanged;
+    public Func<string, bool>? ExeFilter { get; set; }
     // Горячая клавиша перерегистрирована (или не удалось): UI обновляет тексты.
     public event Action? HotkeyChanged;
 
@@ -487,16 +509,19 @@ public sealed class ProbeService : IDisposable
         _locked = null;
         _lastHoverHwnd = IntPtr.Zero;
         _mismatchHwnd = IntPtr.Zero;
+        _rejectedHwnd = IntPtr.Zero;
+        _filterHwnd = IntPtr.Zero;
         _suppressLeftUp = false;
         _dragging = false;
         _hudPressed = false;
         _staticHwnd = IntPtr.Zero;
+        _hookReinstalls = 0;
         StudioLog.Info("state Idle -> Aim");
         _mouseMoveBlocked = false; // в Aim движение не блокируется никогда
         HideFrame();
         if (_hud != IntPtr.Zero)
             NativeMethods.ShowWindow(_hud, NativeMethods.SW_HIDE);
-        InstallHooks();
+        ReinstallHooks();
         ApplyProbeCursor();
         _lastHookPollPoint = new NativeMethods.POINT { X = int.MinValue, Y = int.MinValue };
         var timerId = NativeMethods.SetTimer(_hidden, PollTimerId, 35, IntPtr.Zero);
@@ -519,6 +544,7 @@ public sealed class ProbeService : IDisposable
         _dragging = false;
         _hudPressed = false;
         ClearMismatch();
+        ClearTargetRejection();
         RestoreProbeCursor();
         UninstallMouseHook();
         if (_hidden != IntPtr.Zero)
@@ -543,6 +569,7 @@ public sealed class ProbeService : IDisposable
         if (_state != ProbeState.Interact)
             return;
         _state = ProbeState.Aim;
+        _hookReinstalls = 0;
         StudioLog.Info("state Interact -> Aim");
         _hover = null;
         _lastHoverHwnd = IntPtr.Zero;
@@ -551,7 +578,7 @@ public sealed class ProbeService : IDisposable
         _hudPressed = false;
         if (_hud != IntPtr.Zero)
             NativeMethods.ShowWindow(_hud, NativeMethods.SW_HIDE);
-        InstallHooks();
+        ReinstallHooks();
         ApplyProbeCursor();
         _lastHookPollPoint = new NativeMethods.POINT { X = int.MinValue, Y = int.MinValue };
         var timerId = NativeMethods.SetTimer(_hidden, PollTimerId, 35, IntPtr.Zero);
@@ -695,6 +722,7 @@ public sealed class ProbeService : IDisposable
         _dragging = false;
         _hudPressed = false;
         ClearMismatch();
+        ClearTargetRejection();
         if (_hudPressed)
         {
             _hudPressed = false;
@@ -770,12 +798,40 @@ public sealed class ProbeService : IDisposable
             NativeMethods.SetTimer(_hidden, PollTimerId, 60, IntPtr.Zero);
     }
 
+    // Watchdog мёртвых хуков (поток оверлея, вызывается таймером 35 мс
+    // независимо от хука): курсор движется, а событий от мышиного хука
+    // нет дольше HookWatchdogSilenceMs — Windows silently сняла хук по
+    // LowLevelHooksTimeout. Переустанавливаем оба хука (клавиатурный
+    // умирает от того же клинча) и рапортуем в лог.
+    private void WatchHookLiveness(NativeMethods.POINT cursor)
+    {
+        var now = Environment.TickCount64;
+        if (cursor.X == _lastPollCursor.X && cursor.Y == _lastPollCursor.Y)
+            return;
+        _lastPollCursor = cursor;
+        if (now < _hookGraceUntil)
+            return;
+        if (now - _lastHookEventTick < HookWatchdogSilenceMs)
+            return;
+        if (_hookReinstalls >= HookWatchdogMaxReinstalls)
+        {
+            StudioLog.Error("aim hooks dead and reinstall limit reached: low-level hooks fail system-wide");
+            _hookGraceUntil = now + 10000;
+            return;
+        }
+        _hookReinstalls++;
+        StudioLog.Warn($"aim mouse hook silent {now - _lastHookEventTick} ms while cursor moves, " +
+            $"reinstalling hooks (attempt {_hookReinstalls})");
+        ReinstallHooks();
+    }
+
     private void PollArmed()
     {
         if (_state != ProbeState.Aim)
             return;
         if (!NativeMethods.GetCursorPos(out var cursor))
             return;
+        WatchHookLiveness(cursor);
         var candidate = HitTestCandidate(cursor);
         if (candidate != IntPtr.Zero && !WindowProbe.MatchesStudioArch(candidate))
         {
@@ -801,6 +857,34 @@ public sealed class ProbeService : IDisposable
             }
             return;
         }
+        if (candidate != IntPtr.Zero && !IsTargetAllowed(candidate))
+        {
+            // Чужой процесс в режиме проекта: то же «запрещающее»
+            // обращение, но рапорт через TargetRejectedChanged (UI
+            // показывает жёлтый InfoBar). Проверка несовпадения битности
+            // выше остаётся первой.
+            _dwellRootHwnd = IntPtr.Zero;
+            _dwellActivated = false;
+            ApplyForbiddenCursor();
+            if (_hover is not null)
+            {
+                _hover = null;
+                _lastHoverHwnd = IntPtr.Zero;
+                HideFrame();
+                PostToUi(() => HoverChanged?.Invoke(null));
+            }
+            if (_rejectedHwnd != candidate)
+            {
+                _rejectedHwnd = candidate;
+                var rejectedInfo = WindowProbe.Describe(candidate);
+                StudioLog.Warn(
+                    $"project target rejected: exe={rejectedInfo.ExeName} arch={rejectedInfo.ProcessArch} " +
+                    $"hwnd=0x{rejectedInfo.Hwnd.ToInt64():X}");
+                PostToUi(() => TargetRejectedChanged?.Invoke(rejectedInfo));
+            }
+            return;
+        }
+        ClearTargetRejection();
 
         ClearMismatch();
         ApplyProbeCursor();
@@ -882,6 +966,37 @@ public sealed class ProbeService : IDisposable
             return;
         _mismatchHwnd = IntPtr.Zero;
         PostToUi(() => ArchMismatchChanged?.Invoke(null));
+    }
+
+    private void ClearTargetRejection()
+    {
+        if (_rejectedHwnd == IntPtr.Zero)
+            return;
+        _rejectedHwnd = IntPtr.Zero;
+        _filterHwnd = IntPtr.Zero;
+        PostToUi(() => TargetRejectedChanged?.Invoke(null));
+    }
+
+    // Этап 5: фильтр цели проекта. null = свободный режим, разрешено всё.
+    // Результат кэшируется по HWND с проверкой IsWindow от повтора дескриптора.
+    public void ClearTargetFilter()
+    {
+        ExeFilter = null;
+        ClearTargetRejection();
+    }
+
+    private bool IsTargetAllowed(IntPtr hwnd)
+    {
+        var filter = ExeFilter;
+        if (filter is null)
+            return true;
+        if (hwnd == _filterHwnd && NativeMethods.IsWindow(hwnd))
+            return _filterAllowed;
+        NativeMethods.GetWindowThreadProcessId(hwnd, out var pid);
+        var allowed = filter(WindowProbe.ProcessExeOf(pid));
+        _filterHwnd = hwnd;
+        _filterAllowed = allowed;
+        return allowed;
     }
 
     private void TrackFrame()
@@ -1121,11 +1236,15 @@ public sealed class ProbeService : IDisposable
     {
         if (WindowProbe.IsOwnWindow(hwnd) || !NativeMethods.IsWindowVisible(hwnd))
             return IntPtr.Zero;
-        // Рабочий стол не исследуется: ни само окно иконок, ни его потомки.
+        // Рабочий стол не исследуется: окно иконок и всё его поддерево.
+        // Критерий — предок-оболочка (Progman/WorkerW), а НЕ класс окна:
+        // SysListView32/SysHeader32 в обычных окнах — легитимные цели
+        // (список и шапка цели!), их нельзя отбрасывать по классу, иначе
+        // прицел берёт только root-окно, а клики уходят в цель.
         for (var w = hwnd; w != IntPtr.Zero; w = NativeMethods.GetParent(w))
         {
             var cls = WindowProbe.ClassNameOf(w);
-            if (cls is "SysListView32" or "Progman" or "WorkerW")
+            if (cls is "Progman" or "WorkerW")
                 return IntPtr.Zero;
         }
         return hwnd;
@@ -1139,6 +1258,9 @@ public sealed class ProbeService : IDisposable
         // резолвит его через GetGUIThreadInfo().hwndMenuOwner).
         // Bitness guard: x64 Studio works only with x64 targets, x86 only with x86.
         if (hwnd != IntPtr.Zero && !WindowProbe.MatchesStudioArch(hwnd))
+            return IntPtr.Zero;
+        // Этап 5: в режиме проекта захват чужого процесса запрещён.
+        if (hwnd != IntPtr.Zero && !IsTargetAllowed(hwnd))
             return IntPtr.Zero;
         return hwnd;
     }
@@ -1163,6 +1285,20 @@ public sealed class ProbeService : IDisposable
             StudioLog.Info($"keyboard hook installed={_keyboardHook != IntPtr.Zero} handle=0x{_keyboardHook.ToInt64():X}");
         }
         InstallMouseHook();
+    }
+
+    // Принудительная переустановка: сносит хендлы, которые Windows могла
+    // silently снять по таймауту (guard Install* протухший ненулевой хендл
+    // пропускает и переустановки не происходит — Aim остаётся с мёртвыми
+    // хуками: клики проходят в цель, ESC глух). Вызывается при каждом
+    // входе в Aim и из watchdog, всё на потоке оверлея.
+    private void ReinstallHooks()
+    {
+        UninstallHooks();
+        InstallHooks();
+        _lastHookEventTick = Environment.TickCount64;
+        _lastPollCursor = new NativeMethods.POINT { X = int.MinValue, Y = int.MinValue };
+        _hookGraceUntil = Environment.TickCount64 + HookWatchdogGraceMs;
     }
 
     // Включение/выключение блокировки движения (overlay-поток): хук мыши
@@ -1229,6 +1365,9 @@ public sealed class ProbeService : IDisposable
 
     private IntPtr MouseHookCallbackCore(int nCode, IntPtr wParam, IntPtr lParam)
     {
+        // Heartbeat для watchdog: хук вызвался — значит, жив (Windows
+        // silently снимает просроченные хуки, см. WatchHookLiveness).
+        _lastHookEventTick = Environment.TickCount64;
         if (nCode < 0)
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         var msg = (uint)wParam.ToInt64();
@@ -1269,7 +1408,14 @@ public sealed class ProbeService : IDisposable
         if (msg == NativeMethods.WM_LBUTTONDOWN)
         {
             if (_dragging || HitTestTarget(info.pt) == IntPtr.Zero)
+            {
+                // Клик в Aim, ушедший мимо захвата в целевое окно: рапортуем
+                // в лог, иначе выглядит как «хук пропускает клик». Причины:
+                // чужое окно (своё/десктоп/отклонено проектом/битность).
+                if (!_dragging)
+                    StudioLog.Info($"aim click passed through: no capture target at ({info.pt.X},{info.pt.Y})");
                 return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+            }
             // Этап 3: перетаскивание прицела — нажатие только начинает жест,
             // захват происходит при отпускании в точке отпускания.
             _dragging = true;

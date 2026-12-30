@@ -217,6 +217,9 @@ public sealed partial class MainWindow : Window
             try
             {
                 await RefreshTraceLog(corrected.Raw, activateStudioBeforeAnalysis: true);
+                // Этап 2: исправленная трасса того же запуска — перезаписываем
+                // черновик, сохранённый при сборе (поколение уже проверено выше).
+                await ResaveCorrectedDraftAsync(corrected.Raw);
             }
             catch (Exception ex)
             {
@@ -293,6 +296,12 @@ public sealed partial class MainWindow : Window
                 // именно для этого поколения.
                 _activeProbeGeneration = _traceClient.CurrentTraceGeneration;
             }
+
+            // Этап 2: черновик свободного анализа — молча заменяет трассу
+            // того же режима для этого окна. Сбой не ломает видимую трассу.
+            await SaveCollectedTraceAsync(
+                info, _traceStimulusMode, platformPresent ? "session" : "probe",
+                raw, TraceLogTimeAnchor.Capture());
 
             // Сбор завершён, курсор зонда освобождён (мышь разблокирована
             // внутри ProbeTraceClient): студия в foreground сразу, не

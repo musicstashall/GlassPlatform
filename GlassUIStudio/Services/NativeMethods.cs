@@ -257,6 +257,10 @@ public static class NativeMethods
     [DllImport("user32.dll")]
     public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
 
+    // Control identifier for the tree snapshot (stage 2 project drafts).
+    [DllImport("user32.dll")]
+    public static extern int GetDlgCtrlID(IntPtr hwnd);
+
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
 
@@ -670,6 +674,58 @@ public static class NativeMethods
 
     [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool GetSaveFileNameW(ref OPENFILENAMEW ofn);
+
+    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool GetOpenFileNameW(ref OPENFILENAMEW ofn);
+
+    public const uint OFN_FILEMUSTEXIST = 0x0001000;
+
+    // Классический диалог открытия Win32 (comdlg32): зеркало
+    // TryGetSaveFileName. Начальный каталог задаётся отдельно
+    // (lpstrInitialDir), имя файла изначально пустое. False — отмена
+    // (extendedError == 0) или ошибка.
+    public static bool TryGetOpenFileName(IntPtr owner, string title, string initialDir,
+        string filter, out string path, out uint extendedError)
+    {
+        path = "";
+        extendedError = 0;
+        const int maxFileChars = 32768;
+        var fileBytes = new byte[maxFileChars * 2];
+        var fileHandle = GCHandle.Alloc(fileBytes, GCHandleType.Pinned);
+        var filterPtr = Marshal.StringToHGlobalUni(filter);
+        var titlePtr = Marshal.StringToHGlobalUni(title);
+        var dirPtr = Marshal.StringToHGlobalUni(initialDir);
+        try
+        {
+            var filePtr = fileHandle.AddrOfPinnedObject();
+            var ofn = new OPENFILENAMEW
+            {
+                lStructSize = (uint)Marshal.SizeOf<OPENFILENAMEW>(),
+                hwndOwner = owner,
+                lpstrFilter = filterPtr,
+                nFilterIndex = 1,
+                lpstrFile = filePtr,
+                nMaxFile = maxFileChars,
+                lpstrInitialDir = dirPtr,
+                lpstrTitle = titlePtr,
+                Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY,
+            };
+            if (!GetOpenFileNameW(ref ofn))
+            {
+                extendedError = CommDlgExtendedError();
+                return false;
+            }
+            path = Marshal.PtrToStringUni(filePtr) ?? "";
+            return true;
+        }
+        finally
+        {
+            fileHandle.Free();
+            Marshal.FreeHGlobal(filterPtr);
+            Marshal.FreeHGlobal(titlePtr);
+            Marshal.FreeHGlobal(dirPtr);
+        }
+    }
 
     [DllImport("comdlg32.dll", SetLastError = true)]
     public static extern uint CommDlgExtendedError();
