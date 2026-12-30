@@ -442,16 +442,6 @@ public sealed partial class MainWindow : Window
     }
 
     // ── Window tree ──────────────────────────────────────────────────────────
-    // Ховер прицела: только цепочка предков до корня (дёшево, на каждое движение).
-    private void ShowAncestorChain(WindowElement info)
-    {
-        StopCaptureAvailabilityMonitoring();
-        var chainRoot = WindowProbe.BuildAncestorChain(info.Hwnd);
-        _treeRoot = chainRoot;
-        ComputeNodeGlyphs(chainRoot);
-        ApplyTree(chainRoot, info.Hwnd, WindowNode.HoverHighlightBrush);
-    }
-
     private void ApplyTree(WindowNode root, IntPtr selectedHwnd, Brush highlightBrush)
     {
         // Перестроение дерева не должно быть видно: свёртываем TreeView на
@@ -708,7 +698,11 @@ public sealed partial class MainWindow : Window
                 !(depth > 0 && !onPath && _treeFilter.Length == 0 && SubtreeHasHidden(node)),
         };
         target.Add(treeNode);
-        _treeNodes[node.Hwnd] = treeNode;
+        // Этап 5: узлы офлайн-снимка проекта делят Hwnd zero — в реестр
+        // их не заносим, иначе ключи столкнутся (центровка по ним тихо
+        // пропускается, выбор идёт через модель).
+        if (node.Hwnd != IntPtr.Zero)
+            _treeNodes[node.Hwnd] = treeNode;
         foreach (var child in node.Children)
             AddTreeNodes(treeNode.Children, child, selected, depth + 1, highlightBrush,
                 inVisibleProjection && treeNode.IsExpanded);
@@ -1050,35 +1044,57 @@ public sealed partial class MainWindow : Window
     // глаз определяется геометрией кнопки под курсором.
     private void OnTreeViewPointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is not TreeView treeView || FindEyeButtonAtPoint(treeView, e, out var eyeButton) is null)
-            return; // обычный клик по строке — выбор через ItemInvoked
-        StudioLog.Info("tree eye: pressed");
-        var node = ResolveEyeNode(eyeButton);
-        if (node is null)
+        if (sender is not TreeView treeView)
+            return;
+        if (FindTemplateButtonAtPoint(treeView, e, "EyeButton", out var eyeButton) is not null)
         {
-            StudioLog.Warn("tree eye: node unresolved");
+            StudioLog.Info("tree eye: pressed");
+            var eyeNode = ResolveEyeNode(eyeButton);
+            if (eyeNode is null)
+            {
+                StudioLog.Warn("tree eye: node unresolved");
+                return;
+            }
+            if (eyeNode.EyeBlocked)
+            {
+                StudioLog.Info($"tree eye blocked (parent hidden) hwnd=0x{eyeNode.Hwnd.ToInt64():X}");
+                return;
+            }
+            e.Handled = true; // не превращать клик по глазу в выбор узла
+            ToggleEyeVisibility(eyeNode);
             return;
         }
-        if (node.EyeBlocked)
+        // Этап 4: шеврон трасс узла — открывает flyout режимов, выбор не меняется.
+        if (FindTemplateButtonAtPoint(treeView, e, "NodeTraceButton", out var traceButton) is not null &&
+            traceButton is not null)
         {
-            StudioLog.Info($"tree eye blocked (parent hidden) hwnd=0x{node.Hwnd.ToInt64():X}");
+            var traceNode = ResolveEyeNode(traceButton);
+            if (traceNode is null)
+            {
+                StudioLog.Warn("tree traces: node unresolved");
+                return;
+            }
+            e.Handled = true;
+            StudioLog.Info("tree traces: flyout opened");
+            OpenNodeTraceFlyout(traceNode, traceButton);
             return;
         }
-        e.Handled = true; // не превращать клик по глазу в выбор узла
-        ToggleEyeVisibility(node);
+        // обычный клик по строке — выбор через ItemInvoked
     }
 
-    // Над глазом — курсор «палец» (как над HUD), над строкой — стрелка.
+    // Над глазом и шевроном трасс — курсор «палец» (как над HUD), над строкой — стрелка.
     private void OnTreeViewPointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         if (sender is not TreeView treeView)
             return;
-        var overEye = FindEyeButtonAtPoint(treeView, e, out var eyeButton) is not null &&
+        var overEye = FindTemplateButtonAtPoint(treeView, e, "EyeButton", out var eyeButton) is not null &&
             ResolveEyeNode(eyeButton)?.EyeBlocked != true;
-        if (overEye == _eyeHover)
+        var overButton = overEye ||
+            FindTemplateButtonAtPoint(treeView, e, "NodeTraceButton", out _) is not null;
+        if (overButton == _eyeHover)
             return;
-        _eyeHover = overEye;
-        SetProtectedCursor(treeView, overEye ? CursorHand : CursorArrow);
+        _eyeHover = overButton;
+        SetProtectedCursor(treeView, overButton ? CursorHand : CursorArrow);
     }
 
     private static WindowNode? ResolveEyeNode(FrameworkElement? eyeButton)
@@ -1099,12 +1115,13 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // Кнопка-глаз под курсором: самый глубокий TreeViewItem, содержащий
-    // точку, затем проверка границ кнопки в координатах TreeView.
-    private static FrameworkElement? FindEyeButtonAtPoint(TreeView treeView,
-        Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, out FrameworkElement? eyeButton)
+    // Кнопка шаблона под курсором (глаз, шеврон трасс): самый глубокий
+    // TreeViewItem, содержащий точку, затем проверка границ кнопки
+    // с заданным именем в координатах TreeView.
+    private static FrameworkElement? FindTemplateButtonAtPoint(TreeView treeView,
+        Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, string buttonName, out FrameworkElement? button)
     {
-        eyeButton = null;
+        button = null;
         var point = e.GetCurrentPoint(treeView).Position;
         TreeViewItem? best = null;
         double bestArea = double.MaxValue;
@@ -1128,11 +1145,11 @@ public sealed partial class MainWindow : Window
         }
         if (best is null)
             return null;
-        var button = FindEyeButton(best);
-        if (button is not null && BoundsContain(button, treeView, point))
+        var found = FindNamedButton(best, buttonName);
+        if (found is not null && BoundsContain(found, treeView, point))
         {
-            eyeButton = button;
-            return button;
+            button = found;
+            return found;
         }
         return null;
     }
@@ -1153,15 +1170,15 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static FrameworkElement? FindEyeButton(DependencyObject root)
+    private static FrameworkElement? FindNamedButton(DependencyObject root, string name)
     {
         var stack = new Stack<DependencyObject>();
         stack.Push(root);
         while (stack.Count > 0)
         {
             var current = stack.Pop();
-            if (current is FrameworkElement { Name: "EyeButton" })
-                return (FrameworkElement)current;
+            if (current is FrameworkElement element && element.Name == name)
+                return element;
             var count = VisualTreeHelper.GetChildrenCount(current);
             for (var i = count - 1; i >= 0; --i)
                 stack.Push(VisualTreeHelper.GetChild(current, i));
@@ -1308,15 +1325,39 @@ public sealed partial class MainWindow : Window
         node ??= WindowTreeView.SelectedNode?.Content as WindowNode;
         if (node is null)
             return;
+        WindowElement info;
         if (!NativeMethods.IsWindow(node.Hwnd))
         {
-            StatusText.Text = T("Status_SnapshotHwndGone");
-            StudioLog.Info($"clicked destroyed snapshot hwnd=0x{node.Hwnd.ToInt64():X} class={node.ClassName}");
-            return;
+            if (!HasStoredDraftTraces(node))
+            {
+                StatusText.Text = T("Status_SnapshotHwndGone");
+                StudioLog.Info($"clicked destroyed snapshot hwnd=0x{node.Hwnd.ToInt64():X} class={node.ClassName}");
+                return;
+            }
+            // Этап 4: офлайн-узел (HWND мёртв, трассы в черновике остались) —
+            // выбор через заглушку без подсветки зонда; сбор на нём запрещён
+            // флагом _selectedOffline, а загрузка сохранённой трассы — как обычно.
+            // Этап 5b: id — из модели (у снимка проекта Hwnd нулевой у всех,
+            // привязка трасс — MapId карты окон).
+            info = DraftElementForNode(node);
+            _selectedOffline = true;
+            StatusText.Text = T("Status_OfflineNodeTrace");
+            StudioLog.Info($"offline node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName}");
+            SelectNodeForEditing(info, node, highlight: false);
+            // Этап 3: выбор узла подменяет вид сохранённой трассой (узел, режим).
+            LoadStoredTraceForNode(info, node);
         }
-        var info = WindowProbe.Describe(node.Hwnd);
-        StudioLog.Info($"tree node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName} style=0x{info.Style:X8}");
-        SelectNodeForEditing(info, node, highlight: true);
+        else
+        {
+            _selectedOffline = false;
+            // Через DraftElementForNode: у свёрнутой цели живая геометрия —
+            // припаркованный (-32000) мусор, подменяется сохранённым снимком.
+            info = DraftElementForNode(node);
+            StudioLog.Info($"tree node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName} style=0x{info.Style:X8}");
+            SelectNodeForEditing(info, node, highlight: true);
+            // Этап 3: выбор узла подменяет вид сохранённой трассой (узел, режим).
+            LoadStoredTraceForNode(info);
+        }
         if (_treeRoot is not null)
         {
             // Цветная рамка узла и центровка, как после захвата.

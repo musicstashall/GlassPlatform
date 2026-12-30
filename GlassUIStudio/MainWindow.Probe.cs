@@ -99,6 +99,9 @@ public sealed partial class MainWindow : Window
         if (_selected is not null)
             UpdateElementCard(_selected);
         UpdateArchWarning();
+        // Этап 5: жёлтая панель проекта тоже переводится на лету.
+        if (ProjectNoticeBar.IsOpen)
+            OnProbeTargetRejected(_lastTargetRejected);
         UpdateApiTreeEmptyState();
         UpdateWindowTreeEmptyState();
         UpdateTraceUiState();
@@ -118,13 +121,34 @@ public sealed partial class MainWindow : Window
         switch (state)
         {
             case ProbeService.ProbeState.Aim:
+                // The hover chain is about to replace _treeRoot: stash the
+                // shown tree so a cancel (Escape) restores it instead of
+                // leaving a chain husk.
+                StashTreeForAim();
                 StatusText.Text = F("Status_AimFormat", ProbeHotkeyText());
                 break;
             case ProbeService.ProbeState.Interact:
                 StatusText.Text = F("Status_InteractFormat", ProbeHotkeyText());
                 break;
+            case ProbeService.ProbeState.Idle:
+                // Deferred: a lock posts Idle immediately before Locked, and
+                // the lock handler clears the stash first — so a deferred
+                // restore only fires for a real cancel. The state re-check
+                // lets a re-armed aim win over a stale restore.
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_probeState == ProbeService.ProbeState.Idle)
+                        TryRestoreStashedTree();
+                });
+                break;
         }
     }
+
+    // Ховер прицела: поколение фоновой сборки целого окна и его корень.
+    // Дерево перестраивается только при смене окна; внутри одного окна
+    // двигается лишь подсветка и выбор (раскрытие веток не теряется).
+    private int _hoverTreeSerial;
+    private IntPtr _hoverRootHwnd;
 
     private void OnProbeHoverChanged(WindowElement? info)
     {
@@ -135,12 +159,62 @@ public sealed partial class MainWindow : Window
             return;
         }
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
-        // Этап 4: при ведении — только цепочка предков (подъём по GetParent);
-        // полное дерево строится один раз после захвата и в фоне.
-        ShowAncestorChain(info);
+        // При ведении показывается всё целое окно со всеми контролами
+        // (корень — тот же, что возьмёт захват), а не цепочка предков.
+        ShowHoverWindowTree(info);
         UpdateElementCard(info);
         SetPathText(BuildPathText(_treeNodes.TryGetValue(info.Hwnd, out var node) && node.Content is WindowNode wn
             ? wn : null));
+    }
+
+    // Целое окно под курсором в фоне, с защитой поколения: ховер уже ушёл
+    // дальше или прицел снят — результат молча отбрасывается. Узлы ховер-
+    // дерева не несут MapId (карту не трогаем) — меток трасс на них нет.
+    private void ShowHoverWindowTree(WindowElement info)
+    {
+        var rootOwner = info.RootOwnerHwnd != IntPtr.Zero ? info.RootOwnerHwnd : info.Hwnd;
+        var root = _treeRoot;
+        if (root is not null && rootOwner == _hoverRootHwnd)
+        {
+            var node = FindNode(root, info.Hwnd);
+            if (node is not null)
+            {
+                SetTreeHighlight(root, node, WindowNode.HoverHighlightBrush);
+                try
+                {
+                    if (_treeNodes.TryGetValue(info.Hwnd, out var treeNode))
+                        WindowTreeView.SelectedNode = treeNode;
+                }
+                catch
+                {
+                    // highlighting does not depend on selection
+                }
+            }
+            return;
+        }
+        var serial = ++_hoverTreeSerial;
+        _hoverRootHwnd = rootOwner;
+        _ = BuildHoverTreeAsync(serial, rootOwner, info.Hwnd, info.ClassName);
+    }
+
+    private async Task BuildHoverTreeAsync(int serial, IntPtr rootOwner, IntPtr selected, string klass)
+    {
+        WindowNode? tree = null;
+        try
+        {
+            tree = await Task.Run(() => WindowProbe.BuildTree(rootOwner, selected));
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("hover tree build failed: " + ex.Message);
+            return;
+        }
+        if (serial != _hoverTreeSerial || _probeState != ProbeService.ProbeState.Aim)
+            return;
+        _treeRoot = tree;
+        ComputeNodeGlyphs(tree);
+        ApplyTree(tree, selected, WindowNode.HoverHighlightBrush);
+        StudioLog.Info($"hover tree: root={tree.ClassName} nodes={CountNodes(tree)}");
     }
 
     private async void OnProbeLocked(WindowElement info)
@@ -162,6 +236,15 @@ public sealed partial class MainWindow : Window
 
     private async Task OnProbeLockedCore(WindowElement info)
     {
+        // A lock consumes the pre-aim stash: the live tree (with grafted
+        // dead entries) replaces whatever was shown, and the deferred
+        // Idle-restore must not fire afterwards.
+        _stashedAimTreeRoot = null;
+        // Ховер-кэш сбрасывается: следующий прицел соберёт целое окно заново
+        // (дерево захвата к тому времени может устареть), а зависшая фоновая
+        // сборка ховера отбрасывается по поколению и состоянию.
+        _hoverRootHwnd = IntPtr.Zero;
+        _hoverTreeSerial++;
         StartCaptureAvailabilityMonitoring(info);
         var captureRequest = _captureRequestSerial;
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
@@ -169,12 +252,24 @@ public sealed partial class MainWindow : Window
         // выключенном «Авто зондирование» нижнее окно остаётся пустым,
         // пока не соберут трассу кнопкой.
         ClearTraceSession();
+        // Этап 3: показанное дерево привязывается к своему черновику
+        // свободного анализа (выбор узлов будет грузить сохранённые трассы).
+        ResetDraftViewDir(info);
+        _selectedOffline = false;
 
         StudioLog.Info($"lock: class={info.ClassName} exe={info.ExeName} arch={info.ProcessArch} " +
                        $"hasChildren={WindowProbe.HasChildWindows(info.Hwnd)}");
         // Этап 4: полное дерево — один раз после захвата и в фоне (HWND-вызовы
         // BuildTree не обязаны идти на UI-потоке); при ведении выше — только цепочка.
         var rootOwner = info.RootOwnerHwnd != IntPtr.Zero ? info.RootOwnerHwnd : info.Hwnd;
+        if (NativeMethods.IsIconic(rootOwner))
+        {
+            // Minimized between the lock click and the tree build: its
+            // geometry is parked (-32000) junk, refuse instead of saving it.
+            StudioLog.Warn($"lock refused: target {info.ClassName} minimized during capture.");
+            StatusText.Text = T("Probe_MinimizedLock");
+            return;
+        }
         var selected = info.Hwnd;
         WindowNode? root = null;
         try
@@ -190,8 +285,15 @@ public sealed partial class MainWindow : Window
         if (root is not null)
         {
             _treeRoot = root;
+            // Этап 5b: привязка живого дерева к карте окон (переиспользование
+            // id сохраняет историю трасс) + подсадка мёртвых записей карты
+            // офлайн-узлами — до ApplyTree, иначе их не будет на экране.
+            AssignLiveMapIds(root);
             ComputeNodeGlyphs(root);
             ApplyTree(root, selected, WindowNode.SelectedHighlightBrush);
+            // Этап 4: полное дерево после захвата — расставить метки трасс
+            // черновика (бейджи, шевроны, офлайн-признаки).
+            QueueDraftMarksRefresh();
         }
         _captureAvailabilityReady = true;
         RefreshCapturedTargetAvailability();

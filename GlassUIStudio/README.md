@@ -25,7 +25,18 @@ its patch-authoring UI is not complete: the library/editor commands and the
   **Interact** mode lets the target application receive input. The overlay uses
   an embedded reticle cursor, a layered highlight frame and low-level input
   hooks only where required. Probe state, locking, cancellation and disposal
-  restore the cursor and input state.
+  restore the cursor and input state. The hooks live on the overlay thread,
+  which pumps its own message queue; a hook-independent 35 ms poll timer
+  watches hook liveness during Aim (cursor motion without hook events for over
+  one second triggers up to three reinstalls) and ESC cancellation never
+  depends on window activation. Candidate filtering rejects the desktop shell
+  (`Progman`/`WorkerW` ancestors) but never common controls such as
+  `SysListView32`/`SysHeader32`, so child windows of a target stay capturable.
+  Minimized (iconic) targets are declined by live binding, probe lock and
+  capture with a notice instead of exposing parked `−32000` rectangles as
+  position. The element card replaces parked live rects with the stored
+  project snapshot, `tree.json` reads zero parked entries, and saves never
+  persist them (warned in the log).
 - **Window tree and inspector** — the tree contains HWND snapshots, not a
   decomposition of non-HWND XAML elements. Hovering shows the ancestor chain;
   locking builds the captured hierarchy. The inspector shows element
@@ -132,9 +143,10 @@ and x64/x86. `ProductVersion` is the Glass bundle version.
 
 - Windows C#/WinUI compilation and interactive desktop validation are required;
   the portable source and model checks do not prove WinUI runtime behavior.
-- The patch-authoring/library UI, Open/Save/Apply command behavior and **Set
-  rule** action are not implemented in this head. They must not be presented as
-  a completed constructor workflow.
+- The patch-authoring/library UI, the Apply command and the **Set rule**
+  action are not implemented in this head. They must not be presented as
+  a completed constructor workflow. (Open/Save ribbon commands are wired to
+  native project dialogs; Apply stays a stub pending a product decision.)
 - The live trace/injection cycle, cursor replacement, architecture-warning
   flow, probe focus behavior, frame z-order and multi-monitor DPI need a real
   Windows acceptance run.

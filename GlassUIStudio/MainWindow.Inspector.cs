@@ -119,18 +119,14 @@ public sealed partial class MainWindow : Window
                     Value = $"{info.ExeName} · {info.ProcessArch} · PID {info.ProcessId}" },
             // Стиль и расширенный стиль — строки самой таблицы (захардкоженные
             // английские имена), а не повторяющие их записи под таблицей.
+            // ExStyle берётся из элемента (у офлайн-заглушек — сохранённый
+            // в карте, живое окно для чтения не нужно).
             new() { Name = "Style", Value = FormatStyleValue(info.Style, WsStyleBits) },
-            new() { Name = "ExStyle", Value = FormatStyleValue(ExStyleOf(info.Hwnd), WsExStyleBits) },
+            new() { Name = "ExStyle", Value = FormatStyleValue(info.ExStyle, WsExStyleBits) },
         };
         for (var i = 0; i < rows.Count; i++)
             rows[i].IsAltRow = i % 2 == 1;
         return rows;
-    }
-
-    private static uint ExStyleOf(IntPtr hwnd)
-    {
-        try { return unchecked((uint)NativeMethods.GetWindowLong32(hwnd, NativeMethods.GWL_EXSTYLE)); }
-        catch { return 0; /* окно закрылось */ }
     }
 
     // Значение строки стиля: hex-маска и расшифровка известных битов одним

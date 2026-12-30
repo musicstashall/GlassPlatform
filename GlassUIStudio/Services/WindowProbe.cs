@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.UI.Xaml;
@@ -21,6 +22,7 @@ public sealed class WindowElement
     public bool IsPopup { get; set; }
     // Captured at lock time so the rule can be edited after the popup HWND closes.
     public uint Style { get; set; }
+    public uint ExStyle { get; set; }
     public string ParentClassName { get; set; } = "";
     public string DisplayName => ClassName;
 }
@@ -45,6 +47,18 @@ public sealed class WindowNode : INotifyPropertyChanged
     public bool IsPopup { get; set; }
     public WindowNode? Parent { get; set; }
     public List<WindowNode> Children { get; } = [];
+
+    // Id карты окон (формат v2): привязка трасс узла. Назначается при захвате
+    // (ResolveIds против рабочей карты) и при построении офлайн-модели из
+    // tree.json; у ховер-деревьев и несопоставленного — пусто (меток нет).
+    public string MapId { get; set; } = "";
+
+    // Полные данные окна для офлайн-карточки и карты: снимаются в BuildNode,
+    // хранятся в tree.json, переживают смерть окна.
+    public uint Style { get; set; }
+    public uint ExStyle { get; set; }
+    public NativeMethods.RECT Rect { get; set; }
+    public int ControlId { get; set; }
 
     // Состояние узла (этап 3): "blocked" / "patch" / "platform" / "".
     // Выставляется студией при построении дерева; в шаблоне — цветная точка.
@@ -167,6 +181,84 @@ public sealed class WindowNode : INotifyPropertyChanged
     }
 
     public Visibility StripeVisibility => _isAltRow ? Visibility.Visible : Visibility.Collapsed;
+
+    // Badge of the window-tree node: how many stimulus modes have stored
+    // draft traces for this node; the accent color follows the most recently
+    // captured mode (single source: TraceStimulusColors in MainWindow).
+    private int _traceModeCount;
+    public int TraceModeCount
+    {
+        get => _traceModeCount;
+        set
+        {
+            if (_traceModeCount == value)
+                return;
+            _traceModeCount = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(TraceBadgeText));
+            OnPropertyChanged(nameof(TraceBadgeVisibility));
+            OnPropertyChanged(nameof(TraceButtonVisibility));
+        }
+    }
+
+    public string TraceBadgeText => _traceModeCount > 0 ? _traceModeCount.ToString(CultureInfo.InvariantCulture) : string.Empty;
+
+    public Visibility TraceBadgeVisibility =>
+        _traceModeCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility TraceButtonVisibility =>
+        _traceModeCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    private Brush _traceBadgeBrush = NoHighlightBrush;
+    public Brush TraceBadgeBrush
+    {
+        get => _traceBadgeBrush;
+        set
+        {
+            if (ReferenceEquals(_traceBadgeBrush, value))
+                return;
+            _traceBadgeBrush = value;
+            OnPropertyChanged();
+        }
+    }
+
+    // Unsaved dot (stage 5, project mode only): the draft trace for this
+    // node is newer than the project baseline or absent from it. Free
+    // analysis has no baseline, so the index never reports it there.
+    private bool _hasUnsavedTraces;
+    public bool HasUnsavedTraces
+    {
+        get => _hasUnsavedTraces;
+        set
+        {
+            if (_hasUnsavedTraces == value)
+                return;
+            _hasUnsavedTraces = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(UnsavedDotVisibility));
+        }
+    }
+
+    public Visibility UnsavedDotVisibility =>
+        _hasUnsavedTraces ? Visibility.Visible : Visibility.Collapsed;
+
+    // Offline node: its HWND is gone, but draft traces survive and stay
+    // selectable; the row is dimmed so liveness is obvious at a glance.
+    private bool _isOffline;
+    public bool IsOffline
+    {
+        get => _isOffline;
+        set
+        {
+            if (_isOffline == value)
+                return;
+            _isOffline = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(NodeOpacity));
+        }
+    }
+
+    public double NodeOpacity => _isOffline ? 0.45 : 1.0;
 
     // Глаз заблокирован скрытым родителем: потомки скрытого элемента
     // показывают закрытый глаз, клики по ним не обрабатываются.
@@ -432,6 +524,16 @@ public static class WindowProbe
         return NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT) != hwnd;
     }
 
+    // Windows parks minimized windows near (-32000, -32000): every screen
+    // coordinate of the subtree carries that offset. Such rects are real
+    // API results but useless as geometry — never persist or display them
+    // as window position. Real multi-monitor layouts never reach -31000.
+    public static bool IsParkedRect(NativeMethods.RECT rect) =>
+        IsParkedRect(rect.Left, rect.Top);
+
+    public static bool IsParkedRect(int left, int top) =>
+        left <= -31000 && top <= -31000;
+
     public static NativeMethods.RECT WindowRect(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
@@ -445,6 +547,12 @@ public static class WindowProbe
         }
         NativeMethods.GetWindowRect(hwnd, out var rect);
         return rect;
+    }
+
+    public static uint ExStyleOf(IntPtr hwnd)
+    {
+        try { return unchecked((uint)NativeMethods.GetWindowLong32(hwnd, NativeMethods.GWL_EXSTYLE)); }
+        catch { return 0; /* окно закрылось */ }
     }
 
     public static WindowElement Describe(IntPtr hwnd)
@@ -468,6 +576,7 @@ public static class WindowProbe
             RootOwnerHwnd = rootOwner,
             IsPopup = isPopup,
             Style = style,
+            ExStyle = ExStyleOf(hwnd),
             ParentClassName = ClassNameOf(NativeMethods.GetParent(hwnd)),
         };
     }
@@ -493,6 +602,22 @@ public static class WindowProbe
         var cls = ClassNameOf(hwnd);
         var style = (uint)NativeMethods.GetWindowLong32(hwnd, NativeMethods.GWL_STYLE);
         var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
+        // Полные данные узла (стиль, прямоугольник, control id) — для карты
+        // и офлайн-карточки. Окно может закрыться прямо во время обхода,
+        // поэтому всё, кроме стиля, снимается с защитой (нули вместо падения).
+        uint exStyle = 0;
+        var rect = new NativeMethods.RECT();
+        var controlId = 0;
+        try
+        {
+            exStyle = unchecked((uint)NativeMethods.GetWindowLong32(hwnd, NativeMethods.GWL_EXSTYLE));
+            NativeMethods.GetWindowRect(hwnd, out rect);
+            controlId = NativeMethods.GetDlgCtrlID(hwnd);
+        }
+        catch
+        {
+            // Окно умерло посреди обхода: узел останется с частичными данными.
+        }
         var node = new WindowNode
         {
             Hwnd = hwnd,
@@ -500,6 +625,10 @@ public static class WindowProbe
             Title = TitleOf(hwnd),
             IsPopup = IsPopupWindow(hwnd, style, cls),
             Parent = parent,
+            Style = style,
+            ExStyle = exStyle,
+            Rect = rect,
+            ControlId = controlId,
         };
 
         foreach (var child in DirectChildren(hwnd))

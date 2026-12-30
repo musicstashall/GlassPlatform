@@ -79,14 +79,9 @@ public sealed partial class MainWindow : Window
     // рамка и значок — плашка не перебивает карточку акцентом.
     private void ApplyTraceStimulusHintTint(TraceStimulusMode mode)
     {
-        (byte R, byte G, byte B) = mode switch
-        {
-            TraceStimulusMode.Hover => ((byte)0, (byte)122, (byte)215),
-            TraceStimulusMode.Scroll => ((byte)18, (byte)178, (byte)128),
-            TraceStimulusMode.Select => ((byte)124, (byte)96, (byte)230),
-            TraceStimulusMode.Custom => ((byte)220, (byte)38, (byte)38),
-            _ => ((byte)122, (byte)134, (byte)153),
-        };
+        // Цвета — единый источник TraceStimulusColors (этап 4: те же
+        // оттенки несут бейдж узла и маркеры flyout трасс).
+        (byte R, byte G, byte B) = TraceStimulusColors.For(mode);
         TraceStimulusHintPlate.Background =
             new SolidColorBrush(Windows.UI.Color.FromArgb(32, R, G, B));
         TraceStimulusHintPlate.BorderBrush =

@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using GlassUIStudio.Models;
 using GlassUIStudio.Services;
+using GlassUIStudio.Services.Project;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
@@ -178,6 +179,7 @@ public sealed partial class MainWindow : Window
         _probe.Cancelled += OnProbeCancelled;
         _probe.Faulted += OnProbeFaulted;
         _probe.ArchMismatchChanged += OnProbeArchMismatch;
+        _probe.TargetRejectedChanged += OnProbeTargetRejected;
         _probe.MoveCursorAwayOnLock = _autoProbe;
         _probe.ActivateWindowOnDwell = _activateWindowBeforeTrace;
         _probe.ActivateWindowDwellMs = _activateWindowDwellMs;
@@ -193,6 +195,7 @@ public sealed partial class MainWindow : Window
             // OnAppWindowClosing): повторный Dispose только задержит выход.
             if (!_probeUnloadedOnClose)
                 _traceClient.Dispose();
+            ShutdownDraftSupport();
         };
 
         ApplyLanguage(resetStatus: true);
@@ -233,6 +236,9 @@ public sealed partial class MainWindow : Window
         RefreshPlatformToggle();
         if (_hotkeyVk != 0 && !_probe.HotkeyRegistered)
             StudioLog.Warn($"global hotkey {StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk)} was not registered; HUD only");
+        // Черновики свободного анализа (этап 2): свой корень %TEMP% на PID
+        // студии, тихая чистка чужих мёртвых корней.
+        InitDraftSupport();
     }
 
     private static string T(string key) => StudioResources.Get(key);
@@ -278,13 +284,108 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // Кнопки CommandBar под заголовком: полоса добавлена для оценки
-    // гармоничности; логика команд подключается отдельно.
-    private void CommandBar_Open_Click(object sender, RoutedEventArgs e) =>
-        StudioLog.Info("command bar: open (not wired yet)");
+    // Лента под заголовком. Открыть: нативный диалог, разбор пакета в режим
+    // проекта (ошибки — в строке состояния). Сохранить: сборка пакета
+    // (проект — слияние оверлея с базой; свободный анализ — черновик exe+arch
+    // с синтезированным манифестом), нативный диалог, повторное открытие для
+    // привязки вида. Применить — заглушка: конструктора патчей в продукте
+    // пока нет, смысл кнопки ждёт решения пользователя.
+    private void CommandBar_Open_Click(object sender, RoutedEventArgs e)
+    {
+        var initialDir = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        if (!NativeMethods.TryGetOpenFileName(
+                _studioHwnd, T("Command_Open"), initialDir,
+                "GlassUI project (*.glassproj)\0*.glassproj\0",
+                out var path, out var extendedError))
+        {
+            if (extendedError != 0)
+                StudioLog.Warn("command bar: open dialog failed, error " + extendedError);
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+        StudioLog.Info("command bar: opening " + path);
+        OpenProjectFile(path);
+    }
 
-    private void CommandBar_Save_Click(object sender, RoutedEventArgs e) =>
-        StudioLog.Info("command bar: save (not wired yet)");
+    private async void CommandBar_Save_Click(object sender, RoutedEventArgs e)
+    {
+        var ws = _workspace;
+        if (ws is null)
+        {
+            StatusText.Text = F("Project_SaveFailed", "workspace unavailable");
+            return;
+        }
+        string suggestedName;
+        Func<(ProjectBundle? Bundle, string Error)> build;
+        if (_projectManifest is not null)
+        {
+            suggestedName = Path.GetFileName(_projectFilePath ?? "");
+            if (string.IsNullOrWhiteSpace(suggestedName))
+                suggestedName = (string.IsNullOrWhiteSpace(_projectManifest.Name) ? "project" : _projectManifest.Name) + ".glassproj";
+            build = () =>
+            {
+                var ok = ProjectWorkingCopy.TryBuildBundle(
+                    ws.ProjectDir, ws.DraftDir, out var bundle, out var error);
+                return (bundle, ok ? "" : error);
+            };
+        }
+        else
+        {
+            var exe = _draftViewExe;
+            var arch = _draftViewArch;
+            var dir = string.IsNullOrEmpty(exe) || string.IsNullOrEmpty(arch)
+                ? null : DraftContentDirFor(exe, arch);
+            if (dir is null || !File.Exists(Path.Combine(dir, "tree.json")))
+            {
+                StatusText.Text = T("Project_NothingToSave");
+                StudioLog.Info("command bar: save — nothing to save.");
+                return;
+            }
+            var stem = Path.GetFileNameWithoutExtension(exe);
+            suggestedName = (string.IsNullOrEmpty(stem) ? "project" : stem) + ".glassproj";
+            var name = Path.GetFileNameWithoutExtension(suggestedName);
+            build = () =>
+            {
+                var ok = TryBuildFreeBundle(dir, exe, arch, name, out var bundle, out var error);
+                return (bundle, ok ? "" : error);
+            };
+        }
+        var initialPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), suggestedName);
+        if (!NativeMethods.TryGetSaveFileName(
+                _studioHwnd, T("Command_Save"), initialPath,
+                "GlassUI project (*.glassproj)\0*.glassproj\0", "glassproj",
+                out var path, out var extendedError))
+        {
+            if (extendedError != 0)
+                StudioLog.Warn("command bar: save dialog failed, error " + extendedError);
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+        var (bundle, buildError) = await Task.Run(build).ConfigureAwait(true);
+        if (bundle is null)
+        {
+            StatusText.Text = F("Project_SaveFailed", buildError);
+            StudioLog.Warn("command bar: save build failed: " + buildError);
+            return;
+        }
+        string saveError = "";
+        var saved = await Task.Run(
+            () => StudioProjectFormat.TrySave(path, bundle, out saveError)).ConfigureAwait(true);
+        if (!saved)
+        {
+            StatusText.Text = F("Project_SaveFailed", saveError);
+            StudioLog.Warn("command bar: save failed: " + saveError);
+            return;
+        }
+        StudioLog.Info("project saved: " + path);
+        StatusText.Text = F("Project_SavedFormat", Path.GetFileName(path));
+        // Привязка вида к сохранённому файлу: точки/заголовок/сессия — как
+        // после открытия (свободный анализ тоже становится проектом).
+        OpenProjectFile(path);
+    }
 
     private void CommandBar_Apply_Click(object sender, RoutedEventArgs e) =>
         StudioLog.Info("command bar: apply (not wired yet)");

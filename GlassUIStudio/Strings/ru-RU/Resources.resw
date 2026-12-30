@@ -170,6 +170,19 @@
   <data name="Trace_ViewFlat" xml:space="preserve"><value>Плоский</value></data>
   <data name="Trace_ViewTree" xml:space="preserve"><value>Дерево</value></data>
   <data name="Trace_ViewRebuilding" xml:space="preserve"><value>Перестройка вида…</value></data>
+  <data name="Trace_NodeDeleteTrace" xml:space="preserve"><value>Удалить эту трассу</value></data>
+  <data name="Trace_NodeDeleteAll" xml:space="preserve"><value>Удалить все трассы этого узла</value></data>
+  <data name="Status_OfflineNodeTrace" xml:space="preserve"><value>Окно закрыто — показана сохранённая трасса.</value></data>
+  <data name="Project_ForeignTargetTitle" xml:space="preserve"><value>Цель вне проекта</value></data>
+  <data name="Project_ForeignTargetBody" xml:space="preserve"><value>Проект «{0}» нацелен на {1}; захват {2} запрещён.</value></data>
+  <data name="Project_MinimizedTargetTitle" xml:space="preserve"><value>Окно цели свёрнуто</value></data>
+  <data name="Project_MinimizedTargetBody" xml:space="preserve"><value>Окно цели {1} проекта «{0}» свёрнуто; показан сохранённый снимок. Разверните окно, затем переоткройте проект или захватите его, чтобы привязать живое дерево.</value></data>
+  <data name="Probe_MinimizedLock" xml:space="preserve"><value>Захват отклонён: окно цели свёрнуто.</value></data>
+  <data name="Project_OpenedFormat" xml:space="preserve"><value>Проект «{0}» открыт (трасс: {1}).</value></data>
+  <data name="Project_OpenFailed" xml:space="preserve"><value>Не удалось открыть проект: {0}</value></data>
+  <data name="Project_NothingToSave" xml:space="preserve"><value>Нечего сохранять: сначала захватите окно.</value></data>
+  <data name="Project_SavedFormat" xml:space="preserve"><value>Проект сохранён в {0}.</value></data>
+  <data name="Project_SaveFailed" xml:space="preserve"><value>Не удалось сохранить проект: {0}</value></data>
   <data name="Trace_CustomActivate" xml:space="preserve"><value>Активировать зонд</value></data>
   <data name="Trace_CustomDeactivate" xml:space="preserve"><value>Деактивировать зонд</value></data>
   <data name="Trace_CaptureStatusActive" xml:space="preserve"><value>Зонд активен · записей: {0}</value></data>
