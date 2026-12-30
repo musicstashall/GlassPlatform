@@ -23,8 +23,9 @@ its patch-authoring UI is not complete: the library/editor commands and the
 - **Probe overlay** — a dedicated message thread owns a non-activating HUD. The
   HUD starts hidden and is shown by the labelled **HUD** toggle in the ribbon;
   its visibility is not persisted, and the global hotkey works regardless. The
-  HUD belongs to the user: the studio that switched it on last keeps it, and any
-  other studio with the HUD on turns it off on its next ownership check.
+  HUD belongs to the user: studios publish the owner address (pid, window handle,
+  process start time) in the studio registry key and send a registered release
+  message into that window, so the studio that switched the HUD on last keeps it.
   **Aim** mode tracks the HWND under the cursor and locks it on a click;
   **Interact** mode lets the target application receive input. The overlay uses
   an embedded reticle cursor, a layered highlight frame and low-level input

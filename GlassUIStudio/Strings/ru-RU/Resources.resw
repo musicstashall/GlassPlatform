@@ -165,6 +165,7 @@
   <data name="Hud_ToggleLabel" xml:space="preserve"><value>HUD</value></data>
   <data name="Hud_ToggleTooltip" xml:space="preserve"><value>Показать или скрыть HUD-кнопку зонда</value></data>
   <data name="Hud_TakenOverFormat" xml:space="preserve"><value>HUD отключён: другая студия (pid {0}) включила его у себя.</value></data>
+  <data name="Hud_TakenOverUnknown" xml:space="preserve"><value>HUD отключён: другая студия включила его у себя.</value></data>
   <data name="Trace_PatchConstructorHint" xml:space="preserve"><value>Для создания патча перейдите к элементу окна и в его меню выберите «Задать правило».</value></data>
   <data name="TreeMenu_Redraw" xml:space="preserve"><value>Перерисовать</value></data>
   <data name="TreeMenu_Hide" xml:space="preserve"><value>Скрыть</value></data>

@@ -166,6 +166,10 @@ public sealed partial class MainWindow : Window
         {
         }
 
+        // Канал HUD: главное окно принимает сообщение «отпусти HUD» от других
+        // экземпляров студии (нужен hwnd, поэтому сразу после его получения).
+        InstallHudChannel();
+
         Activated += OnWindowActivatedApplyTitleBar;
 
         BuildApiTree();
@@ -192,9 +196,9 @@ public sealed partial class MainWindow : Window
         _traceClient.TraceSnapshotReady += OnProbeTraceSnapshotReady;
         Closed += (_, _) =>
         {
-            // HUD принадлежит пользователю целиком: при закрытии снимаем свою
-            // карточку владельца, чтобы другая студия сразу могла занять HUD.
-            StudioArbiter.ReleaseHudOwner();
+            // Канал HUD: снимаем свою запись владельца и сабкласс окна, чтобы
+            // другая студия сразу могла занять HUD.
+            CloseHudChannel();
             StopCaptureAvailabilityMonitoring();
             _probe.Dispose();
             // Выгрузка при закрытии уже выполнена под шторкой (см.

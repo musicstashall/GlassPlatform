@@ -27,6 +27,10 @@ public static class StudioRegistry
     public const string WindowBusyOverlayModeValue = "WindowBusyOverlayMode";
     public const string ProbeHotkeyModifiersValue = "ProbeHotkeyModifiers";
     public const string ProbeHotkeyVkValue = "ProbeHotkeyVk";
+    // Владелец HUD между экземплярами студии: "pid;hwnd;время старта процесса".
+    // Через это значение новый владелец находит окно, которому отправляет
+    // сообщение «отпусти HUD».
+    public const string HudOwnerValue = "HudOwner";
 }
 
 /// <summary>Draggable panel layout (splitters) in HKCU, mirroring the preview mockup's localStorage.</summary>

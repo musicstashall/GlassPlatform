@@ -419,6 +419,26 @@ public static class NativeMethods
     public static extern IntPtr SendMessageTimeoutW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam,
         uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
 
+    // Сообщение, общее для всех экземпляров студии: идентификатор выдаёт
+    // система по строке, поэтому он один и тот же у разных процессов.
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern uint RegisterWindowMessageW(string name);
+
+    // Сабклассинг главного окна: comctl32 держит цепочку сабклассов, поэтому
+    // наш обработчик не мешает сабклассам WinUI и других библиотек.
+    public delegate IntPtr SubclassProc(
+        IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr data);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    public static extern bool SetWindowSubclass(
+        IntPtr hwnd, SubclassProc proc, UIntPtr id, IntPtr data);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    public static extern bool RemoveWindowSubclass(IntPtr hwnd, SubclassProc proc, UIntPtr id);
+
+    [DllImport("comctl32.dll")]
+    public static extern IntPtr DefSubclassProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     public static extern int RegSetKeyValueW(IntPtr hKey, string subKey, string name,
         uint type, byte[] data, uint dataSize);

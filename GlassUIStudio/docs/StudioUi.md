@@ -629,23 +629,28 @@ The HUD belongs to the user, not to a process: at most one studio has it on, and
 that is **the studio which switched it on last**. Windows gives no way to attribute
 low-level input hooks to a process — every process installs its own hook and the
 system calls all of them — so two studios with a visible HUD would aim at once and
-fight over the cursor, ESC, clicks and the reticle. The rule is therefore a plain
-last-writer-wins:
+fight over the cursor, ESC, clicks and the reticle. Studios therefore talk to each
+other directly:
 
-- switching the HUD on writes the owner card (`hud-owner.json`: pid, process start
-  time, open project) with a whole-file replace, so the latest writer is the owner;
-- every studio with the HUD on re-reads that card every 300 ms and turns its own
-  HUD off as soon as another process is the owner; the status line reports who took
-  it over;
-- there is no queue, no refusal and no timeout: a second studio that switches the
-  HUD on simply wins, and the first one yields on its next check;
-- a card left by a dead studio stops being an owner card (pid and process start
-  time must match), so nobody waits for a crashed instance; a studio that finds no
-  card while its own HUD is on re-publishes itself instead of yielding;
-- switching the HUD off or closing the studio removes the own card, so the next
-  studio can take the HUD without a delay.
+- the studio that switches the HUD on publishes its address — pid, window handle
+  and process start time — into the studio registry key (`HudOwner`);
+- a studio that wants the HUD reads that address, checks that the process and the
+  window still exist (the window must belong to the recorded pid, so a reused pid
+  or a recycled handle is rejected) and sends a registered **release message**
+  (`GlassUIStudio.HudRelease`) into that window;
+- the owner handles the message on its UI thread, turns its own HUD off, drops the
+  toggle, clears the record and reports who took over in the status line;
+- an owner whose window does not answer within one second gets the same message
+  queued (`PostMessageW`), so it releases as soon as it is unblocked — the
+  claimant does not wait for it;
+- after asking, the claimant publishes its own record and turns the HUD on; a
+  single short settle check 300 ms later resolves two simultaneous claims, and the
+  studio whose record did not survive keeps its HUD off;
+- closing the studio clears its record and removes the window subclass, so the
+  next studio can take the HUD without a delay. No file is involved, and there is
+  no polling loop.
 
-The global probe hotkey is outside this rule: `RegisterHotKey` is already
+The global probe hotkey is outside this channel: `RegisterHotKey` is already
 system-exclusive, so the second studio cannot register it and falls back to the
 HUD. Aiming itself is not leased yet, which leaves one asymmetric case: a studio
 that owns the hotkey can arm while another studio owns the HUD.
