@@ -34,6 +34,11 @@ its patch-authoring UI is not complete: the library/editor commands and the
   `%TEMP%\GlassPlatform\GlassUIStudio\<pid>` and removes its root on close; the
   startup sweep removes the roots of dead (and pid-reused) instances only, keeps
   anything alive, and logs every decision plus a summary.
+- **Icons** — `Assets/app.svg` (application: two glass plates with a probe
+  crosshair) and `Assets/glassproj.svg` (project files: the same plates with an
+  aperture) are built into multi-size `.ico` files by `tools/build-icons.mjs`;
+  the base geometry is measured from `GlassSettings/Assets/app.ico`, so the studio
+  stays in the family.
 - **Localization** — MRT Core resources are available in `Strings/en-US` and
   `Strings/ru-RU`. `--l10n-check` verifies that both bundles load. Product
   localization is separate from the English technical documentation.

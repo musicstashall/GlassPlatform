@@ -437,6 +437,20 @@ public sealed partial class MainWindow : Window
         {
             var (showCmd, left, top, width, height) = StudioWindowPlacement.LoadOrDefault();
             var appWindow = AppWindow;
+            // Иконка окна и панели задач: exe несёт app.ico, но у распакованной
+            // сборки окно берёт её у AppWindow — задаём явно, если файл на месте.
+            var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
+            if (File.Exists(iconPath))
+            {
+                try
+                {
+                    appWindow.SetIcon(iconPath);
+                }
+                catch (Exception iconError)
+                {
+                    StudioLog.Warn("window icon: " + iconError.Message);
+                }
+            }
             appWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
             appWindow.Move(new Windows.Graphics.PointInt32(left, top));
             _normalRect = (left, top, width, height);

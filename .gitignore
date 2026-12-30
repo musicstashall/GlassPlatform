@@ -107,6 +107,8 @@ GlassUIStudio/Properties/PublishProfiles/*.pubxml.user
 
 # ---- Локальный кэш инструментов анализа и переносимых проверок ----
 /.cache/
+# Зависимости сборки иконок (tools/build-icons.mjs): ставятся по месту.
+/node_modules/
 
 # Frozen experimental journals
 ExplorerCompat/docs/frozen/explorer-xaml/ExplorerXamlPopupAttemptMatrix.md

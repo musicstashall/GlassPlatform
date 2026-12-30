@@ -626,6 +626,29 @@ in the studio log instead of working silently:
 - one summary line (`removed`, `kept`, `failed`, `scanned`) plus a line per
   decision, so a missing draft can be traced to a concrete run.
 
+## Icons
+
+The studio and its project files share one icon family, built on the artwork of
+`GlassSettings/Assets/app.ico`: two glass plates, each with its own pair of large
+and small corners, a translucent teal plate behind a lavender one and light rims.
+The base was measured from that icon, so the shapes, offsets, fills
+(`#377E9C` at 0.73, `#745797` at 0.70) and rims match the rest of the product.
+
+- `Assets/app.svg` — the application: the base plus **scope**, a probe crosshair
+  with a ring and a dot. The crosshair reaches the icon edges, so it survives 16 px.
+- `Assets/glassproj.svg` — project files: the same base plus **aperture**, a four
+  arc iris with a pale outer ring; the arcs are thick and have wide gaps so the
+  mark still reads in the Explorer small view.
+- `tools/build-icons.mjs` renders both sources into `Assets/app.ico` and
+  `Assets/glassproj.ico` with the sizes 16, 20, 24, 32, 40, 48, 64, 96, 128 and 256.
+  Frames up to 96 px are 32-bit DIB with an AND mask (classic consumers and
+  `LoadImage`), 128 and 256 are PNG frames. The generated icons are committed; the
+  tool needs `@resvg/resvg-js` (`npm install --no-save @resvg/resvg-js`) and is
+  only run when a source changes.
+- The application icon is embedded in the executable (`ApplicationIcon`) and set
+  on the window explicitly for the unpackaged build; `.glassproj` uses its own
+  icon as the `DefaultIcon` of the association.
+
 ## Project files association
 
 `.glassproj` files can be associated with the studio per Windows user, without the
