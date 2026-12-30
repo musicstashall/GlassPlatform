@@ -192,9 +192,9 @@ public sealed partial class MainWindow : Window
         _traceClient.TraceSnapshotReady += OnProbeTraceSnapshotReady;
         Closed += (_, _) =>
         {
-            // Токен HUD — общий для экземпляров ресурс: отпускаем его сразу,
-            // не дожидаясь каскада закрытия (иначе другая студия ждёт таймаут).
-            ReleaseHudLease();
+            // HUD принадлежит пользователю целиком: при закрытии снимаем свою
+            // карточку владельца, чтобы другая студия сразу могла занять HUD.
+            StudioArbiter.ReleaseHudOwner();
             StopCaptureAvailabilityMonitoring();
             _probe.Dispose();
             // Выгрузка при закрытии уже выполнена под шторкой (см.

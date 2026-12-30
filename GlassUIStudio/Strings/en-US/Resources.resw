@@ -164,10 +164,7 @@
   <data name="Command_Apply" xml:space="preserve"><value>Apply</value></data>
   <data name="Hud_ToggleLabel" xml:space="preserve"><value>HUD</value></data>
   <data name="Hud_ToggleTooltip" xml:space="preserve"><value>Show or hide the probe HUD button</value></data>
-  <data name="Hud_OccupiedFormat" xml:space="preserve"><value>HUD stays off: it is on in another studio (project {0}, pid {1}).</value></data>
-  <data name="Hud_OccupiedUnknown" xml:space="preserve"><value>HUD stays off: it is on in another studio that did not stand down.</value></data>
   <data name="Hud_TakenOverFormat" xml:space="preserve"><value>HUD turned off: another studio (pid {0}) switched it on.</value></data>
-  <data name="Hud_TakenOverUnknown" xml:space="preserve"><value>HUD turned off: another studio switched it on.</value></data>
   <data name="Trace_PatchConstructorHint" xml:space="preserve"><value>To create a patch, go to a window element and choose “Set rule” in its menu.</value></data>
   <data name="TreeMenu_Redraw" xml:space="preserve"><value>Redraw</value></data>
   <data name="TreeMenu_Hide" xml:space="preserve"><value>Hide</value></data>
