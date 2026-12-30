@@ -232,9 +232,16 @@ check('private static bool IsMirrorOnlyNotice(StudioNotice notice) =>' in NOTICE
       "the mirror-only rule must follow the GlassSettings policy")
 check("if (!IsMirrorOnlyNotice(notice))\n            PinNotice(notice);" in NOTICES,
       "the bar appears at once; only a green notice without an action has none")
-check("notice.Bar = bar;" in NOTICES and "NoticeStripHost.Children.Add(bar);" in NOTICES and
-      "NoticeStripHost.Children.Clear" not in NOTICES,
+check("notice.Bar = bar;" in NOTICES and "NoticeStripPanel.Children.Add(bar);" in NOTICES and
+      "Children.Clear" not in NOTICES,
       "the regular place accumulates every notice and never replaces one")
+check("private const int NoticeStripVisibleNotices = 3;" in NOTICES,
+      "the strip shows three notices before it scrolls")
+check("NoticeStripHost.MaxHeight = barHeight * NoticeStripVisibleNotices +" in NOTICES and
+      "element.ActualHeight > barHeight" in NOTICES,
+      "the strip height must come from the measured bar, not from a fixed number of pixels")
+check('MaxHeight="' not in XAML.split('x:Name="NoticeStripHost"')[1].split('>')[0],
+      "the three-notice height must not be a constant in the markup")
 check("RemoveNoticeBar(notice);" in NOTICES,
       "a bar leaves only with its own notice")
 check("InstallNoticeActivityHandlers();" in MAIN_CS and
@@ -271,6 +278,12 @@ check('Margin="0,10,0,0"' in strip,
       "the pinned strip keeps the workspace top offset and no side margins")
 check('Margin="0,10,0,0"' in strip and "WorkspaceGrid" in XAML,
       "the strip's top offset matches the column cards' top margin, so the bar is not glued to the ribbon")
+check('<ScrollViewer x:Name="NoticeStripHost"' in XAML and
+      'VerticalScrollBarVisibility="Auto"' in strip and
+      'HorizontalScrollBarVisibility="Disabled"' in strip,
+      "the strip must scroll vertically: three notices fit, the rest scroll")
+check('x:Name="NoticeStripPanel" Spacing="8"' in XAML,
+      "the bars live in the scrolling panel, not in the viewer itself")
 check('x:Name="CenterGrid"' in XAML and 'SizeChanged="CenterGrid_SizeChanged"' in XAML,
       "the middle column must report its width to the mirror")
 check("var width = CenterGrid.ActualWidth;" in NOTICES,

@@ -820,7 +820,12 @@ accumulate in arrival order and stretch to the full window width, and nothing is
 ever replaced by a newer notice. The strip keeps the workspace top offset (the
 same 10 px the column cards start with) and adds no side margins, so the bar is
 separated from the ribbon divider by the same gap that separates it from the cards
-below — a bar glued to the divider looked shifted upwards.
+below — a bar glued to the divider looked shifted upwards. Three bars fit; the
+strip is a vertical `ScrollViewer` whose height is `NoticeStripVisibleNotices`
+measured bars plus the gaps between them (the tallest bar is taken, so three wrapped
+notices fit too), and everything older scrolls, so accumulated notices never take
+the window away from the workspace. A new bar is followed by the scroll only when
+the list is already at its end; a user reading older notices stays where they are.
 
 The **mirror** is the announcement. Notices pass through it one at a time, in
 arrival order, as a card that slides down over the middle window column at exactly

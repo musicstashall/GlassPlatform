@@ -154,6 +154,12 @@ with the reason. Attach the studio log for every `fail`.
     the slide-up, and its bar must disappear too. A green notice never gets a bar:
     the X or the activity simply removes it. Several notices at once must all have
     their own bar below the ribbon — nothing replaces anything.
+51. Raise four or more notices in a row. Expected: the regular place shows three
+    bars and, as soon as there are more, a vertical scrollbar; the workspace below
+    keeps its height instead of being squeezed. Scrolling to the oldest notices and
+    getting a new one must not jump the list back; sitting at the end must follow
+    the new bar. A bar removed from the middle must not leave the list scrolled
+    into empty space.
 42. Open a project whose window is closed. Expected: a yellow notice says the window
     was not found and asks to start the process; its «Find window» button searches
     again, connects the window when it appears and reports the result. Start the

@@ -8,7 +8,9 @@
 //
 // Мест показа два. Штатное место (NoticeStripHost под лентой) — постоянное:
 // там копятся все уведомления, каждое своей полосой на всю ширину окна, и
-// ничего не заменяется. Зеркало (карточка над средней колонкой, её ширины) —
+// ничего не заменяется. Видно три полосы, остальные — прокруткой: высота
+// считается по настоящей высоте полосы, поэтому накопленные уведомления не
+// отбирают окно у рабочей области. Зеркало (карточка над средней колонкой, её ширины) —
 // объявление: уведомления проходят через него по очереди, по одному.
 //
 // Карточка выезжает сверху и уходит вверх, за ту же кромку. Закрывается она:
@@ -74,6 +76,13 @@ public sealed partial class MainWindow
     // Сколько карточка зеркала висит, прежде чем её сменит следующая в очереди.
     private const int NoticeMirrorDwellMs = 3000;
 
+    // Штатное место показывает три уведомления, остальное — прокруткой. Высоту
+    // полосы не фиксируем: она зависит от шрифта и масштаба экрана, поэтому
+    // считаем её по настоящей высоте полосы, а 48 — запасной вариант
+    // (InfoBarMinHeight), пока ни одна полоса ещё не измерена.
+    private const int NoticeStripVisibleNotices = 3;
+    private const double NoticeStripBarFallbackHeight = 48;
+
     private readonly Dictionary<string, StudioNotice> _notices = new(StringComparer.Ordinal);
 
     // Очередь зеркала: ключи уведомлений, ждущих своей карточки.
@@ -113,7 +122,7 @@ public sealed partial class MainWindow
         string message, string actionText = "", Action? action = null,
         Action? onDismissed = null)
     {
-        if (NoticeMirrorCard is null || NoticeStripHost is null)
+        if (NoticeMirrorCard is null || NoticeStripHost is null || NoticeStripPanel is null)
             return;
         var notice = new StudioNotice
         {
@@ -471,8 +480,12 @@ public sealed partial class MainWindow
 
     private void PinNotice(StudioNotice notice)
     {
-        if (NoticeStripHost is null)
+        if (NoticeStripHost is null || NoticeStripPanel is null)
             return;
+        // Новая полоса встаёт последней. Если пользователь уже пролистал до
+        // конца, прокрутка идёт за ней; если читает старые — остаётся на месте.
+        var follow = NoticeStripHost.ScrollableHeight <= 0 ||
+                     NoticeStripHost.VerticalOffset >= NoticeStripHost.ScrollableHeight - 4;
         var bar = new InfoBar
         {
             Severity = NoticeSeverityOf(notice.Severity),
@@ -500,7 +513,15 @@ public sealed partial class MainWindow
         bar.CloseButtonClick += (_, _) => DismissPinnedNotice(notice);
         notice.Bar = bar;
         // Полосы копятся: новое уведомление встаёт последним и ничего не заменяет.
-        NoticeStripHost.Children.Add(bar);
+        bar.SizeChanged += (_, _) => UpdateNoticeStripHeight();
+        NoticeStripPanel.Children.Add(bar);
+        UpdateNoticeStripHeight();
+        if (follow)
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (NoticeStripHost is not null && NoticeStripHost.ScrollableHeight > 0)
+                    NoticeStripHost.ChangeView(null, NoticeStripHost.ScrollableHeight, null, true);
+            });
         StudioLog.Info($"notice pinned: {notice.Key}");
     }
 
@@ -520,9 +541,29 @@ public sealed partial class MainWindow
 
     private void RemoveNoticeBar(StudioNotice notice)
     {
-        if (notice.Bar is { } bar && NoticeStripHost is not null)
-            NoticeStripHost.Children.Remove(bar);
+        if (notice.Bar is { } bar && NoticeStripPanel is not null)
+            NoticeStripPanel.Children.Remove(bar);
         notice.Bar = null;
+        UpdateNoticeStripHeight();
+    }
+
+    // Высота штатного места — три полосы и два промежутка между ними. Берём
+    // самую высокую из стоящих полос: многострочное уведомление выше обычного, и
+    // три таких тоже должны влезать целиком. Дальше включается прокрутка, и
+    // накопленные уведомления больше не отбирают место у рабочей области.
+    private void UpdateNoticeStripHeight()
+    {
+        if (NoticeStripHost is null || NoticeStripPanel is null)
+            return;
+        var barHeight = NoticeStripBarFallbackHeight;
+        foreach (var child in NoticeStripPanel.Children)
+        {
+            if (child is FrameworkElement element && element.ActualHeight > barHeight)
+                barHeight = element.ActualHeight;
+        }
+        var spacing = NoticeStripPanel.Spacing;
+        NoticeStripHost.MaxHeight = barHeight * NoticeStripVisibleNotices +
+                                    spacing * (NoticeStripVisibleNotices - 1);
     }
 
     // Крестик полосы: уведомление снимается целиком, как и в зеркале.

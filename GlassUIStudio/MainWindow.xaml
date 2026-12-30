@@ -473,7 +473,17 @@
              колонок начинаются с верхнего поля 10, поэтому полоса без своего
              верхнего поля прилипала к линии ленты и выглядела смещённой вверх.
              Своё поле только сверху: нижнее уже даёт WorkspaceGrid. -->
-        <StackPanel x:Name="NoticeStripHost" Grid.Row="1" Margin="0,10,0,0" Spacing="8" />
+        <!-- Полосы живут в прокручиваемом списке: высота штатного места — три
+             уведомления, дальше полоса прокрутки, поэтому накопленные
+             уведомления не отбирают окно у рабочей области. Высоту считает код
+             по настоящей высоте полосы (MainWindow.Notices.cs), а не константа
+             в пикселях: шрифт и масштаб экрана у всех разные. -->
+        <ScrollViewer x:Name="NoticeStripHost" Grid.Row="1" Margin="0,10,0,0"
+                      VerticalScrollBarVisibility="Auto" VerticalScrollMode="Auto"
+                      HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled"
+                      HorizontalContentAlignment="Stretch">
+            <StackPanel x:Name="NoticeStripPanel" Spacing="8" />
+        </ScrollViewer>
 
         <Grid x:Name="WorkspaceGrid" Grid.Row="2">
             <Grid.ColumnDefinitions>
