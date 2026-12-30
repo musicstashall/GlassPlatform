@@ -4,12 +4,13 @@
 Windows is not available in the portable environment, so the small model below
 mirrors the interaction, and source checks keep the production paths in place.
 
-The channel: the current owner publishes its address (pid, hwnd, process start
-time) into the studio registry key. A studio that switches the HUD on reads that
-address, verifies that the pid and the window still exist, sends a registered
-window message to that window, and the owner releases the HUD. There is no file
-card and no polling; the only delayed step is a single short settle check that
-resolves two simultaneous claims.
+The channel: one owner record for all studios. The current owner publishes its
+address (pid, hwnd, process start time) into the studio registry key. A studio
+that switches the HUD on reads that address, verifies that the pid and the window
+still exist, sends a registered window message to that window, and the owner
+releases the HUD. A record whose process and window are gone is dead: any studio
+may drop it and write itself in its place. There is no file card, no polling and
+no settle delay.
 """
 from __future__ import annotations
 
@@ -48,6 +49,10 @@ class Studio:
         self.hud = False
         self.ticks = 100 + pid
 
+    @property
+    def hwnd(self) -> int:
+        return 1000 + self.pid
+
     def release(self, record: dict) -> None:
         """Owner side of the release message."""
         if not self.hud:
@@ -62,56 +67,85 @@ def is_live(record: dict, alive: dict[int, int], windows: set[int]) -> bool:
     pid = record.get("pid")
     if pid is None or record.get("hwnd") not in windows:
         return False
-    if alive.get(pid) != record.get("ticks"):
-        return False
-    return True
+    return alive.get(pid) == record.get("ticks")
 
 
-def claim(who: Studio, record: dict, alive: dict[int, int], windows: set[int]) -> str:
-    """Mirror of the claim flow in MainWindow.HudChannel."""
-    previous_pid = record.get("pid")
-    if record and is_live(record, alive, windows) and previous_pid != who.pid:
-        # Send the release message to the owner's window.
-        owner = next((studio for studio in (a, b, c) if studio.pid == previous_pid), None)
-        if owner is not None:
-            owner.release(record)
-    record.clear()
-    record.update(pid=who.pid, hwnd=1000 + who.pid, ticks=who.ticks)
-    windows.add(1000 + who.pid)
+def claim(who: Studio, record: dict, alive: dict[int, int], windows: set[int]) -> int:
+    """Mirror of StudioHudChannel.Claim: returns the pid that was asked."""
+    previous = 0
+    if record:
+        if record.get("pid") == who.pid and record.get("hwnd") == who.hwnd:
+            return 0
+        if is_live(record, alive, windows):
+            previous = record["pid"]
+            by_pid(previous).release(record)
+        else:
+            # Dead record: any studio may drop it and write itself in place.
+            record.clear()
+    record.update(pid=who.pid, hwnd=who.hwnd, ticks=who.ticks)
+    windows.add(who.hwnd)
     who.hud = True
-    return "claimed"
+    return previous
+
+
+def clear(record: dict, self_pid: int, self_hwnd: int,
+          alive: dict[int, int], windows: set[int]) -> bool:
+    """Mirror of StudioHudChannel.ClearOwner: ours, or a dead record."""
+    if not record:
+        return False
+    ours = record.get("pid") == self_pid and record.get("hwnd") == self_hwnd
+    if not ours and is_live(record, alive, windows):
+        return False
+    record.clear()
+    return True
 
 
 record: dict = {}
 alive = {1: 101, 2: 102, 3: 103}
 windows: set[int] = set()
 a, b, c = Studio(1, "A"), Studio(2, "B"), Studio(3, "C")
+studios = {studio.pid: studio for studio in (a, b, c)}
+by_pid = lambda pid: studios[pid]  # noqa: E731
 
-claim(a, record, alive, windows)
-check(record["pid"] == 1 and a.hud, "the first studio takes the HUD")
+check(claim(a, record, alive, windows) == 0, "the first studio takes the HUD itself")
+check(a.hud and record["pid"] == 1, "the record points at the first studio")
 
-claim(b, record, alive, windows)
+check(claim(b, record, alive, windows) == 1, "the second studio asks the first one")
 check(b.hud is True, "the second studio gets the HUD")
 check(a.hud is False, "the previous owner released the HUD on the message")
-check(record["pid"] == 2, "the record now points at the second studio")
+check(record["pid"] == 2, "one record, one holder: it now points at the second studio")
 
-claim(c, record, alive, windows)
+check(claim(c, record, alive, windows) == 2, "the third studio asks the second one")
 check(c.hud is True and b.hud is False, "the third studio wins the same way")
 check(record["pid"] == 3, "the record follows the last claimant")
 
-# A dead owner is not asked and does not block anything.
-windows.discard(1000 + 3)
-check(is_live(record, alive, windows) is False, "a dead window invalidates the record")
-c.hud = False
-claim(a, record, alive, windows)
-check(a.hud is True and record["pid"] == 1,
-      "a stale record is simply overwritten")
+check(claim(c, record, alive, windows) == 0, "re-claiming costs no message")
+check(c.hud is True and record["pid"] == 3, "the owner keeps its record")
 
-# Only the owner clears the record; a loser never deletes a foreign record.
+# A dead owner is not asked; the dead record is simply replaced.
+c.hud = False
+windows.discard(c.hwnd)
+alive.pop(3)
+check(is_live(record, alive, windows) is False, "a dead window invalidates the record")
+check(claim(a, record, alive, windows) == 0, "nobody is asked when the owner is dead")
+check(a.hud is True and record["pid"] == 1, "the dead record was overwritten in place")
+
+# A live foreign record is never deleted by a non-owner.
 record.clear()
-record.update(pid=2, hwnd=1002, ticks=102)
+record.update(pid=2, hwnd=b.hwnd, ticks=b.ticks)
+windows.add(b.hwnd)
+check(clear(record, self_pid=1, self_hwnd=a.hwnd, alive=alive, windows=windows) is False,
+      "a live foreign record survives")
+check(record.get("pid") == 2, "the live foreign record is intact")
+# ... but a dead one may be dropped by any studio.
+record.clear()
+record.update(pid=2, hwnd=b.hwnd, ticks=b.ticks)
+windows.discard(b.hwnd)
+check(clear(record, self_pid=1, self_hwnd=a.hwnd, alive=alive, windows=windows) is True,
+      "a dead record may be removed by any studio")
+check(not record, "the dead record is gone")
 a.release(record)
-check(record["pid"] == 2, "a non-owner release leaves the record alone")
+check(not record, "releasing with no HUD on leaves nothing behind")
 
 
 # --- 2. Source: the channel is window messages, not files -----------------
@@ -131,8 +165,8 @@ check("process.StartTime.ToUniversalTime().Ticks == owner.StartTicks" in CHANNEL
       "the record must be validated against pid reuse")
 check("StudioRegistry.HudOwnerValue" in CHANNEL and "HudOwnerValue" in SETTINGS,
       "the owner record must live in the studio registry key")
-check("owner.Pid != Environment.ProcessId" in CHANNEL,
-      "a studio must never clear a foreign owner record")
+check("if (!ours && IsLive(owner))" in CHANNEL,
+      "a live foreign record must never be cleared")
 check("hud-owner.json" not in CHANNEL and "hud-owner.json" not in WINDOW,
       "the channel must not use a file card")
 check("Newtonsoft" not in CHANNEL, "no extra dependencies")
@@ -155,14 +189,17 @@ check("SetHudEnabled(false);" in release_body,
       "releasing must turn the HUD off")
 check("SetHudToggleChecked(false);" in release_body,
       "releasing must drop the toggle")
-check("StudioHudChannel.RequestRelease(previous);" in WINDOW,
-      "claiming must ask the current owner first")
-check("StudioHudChannel.PublishOwner(_studioHwnd);" in WINDOW,
-      "claiming must publish the new owner")
-check("private const int HudSettleCheckMs = 300;" in WINDOW,
-      "two simultaneous claims need one short settle check")
-check("_hudSettleTimer.Stop();" in WINDOW,
-      "the settle check must stay a single shot, not polling")
+check("StudioHudChannel.Claim(_studioHwnd, out var previousPid);" in WINDOW,
+      "claiming must go through the channel")
+check("public static bool Claim(IntPtr hwnd, out int previousPid)" in CHANNEL,
+      "the claim flow must live in the channel")
+check("RequestRelease(owner);" in CHANNEL.split("public static bool Claim")[1],
+      "a live owner must be asked before the record is overwritten")
+check("DeleteRecord();" in CHANNEL.split("public static bool Claim")[1],
+      "a dead owner record must be dropped in place")
+check("DispatcherTimer" not in WINDOW and "_hudSettleTimer" not in WINDOW,
+      "the channel must not poll or wait after a claim")
+check("previousPid" in WINDOW, "the status line must report a takeover")
 check("InstallHudChannel();" in MAIN_CS and "CloseHudChannel();" in MAIN_CS,
       "the channel must be installed and closed with the window")
 check("RefreshHudOwnerRecord();" in PROJECT_MODE,
@@ -174,7 +211,7 @@ check("HudToggle_Checked" not in MAIN_PROBE,
 # --- 3. Localization and docs ---------------------------------------------
 for language in ("en-US", "ru-RU"):
     resw = read(f"GlassUIStudio/Strings/{language}/Resources.resw")
-    for key in ("Hud_TakenOverFormat", "Hud_TakenOverUnknown"):
+    for key in ("Hud_TakenOverFormat", "Hud_TakenOverUnknown", "Hud_TookOverFormat"):
         check(f'name="{key}"' in resw, f"{language} is missing {key}")
 
 check("release message" in DOCS, "the release message must be documented")

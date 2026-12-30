@@ -1,14 +1,15 @@
 // Этап 7 (продолжение): HUD — один на пользователя, обмен по каналу сообщений.
 //
 // Правило: включил HUD — занял; включает другой — у предыдущего HUD гаснет.
-// Взаимодействие идёт по окну владельца (StudioHudChannel):
-//   * включение читает запись владельца из реестра студии, проверяет, живы ли
-//     pid и окно, и шлёт в это окно сообщение «отпусти HUD»;
+// Одна запись владельца на все экземпляры, один держатель HUD. Взаимодействие
+// идёт по окну владельца (StudioHudChannel):
+//   * включение читает запись, проверяет, живы ли pid и окно, и шлёт в это окно
+//     сообщение «отпусти HUD»;
 //   * владелец по сообщению гасит свой HUD, снимает тумблер и стирает запись;
 //   * новый владелец записывает себя и включает HUD.
-// Опроса нет: всё происходит по сообщению. Единственная отложенная проверка —
-// короткая сверка сразу после включения (гонка двух одновременных включений):
-// побеждает тот, чья запись осталась последней.
+// Запись, за которой уже нет ни процесса, ни окна, владельцем не считается:
+// её стирает и перезаписывает на себя тот, кто включает HUD. Опроса нет —
+// всё происходит по сообщению.
 using GlassUIStudio.Services;
 using GlassUIStudio.Services.Project;
 using Microsoft.UI.Xaml;
@@ -17,7 +18,6 @@ namespace GlassUIStudio;
 
 public sealed partial class MainWindow
 {
-    private const int HudSettleCheckMs = 300;
     private static readonly UIntPtr HudSubclassId = new(0x4753); // "GS"
 
     // Окно, которому принадлежит канал: сабкласс-процедура статическая.
@@ -25,7 +25,6 @@ public sealed partial class MainWindow
     private static readonly NativeMethods.SubclassProc HudSubclassProc = OnHudChannelMessage;
     private bool _hudSubclassInstalled;
     private bool _syncingHudToggle;
-    private DispatcherTimer? _hudSettleTimer;
 
     private void InstallHudChannel()
     {
@@ -74,7 +73,6 @@ public sealed partial class MainWindow
             StudioLog.Info($"hud channel: release request from pid={requesterPid} ignored; HUD is off here.");
             return;
         }
-        _hudSettleTimer?.Stop();
         SetHudEnabled(false);
         SetHudToggleChecked(false);
         StudioHudChannel.ClearOwner(_studioHwnd);
@@ -90,7 +88,6 @@ public sealed partial class MainWindow
     {
         if (_syncingHudToggle)
             return;
-        _hudSettleTimer?.Stop();
         StudioHudChannel.ClearOwner(_studioHwnd);
         SetHudEnabled(false);
         StudioLog.Info("hud: off.");
@@ -101,56 +98,13 @@ public sealed partial class MainWindow
     {
         if (_syncingHudToggle)
             return;
-        if (StudioHudChannel.TryReadOwner(out var previous) &&
-            previous.Hwnd != _studioHwnd.ToInt64())
-            StudioHudChannel.RequestRelease(previous);
-        StudioHudChannel.PublishOwner(_studioHwnd);
-        if (!StudioHudChannel.IsOwner(_studioHwnd, out var owner))
-        {
-            // Запись уже переписана другим экземпляром: HUD не включаем.
-            SetHudToggleChecked(false);
-            SetHudEnabled(false);
-            StatusText.Text = F("Hud_TakenOverFormat", owner.Pid);
-            StudioLog.Info($"hud: on cancelled, owner is pid={owner.Pid}.");
-            return;
-        }
+        StudioHudChannel.Claim(_studioHwnd, out var previousPid);
         SetHudEnabled(true);
-        ScheduleHudSettleCheck();
-        StudioLog.Info("hud: on (claimed).");
-    }
-
-    // Короткая сверка после включения: если два экземпляра включили HUD
-    // одновременно, побеждает последний, а проигравший HUD не держит.
-    private void ScheduleHudSettleCheck()
-    {
-        _hudSettleTimer ??= CreateHudSettleTimer();
-        _hudSettleTimer.Stop();
-        _hudSettleTimer.Start();
-    }
-
-    private DispatcherTimer CreateHudSettleTimer()
-    {
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HudSettleCheckMs) };
-        timer.Tick += (_, _) =>
-        {
-            _hudSettleTimer?.Stop();
-            if (HudToggle.IsChecked != true)
-                return;
-            if (!StudioHudChannel.TryReadOwner(out var owner))
-            {
-                // Запись пропала (её мог снять прошлый владелец): подтверждаем
-                // владение собой, HUD остаётся включённым.
-                StudioHudChannel.PublishOwner(_studioHwnd);
-                return;
-            }
-            if (owner.Pid == Environment.ProcessId && owner.Hwnd == _studioHwnd.ToInt64())
-                return;
-            SetHudEnabled(false);
-            SetHudToggleChecked(false);
-            StatusText.Text = F("Hud_TakenOverFormat", owner.Pid);
-            StudioLog.Info($"hud: on cancelled after settle check, owner is pid={owner.Pid}.");
-        };
-        return timer;
+        if (previousPid > 0)
+            StatusText.Text = F("Hud_TookOverFormat", previousPid);
+        StudioLog.Info(previousPid > 0
+            ? $"hud: on (took over from pid={previousPid})."
+            : "hud: on (claimed).");
     }
 
     // Запись владельца несёт только pid/hwnd/время старта, но переиздаём её

@@ -643,9 +643,12 @@ other directly:
 - an owner whose window does not answer within one second gets the same message
   queued (`PostMessageW`), so it releases as soon as it is unblocked — the
   claimant does not wait for it;
-- after asking, the claimant publishes its own record and turns the HUD on; a
-  single short settle check 300 ms later resolves two simultaneous claims, and the
-  studio whose record did not survive keeps its HUD off;
+- a record whose process and window are already gone is dead: it owns nothing, so
+  any studio may drop it and write itself in its place instead of sending
+  anything;
+- after asking, the claimant publishes its own record and turns the HUD on —
+  there is one record for all studios and therefore one holder of the HUD, and no
+  check afterwards;
 - closing the studio clears its record and removes the window subclass, so the
   next studio can take the HUD without a delay. No file is involved, and there is
   no polling loop.

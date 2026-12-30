@@ -13,10 +13,12 @@ namespace GlassUIStudio.Services.Project;
 //   2. проверяет, живы ли pid и окно (окно должно принадлежать тому же pid);
 //   3. шлёт в это окно зарегистрированное сообщение «отпусти HUD»; владелец
 //      его получает, гасит свой HUD и стирает запись;
-//   4. записывает себя владельцем.
+//   4. записывает себя владельцем — одна запись на все экземпляры, один
+//      держатель HUD.
 // Если окно не ответило (зависло), сообщение ставится в очередь — владелец
-// отпустит HUD, когда освободится. Запись мёртвого процесса владельцем не
-// считается, поэтому падение студии ничего не блокирует.
+// отпустит HUD, когда освободится. Запись, у которой уже нет ни процесса, ни
+// окна, не считается владельцем: любой экземпляр вправе стереть её и
+// перезаписать на себя, поэтому падение студии ничего не блокирует.
 public static class StudioHudChannel
 {
     // Имя сообщения общее для всех процессов; идентификатор выдаёт система.
@@ -73,7 +75,8 @@ public static class StudioHudChannel
         }
     }
 
-    // Стирает запись, только если она наша: иначе уступающая студия стёрла бы
+    // Стирает запись, если она наша, либо если за ней уже нет ни процесса, ни
+    // окна. Живую чужую запись не трогает: иначе уступающая студия стёрла бы
     // запись нового владельца.
     public static void ClearOwner(IntPtr hwnd)
     {
@@ -81,17 +84,49 @@ public static class StudioHudChannel
         {
             if (!TryParseOwner(CurrentRaw(), out var owner))
                 return;
-            if (owner.Pid != Environment.ProcessId || owner.Hwnd != hwnd.ToInt64())
+            var ours = owner.Pid == Environment.ProcessId && owner.Hwnd == hwnd.ToInt64();
+            if (!ours && IsLive(owner))
                 return;
-            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: true);
-            key?.DeleteValue(StudioRegistry.HudOwnerValue, throwOnMissingValue: false);
-            StudioLog.Info("hud channel: owner record cleared.");
+            DeleteRecord();
+            StudioLog.Info(ours
+                ? "hud channel: owner record cleared."
+                : $"hud channel: stale owner record removed pid={owner.Pid} hwnd=0x{owner.Hwnd:X}.");
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException || ex is System.Security.SecurityException ||
                                    ex is IOException)
         {
             StudioLog.Warn("hud channel: owner record cleanup failed: " + ex.Message);
         }
+    }
+
+    // Захват HUD: спросить живого владельца, стереть мёртвую запись, записать
+    // себя. previousPid — кому ушло сообщение (0, если владельца не было).
+    public static bool Claim(IntPtr hwnd, out int previousPid)
+    {
+        previousPid = 0;
+        var mine = hwnd.ToInt64();
+        if (TryParseOwner(CurrentRaw(), out var owner))
+        {
+            if (owner.Pid == Environment.ProcessId && owner.Hwnd == mine)
+            {
+                // Мы и так владелец: ничего не спрашиваем и не перезаписываем.
+                return true;
+            }
+            if (IsLive(owner))
+            {
+                previousPid = owner.Pid;
+                RequestRelease(owner);
+            }
+            else
+            {
+                // Ни процесса, ни окна: запись мёртвая, её вправе стереть любой
+                // экземпляр — и сразу записать на себя.
+                DeleteRecord();
+                StudioLog.Info($"hud channel: stale owner record replaced pid={owner.Pid} hwnd=0x{owner.Hwnd:X}.");
+            }
+        }
+        PublishOwner(hwnd);
+        return true;
     }
 
     // Запись описывает это окно этого процесса (и процесс ещё тот самый).
@@ -133,6 +168,12 @@ public static class StudioHudChannel
             StudioLog.Warn("hud channel: release request failed: " + ex.Message);
         }
         return false;
+    }
+
+    private static void DeleteRecord()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: true);
+        key?.DeleteValue(StudioRegistry.HudOwnerValue, throwOnMissingValue: false);
     }
 
     private static string? CurrentRaw()
