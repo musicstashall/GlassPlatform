@@ -415,6 +415,11 @@ public static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+    // Полная синхронизация: вызов возвращается, только когда обработчик окна
+    // получателя отработал до конца, а возвращённое значение — его ответ.
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr SendMessageTimeoutW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam,
         uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);

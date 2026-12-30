@@ -165,7 +165,7 @@
   <data name="Hud_ToggleLabel" xml:space="preserve"><value>HUD</value></data>
   <data name="Hud_ToggleTooltip" xml:space="preserve"><value>Показать или скрыть HUD-кнопку зонда</value></data>
   <data name="Hud_TakenOverFormat" xml:space="preserve"><value>HUD отключён: другая студия (pid {0}) включила его у себя.</value></data>
-  <data name="Hud_ReleasePendingFormat" xml:space="preserve"><value>HUD не включён: другая студия (pid {0}) ещё не освободила хуки мыши и клавиатуры.</value></data>
+  <data name="Hud_HeldByFormat" xml:space="preserve"><value>HUD не включён: захват у другой студии (pid {0}), она не освободила хуки мыши и клавиатуры.</value></data>
   <data name="Hud_ReleaseFailed" xml:space="preserve"><value>HUD остался включён: не удалось снять хуки мыши и клавиатуры, попробуйте ещё раз.</value></data>
   <data name="Hud_OwnerNotSaved" xml:space="preserve"><value>HUD не включён: не удалось сохранить владельца в настройках.</value></data>
   <data name="Hud_TookOverFormat" xml:space="preserve"><value>HUD включён: забран у другой студии (pid {0}).</value></data>

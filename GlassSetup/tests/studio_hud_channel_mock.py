@@ -11,11 +11,12 @@ every process. One owner record therefore has to mean one hook holder.
 The channel: the owner publishes its address (pid, hwnd, process start time) into
 the studio registry key. A studio that switches the HUD on reads that address,
 checks that the pid and the window still exist, sends a registered window message
-to that window and waits for the reply. The owner cancels its capture session
-(that is what unhooks it), hides the HUD, clears the record and answers whether
-the hooks are gone. Only a confirmed release transfers ownership; an owner that
-does not answer (busy, hung, blocked by UIPI) keeps the record, and the claimant
-keeps its HUD off. A record whose process and window are gone holds no hooks, so
+to that window with a synchronous SendMessage. The call returns only after the
+owner has cancelled its capture session (that is what unhooks it), hidden the HUD,
+cleared the record and answered whether the hooks are gone, so there is no
+timeout, no queue and no half-released state. Only a confirmed release transfers
+ownership; an owner that answers "not released" (or is blocked by UIPI) keeps the
+record, and the claimant keeps its HUD off. A record whose process and window are gone holds no hooks, so
 any studio may drop it and write itself in place.
 """
 from __future__ import annotations
@@ -55,7 +56,7 @@ class Studio:
         self.name = name
         self.hud = False
         self.hooks = False       # WH_MOUSE_LL / WH_KEYBOARD_LL installed
-        self.overlay_busy = False
+        self.can_release = True  # its overlay thread can cancel the session
         self.ticks = 100 + pid
 
     @property
@@ -67,7 +68,7 @@ class Studio:
 
     def release(self, record: dict) -> int:
         """Owner side of the release message: reply 1 only if the hooks are gone."""
-        if self.overlay_busy:
+        if not self.can_release:
             return 0
         self.hooks = False          # cancel session == UninstallHooks
         self.hud = False
@@ -126,17 +127,18 @@ check(a.hooks is False, "the previous holder released its hooks before the hando
 check(b.hud is True and a.hud is False, "exactly one studio has the HUD")
 check(record["pid"] == 2, "one record, one holder: it now points at the second studio")
 
-# The holder is busy: no confirmation, so no handover.
+# The holder answers that it could not release: no handover.
 b.start_capture()
-b.overlay_busy = True
+b.can_release = False
 acquired, holder = claim(c, record, alive, windows)
 check(acquired is False, "a holder that did not release its hooks blocks the claim")
 check(c.hud is False, "the claimant keeps its own HUD off")
-check(record["pid"] == 2, "the record still belongs to the busy holder")
-check(is_live(record, alive, windows), "the busy holder is still alive and recorded")
+check(b.hooks is True, "the refusing holder still holds the hooks")
+check(record["pid"] == 2, "the record still belongs to that holder")
+check(is_live(record, alive, windows), "the holder is still alive and recorded")
 
-# It finishes later: the same claim succeeds and the hooks are released first.
-b.overlay_busy = False
+# Next time it releases, the same claim succeeds and the hooks go first.
+b.can_release = True
 acquired, holder = claim(c, record, alive, windows)
 check(acquired and holder == 2, "the retry takes over once the holder released")
 check(b.hooks is False and b.hud is False, "the old holder has nothing left running")
@@ -164,10 +166,8 @@ check("SendOverlay(hidden, WM_PROBE_SET_HUD);" in release_body,
       "releasing must hide the HUD")
 check("var released = !HooksInstalled;" in release_body,
       "releasing must verify that the hooks are gone, not assume it")
-check("NativeMethods.SendMessageTimeoutW(hidden, msg, wParam, IntPtr.Zero," in PROBE,
+check("NativeMethods.SendMessageW(hidden, msg, wParam, IntPtr.Zero);" in PROBE,
       "the overlay must be asked synchronously so the answer means something")
-check("NativeMethods.PostMessageW(hidden, msg, wParam, IntPtr.Zero);" in PROBE,
-      "a busy overlay still gets the message, queued")
 
 owner_body = WINDOW.split("private IntPtr OnHudReleaseRequested(int requesterPid)")[1]
 check("_probe?.ReleaseForHandover() ?? true" in owner_body,
@@ -184,14 +184,20 @@ check("public readonly record struct HudClaim(" in CHANNEL,
 check("public enum HudReleaseOutcome" in CHANNEL, "the release must report its outcome")
 check("if (released != HudReleaseOutcome.Released)" in CHANNEL,
       "a claim must be refused without a confirmed release")
-check("out var reply)" in CHANNEL and "if (reply != UIntPtr.Zero)" in CHANNEL,
-      "the message result must be read, not just the delivery")
+check("var reply = NativeMethods.SendMessageW(hwnd, ReleaseMessage, requester, IntPtr.Zero);" in CHANNEL,
+      "the release must be a synchronous SendMessage")
+check("if (reply != IntPtr.Zero)" in CHANNEL,
+      "the reply must decide whether the hooks are gone")
+check("SendMessageTimeoutW" not in CHANNEL and "PostMessageW" not in CHANNEL,
+      "a release must not fall back to a timeout or to a queued message")
+check("HudReleaseOutcome.Pending" not in CHANNEL and "HudReleaseOutcome.Blocked" not in CHANNEL,
+      "there is no half-released state: released or not")
 check("if (!PublishOwner(hwnd))" in CHANNEL,
       "the HUD must not be enabled without an owner record")
 check("public static bool PublishOwner(IntPtr hwnd)" in CHANNEL,
       "the record write must report failure")
-check("HudReleaseOutcome.Blocked" in CHANNEL,
-      "an undeliverable message (UIPI, full queue) must be distinguished")
+check("public static extern IntPtr SendMessageW(" in NATIVE,
+      "the synchronous send must be declared")
 check("if (!ours && IsLive(owner))" in CHANNEL,
       "a live foreign record must never be cleared")
 check("hud-owner.json" not in CHANNEL and "hud-owner.json" not in WINDOW,
@@ -206,8 +212,8 @@ check("private static IntPtr OnHudChannelMessage(" in WINDOW and
       "the main window must be subclassed to receive the message")
 check("NativeMethods.RegisterWindowMessageW(ReleaseMessageName)" in CHANNEL,
       "the message id must come from RegisterWindowMessageW")
-check("NativeMethods.SMTO_ABORTIFHUNG" in CHANNEL,
-      "a hung owner must not stall the claimant forever")
+check("SMTO_ABORTIFHUNG" not in CHANNEL,
+      "the release must not be a SendMessageTimeout")
 check("NativeMethods.GetWindowThreadProcessId(hwnd, out var windowPid)" in CHANNEL,
       "the window must be checked against the recorded pid")
 check("InstallHudChannel();" in MAIN_CS and "CloseHudChannel();" in MAIN_CS,
@@ -225,7 +231,7 @@ check("public static extern bool SetWindowSubclass(" in NATIVE and
 for language in ("en-US", "ru-RU"):
     resw = read(f"GlassUIStudio/Strings/{language}/Resources.resw")
     for key in ("Hud_TakenOverFormat", "Hud_TakenOverUnknown", "Hud_TookOverFormat",
-                "Hud_ReleasePendingFormat", "Hud_ReleaseFailed", "Hud_OwnerNotSaved"):
+                "Hud_HeldByFormat", "Hud_ReleaseFailed", "Hud_OwnerNotSaved"):
         check(f'name="{key}"' in resw, f"{language} is missing {key}")
 
 check("release message" in DOCS, "the release message must be documented")

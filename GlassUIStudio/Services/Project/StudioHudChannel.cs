@@ -16,13 +16,15 @@ namespace GlassUIStudio.Services.Project;
 //   1. новый владелец читает запись (pid;hwnd;время старта процесса) из реестра
 //      студии — это адрес, куда отправить сообщение;
 //   2. проверяет, живы ли pid и окно (окно должно принадлежать тому же pid);
-//   3. синхронно шлёт в это окно зарегистрированное сообщение «отпусти HUD» и
-//      ждёт ответа: держатель отменяет сессию захвата (снимает хуки), гасит HUD,
-//      стирает запись и отвечает, что хуков больше нет;
-//   4. только после подтверждения записывает себя владельцем и включает HUD.
-// Не подтвердил (занят, завис, окно чужого уровня целостности) — владение НЕ
-// переходит: HUD остаётся выключенным, запись остаётся за держателем, в очередь
-// ставится повторное сообщение, чтобы он отпустил захват, как освободится.
+//   3. отправляет в это окно зарегистрированное сообщение «отпусти HUD»
+//      синхронным SendMessage и ждёт возврата: к этому моменту держатель уже
+//      отменил сессию захвата (снял хуки), погасил HUD, стёр запись и ответил,
+//      что хуков больше нет. Никаких таймаутов и очередей — синхронный вызов и
+//      есть полная синхронизация экземпляров;
+//   4. только после ответа записывает себя владельцем и включает HUD.
+// Не подтвердил (overlay-поток держателя не смог снять захват, окно чужого
+// уровня целостности) — владение НЕ переходит: HUD остаётся выключенным, запись
+// остаётся за держателем.
 // Запись, у которой уже нет ни процесса, ни окна, не считается владельцем:
 // хуков за ней тоже нет, поэтому любой экземпляр вправе стереть её и записать
 // себя — падение студии ничего не блокирует.
@@ -49,17 +51,14 @@ public static class StudioHudChannel
         NoOwner,
         // Держатель ответил, что хуки сняты, — владение можно забирать.
         Released,
-        // Держатель не подтвердил (занят): сообщение в очереди, хуки ещё живы.
-        Pending,
-        // Сообщение не доставить (чужой уровень целостности, очередь переполнена).
-        Blocked,
+        // Держатель ответил, что снять захват не удалось: хуки ещё его.
+        Failed,
     }
 
     // Итог захвата: acquired — HUD можно включать; heldByPid — кто держит хуки.
     public readonly record struct HudClaim(
         bool Acquired, int HeldByPid, HudReleaseOutcome Release, bool RecordFailed);
 
-    private const uint ReleaseTimeoutMs = 1000;
 
     public static bool TryReadOwner(out StudioHudOwner owner)
     {
@@ -131,8 +130,8 @@ public static class StudioHudChannel
                 }
                 else if (released != HudReleaseOutcome.Released)
                 {
-                    // Держатель не подтвердил: его хуки ещё работают, свой HUD не
-                    // включаем и чужую запись не трогаем.
+                    // Держатель не снял хуки: свой HUD не включаем и чужую
+                    // запись не трогаем.
                     StudioLog.Warn($"hud channel: pid={owner.Pid} did not release its hooks ({released}); HUD stays off here.");
                     return new HudClaim(false, heldBy, released, false);
                 }
@@ -185,46 +184,23 @@ public static class StudioHudChannel
         return owner.Pid == Environment.ProcessId && owner.Hwnd == hwnd.ToInt64();
     }
 
-    // Просит владельца отпустить HUD и ждёт подтверждения, что хуки сняты:
-    // ответ 1 — держатель отменил сессию захвата и больше не ловит ввод.
+    // Просит владельца отпустить захват. SendMessage синхронный: возврат
+    // означает, что обработчик держателя отработал целиком — он уже отменил
+    // сессию захвата и снял хуки (или ответил, что не смог).
     public static HudReleaseOutcome RequestRelease(StudioHudOwner owner)
     {
         var hwnd = new IntPtr(owner.Hwnd);
         if (!NativeMethods.IsWindow(hwnd))
             return HudReleaseOutcome.NoOwner;
         var requester = new IntPtr(Environment.ProcessId);
-        try
+        var reply = NativeMethods.SendMessageW(hwnd, ReleaseMessage, requester, IntPtr.Zero);
+        if (reply != IntPtr.Zero)
         {
-            var sent = NativeMethods.SendMessageTimeoutW(
-                hwnd, ReleaseMessage, requester, IntPtr.Zero,
-                NativeMethods.SMTO_ABORTIFHUNG, ReleaseTimeoutMs, out var reply);
-            if (sent != IntPtr.Zero)
-            {
-                if (reply != UIntPtr.Zero)
-                {
-                    StudioLog.Info($"hud channel: pid={owner.Pid} released its hooks.");
-                    return HudReleaseOutcome.Released;
-                }
-                // Обработчик выполнился, но захват снять не удалось: держатель
-                // отпустит хуки, когда его overlay-поток освободится.
-                StudioLog.Warn($"hud channel: pid={owner.Pid} answered but still holds its hooks.");
-                return HudReleaseOutcome.Pending;
-            }
-            // Ответа нет: сообщение в очереди, его обработают при первой же
-            // возможности — тогда и снимут хуки.
-            if (NativeMethods.PostMessageW(hwnd, ReleaseMessage, requester, IntPtr.Zero))
-            {
-                StudioLog.Warn($"hud channel: pid={owner.Pid} did not answer; release message queued.");
-                return HudReleaseOutcome.Pending;
-            }
-            StudioLog.Warn($"hud channel: release message to pid={owner.Pid} was not delivered.");
-            return HudReleaseOutcome.Blocked;
+            StudioLog.Info($"hud channel: pid={owner.Pid} released its hooks.");
+            return HudReleaseOutcome.Released;
         }
-        catch (Exception ex) when (ex is InvalidOperationException || ex is System.ComponentModel.Win32Exception)
-        {
-            StudioLog.Warn("hud channel: release request failed: " + ex.Message);
-            return HudReleaseOutcome.Blocked;
-        }
+        StudioLog.Warn($"hud channel: pid={owner.Pid} could not release its hooks; HUD stays off here.");
+        return HudReleaseOutcome.Failed;
     }
 
     private static void DeleteRecord()

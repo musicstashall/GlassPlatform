@@ -165,7 +165,7 @@
   <data name="Hud_ToggleLabel" xml:space="preserve"><value>HUD</value></data>
   <data name="Hud_ToggleTooltip" xml:space="preserve"><value>Show or hide the probe HUD button</value></data>
   <data name="Hud_TakenOverFormat" xml:space="preserve"><value>HUD turned off: another studio (pid {0}) switched it on.</value></data>
-  <data name="Hud_ReleasePendingFormat" xml:space="preserve"><value>HUD is not on: the other studio (pid {0}) has not released its mouse and keyboard hooks yet.</value></data>
+  <data name="Hud_HeldByFormat" xml:space="preserve"><value>HUD is not on: the capture belongs to the other studio (pid {0}), it did not release its mouse and keyboard hooks.</value></data>
   <data name="Hud_ReleaseFailed" xml:space="preserve"><value>HUD stayed on: could not release the mouse and keyboard hooks, try again.</value></data>
   <data name="Hud_OwnerNotSaved" xml:space="preserve"><value>HUD is not on: could not save the owner in the settings.</value></data>
   <data name="Hud_TookOverFormat" xml:space="preserve"><value>HUD on: taken over from the other studio (pid {0}).</value></data>

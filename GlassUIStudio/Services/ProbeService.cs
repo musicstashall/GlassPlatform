@@ -227,14 +227,11 @@ public sealed class ProbeService : IDisposable
         return released;
     }
 
-    // Сообщение overlay-потоку: сначала синхронно (нужен факт выполнения),
-    // при занятом потоке — в очередь, он всё равно его обработает.
+    // Сообщение overlay-потоку — синхронно: вызов возвращается, только когда
+    // поток отработал его до конца, поэтому проверка хуков ниже честная.
     private static void SendOverlay(IntPtr hidden, uint msg, IntPtr wParam = default)
     {
-        var sent = NativeMethods.SendMessageTimeoutW(hidden, msg, wParam, IntPtr.Zero,
-            NativeMethods.SMTO_ABORTIFHUNG, 1000, out _);
-        if (sent == IntPtr.Zero)
-            NativeMethods.PostMessageW(hidden, msg, wParam, IntPtr.Zero);
+        NativeMethods.SendMessageW(hidden, msg, wParam, IntPtr.Zero);
     }
 
     public void SetHighlight(IntPtr hwnd)

@@ -633,35 +633,41 @@ with the HUD on would move the cursor, eat ESC and draw a reticle at once. The
 toggle only shows the HUD button — the hooks belong to the capture session — so a
 handover has to end the session, not just hide a window.
 
-Studios therefore talk to each other directly, and ownership moves only on an
-acknowledgement:
+Studios therefore talk to each other directly, and the synchronization primitive is
+a synchronous window message — there are no timeouts, no queued requests and no
+half-released state:
 
 - the studio that switches the HUD on publishes its address — pid, window handle
   and process start time — into the studio registry key (`HudOwner`);
-- a studio that wants the HUD reads that address, checks that the process and the
-  window still exist (the window must belong to the recorded pid, so a reused pid
-  or a recycled handle is rejected) and sends a registered **release message**
-  (`GlassUIStudio.HudRelease`) into that window **synchronously**, waiting up to
-  one second for the answer;
-- the owner handles the message on its UI thread: it cancels the capture session
-  on its overlay thread — that call is what unhooks the mouse and keyboard — hides
-  the HUD, drops the toggle, clears the record, and answers `1` only if the hooks
-  are really gone;
-- only that answer transfers ownership: the claimant then publishes its record
-  and turns the HUD on. An owner that answers `0`, or does not answer within a
-  second, keeps the record and the hooks, the claimant keeps its own HUD off and
-  reports who holds it, and the release message stays queued so the holder
-  releases as soon as it is unblocked — the retry is the user switching the HUD on
-  again, there is no timer and no polling;
-- an undeliverable message (a studio started as administrator is a different
-  integrity level, or the queue is full) is logged and treated the same way: no
-  handover, no second HUD;
+- a studio that wants the HUD reads that address and checks that the process and
+  the window still exist (the window must belong to the recorded pid, so a reused
+  pid or a recycled handle is rejected);
+- it then sends the registered **release message** (`GlassUIStudio.HudRelease`)
+  into that window with `SendMessage`, which returns only after the owner's window
+  procedure has run to completion;
+- the owner handles the message on its UI thread and asks its overlay thread
+  synchronously as well: cancel the capture session — that call is what unhooks
+  the mouse and keyboard — hide the HUD, drop the toggle, clear the record. The
+  answer is `1` only if the hooks are really gone, so the reply of `SendMessage`
+  is the truth about the handover;
+- only that answer transfers ownership: the claimant publishes its record and
+  turns the HUD on, with no window in which two studios hold hooks;
+- an owner that answers `0` — its overlay thread could not cancel the session —
+  keeps the record and the hooks, the claimant keeps its own HUD off and reports
+  who holds the capture, and the user retries by switching the HUD on again;
+- a message blocked by the integrity level (a studio started as administrator) is
+  not delivered at all: the answer is `0`, so nothing is handed over and nothing
+  is duplicated;
 - a record whose process and window are already gone owns no hooks, so any studio
   may drop it and write itself in its place;
 - a studio that cannot write its own record does not turn the HUD on: it would be
   a hook holder nobody knows about;
 - closing the studio clears its record and removes the window subclass, so the
   next studio can take the HUD without a delay. No file is involved.
+
+Because the send is synchronous, a studio that is busy delays the other one for as
+long as its window procedure is running — that delay is the price of the guarantee
+that the previous hooks are gone before the next ones appear.
 
 The global probe hotkey is outside this channel: `RegisterHotKey` is already
 system-exclusive, so the second studio cannot register it and falls back to the
