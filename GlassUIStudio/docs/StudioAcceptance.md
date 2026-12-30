@@ -1,0 +1,119 @@
+# Studio acceptance run on Windows
+
+The portable checks (`GlassSetup/tests/studio_*`) read sources and run small
+models; they cannot prove that WinUI, the shell or the hooks behave. This is the
+manual matrix for one pass on a real machine. Run it after a Release build of
+`GlassUIStudio.csproj`; do not install anything — the studio is not part of the
+installer yet.
+
+Record for every item: `pass`, `fail` with the observed behaviour, or `blocked`
+with the reason. Attach the studio log for every `fail`.
+
+## 0. Build and launch
+
+1. Build `GlassUIStudio.csproj` for x64 and x86. Expected: no warnings promoted
+   to errors, both `.ico` files copied next to the executable.
+2. Start the unpackaged output from `Build\<arch>\<config>\GlassUIStudioUnpackaged\`.
+   Expected: the window shows the scope icon in the title bar and in the taskbar
+   view (Win11 grouped view), not the default application icon.
+3. Start two instances. Expected: separate windows; each has its own
+   `%TEMP%\GlassPlatform\GlassUIStudio\<pid>\` directory.
+
+## 1. Open and Save split sections
+
+4. Press **Open**. Expected: the file dialog opens; the project loads; the window
+   tree appears.
+5. Press the chevron next to **Open** with fewer than ten projects used so far.
+   Expected: exactly the projects used, newest first, no duplicates.
+6. Use ten or more projects, then reopen the chevron. Expected: ten entries, the
+   oldest dropped.
+7. Delete one file from the chevron list, then select it. Expected: the entry is
+   dropped from the list and a notice says the project is gone; no empty window
+   and no exception.
+8. With a loaded, previously saved project, press **Save** without changing
+   anything. Expected: no dialog, no confirmation, the file timestamp changes.
+9. Change the tree or add a trace and press **Save**. Expected: silent save; after
+   closing and reopening the file the change is there.
+10. Press the chevron next to **Save** and choose the save-as item. Expected: the
+    dialog appears and the new path becomes the project of this window; the path
+    row shows it.
+11. Open a project that was never saved, press **Save**. Expected: the path dialog
+    appears once, and the file is written where it was asked.
+12. With the project unsaved, press **Apply**. Expected: nothing happens; Apply is
+    still a stub and must not look like it did something.
+
+## 2. Project files and the shell
+
+13. In settings, associate `.glassproj`. Expected: the double-click opens the
+    project; Explorer shows the aperture icon for the file.
+14. Double-click a project that is already open in a live studio. Expected: that
+    window is activated, no second process stays alive.
+15. Double-click a project whose recorded instance was killed with Task Manager.
+    Expected: a new instance opens the project; the stale card is ignored.
+16. Remove the association in settings. Expected: `.glassproj` returns to the
+    previous handler; nothing else in `HKCU\Software\Classes` is touched.
+17. Open a project from a different user profile after associating it there.
+    Expected: the association is per user, nothing is visible to other users and no
+    elevation prompt appears.
+
+## 3. Workspace and sweep
+
+18. Kill a studio with Task Manager, then start a new one. Expected: the log shows
+    `workspace sweep: removed=… kept=… failed=… scanned=…`, the dead root is gone,
+    the live root (second instance) is kept.
+19. Close a studio normally. Expected: its `%TEMP%` root is removed.
+20. Put a foreign file in `%TEMP%\GlassPlatform\GlassUIStudio\`. Expected: it is
+    kept and reported, never deleted.
+
+## 4. Window map and traces
+
+21. Capture a target, save the project, close the studio, reopen the file with the
+    target closed. Expected: the tree is shown from `tree.json`, the element cards
+    show the stored style and rectangle, traces of nodes open offline.
+22. Reopen with the target running and restart it between saves so that window
+    handles differ. Expected: traces stay attached to the same nodes (ids come from
+    the map, not from handles).
+23. Open a second window of the same class in the target, recapture. Expected: the
+    new window gets a new id, the old window keeps its traces.
+24. Save a project twice in a row. Expected: the second save leaves a valid
+    archive (open it again) and no `*.write.*` files remain next to it.
+25. Truncate a `.glassproj` copy and open it. Expected: a readable error naming the
+    problem, no partial tree, the previous project of the window still intact.
+
+## 5. Trace and tree sync
+
+26. Select a node with stored traces. Expected: its traces are listed and the
+    trace-type combobox switches to the type of the shown trace.
+27. Select a different trace type on that node. Expected: the combobox follows.
+28. Select a node without traces. Expected: the list is empty and the combobox
+    keeps a valid default instead of an empty string.
+
+## 6. HUD ownership
+
+29. Enable the HUD in instance A. Expected: the HUD appears, the hotkey aims.
+30. Enable the HUD in instance B. Expected: B owns the HUD, A's HUD hides, A's
+    toggle drops, and A's hotkey no longer aims.
+31. Hold a capture in A and enable the HUD in B. Expected: A's capture ends
+    (cursor restored, ESC no longer swallowed), then B takes over.
+32. With the HUD off in every instance, press the hotkey. Expected: nothing
+    happens and no hook is installed (a low-level hook has no other symptom; the
+    probe must not react either).
+33. Kill the owner with Task Manager, enable the HUD in the other instance.
+    Expected: the dead record is replaced and the HUD works; no dialog about a
+    blocked owner.
+34. Enable the HUD with a hotkey already taken by another application. Expected:
+    the unavailable-key warning appears when the HUD is switched on.
+
+## 7. Notices and panels
+
+35. Trigger a notice, press its X. Expected: the bar closes and does not return on
+    the next refresh of the same window.
+36. Resize the window with long trace rows. Expected: horizontal scrolling works,
+    no clipped columns, the striped tree keeps its striping.
+
+## 8. What this pass does not cover
+
+- The installer and `GlassSetup` integration: out of scope until the studio is
+  declared installable.
+- The patch constructor and real **Apply** behaviour.
+- Fault injection on a working machine; use a test VM for item 25 and item 33.

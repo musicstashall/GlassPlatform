@@ -90,8 +90,8 @@ its patch-authoring UI is not complete: the library/editor commands and the
 - **Project files** — `.glassproj` archives open through the command bar or from
   the command line. A double-click on a project that is already open in another
   live studio instance activates that window and closes the second process
-  instead of starting a duplicate session. File association, the settings card
-  and the installer entry are not implemented in this head.
+  instead of starting a duplicate session. The per-user `.glassproj` association
+  and its settings card exist; the installer entry still does not.
 - **Platform control** — the command bar can start or stop GlassPlatform when
   the corresponding `GlassCompat.dll` is available. Probe and platform lifecycle
   operations are guarded against unsafe unload and active-trace states.
@@ -99,7 +99,10 @@ its patch-authoring UI is not complete: the library/editor commands and the
 The asynchronous capture, snapshot and projection procedure, including its
 validation limits, is documented in
 [TraceAnalysisPipeline.md](docs/TraceAnalysisPipeline.md). Window-tree and
-trace-card behavior is documented in [StudioUi.md](docs/StudioUi.md).
+trace-card behavior is documented in [StudioUi.md](docs/StudioUi.md). The project
+archive, the workspace directories and the registry entries are specified in
+[ProjectFormat.md](docs/ProjectFormat.md); the manual checklist for one pass on
+Windows is [StudioAcceptance.md](docs/StudioAcceptance.md).
 
 ## Native patch engine
 
