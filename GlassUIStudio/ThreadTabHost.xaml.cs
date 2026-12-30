@@ -229,10 +229,14 @@ public sealed partial class ThreadTabHost : UserControl
                 // уже не сработать в нужном порядке).
                 if (i == _selectedIndex && !_wiredPresenters.Contains(presenter))
                     WirePresenterContent(presenter);
-                // Показ вкладки: Loaded списка после повторного показа (выгрузка при
-                // Collapsed) может не прийти. Настройку колонок и прокрутки повторяем явно.
-                if (i == _selectedIndex)
+                // Показ вкладки (смена выбранного презентера): Loaded списка после
+                // повторного показа (выгрузка при Collapsed) может не прийти.
+                // Настройку колонок и прокрутки повторяем один раз на показ.
+                if (i == _selectedIndex && !ReferenceEquals(_shownPresenter, presenter))
+                {
+                    _shownPresenter = presenter;
                     ScheduleShownRefresh(presenter);
+                }
             }
         }
     }
@@ -285,7 +289,9 @@ public sealed partial class ThreadTabHost : UserControl
         if (attempt <= 3 || attempt == TraceWireMaxAttempts)
             StudioLog.Info($"threadtab presenter pending thread={threadId} attempt={attempt} " +
                            $"list={(list is null ? "no" : "yes")} headers={headers.Count}");
-        if (attempt >= TraceWireMaxAttempts)
+        // Невыбранный презентер не получает проход раскладки: повтор не нужен,
+        // подключение выполнится при показе (UpdateVisibility).
+        if (attempt >= TraceWireMaxAttempts || presenter.Visibility != Visibility.Visible)
             return;
         if (_layoutRetryPresenters.Add(presenter))
             presenter.LayoutUpdated += Presenter_LayoutUpdated;
@@ -294,11 +300,13 @@ public sealed partial class ThreadTabHost : UserControl
 
     // Вкладка показана: не полагаемся на Loaded списка (после Collapsed он может не
     // прийти). Через очередь диспетчера (Low) — тот же обработчик, что и у Loaded.
+    private ContentPresenter? _shownPresenter;
+
     private void ScheduleShownRefresh(ContentPresenter presenter)
     {
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (!_presenters.Values.Contains(presenter) || presenter.Visibility != Visibility.Visible)
+            if (!ReferenceEquals(_shownPresenter, presenter) || presenter.Visibility != Visibility.Visible)
                 return;
             if (FindDescendant<ListView>(presenter) is { } list)
             {
@@ -318,7 +326,7 @@ public sealed partial class ThreadTabHost : UserControl
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             _wireRetryQueued.Remove(presenter);
-            if (_presenters.Values.Contains(presenter))
+            if (_presenters.Values.Contains(presenter) && presenter.Visibility == Visibility.Visible)
                 WirePresenterContent(presenter);
         });
     }
