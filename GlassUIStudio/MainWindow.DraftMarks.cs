@@ -284,8 +284,7 @@ public sealed partial class MainWindow
                 onPick: () =>
                 {
                     flyout?.Hide();
-                    if (mode >= 0 && mode < TraceStimulusCombo.Items.Count)
-                        TraceStimulusCombo.SelectedIndex = mode;
+                    SelectStimulusMode(mode);
                     LoadStoredTraceForNode(DraftElementForNode(node), node);
                 },
                 onDelete: isDraft

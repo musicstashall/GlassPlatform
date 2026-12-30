@@ -265,11 +265,17 @@
             </Grid>
         </Border>
 
+        <!-- Полосы уведомлений закрываются крестиком: состояние, из которого
+             они выведены (разрядность цели, чужая цель проекта, свёрнутая
+             цель), помнит флаг отклонения — полоса не возвращается до смены
+             состояния, а после неё показывается снова. -->
         <InfoBar x:Name="ArchWarningBar" Grid.Row="1" Margin="16,8,16,0" IsOpen="False" Visibility="Collapsed"
-                 IsClosable="False" Severity="Warning" />
+                 IsClosable="True" Severity="Warning"
+                 CloseButtonClick="ArchWarningBar_CloseButtonClick" />
 
         <InfoBar x:Name="ProjectNoticeBar" Grid.Row="1" Margin="16,8,16,0" IsOpen="False" Visibility="Collapsed"
-                 IsClosable="False" Severity="Warning" />
+                 IsClosable="True" Severity="Warning"
+                 CloseButtonClick="ProjectNoticeBar_CloseButtonClick" />
 
         <Grid x:Name="WorkspaceGrid" Grid.Row="2">
             <Grid.ColumnDefinitions>

@@ -335,12 +335,28 @@ public sealed partial class MainWindow : Window
         {
             ArchWarningBar.IsOpen = false;
             ArchWarningBar.Visibility = Visibility.Collapsed;
+            // Условие ушло: следующее расхождение снова показываем.
+            _archWarningDismissedHwnd = 0;
             return;
         }
+        // Полосу закрыли крестиком именно для этого окна — не возвращаем.
+        if (_archWarningDismissedHwnd != 0 &&
+            _archWarningDismissedHwnd == _archMismatchInfo.Hwnd.ToInt64())
+            return;
         var info = _archMismatchInfo;
         ArchWarningBar.Title = T("ArchWarningTitle");
         ArchWarningBar.Message = F("ArchWarningMessageFormat", info.ExeName, info.ProcessArch, PatchPaths.Arch);
         ArchWarningBar.Visibility = Visibility.Visible;
         ArchWarningBar.IsOpen = true;
+    }
+
+    // Крестик полосы: скрываем её для этого окна; следующая цель с другой
+    // разрядностью и повторное расхождение после снятия показываются снова.
+    private void ArchWarningBar_CloseButtonClick(InfoBar sender, object args)
+    {
+        _archWarningDismissedHwnd = _archMismatchInfo?.Hwnd.ToInt64() ?? 0;
+        sender.IsOpen = false;
+        sender.Visibility = Visibility.Collapsed;
+        StudioLog.Info("arch warning dismissed by user");
     }
 }

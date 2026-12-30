@@ -72,6 +72,9 @@ public sealed partial class MainWindow : Window
     private bool _eyeHover;
     private ProbeService.ProbeState _probeState = ProbeService.ProbeState.Idle;
     private WindowElement? _archMismatchInfo;
+    // Крестик полосы расхождения разрядности отклоняет уведомление только
+    // для того окна (0 — отклонения нет). Другая цель снова показывает полосу.
+    private long _archWarningDismissedHwnd;
     private DispatcherTimer? _platformTimer;
     private DispatcherTimer? _captureAvailabilityTimer;
     private WindowElement? _capturedElement;

@@ -104,6 +104,12 @@ public sealed partial class MainWindow : Window
         ApplyAutoProbeForMode();
         if (_probe is not null)
             _probe.MoveCursorAwayOnLock = _autoProbe;
+        // Выбор режима пользователем: вид следует за выбором — показываем
+        // сохранённую трассу этого режима у выбранного узла (или пустой
+        // список, если её нет). Программная установка комбобокса (клик по
+        // узлу, пункт меню узла) грузит трассу сама и сюда не попадает.
+        if (!_syncingStimulusMode && _selected is { } selected)
+            LoadStoredTraceForNode(selected, _selectedNode);
         StudioLog.Info($"trace stimulus mode={_traceStimulusMode}");
     }
 }

@@ -113,6 +113,9 @@ public sealed partial class MainWindow
             ProjectWorkspace.TryDeleteTree(ws.DraftDir);
             _projectFilePath = filePath;
             _projectManifest = bundle.Manifest;
+            _noticeKind = ProjectNoticeKind.None;
+            _noticeDismissedHwnd = 0;
+            _minimizedNoticeDismissed = false;
             _probe.ExeFilter = exe => IsProjectTarget(exe);
             BindProjectDraftView();
             RefreshProjectTitle();
@@ -186,8 +189,9 @@ public sealed partial class MainWindow
     private void ShowMinimizedTargetNotice()
     {
         var manifest = _projectManifest;
-        if (manifest is null)
+        if (manifest is null || _minimizedNoticeDismissed)
             return;
+        _noticeKind = ProjectNoticeKind.Minimized;
         ProjectNoticeBar.Title = T("Project_MinimizedTargetTitle");
         ProjectNoticeBar.Message = F("Project_MinimizedTargetBody",
             ProjectDisplayName(), manifest.TargetExe);
@@ -200,6 +204,9 @@ public sealed partial class MainWindow
     {
         ProjectNoticeBar.IsOpen = false;
         ProjectNoticeBar.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+        // Условие ушло: закрытая крестиком полоса снова доступна.
+        _minimizedNoticeDismissed = false;
+        _noticeKind = ProjectNoticeKind.None;
     }
 
     private bool IsShowingSnapshotTree() => _treeRoot is null || _treeRoot.Hwnd == IntPtr.Zero;
@@ -324,6 +331,9 @@ public sealed partial class MainWindow
         _draftViewPid = 0;
         ProjectNoticeBar.IsOpen = false;
         ProjectNoticeBar.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+        _noticeKind = ProjectNoticeKind.None;
+        _noticeDismissedHwnd = 0;
+        _minimizedNoticeDismissed = false;
         RefreshProjectTitle();
         WriteProjectSessionInfo();
         // Badges/dots belonged to the project index; recompute against
@@ -378,6 +388,15 @@ public sealed partial class MainWindow
     // Last foreign-exe hover for notice re-localization; null clears it.
     private WindowElement? _lastTargetRejected;
 
+    // Что сейчас показывает полоса проекта. Крестик отклоняет уведомление
+    // адресно: для конкретной чужой цели (hwnd) или для состояния «цель
+    // свёрнута» — остальные уведомления это не подавляет.
+    private enum ProjectNoticeKind { None, Foreign, Minimized }
+
+    private ProjectNoticeKind _noticeKind;
+    private long _noticeDismissedHwnd;
+    private bool _minimizedNoticeDismissed;
+
     // Yellow project notice: shown while aiming at a foreign exe in project
     // mode, hidden as soon as the cursor returns to the target (null event).
     private void OnProbeTargetRejected(WindowElement? info)
@@ -386,6 +405,9 @@ public sealed partial class MainWindow
         var manifest = _projectManifest;
         if (info is null || manifest is null)
         {
+            // Чужая цель ушла из-под курсора: отклонение полосы для неё
+            // больше не действует.
+            _noticeDismissedHwnd = 0;
             // The minimized-target condition outlives aim sessions: keep its
             // notice instead of clearing the bar while a snapshot is shown.
             if (manifest is not null && IsShowingSnapshotTree())
@@ -400,6 +422,11 @@ public sealed partial class MainWindow
             HideMinimizedTargetNotice();
             return;
         }
+        // Полосу закрыли крестиком именно для этой чужой цели — не возвращаем.
+        var foreignHwnd = info.Hwnd.ToInt64();
+        if (_noticeDismissedHwnd != 0 && _noticeDismissedHwnd == foreignHwnd)
+            return;
+        _noticeKind = ProjectNoticeKind.Foreign;
         ProjectNoticeBar.Title = T("Project_ForeignTargetTitle");
         ProjectNoticeBar.Message = F("Project_ForeignTargetBody",
             ProjectDisplayName(),
@@ -408,5 +435,20 @@ public sealed partial class MainWindow
         ProjectNoticeBar.Severity = Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning;
         ProjectNoticeBar.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
         ProjectNoticeBar.IsOpen = true;
+    }
+
+    // Крестик полосы проекта: отклоняет только показанное уведомление
+    // (чужую цель — по hwnd, свёрнутую цель — по состоянию).
+    private void ProjectNoticeBar_CloseButtonClick(
+        Microsoft.UI.Xaml.Controls.InfoBar sender, object args)
+    {
+        if (_noticeKind == ProjectNoticeKind.Minimized)
+            _minimizedNoticeDismissed = true;
+        else if (_noticeKind == ProjectNoticeKind.Foreign && _lastTargetRejected is { } rejected)
+            _noticeDismissedHwnd = rejected.Hwnd.ToInt64();
+        _noticeKind = ProjectNoticeKind.None;
+        sender.IsOpen = false;
+        sender.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+        StudioLog.Info("project notice dismissed by user");
     }
 }

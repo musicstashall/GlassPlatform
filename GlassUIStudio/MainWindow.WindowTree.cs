@@ -1345,6 +1345,8 @@ public sealed partial class MainWindow : Window
             StudioLog.Info($"offline node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName}");
             SelectNodeForEditing(info, node, highlight: false);
             // Этап 3: выбор узла подменяет вид сохранённой трассой (узел, режим).
+            // Комбобокс режима следует за сохранённой трассой узла.
+            SyncStimulusModeToStoredTrace(node, info);
             LoadStoredTraceForNode(info, node);
         }
         else
@@ -1356,7 +1358,9 @@ public sealed partial class MainWindow : Window
             StudioLog.Info($"tree node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName} style=0x{info.Style:X8}");
             SelectNodeForEditing(info, node, highlight: true);
             // Этап 3: выбор узла подменяет вид сохранённой трассой (узел, режим).
-            LoadStoredTraceForNode(info);
+            // Комбобокс режима следует за сохранённой трассой узла.
+            SyncStimulusModeToStoredTrace(node, info);
+            LoadStoredTraceForNode(info, node);
         }
         if (_treeRoot is not null)
         {

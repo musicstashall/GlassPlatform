@@ -65,12 +65,116 @@ public sealed partial class MainWindow
         _draftViewMap = index?.Map;
     }
 
+    // Программная установка комбобокса режима (синхронизация с выбором узла
+    // или с пунктом меню узла): SelectionChanged не должен запускать вторую
+    // загрузку — вызывающая сторона грузит трассу сама.
+    private bool _syncingStimulusMode;
+
+    // Режим трассы, который соответствует выбору узла: текущий режим, если
+    // у узла есть его трасса, иначе самый свежий по заголовку. null — у узла
+    // нет сохранённых трасс (или он не привязан к карте окон), тогда режим
+    // пользователя не трогаем.
+    private int? PickStoredTraceMode(WindowNode? node, WindowElement info)
+    {
+        var index = _draftViewIndex;
+        if (index is null)
+        {
+            return null;
+        }
+        var windowId = node is not null && node.MapId.Length > 0
+            ? node.MapId
+            : MapIdForTarget(info);
+        if (string.IsNullOrEmpty(windowId))
+        {
+            return null;
+        }
+        var modes = index.GetModes(windowId);
+        if (modes.Count == 0)
+        {
+            return null;
+        }
+        var current = (int)_traceStimulusMode;
+        if (modes.Contains(current))
+        {
+            return current;
+        }
+        // Индекс хранит только пути: свежесть берём из заголовков (пять
+        // файлов максимум, чтение заголовка дешёвое).
+        var best = -1;
+        var bestUtc = DateTime.MinValue;
+        foreach (var mode in modes.OrderBy(m => m))
+        {
+            if (!index.TryGetTraceFile(windowId, mode, out var filePath) ||
+                !TryReadTraceCapturedUtc(filePath, out var capturedUtc))
+            {
+                continue;
+            }
+            if (best >= 0 && capturedUtc <= bestUtc)
+            {
+                continue;
+            }
+            best = mode;
+            bestUtc = capturedUtc;
+        }
+        return best >= 0 ? best : modes.OrderBy(m => m).First();
+    }
+
+    // Комбобокс режима следует за сохранённой трассой выбранного узла.
+    private void SyncStimulusModeToStoredTrace(WindowNode? node, WindowElement info)
+    {
+        if (PickStoredTraceMode(node, info) is not { } mode || mode == (int)_traceStimulusMode)
+        {
+            return;
+        }
+        StudioLog.Info($"stimulus mode follows stored trace: {(TraceStimulusMode)mode}");
+        SelectStimulusMode(mode);
+    }
+
+    // Программный выбор режима: подсказка, тонировка и состояние авто-трассы
+    // обновляются обычным обработчиком, повторная загрузка вида — нет.
+    private void SelectStimulusMode(int mode)
+    {
+        if (mode < 0 || mode >= TraceStimulusCombo.Items.Count ||
+            TraceStimulusCombo.SelectedIndex == mode)
+        {
+            return;
+        }
+        _syncingStimulusMode = true;
+        try
+        {
+            TraceStimulusCombo.SelectedIndex = mode;
+        }
+        finally
+        {
+            _syncingStimulusMode = false;
+        }
+    }
+
+    private static bool TryReadTraceCapturedUtc(string filePath, out DateTime capturedUtc)
+    {
+        capturedUtc = default;
+        try
+        {
+            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (!TraceDocument.TryReadHeader(stream, out var header, out _) || header is null)
+            {
+                return false;
+            }
+            capturedUtc = header.CapturedUtc;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     // Точка входа — только пользовательские клики по узлам (ItemInvoked).
     // Программный выбор при захвате цели сюда не попадает: сразу после
     // захвата вид принадлежит сбору (или пуст по дизайну без авто-зонда),
-    // а не черновику. Смена режима стимула тоже не перезагружает: иначе
-    // переключение режима для нового захвата стирало бы только что
-    // собранную трассу текущего режима.
+    // а не черновику. Выбор режима стимула пользователем вид перезагружает:
+    // комбобокс и клик по узлу — два равноправных способа выбрать (узел,
+    // режим), и оба показывают трассу именно этого режима.
     // Привязка — WindowId карты окон (формат v2): node передаётся для
     // офлайн-узлов (их Hwnd нулевой у всего поддерева, поиск по HWND
     // неотличим), иначе id ищется по цели в показанном дереве.

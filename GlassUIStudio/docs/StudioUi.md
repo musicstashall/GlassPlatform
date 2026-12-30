@@ -584,3 +584,44 @@ View switch (`Плоский` / `Дерево`, paired toggles at the top right 
 - Selecting a flat row drives the same call card as the tree.
 - Both toggles are disabled while recording or while another operation is running.
 - Ctrl+F search works on the tree only.
+
+## Stored traces and the trace-path combo
+
+A saved trace belongs to a (window node, trace path) pair. The window node and
+the trace-path combo are two equivalent ways to choose that pair, and the view
+follows whichever the user changes last.
+
+- **Clicking a node** loads the stored trace for the mode in the combo when the
+  node has one for that mode. When it has traces but not for the current mode,
+  the combo moves to a mode the node does have: the current mode wins when it
+  is available, otherwise the newest trace by its header capture time. A node
+  without stored traces keeps the user's mode and shows an empty list. Nodes of
+  a snapshot tree (target gone or minimized) follow the same rule through the
+  offline element built from the saved map entry.
+- **Picking a trace row** in the node menu (chevron on the tree row) moves the
+  combo to that row's mode and then loads it. The menu path and the node path
+  share one guarded setter, so a programmatic combo change never loads the view
+  twice; one load per user action, with the usual generation guard.
+- **Changing the combo by hand** shows the stored trace of that (node, mode) for
+  the selected node, including the empty list when the node has no trace for
+  that mode. Switching mode therefore never leaves a trace of the previous mode
+  on screen.
+- Nothing is reloaded while a capture or a custom recording is running; the
+  loader skips those states and the collected trace stays visible.
+
+## Notices
+
+Notice bars (architecture mismatch, target outside the project, minimized
+project target) carry a close button. Closing a bar dismisses the notice it
+shows, not the bar itself:
+
+- an architecture mismatch is dismissed for that window only; another target
+  with the wrong bitness shows the bar again;
+- a foreign-target notice is dismissed for that window only; hovering a
+  different process of the project scope shows it again, and leaving the foreign
+  target (or closing the project) clears the dismissal;
+- the minimized-target notice is dismissed for the minimized state; restoring
+  the target, locking it, or reopening the project clears the dismissal.
+
+Dismissal never hides a bar for a different condition, and no dismissal is
+persisted: a new studio session starts with all notices armed.
