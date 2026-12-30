@@ -1185,8 +1185,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // Как в CV.au3: ControlHide / ControlShow по _WinAPI_IsWindowVisible —
-    // один ShowWindow, без прямого трогания стиля окна.
+    // Переключение видимости окна: один ShowWindow по фактической видимости
+    // (NativeMethods.IsWindowVisible), без прямого трогания стиля окна.
     private void ToggleEyeVisibility(WindowNode node)
     {
         if (!NativeMethods.IsWindow(node.Hwnd))
