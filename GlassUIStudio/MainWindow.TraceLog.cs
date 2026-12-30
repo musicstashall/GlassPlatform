@@ -40,6 +40,19 @@ public sealed partial class MainWindow : Window
     private Grid? _dragLogHeader;
     private double _dragLogStartX;
     private double _dragLogStartWidth;
+    private readonly HashSet<ListView> _traceWidthRefreshQueued = [];
+    private readonly Dictionary<ScrollViewer, ListView> _traceLogScrollOwners = [];
+    // Уровень 0 (корни) раскрыт, с уровня 1 и глубже строки свёрнуты по умолчанию.
+    private const int TraceTreeExpandedLevels = 1;
+    private TraceLogRowViewModel? _selectedTraceLogRow;
+    private readonly List<TraceLogRowViewModel> _traceSearchMatches = [];
+    private int _traceSearchIndex = -1;
+    private bool _traceSearchMatchCase;
+    private bool _traceSearchWrap = true;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _traceSearchTimer;
+    private int _traceSearchGeneration;
+    private ListView? _selectedTraceList;
+
     private static Grid? FindTraceLogHeader(DependencyObject node)
     {
         for (var current = node; current is not null; current = VisualTreeHelper.GetParent(current))
