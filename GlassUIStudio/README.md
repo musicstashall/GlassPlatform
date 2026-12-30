@@ -14,7 +14,10 @@ its patch-authoring UI is not complete: the library/editor commands and the
   `{Binding}` templates.
 - **Window placement and settings** — Studio settings live in
   `HKCU\Software\StanislavKa\GlassPlatform\GlassUIStudio`. The settings dialog
-  provides language, theme, backdrop, busy-overlay and probe-hotkey options.
+  provides language, theme, backdrop, busy-overlay, project-file association and
+  probe-hotkey options. It is a hosted surface with a fixed size (like the
+  GlassSettings window) whose pages sit under the studio's own tab strip, so
+  switching tabs never resizes it.
   Window placement is restored on the next launch; off-screen rectangles are
   ignored.
 - **Projects in the ribbon** — **Open** is a split section: the button opens the

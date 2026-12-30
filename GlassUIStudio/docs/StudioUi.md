@@ -626,6 +626,27 @@ in the studio log instead of working silently:
 - one summary line (`removed`, `kept`, `failed`, `scanned`) plus a line per
   decision, so a missing draft can be traced to a concrete run.
 
+## Settings dialog
+
+The dialog is a hosted surface over the main window with a **fixed** size
+(660 x 640), the same way the GlassSettings window does not resize itself: the
+pages are measured once and the surface keeps its rectangle. A page that is only
+half full therefore leaves the empty space instead of shrinking the dialog, and a
+result line under the project-files card cannot grow the surface either.
+
+Tabs are the studio's own tab strip, not a `Pivot`: a `TabView` in the header row
+with non-closable items (the same control the trace log uses for its thread
+tabs), and the three pages live in one host below the strip and are switched by
+visibility. Exactly one page is visible at a time; the host has a fixed height of
+396 px, so the pages share one vertical rhythm.
+
+The pages are General (theme, backdrop, busy overlay, project-file association,
+language), Hotkeys (probe combination and its status) and Trace (how many entries
+the view keeps). The project-files card states only what the switch does - "Open
+`.glassproj` project files" - and the switch itself is a plain on/off pair of
+labels, not a pair of descriptions; the outcome of a change still appears as one
+line under the card and disappears on the next open.
+
 ## Icons
 
 The studio and its project files share one icon family, built on the artwork of

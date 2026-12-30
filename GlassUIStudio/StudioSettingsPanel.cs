@@ -36,6 +36,20 @@ public sealed partial class StudioSettingsPanel : UserControl
 
     private void OnLoaded(object? sender, RoutedEventArgs e) => RefreshLocalizedContent();
 
+    // Полоса вкладок только выбирает страницу: контент живёт вне TabView, как в
+    // ThreadTabHost, поэтому размер диалога не зависит от того, чем заполнена
+    // страница. Высота страниц задана в XAML одним значением на всех.
+    private void SettingsTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        // Событие приходит и из InitializeComponent, когда страницы ещё не созданы.
+        if (GeneralPage is null || HotkeysPage is null || TracePage is null)
+            return;
+        var index = SettingsTabs.SelectedIndex;
+        GeneralPage.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
+        HotkeysPage.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
+        TracePage.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     public void RefreshLocalizedContent()
     {
         ApplyLocalizedStrings();

@@ -22,9 +22,9 @@
   <data name="Settings_Language" xml:space="preserve"><value>Language</value></data>
   <data name="Settings_Hotkeys" xml:space="preserve"><value>Keyboard shortcuts</value></data>
   <data name="Settings_FileAssociationHeader" xml:space="preserve"><value>Project files</value></data>
-  <data name="Settings_FileAssociationDescription" xml:space="preserve"><value>Open .glassproj project files with this studio. The choice applies to the current Windows user only and can be switched off here.</value></data>
-  <data name="Settings_FileAssociationOn" xml:space="preserve"><value>This studio</value></data>
-  <data name="Settings_FileAssociationOff" xml:space="preserve"><value>Windows default</value></data>
+  <data name="Settings_FileAssociationDescription" xml:space="preserve"><value>Open “.glassproj” project files</value></data>
+  <data name="Settings_FileAssociationOn" xml:space="preserve"><value>On</value></data>
+  <data name="Settings_FileAssociationOff" xml:space="preserve"><value>Off</value></data>
   <data name="Settings_FileAssociationRegistered" xml:space="preserve"><value>Done: .glassproj files now open in this studio.</value></data>
   <data name="Settings_FileAssociationRemoved" xml:space="preserve"><value>Done: the association was removed for this user.</value></data>
   <data name="Settings_FileAssociationFailed" xml:space="preserve"><value>Could not change the association:</value></data>

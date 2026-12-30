@@ -19,13 +19,31 @@
         </Style>
     </UserControl.Resources>
     <!--
-        Панель настроек студии по образцу GlassSettings.Controls.AppSettingsPanel:
-        вкладки (Pivot) группируют разделы; живёт в hosted-диалоге главного окна
-        студии (см. SettingsDialogHost в MainWindow.xaml).
+        Панель настроек студии: полоса вкладок — настоящий TabView, как в студии
+        (ThreadTabHost), контент страниц живёт отдельно от TabView и
+        переключается видимостью. Высота страниц задана явно: страница, которая
+        не заполнена, не должна менять размер диалога.
     -->
-    <Pivot x:Name="SettingsPivot" MinWidth="580">
-        <PivotItem x:Name="GeneralTab">
-            <Grid MinWidth="580" ColumnSpacing="12" Margin="0,8,0,0">
+    <Grid MinWidth="580">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <TabView x:Name="SettingsTabs" Grid.Row="0"
+                 IsAddTabButtonVisible="False"
+                 SelectionChanged="SettingsTabs_SelectionChanged">
+            <TabViewItem x:Name="GeneralTab" IsClosable="False">
+                <Grid />
+            </TabViewItem>
+            <TabViewItem x:Name="HotkeysTab" IsClosable="False">
+                <Grid />
+            </TabViewItem>
+            <TabViewItem x:Name="TraceTab" IsClosable="False">
+                <Grid />
+            </TabViewItem>
+        </TabView>
+        <Grid x:Name="SettingsPageHost" Grid.Row="1" Height="396">
+            <Grid x:Name="GeneralPage" VerticalAlignment="Top" ColumnSpacing="12" Margin="0,8,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="2*" />
                     <ColumnDefinition Width="*" />
@@ -93,9 +111,8 @@
                     </StackPanel>
                 </Border>
             </Grid>
-        </PivotItem>
-        <PivotItem x:Name="HotkeysTab">
-            <StackPanel MinWidth="580" Spacing="4" Margin="0,8,0,0">
+            <StackPanel x:Name="HotkeysPage" VerticalAlignment="Top" Visibility="Collapsed"
+                        Spacing="4" Margin="0,8,0,0">
                 <toolkit:SettingsCard x:Name="HotkeyCard" Header="" Description="">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <local:HotkeyCaptureBox x:Name="HotkeyProbeBox" />
@@ -110,9 +127,8 @@
                     Margin="4,2,0,0"
                     Style="{StaticResource SecondaryCaptionTextStyle}" />
             </StackPanel>
-        </PivotItem>
-        <PivotItem x:Name="TraceTab">
-            <StackPanel MinWidth="580" Spacing="4" Margin="0,8,0,0">
+            <StackPanel x:Name="TracePage" VerticalAlignment="Top" Visibility="Collapsed"
+                        Spacing="4" Margin="0,8,0,0">
                 <toolkit:SettingsCard x:Name="TraceLimitCard" Header="" Description="">
                     <NumberBox
                         x:Name="TraceLimitBox"
@@ -126,6 +142,6 @@
                         ValueChanged="TraceLimitBox_ValueChanged" />
                 </toolkit:SettingsCard>
             </StackPanel>
-        </PivotItem>
-    </Pivot>
+        </Grid>
+    </Grid>
 </UserControl>

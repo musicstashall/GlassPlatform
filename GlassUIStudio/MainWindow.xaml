@@ -910,8 +910,12 @@
                  BuildHostedDialogChrome): surface без бокового паддинга (только верх из
                  ContentDialogPadding), шапка и тело — с inset 24px, разделитель футера
                  во всю ширину без боковых отступов, полоса кнопок 48+12, кнопки 88px. -->
+            <!-- Фиксированный размер, как у окна настроек GlassSettings: вкладки
+                 студии внутри панели не меняют габарит диалога, даже если
+                 страница заполнена наполовину. 660x640 = 660 по панели 580 и
+                 396 под страницу + шапка/полоса вкладок/футер. -->
             <Border HorizontalAlignment="Center" VerticalAlignment="Center"
-                    MinWidth="580" MaxWidth="660" MaxHeight="720"
+                    Width="660" Height="640"
                     Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}" BorderThickness="1"
                     CornerRadius="{ThemeResource OverlayCornerRadius}" Padding="0,24,0,0">
