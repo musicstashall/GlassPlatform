@@ -249,9 +249,33 @@
                     </Grid.ColumnDefinitions>
                     <CommandBar Grid.Column="0" DefaultLabelPosition="Right" Background="Transparent">
                         <CommandBar.PrimaryCommands>
+                            <!-- Открыть: сплит-секция. Сама кнопка — диалог, вторая
+                                 половина — меню из десяти последних проектов. -->
                             <AppBarButton x:Name="CommandOpenButton" Icon="OpenFile" Click="CommandBar_Open_Click" />
+                            <AppBarButton x:Name="CommandOpenRecentButton">
+                                <AppBarButton.Icon>
+                                    <FontIcon Glyph="&#xE70D;" />
+                                </AppBarButton.Icon>
+                                <AppBarButton.Flyout>
+                                    <MenuFlyout x:Name="RecentProjectsMenu"
+                                                Opening="RecentProjectsMenu_Opening" />
+                                </AppBarButton.Flyout>
+                            </AppBarButton>
                             <AppBarSeparator />
+                            <!-- Сохранить: сплит-секция. Простое нажатие молча пишет в
+                                 тот же файл; вторая половина — «Сохранить как…». -->
                             <AppBarButton x:Name="CommandSaveButton" Icon="Save" Click="CommandBar_Save_Click" />
+                            <AppBarButton x:Name="CommandSaveMenuButton">
+                                <AppBarButton.Icon>
+                                    <FontIcon Glyph="&#xE70D;" />
+                                </AppBarButton.Icon>
+                                <AppBarButton.Flyout>
+                                    <MenuFlyout x:Name="SaveOptionsMenu">
+                                        <MenuFlyoutItem x:Name="SaveAsMenuItem"
+                                                        Click="CommandBar_SaveAs_Click" />
+                                    </MenuFlyout>
+                                </AppBarButton.Flyout>
+                            </AppBarButton>
                             <AppBarButton x:Name="CommandApplyButton" Icon="Accept" Click="CommandBar_Apply_Click" />
                         </CommandBar.PrimaryCommands>
                     </CommandBar>

@@ -162,6 +162,11 @@
   <data name="Settings_BusyOverlayModeDim" xml:space="preserve"><value>Затенение</value></data>
   <data name="Command_Open" xml:space="preserve"><value>Открыть</value></data>
   <data name="Command_Save" xml:space="preserve"><value>Сохранить</value></data>
+  <data name="Command_OpenRecent" xml:space="preserve"><value>Последние проекты (10)</value></data>
+  <data name="Command_SaveMenu" xml:space="preserve"><value>Другие способы сохранения</value></data>
+  <data name="Command_SaveAs" xml:space="preserve"><value>Сохранить как…</value></data>
+  <data name="Project_RecentEmpty" xml:space="preserve"><value>Недавних проектов пока нет</value></data>
+  <data name="Project_RecentMissingFormat" xml:space="preserve"><value>Проект не найден и убран из списка: {0}</value></data>
   <data name="Command_Apply" xml:space="preserve"><value>Применить</value></data>
   <data name="Hud_ToggleLabel" xml:space="preserve"><value>HUD</value></data>
   <data name="Hud_ToggleTooltip" xml:space="preserve"><value>HUD зонда: владение прицеливанием, хуки мыши и клавиатуры и глобальная клавиша</value></data>

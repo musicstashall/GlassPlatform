@@ -162,6 +162,11 @@
   <data name="Settings_BusyOverlayModeDim" xml:space="preserve"><value>Dim</value></data>
   <data name="Command_Open" xml:space="preserve"><value>Open</value></data>
   <data name="Command_Save" xml:space="preserve"><value>Save</value></data>
+  <data name="Command_OpenRecent" xml:space="preserve"><value>Recent projects (last 10)</value></data>
+  <data name="Command_SaveMenu" xml:space="preserve"><value>More save options</value></data>
+  <data name="Command_SaveAs" xml:space="preserve"><value>Save as…</value></data>
+  <data name="Project_RecentEmpty" xml:space="preserve"><value>No recent projects yet</value></data>
+  <data name="Project_RecentMissingFormat" xml:space="preserve"><value>Project not found and removed from the list: {0}</value></data>
   <data name="Command_Apply" xml:space="preserve"><value>Apply</value></data>
   <data name="Hud_ToggleLabel" xml:space="preserve"><value>HUD</value></data>
   <data name="Hud_ToggleTooltip" xml:space="preserve"><value>HUD of the probe: owns aiming, the mouse and keyboard hooks and the global key</value></data>

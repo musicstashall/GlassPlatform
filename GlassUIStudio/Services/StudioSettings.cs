@@ -31,6 +31,9 @@ public static class StudioRegistry
     // Через это значение новый владелец находит окно, которому отправляет
     // сообщение «отпусти HUD».
     public const string HudOwnerValue = "HudOwner";
+    // Последние проекты (до десяти путей, свежие первыми) — для сплит-меню
+    // «Открыть» в ленте.
+    public const string RecentProjectsValue = "RecentProjects";
 }
 
 /// <summary>Draggable panel layout (splitters) in HKCU, mirroring the preview mockup's localStorage.</summary>

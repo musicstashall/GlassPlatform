@@ -609,6 +609,31 @@ follows whichever the user changes last.
 - Nothing is reloaded while a capture or a custom recording is running; the
   loader skips those states and the collected trace stays visible.
 
+## Ribbon: open and save split sections
+
+Both project buttons in the ribbon are split sections; the left half does the plain
+action, the right half (the chevron) opens a menu. The visible labels are the
+localized strings `Command_Open` and `Command_Save`.
+
+- **Open** (`Command_Open`) — the left half opens the file dialog. The right half
+  lists the ten most recent projects, newest first, with the full path as the
+  tooltip; names that repeat in different folders are disambiguated by their
+  folder. The list lives in the studio registry key (`RecentProjects`,
+  `REG_MULTI_SZ`) and is updated whenever a project is opened or saved, so it also
+  covers projects opened from the command line or handed over by another instance.
+  A project that no longer exists is not opened: it is dropped from the list and
+  the status line says so. An empty list shows a single disabled
+  "No recent projects yet" entry rather than an empty popup.
+- **Save** (`Command_Save`) — the left half saves **silently**: no dialog, straight
+  into the file of the open project that was already saved before, with the result
+  reported in the status line only. A project that has never been saved has no
+  file, so the same press asks for a path — the silent path needs both an open
+  project and a known file. The view is not re-bound after a silent save (it
+  already points at that file); the right half offers "Save as…"
+  (`Command_SaveAs`), which writes the new file, re-binds the view to it and puts
+  the new path at the top of the recent list.
+- **Apply** stays a stub: the patch constructor is not built yet.
+
 ## Probe HUD toggle
 
 The ribbon carries a **HUD** toggle left of the platform toggle (a deliberate

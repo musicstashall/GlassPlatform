@@ -319,7 +319,14 @@ public sealed partial class MainWindow : Window
         OpenProjectFile(path);
     }
 
-    private async void CommandBar_Save_Click(object sender, RoutedEventArgs e)
+    // Простое нажатие: молча пишем в файл открытого проекта, если он уже был
+    // сохранён. Иначе (новый проект или свободный анализ) это «Сохранить как…».
+    private void CommandBar_Save_Click(object sender, RoutedEventArgs e) => SaveProject(askForPath: false);
+
+    // Пункт меню второй половины кнопки: всегда спрашиваем путь.
+    private void CommandBar_SaveAs_Click(object sender, RoutedEventArgs e) => SaveProject(askForPath: true);
+
+    private async void SaveProject(bool askForPath)
     {
         var ws = _workspace;
         if (ws is null)
@@ -362,19 +369,31 @@ public sealed partial class MainWindow : Window
                 return (bundle, ok ? "" : error);
             };
         }
-        var initialPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), suggestedName);
-        if (!NativeMethods.TryGetSaveFileName(
-                _studioHwnd, T("Command_Save"), initialPath,
-                "GlassUI project (*.glassproj)\0*.glassproj\0", "glassproj",
-                out var path, out var extendedError))
+        // Тихий путь: проект открыт из файла и уже сохранялся — диалога нет.
+        var hasPath = !string.IsNullOrWhiteSpace(_projectFilePath);
+        var silent = !askForPath && _projectManifest is not null && hasPath;
+        string path;
+        if (silent)
         {
-            if (extendedError != 0)
-                StudioLog.Warn("command bar: save dialog failed, error " + extendedError);
-            return;
+            path = _projectFilePath!;
         }
-        if (string.IsNullOrWhiteSpace(path))
-            return;
+        else
+        {
+            var initialPath = askForPath && hasPath
+                ? _projectFilePath!
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), suggestedName);
+            if (!NativeMethods.TryGetSaveFileName(
+                    _studioHwnd, T("Command_Save"), initialPath,
+                    "GlassUI project (*.glassproj)\0*.glassproj\0", "glassproj",
+                    out path, out var extendedError))
+            {
+                if (extendedError != 0)
+                    StudioLog.Warn("command bar: save dialog failed, error " + extendedError);
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(path))
+                return;
+        }
         var (bundle, buildError) = await Task.Run(build).ConfigureAwait(true);
         if (bundle is null)
         {
@@ -391,7 +410,14 @@ public sealed partial class MainWindow : Window
             StudioLog.Warn("command bar: save failed: " + saveError);
             return;
         }
-        StudioLog.Info("project saved: " + path);
+        StudioLog.Info((silent ? "project saved silently: " : "project saved: ") + path);
+        StudioRecentProjects.Remember(path);
+        if (silent)
+        {
+            // Вид уже привязан к этому файлу — переоткрывать нечего.
+            StatusText.Text = F("Project_SavedFormat", Path.GetFileName(path));
+            return;
+        }
         StatusText.Text = F("Project_SavedFormat", Path.GetFileName(path));
         // Привязка вида к сохранённому файлу: точки/заголовок/сессия — как
         // после открытия (свободный анализ тоже становится проектом).

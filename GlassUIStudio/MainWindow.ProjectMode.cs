@@ -112,6 +112,8 @@ public sealed partial class MainWindow
             // into the newly opened project.
             ProjectWorkspace.TryDeleteTree(ws.DraftDir);
             _projectFilePath = filePath;
+            // Список последних проектов в меню «Открыть».
+            StudioRecentProjects.Remember(filePath);
             _projectManifest = bundle.Manifest;
             _noticeKind = ProjectNoticeKind.None;
             _noticeDismissedHwnd = 0;

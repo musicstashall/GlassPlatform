@@ -17,6 +17,13 @@ its patch-authoring UI is not complete: the library/editor commands and the
   provides language, theme, backdrop, busy-overlay and probe-hotkey options.
   Window placement is restored on the next launch; off-screen rectangles are
   ignored.
+- **Projects in the ribbon** — **Open** is a split section: the button opens the
+  file dialog, the chevron lists the ten most recent projects (`RecentProjects` in
+  the studio registry key; a project that no longer exists is dropped and
+  reported). **Save** is a split section too: a plain press saves silently into the
+  project file that is already open and was saved before, while the chevron offers
+  "Save as…"; a project that was never saved asks for a path on the same press.
+  Apply stays a stub.
 - **Localization** — MRT Core resources are available in `Strings/en-US` and
   `Strings/ru-RU`. `--l10n-check` verifies that both bundles load. Product
   localization is separate from the English technical documentation.

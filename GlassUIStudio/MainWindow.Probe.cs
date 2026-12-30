@@ -75,6 +75,10 @@ public sealed partial class MainWindow : Window
             CommandOpenButton.Label = T("Command_Open");
             CommandSaveButton.Label = T("Command_Save");
             CommandApplyButton.Label = T("Command_Apply");
+            // Сплит-секции ленты: вторая половина каждой кнопки.
+            ToolTipService.SetToolTip(CommandOpenRecentButton, T("Command_OpenRecent"));
+            ToolTipService.SetToolTip(CommandSaveMenuButton, T("Command_SaveMenu"));
+            SaveAsMenuItem.Text = T("Command_SaveAs");
             HudToggle.Label = T("Hud_ToggleLabel");
             ToolTipService.SetToolTip(HudToggle, T("Hud_ToggleTooltip"));
             TraceSearchHintText.Text = T("Trace_SearchHotHint");
