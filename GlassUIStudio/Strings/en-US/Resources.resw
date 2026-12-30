@@ -185,8 +185,6 @@
   <data name="Hud_OwnerNotSaved" xml:space="preserve"><value>HUD is not on: could not save the owner in the settings.</value></data>
   <data name="Hud_TookOverFormat" xml:space="preserve"><value>HUD on: taken over from the other studio (pid {0}).</value></data>
   <data name="Hud_TakenOverUnknown" xml:space="preserve"><value>HUD turned off: another studio switched it on.</value></data>
-  <data name="Hud_OnStatus" xml:space="preserve"><value>HUD is on.</value></data>
-  <data name="Hud_OffStatus" xml:space="preserve"><value>HUD is off.</value></data>
   <data name="Trace_PatchConstructorHint" xml:space="preserve"><value>To create a patch, go to a window element and choose “Set rule” in its menu.</value></data>
   <data name="TreeMenu_Redraw" xml:space="preserve"><value>Redraw</value></data>
   <data name="TreeMenu_Hide" xml:space="preserve"><value>Hide</value></data>

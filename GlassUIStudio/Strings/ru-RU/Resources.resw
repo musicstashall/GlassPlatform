@@ -185,8 +185,6 @@
   <data name="Hud_OwnerNotSaved" xml:space="preserve"><value>HUD не включён: не удалось сохранить владельца в настройках.</value></data>
   <data name="Hud_TookOverFormat" xml:space="preserve"><value>HUD включён: забран у другой студии (pid {0}).</value></data>
   <data name="Hud_TakenOverUnknown" xml:space="preserve"><value>HUD отключён: другая студия включила его у себя.</value></data>
-  <data name="Hud_OnStatus" xml:space="preserve"><value>HUD включён.</value></data>
-  <data name="Hud_OffStatus" xml:space="preserve"><value>HUD выключен.</value></data>
   <data name="Trace_PatchConstructorHint" xml:space="preserve"><value>Для создания патча перейдите к элементу окна и в его меню выберите «Задать правило».</value></data>
   <data name="TreeMenu_Redraw" xml:space="preserve"><value>Перерисовать</value></data>
   <data name="TreeMenu_Hide" xml:space="preserve"><value>Скрыть</value></data>

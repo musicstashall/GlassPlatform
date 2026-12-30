@@ -606,7 +606,9 @@ public sealed partial class MainWindow : Window
 
     // Строка «Готово»: без включённого HUD глобальная клавиша не работает и
     // хуков нет, поэтому подсказка сначала просит включить HUD, а не подаёт
-    // комбинацию как готовую к нажатию.
+    // комбинацию как готовую к нажатию. Читает сам тумблер, поэтому строка не
+    // может разойтись с ним: включили HUD — в футере уже обычная подсказка с
+    // комбинацией, выключили — снова просьба включить.
     private string ReadyStatusText() =>
         HudToggle?.IsChecked == true
             ? F("Status_ReadyFormat", ProbeHotkeyText())
@@ -630,6 +632,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         var hudOn = HudToggle.IsChecked == true;
+        StudioLog.Info($"hotkey state: hud={hudOn} registered={_probe.HotkeyRegistered} vk=0x{_hotkeyVk:X}");
         SettingsPanel.SetProbeHotkeyRegistered(_probe.HotkeyRegistered, hudOn);
         if (hudOn && _hotkeyVk != 0 && !_probe.HotkeyRegistered)
         {

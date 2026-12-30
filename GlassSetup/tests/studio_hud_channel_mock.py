@@ -254,11 +254,20 @@ check('F("Hud_TakenOverFormat", requesterPid)' in owner_body.split("if (hadHud)"
 check("return new HudClaim(true, 0, HudReleaseOutcome.NoOwner, false);" in CHANNEL,
       "a studio that already owns the record must not report a takeover of itself")
 unchecked_body = WINDOW.split("private void HudToggle_Unchecked")[1].split("private void ClaimHudOwnership")[0]
-check('T("Hud_OffStatus")' in unchecked_body,
-      "switching the HUD off reports the plain state, not a foreign owner")
+check("StatusText.Text = ReadyStatusText();" in unchecked_body,
+      "switching the HUD off asks for it in the ready line, not a foreign owner")
 claim_body = WINDOW.split("private void ClaimHudOwnership()")[1]
-check('T("Hud_OnStatus")' in claim_body and 'F("Hud_TookOverFormat", claim.HeldByPid)' in claim_body,
-      "switching the HUD on reports either the plain state or the takeover")
+check('F("Hud_TookOverFormat", claim.HeldByPid)' in claim_body and
+      ": ReadyStatusText();" in claim_body,
+      "switching the HUD on reports either the ready line or the takeover")
+# The footer must follow the switch even if the overlay fails: the line is
+# written before the capture is enabled, and the call is guarded.
+check(claim_body.index("StatusText.Text = claim.HeldByPid > 0") < claim_body.index("SetHudEnabled(true)"),
+      "the ready line must be updated before the HUD is enabled")
+check("catch (Exception ex)\n        {\n            StudioLog.Warn(\"hud toggle on failed: \"" in claim_body,
+      "a failing overlay must not leave the stale hint or kill the handler")
+check(unchecked_body.index("StatusText.Text = ReadyStatusText();") < unchecked_body.index("SetHudEnabled(false)"),
+      "the ready line must be updated before the HUD is disabled")
 
 check("public readonly record struct HudClaim(" in CHANNEL,
       "the claim must report whether it acquired the HUD")
@@ -328,8 +337,7 @@ for language in ("en-US", "ru-RU"):
     resw = read(f"GlassUIStudio/Strings/{language}/Resources.resw")
     for key in ("Hud_TakenOverFormat", "Hud_TakenOverUnknown", "Hud_TookOverFormat",
                 "Hud_HeldByFormat", "Hud_ReleaseFailed", "Hud_OwnerNotSaved",
-                "Hud_OnStatus", "Hud_OffStatus", "Status_ReadyHudOffFormat",
-                "Settings_HotkeyHudHint"):
+                "Status_ReadyHudOffFormat", "Settings_HotkeyHudHint"):
         check(f'name="{key}"' in resw, f"{language} is missing {key}")
 
 check("release message" in DOCS, "the release message must be documented")

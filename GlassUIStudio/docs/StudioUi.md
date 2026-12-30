@@ -876,6 +876,13 @@ the probe HUD button, the on-screen grip that arms the probe on click or drag:
   asks to switch the HUD on first instead of offering the global chord as ready to
   press, because without the HUD the studio registers no key and installs no
   hooks;
+- the footer's ready line is derived from the toggle, not remembered: switching
+  the HUD on replaces the "switch the HUD on first" hint with the usual ready
+  hint and its chord in the same click, switching it off brings the hint back.
+  The line is written before the capture is enabled or released, so a failing
+  overlay cannot leave the old hint on screen while the toggle has already
+  moved, and the settings panel's hotkey line — which is also a HUD hint — is
+  refreshed on every switch for the same reason;
 - turning the toggle on shows the grip immediately in Idle and Interact; during
   Aim the grip stays hidden by design (it covers the target and the reticle
   replaces the pointer);
@@ -934,10 +941,11 @@ the system) and is the only one that may install `WH_MOUSE_LL` and
 the two install points refuse, so even the mouse-move block used while tracing
 cannot hook the input — and it does not register the hotkey at all, so the key
 does nothing in that instance. Turning the HUD off cancels a running capture
-session, unhooks the input and restores the cursor. The status line describes the
-HUD itself, not a foreign studio: switching it on reports either the plain on
-state or the takeover (with the pid), switching it off reports that the HUD is
-off, and a studio whose HUD was never on stays silent when another instance takes
+session, unhooks the input and restores the cursor. The status line follows the
+switch itself, not a foreign studio: switching it on reports either the usual
+ready hint with the chord or the takeover (with the pid), switching it off brings
+back the hint that the HUD has to be switched on first, and a studio whose HUD
+was never on stays silent when another instance takes
 it over instead of claiming its own HUD was turned off. Together with the hand-over above this means exactly one
 studio can capture at a time, and its input hooks exist only while it owns the
 HUD. The settings panel says so instead of reporting a busy combination: with the

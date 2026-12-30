@@ -105,12 +105,20 @@ public sealed partial class MainWindow
         if (_syncingHudToggle)
             return;
         StudioHudChannel.ClearOwner(_studioHwnd);
-        SetHudEnabled(false);
-        // Выключенный HUD — это просто выключенный HUD: строка состояния
-        // говорит о нём самом, а не о другом экземпляре, который мог его
-        // держать раньше.
-        StatusText.Text = T("Hud_OffStatus");
+        // Строку футера пишем до выключения захвата: подсказка обязана
+        // отреагировать на тумблер, даже если оверлей ответит ошибкой.
+        StatusText.Text = ReadyStatusText();
         StudioLog.Info("hud: off.");
+        try
+        {
+            SetHudEnabled(false);
+        }
+        catch (Exception ex)
+        {
+            // Сбой оверлея не должен ни оставить хуки, ни сорвать обработчик.
+            StudioLog.Warn("hud toggle off failed: " + ex.Message);
+            App.LogCrash("MainWindow.HudToggle_Unchecked", ex);
+        }
     }
 
     // Включение HUD: спросить держателя, дождаться снятия его хуков и только
@@ -128,13 +136,25 @@ public sealed partial class MainWindow
                 : F("Hud_HeldByFormat", claim.HeldByPid);
             return;
         }
-        SetHudEnabled(true);
+        // Строку футера пишем до включения захвата и вне try: подсказка «включите
+        // HUD» не должна оставаться на экране при уже включённом HUD, даже если
+        // оверлей потом ответит ошибкой. ReadyStatusText читает сам тумблер,
+        // поэтому текст сразу соответствует новому состоянию.
         StatusText.Text = claim.HeldByPid > 0
             ? F("Hud_TookOverFormat", claim.HeldByPid)
-            : T("Hud_OnStatus");
+            : ReadyStatusText();
         StudioLog.Info(claim.HeldByPid > 0
             ? $"hud: on (took over from pid={claim.HeldByPid})."
             : "hud: on (claimed).");
+        try
+        {
+            SetHudEnabled(true);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("hud toggle on failed: " + ex.Message);
+            App.LogCrash("MainWindow.ClaimHudOwnership", ex);
+        }
     }
 
     private void SetHudToggleChecked(bool value)

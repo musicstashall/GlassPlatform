@@ -178,8 +178,11 @@ with the reason. Attach the studio log for every `fail`.
     target's call stream outruns the reader, the red notice names the number of
     records the ring wrapped past the reader, and it must never be confused with
     the limit notice.
-47. Switch the HUD on and off. Expected: the status line reports the HUD on and the
-    HUD off respectively; start a second studio with its HUD off and switch the HUD
+47. Switch the HUD on and off. Expected: the footer's status line changes on the
+    same click — on: the usual ready hint with the chord, off: the hint that the
+    HUD has to be switched on first — and so does the hotkey hint in the settings
+    panel; the line must never keep saying "switch the HUD on first" while the
+    toggle is already on. Start a second studio with its HUD off and switch the HUD
     on there — the first studio reports the takeover with the other pid, while a
     studio whose HUD was already off says nothing about a takeover.
 48. Start the studio with a single instance and read the footer before touching

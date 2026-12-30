@@ -342,11 +342,18 @@ public sealed partial class MainWindow : Window
     // оставляет ни одного хука.
     private void SetHudEnabled(bool enabled)
     {
-        if (_probe is not null)
-            _probe.HudEnabled = enabled;
-        StudioLog.Info($"hud toggle: {(enabled ? "on" : "off")}");
-        // Подсказка в настройках зависит от того, включён ли HUD.
-        RefreshHotkeyTexts();
+        try
+        {
+            if (_probe is not null)
+                _probe.HudEnabled = enabled;
+            StudioLog.Info($"hud toggle: {(enabled ? "on" : "off")}");
+        }
+        finally
+        {
+            // Подсказка в настройках и строка футера зависят от того, включён ли
+            // HUD: обновляем их всегда, даже если оверлей не принял переключение.
+            RefreshHotkeyTexts();
+        }
     }
 
     private void OnProbeArchMismatch(WindowElement? info)
