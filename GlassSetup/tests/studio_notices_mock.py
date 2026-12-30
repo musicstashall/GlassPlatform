@@ -146,6 +146,14 @@ class Mirror:
             self.current = None
         self.next()
 
+    def clear_all(self, known: list[Notice]) -> None:
+        """ClearAllNotices: the bars, the queue and the card of the ended session."""
+        for notice in known:
+            notice.pinned = False
+            notice.in_mirror = False
+        self.queue.clear()
+        self.current = None
+
     def hide(self, notice: Notice) -> None:
         """HideNotice: the condition is gone - no bar, no queue, no card."""
         notice.pinned = False
@@ -221,6 +229,29 @@ mirror.show(print_probe)
 check(not print_probe.in_mirror and not print_probe.pinned,
       "a dismissed notice is not re-shown until its condition changes")
 
+# Opening a project clears the notices of the session that just ended: their
+# conditions described another tree, and the project raises its own.
+session = Mirror()
+overflow = Notice("critical")
+minimized = Notice("caution", "Restore")
+session.show(overflow)
+session.show(minimized)
+check(session.current is overflow and session.queue == [minimized],
+      "the ended session had a card and a queue")
+session.clear_all([overflow, minimized])
+check(not overflow.pinned and not minimized.pinned and
+      overflow.in_mirror is False and minimized.in_mirror is False,
+      "opening a project leaves no notice of the ended session on screen")
+check(session.current is None and session.queue == [],
+      "the card and the queue of the ended session are gone too")
+check(not overflow.dismissed and not minimized.dismissed,
+      "clearing is not the user's X: nothing is remembered as dismissed")
+opened = Notice("success")
+session.show(opened)
+check(opened.in_mirror and not overflow.in_mirror,
+      "after the open only the project's own notice is announced")
+check(not opened.pinned, "the green confirmation stays mirror-only as usual")
+
 # --- source: queue, strip, activity, animations -------------------------------
 check('private const int NoticeMirrorDwellMs = 3000;' in NOTICES,
       "the card needs a fixed display time before the next one")
@@ -248,6 +279,23 @@ check("HideNoticeMirror(animate: !instant, onHidden: () => RetireMirrorCard(key)
 check("private void RetireMirrorCard(string key)" in NOTICES and
       "PinNoticeIfAnnounced(notice);" in NOTICES.split("private void RetireMirrorCard")[1],
       "a retired card pins its notice in the regular place")
+check("ClearAllNotices();" in PROJECT_MODE,
+      "opening a project must clear the notices of the ended session")
+CLEAR = NOTICES.split("private void ClearAllNotices()")[1] \
+    .split("// \u2500\u2500 \u041e\u0447\u0435\u0440\u0435\u0434\u044c \u0437\u0435\u0440\u043a\u0430\u043b\u0430")[0]
+check("RemoveNoticeBar(notice);" in CLEAR and "_notices.Clear();" in CLEAR and
+      "_mirrorQueue.Clear();" in CLEAR,
+      "the clear takes the bars, the notice table and the mirror queue")
+check("HideNoticeMirror(animate: false);" in CLEAR,
+      "the card of the ended session goes at once, without the exit animation")
+check("OnDismissed" not in CLEAR and "DismissNotice(" not in CLEAR,
+      "clearing must not dismiss: a condition still in force raises its notice again")
+check("_mirrorDwell?.Stop();" in CLEAR,
+      "a pending dwell timer must not advance the queue of the ended session")
+check("_mirrorClosingKey = null;" in CLEAR and "hideBoard?.Stop();" in CLEAR,
+      "an interrupted exit must not pin a bar for a notice cleared here")
+check("_archWarningDismissedHwnd = 0;" in PROJECT_MODE.split("ClearAllNotices();")[1][:200],
+      "the bitness notice must be able to come back after the open")
 check("private void PinNoticeIfAnnounced(StudioNotice notice)" in NOTICES and
       "string.Equals(_mirrorClosingKey, notice.Key, StringComparison.Ordinal) ||" in NOTICES,
       "the close animation counts as still announced, so the two never overlap")

@@ -122,8 +122,12 @@ public sealed partial class MainWindow
             StudioRecentProjects.Remember(filePath);
             _projectManifest = bundle.Manifest;
             _minimizedNoticeDismissed = false;
-            HideNotice(MinimizedNoticeKey);
-            HideNotice(TargetMissingNoticeKey);
+            // Новая сессия — чистый лист: всё, что успело накопиться за прошлый
+            // сеанс (полосы, очередь зеркала, карточка), снимается до того, как
+            // проект покажет своё. Крестик не имитируем, поэтому условие, которое
+            // ещё в силе, поднимется заново на дереве проекта.
+            ClearAllNotices();
+            _archWarningDismissedHwnd = 0;
             _probe.ExeFilter = exe => IsProjectTarget(exe);
             BindProjectDraftView();
             RefreshProjectTitle();

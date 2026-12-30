@@ -187,6 +187,39 @@ public sealed partial class MainWindow
             AdvanceMirror();
     }
 
+    /// <summary>
+    /// Снимает все уведомления: полосы в штатном месте, очередь зеркала и саму
+    /// карточку. Открытие проекта начинает новую сессию, а уведомления прежней
+    /// (переполнение кольца, расхождение разрядности, свёрнутая или пропавшая
+    /// цель, зелёные подтверждения записи) к открытому проекту не относятся.
+    /// Снятие здесь — не крестик пользователя: OnDismissed не вызывается, и
+    /// условие, которое осталось в силе, поднимет своё уведомление заново уже на
+    /// дереве проекта.
+    /// </summary>
+    private void ClearAllNotices()
+    {
+        foreach (var notice in _notices.Values)
+            RemoveNoticeBar(notice);
+        var count = _notices.Count;
+        _notices.Clear();
+        _mirrorQueue.Clear();
+        _mirrorDwell?.Stop();
+        _mirrorDwell = null;
+        _mirrorKey = null;
+        _mirrorClosingKey = null;
+        // Уход карточки не анимируем: сцена меняется целиком, а доигранная
+        // анимация ухода успела бы вернуть полосу только что снятому уведомлению.
+        var hideBoard = _noticeHideBoard;
+        _noticeHideBoard = null;
+        hideBoard?.Stop();
+        _noticeShowBoard?.Stop();
+        _noticeShowBoard = null;
+        _mirrorHiding = false;
+        HideNoticeMirror(animate: false);
+        UpdateNoticeStripHeight();
+        StudioLog.Info($"notices cleared: {count}.");
+    }
+
     // ── Очередь зеркала ────────────────────────────────────────────────────
 
     private void QueueNoticeMirror(string key)

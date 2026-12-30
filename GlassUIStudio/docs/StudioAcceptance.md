@@ -197,7 +197,14 @@ with the reason. Attach the studio log for every `fail`.
     tab at all, in the tree view and in the flat view alike, never a trace of
     another experiment — and the mode follows what that node has, not what the
     combo showed before.
-51. Show a yellow notice with an action («Restore» or «Find window») and press the
+51. Raise notices in a free session (ring overflow, bitness mismatch, a minimized
+    target, a saved-project confirmation), then open a project. Expected: not one
+    of those is left — no bar below the ribbon, no queued card, no card on screen
+    — and the only notices after the open are the project's own («project
+    opened», and «start the process» when the target is not running). A condition
+    that is still true after the open (the same mismatched target) shows its
+    notice again rather than staying suppressed.
+52. Show a yellow notice with an action («Restore» or «Find window») and press the
     button while its condition still holds (the window is still gone). No notice
     may ever be visible in the mirror and below the ribbon at the same time: the
     card comes first, and the bar with the same button appears when the card is
@@ -205,7 +212,7 @@ with the reason. Attach the studio log for every `fail`.
     bar below the ribbon keeps the same button. Pressed in that bar: the bar stays with its
     button for another try. In both cases the notice disappears only when the
     window is bound, the project is closed, or its X is pressed.
-52. Save a project and open another one. Expected: a green card confirms each
+53. Save a project and open another one. Expected: a green card confirms each
     action at the middle column's width, and its bar (if it has one) is below the
     ribbon. When a state notice appears in the same moment (the target window is
     missing or minimized), that notice is announced by its card and gets its bar

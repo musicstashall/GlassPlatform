@@ -845,6 +845,15 @@ notices fit too), and everything older scrolls, so accumulated notices never tak
 the window away from the workspace. A new bar is followed by the scroll only when
 the list is already at its end; a user reading older notices stays where they are.
 
+Opening a project **clears every notice** first — the bars in the regular place,
+the mirror queue and the card itself. Those notices describe the session that has
+just ended (ring overflow, bitness mismatch, a minimized or missing target, a
+green save confirmation), and the project that is now shown raises its own: the
+green «project opened» card, and the yellow «start the process» notice when the
+target is not running. Clearing is not the user's X: nothing is remembered as
+dismissed, so a condition that is still true raises its notice again on the
+project's tree.
+
 The **mirror** is the announcement. Notices pass through it one at a time, in
 arrival order, as a card that slides down over the middle window column at exactly
 that column's width (it follows the splitter) and leaves upwards behind the edge it
