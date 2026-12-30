@@ -165,6 +165,9 @@ public sealed partial class MainWindow
                 ApplyTree(offlineRoot, IntPtr.Zero, WindowNode.NoHighlightBrush);
                 QueueDraftMarksRefresh();
             }
+            // Списки трасс принадлежат открытому проекту: всё, что в них осталось
+            // от прошлого сеанса или другого опыта, закрывается здесь же.
+            ResetTraceListsForProject();
             if (liveBound)
                 StudioLog.Info($"project opened: {projectName} ({traceCount} traces), target live — live tree bound.");
             else if (TargetProcessRunning(bundle.Manifest.TargetExe))
@@ -301,6 +304,51 @@ public sealed partial class MainWindow
     }
 
     private bool IsShowingSnapshotTree() => _treeRoot is null || _treeRoot.Hwnd == IntPtr.Zero;
+
+    // Открытие проекта: списки трасс принадлежат ему, а не прошлому сеансу.
+    // Строки, вкладки потоков и плоский вид закрываются сразу, а затем
+    // показывается сохранённая трасса узла, который выделен по умолчанию, —
+    // первого узла показанного дерева. Если у него трассы нет, списки остаются
+    // пустыми: чужой или прошлой трассы в них быть не может.
+    private void ResetTraceListsForProject()
+    {
+        // Недочитанная трасса прошлого сеанса не должна приехать поверх проекта.
+        _snapshotLoadGeneration++;
+        HideTraceViewBuildPanel();
+        ClearTraceSession();
+        UpdateTraceUiState();
+        UpdateCustomStatus();
+        var node = DefaultSelectedNode();
+        if (node is null)
+        {
+            StudioLog.Info("project opened: no tree node to show, trace lists are empty.");
+            return;
+        }
+        var mode = _traceStimulusMode;
+        var hasTrace = node.MapId.Length != 0 &&
+            _draftViewIndex?.TryGetTraceFile(node.MapId, (int)mode, out _) == true;
+        StudioLog.Info($"project opened: trace lists reset for node id={node.MapId} " +
+            $"mode={(TraceStimulusMode)mode} stored={hasTrace}.");
+        // Режим — как у клика по узлу: показывается то, что сохранено у этого
+        // узла, а не то, что осталось в комбобоксе от прошлого опыта.
+        var info = DraftElementForNode(node);
+        SyncStimulusModeToStoredTrace(node, info);
+        LoadStoredTraceForNode(info, node);
+    }
+
+    // Узел с выделением по умолчанию: выбранный, иначе первый узел дерева —
+    // дерево строит именно его и выделение стоит на нём до первого клика.
+    private WindowNode? DefaultSelectedNode()
+    {
+        if (_selectedNode is { } selected)
+            return selected;
+        foreach (var treeNode in WindowTreeView.RootNodes)
+        {
+            if (treeNode.Content is WindowNode node)
+                return node;
+        }
+        return _treeRoot;
+    }
 
     // Live rebind on open: the lock path without capture side effects.
     // Builds the live tree of a running target, binds map ids (stored

@@ -187,4 +187,61 @@ check(arch_visible(0x10, 0x10) is False, "the same window stays dismissed")
 check(arch_visible(0x10, 0x20) is True, "another window shows the bar again")
 check(arch_visible(0, 0x10) is True, "a fresh mismatch shows the bar")
 
+# --- Opening a project closes the traces of the previous session -------------
+# The lists belong to the opened project: every thread tab of the previous
+# session is closed, and then the stored trace of the node that carries the
+# default selection is shown - or the lists stay empty when it has none.
+class TraceLists:
+    """Mirror of ResetTraceListsForProject over the trace-list state."""
+
+    def __init__(self, tabs: list[str]) -> None:
+        self.tabs = list(tabs)
+        self.node: str | None = None
+
+    def open_project(self, default_node: str | None, stored: set[str]) -> None:
+        # ClearTraceSession: rows, thread tabs and the flat view of the old view.
+        self.tabs = []
+        self.node = default_node
+        if default_node is not None and default_node in stored:
+            self.tabs = [f"thread-of:{default_node}"]
+
+
+lists = TraceLists(["Поток 1", "Поток 2", "Поток 4"])
+lists.open_project("root", {"root"})
+check(lists.tabs == ["thread-of:root"],
+      "opening a project must close the tabs of the previous session and show the "
+      "default node's stored trace")
+
+lists = TraceLists(["Поток 1", "Поток 2"])
+lists.open_project("root", set())
+check(lists.tabs == [],
+      "a default node without a stored trace leaves the lists empty: no trace of "
+      "another experiment may survive the open")
+check(lists.node == "root", "the empty lists still belong to the default node")
+
+lists = TraceLists(["Поток 1"])
+lists.open_project(None, set())
+check(lists.tabs == [], "with no tree node the lists are empty as well")
+
+RESET = PROJECT_MODE.split("private void ResetTraceListsForProject()")[1] \
+    .split("private WindowNode? DefaultSelectedNode()")[0]
+check("ResetTraceListsForProject();" in PROJECT_MODE,
+      "opening a project must reset the trace lists")
+check(PROJECT_MODE.index("ResetTraceListsForProject();") >
+      PROJECT_MODE.index("ApplyTree(offlineRoot, IntPtr.Zero, WindowNode.NoHighlightBrush);"),
+      "the reset runs after the project tree is in place")
+check("_snapshotLoadGeneration++;" in RESET,
+      "a stored trace still loading from the previous session must not land")
+check(RESET.index("ClearTraceSession();") < RESET.index("LoadStoredTraceForNode(info, node);"),
+      "the old view must be closed before the default node's trace is loaded")
+check("ClearTraceSession();" in RESET and "UpdateTraceUiState();" in RESET,
+      "closing the tabs must also refresh the visible empty/vs list state")
+check("SyncStimulusModeToStoredTrace(node, info);" in RESET,
+      "the mode must follow the default node, not what the combo kept")
+NODE_PICK = PROJECT_MODE.split("private WindowNode? DefaultSelectedNode()")[1]
+check("if (_selectedNode is { } selected)" in NODE_PICK and
+      "foreach (var treeNode in WindowTreeView.RootNodes)" in NODE_PICK and
+      "if (treeNode.Content is WindowNode node)" in NODE_PICK,
+      "the default node is the selected one, otherwise the first node of the tree")
+
 print(f"studio_trace_sync_mock: {checks} checks passed")

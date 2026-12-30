@@ -608,6 +608,14 @@ follows whichever the user changes last.
   on screen.
 - Nothing is reloaded while a capture or a custom recording is running; the
   loader skips those states and the collected trace stays visible.
+- **Opening a project closes the trace lists**: the rows, the thread tabs and the
+  flat view belong to the project that is now shown, so everything from the
+  previous session — or from an unrelated experiment — is dropped first, and a
+  stored trace that was still loading is discarded rather than applied. The view
+  then follows the node that carries the default selection, the first node of the
+  shown tree (or the target root when the project bound a live tree): its stored
+  trace is shown for the mode it was captured with, and when it has none the
+  lists stay empty instead of showing somebody else's trace.
 
 ## Workspace leftovers of dead instances
 
