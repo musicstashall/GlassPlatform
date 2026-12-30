@@ -68,9 +68,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // Разворот строки карточки — как у дерева трассы: компенсируем
-    // скачок layout контр-сдвигом следующих строк и анимируем
-    // смещение/прозрачность за 180 мс (см. AnimateTraceLogToggleAsync).
+    // Разворот строки карточки — компенсируем скачок layout контр-сдвигом
+    // следующих строк и анимируем смещение/прозрачность за 180 мс.
+    // Список трассы переключается синхронно без анимации
+    // (см. ToggleTraceListNode); привязки Animation* зарезервированы
+    // под будущую модель анимации.
     private async Task AnimateCallParamToggleAsync(CallParamRow row)
     {
         if (_callParamToggleAnimating)
@@ -201,8 +203,8 @@ public sealed partial class MainWindow : Window
         return heights;
     }
 
-    // Якорь прокрутки карточки — как у дерева трассы (RestoreTraceLogScroll):
-    // запоминаем offset и позицию разворачиваемой строки в содержимом списка.
+    // Якорь прокрутки карточки — запоминаем offset и позицию
+    // разворачиваемой строки в содержимом списка.
     // Собственное положение строки не зависит от её детей, поэтому после
     // перестройки проекции числовой offset сохраняется как был: строки выше
     // не двигаются, следующие строки завершают анимацию контр-сдвига ровно
@@ -300,8 +302,30 @@ public sealed partial class MainWindow : Window
             return;
         row ??= _selectedTraceLogRow;
         var hasSnapshot = HasTraceSnapshot();
-        TraceEmptyText.Visibility = hasSnapshot ? Visibility.Collapsed : Visibility.Visible;
-        TraceThreadTabView.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
+        // Во время записи список показывается сразу, даже пока строк нет:
+        // иначе он появился бы только после деактивации.
+        var showList = hasSnapshot || _customCapturing;
+        // Пока идёт перестройка вида, область списка очищена под панель прогресса.
+        // Списки остаются в раскладке (Opacity 0, без нажатий): дерево должно
+        // загрузиться (Loaded) и получить размеры, иначе его не дождаться.
+        var listsHidden = _traceViewBuildActive;
+        TraceEmptyText.Visibility = !listsHidden && !showList ? Visibility.Visible : Visibility.Collapsed;
+        TraceThreadTabView.Visibility = hasSnapshot && _traceView == TraceViewKind.Tree
+            ? Visibility.Visible : Visibility.Collapsed;
+        TraceThreadTabView.Opacity = listsHidden ? 0 : 1;
+        TraceThreadTabView.IsHitTestVisible = !listsHidden;
+        // Во время записи вкладки нельзя закрыть (трасса потока собирается).
+        foreach (var thread in TraceThreads)
+            thread.CanClose = !_customCapturing;
+        foreach (var thread in _flatThreads)
+            thread.CanClose = !_customCapturing;
+        if (TraceFlatHost is not null)
+        {
+            TraceFlatHost.Visibility = showList && _traceView == TraceViewKind.Flat
+                ? Visibility.Visible : Visibility.Collapsed;
+            TraceFlatHost.Opacity = listsHidden ? 0 : 1;
+            TraceFlatHost.IsHitTestVisible = !listsHidden;
+        }
         CallCard.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
         CallParamsList.Visibility = Visibility.Visible;
         // Новый выбранный вызов перестраивает строки карточки: анимацию
@@ -340,30 +364,30 @@ public sealed partial class MainWindow : Window
             if (tabView.SelectedItem is TraceThreadLogViewModel selectedThread)
                 return selectedThread;
         }
-        // Фолбэк по последнему выбранному дереву — напрямую по полю:
-        // GetActiveTraceLogTree() сам зовёт GetActiveTraceThread(), и при
+        // Фолбэк по последнему выбранному списку — напрямую по полю:
+        // GetActiveTraceList() сам зовёт GetActiveTraceThread(), и при
         // отсутствии активной вкладки (SelectedIndex=-1, например после
         // закрытия последней вкладки потока) это была взаимная рекурсия
         // до переполнения стека. Владельца валидируем по TraceThreads:
         // презентер закрытого потока уже убран из хоста.
-        if (_selectedTraceLogTree is { } tree &&
-            TraceThreadForTree(tree) is { } owner &&
+        if (_selectedTraceList is { } list &&
+            TraceThreadForList(list) is { } owner &&
             TraceThreads.Contains(owner))
             return owner;
         return _selectedTraceLogRow?.Owner;
     }
 
-    private TreeView? GetActiveTraceLogTree()
+    private ListView? GetActiveTraceList()
     {
-        // Дерево активного потока постоянно в хосте (ThreadTabHost) —
+        // Список активного потока постоянно в хосте (ThreadTabHost) —
         // достаточно найти его в визуальном дереве по владельцу-потоку.
         if (GetActiveTraceThread() is { } thread)
         {
-            foreach (var candidate in FindTraceLogTrees(thread))
+            foreach (var candidate in FindTraceLists(thread))
                 if (candidate.IsLoaded)
                     return candidate;
         }
-        return _selectedTraceLogTree;
+        return _selectedTraceList;
     }
 
     // WASDK 2.1: у KeyRoutedEventArgs нет KeyModifiers — модификаторы
@@ -371,8 +395,8 @@ public sealed partial class MainWindow : Window
     private static bool IsVirtualKeyDown(VirtualKey key) =>
         (int)InputKeyboardSource.GetKeyStateForCurrentThread(key) != 0;
 
-    // Фокус внутри дерева снимка трассы (само дерево или его строки)?
-    // Чужие деревья (окно слева) сюда не относятся: у них нет потока трассы.
+    // Фокус внутри списка снимка трассы (сам список или его строки)?
+    // Чужие списки (окно слева) сюда не относятся: у них нет потока трассы.
     private bool IsTraceLogFocused()
     {
         var focused = Content is FrameworkElement content
@@ -380,11 +404,23 @@ public sealed partial class MainWindow : Window
             : null;
         for (var current = focused; current is not null; current = VisualTreeHelper.GetParent(current))
         {
-            if (current is TreeView tree && TraceThreadForTree(tree) is not null)
+            if (current is ListView list && TraceThreadForList(list) is not null)
                 return true;
             if (current is TabView)
                 break;
         }
+        return false;
+    }
+
+    // Фокус внутри конкретного списка трассы (для возврата фокуса после тоггла).
+    private bool IsFocusInsideList(ListView list)
+    {
+        var focused = Content is FrameworkElement content
+            ? FocusManager.GetFocusedElement(content.XamlRoot) as DependencyObject
+            : null;
+        for (var current = focused; current is not null; current = VisualTreeHelper.GetParent(current))
+            if (ReferenceEquals(current, list))
+                return true;
         return false;
     }
 
@@ -403,7 +439,7 @@ public sealed partial class MainWindow : Window
         else
         {
             ClearTraceSearchMatches();
-            GetActiveTraceLogTree()?.Focus(FocusState.Programmatic);
+            GetActiveTraceList()?.Focus(FocusState.Programmatic);
         }
     }
 
@@ -546,8 +582,8 @@ public sealed partial class MainWindow : Window
             nextIndex = ((nextIndex % count) + count) % count;
         }
         _traceSearchIndex = nextIndex;
-        if (GetActiveTraceLogTree() is { } tree)
-            RevealTraceLogRow(tree, _traceSearchMatches[_traceSearchIndex]);
+        if (GetActiveTraceList() is { } list)
+            RevealTraceLogRow(list, _traceSearchMatches[_traceSearchIndex]);
         UpdateTraceSearchCounter();
     }
 
@@ -560,54 +596,31 @@ public sealed partial class MainWindow : Window
             : $"{Math.Max(_traceSearchIndex + 1, 0)} / {_traceSearchMatches.Count}";
     }
 
-    // Смещение строки в контенте по модели: порядковый номер среди видимых
-    // строк (все предки раскрыты) * высота строки. Работает и для строк
-    // вне вьюпорта, контейнеры которых виртуализация ещё не создала.
+    // Смещение строки в контенте по модели: индекс среди видимых строк
+    // * высота строки. Работает и для строк вне вьюпорта, контейнеры
+    // которых виртуализация ещё не создала.
     private static double? VisibleRowTop(TraceThreadLogViewModel thread, TraceLogRowViewModel target)
     {
-        var index = 0;
-        foreach (var candidate in thread.Rows)
-        {
-            if (!IsTraceRowVisible(candidate))
-                continue;
-            if (ReferenceEquals(candidate, target))
-                return index * TraceLogRowViewModel.RowHeight;
-            index++;
-        }
-        return null;
+        var index = thread.VisibleRows.IndexOf(target);
+        return index >= 0 ? index * TraceLogRowViewModel.RowHeight : null;
     }
 
-    private static bool IsTraceRowVisible(TraceLogRowViewModel row)
+    private void RevealTraceLogRow(ListView list, TraceLogRowViewModel row)
     {
-        for (var parent = row.NativeNode?.Parent; parent is not null; parent = parent.Parent)
-            if (parent.Content is TraceLogRowViewModel parentRow && !parentRow.Node.Expanded)
-                return false;
-        return true;
-    }
-
-    private void RevealTraceLogRow(TreeView tree, TraceLogRowViewModel row)
-    {
-        var native = row.NativeNode;
-        if (native is null)
+        var thread = row.Owner ?? TraceThreadForList(list);
+        if (thread is null)
             return;
-        // Предков раскрываем штатным SetTraceNodeExpanded (обновляет полосы
-        // и сохраняет якорь прокрутки), затем выбираем строку и после
-        // раскладки раскрытых ветвей доводим её прокруткой.
-        var ancestors = new List<TraceLogRowViewModel>();
-        for (var parent = native.Parent; parent is not null; parent = parent.Parent)
-            if (parent.Content is TraceLogRowViewModel parentRow)
-                ancestors.Add(parentRow);
-        foreach (var ancestor in ancestors)
-            if (!ancestor.Node.Expanded)
-                SetTraceNodeExpanded(tree, ancestor, true);
+        // Предков раскрываем пакетно одним уведомлением, затем выбираем
+        // строку; ScrollIntoView реализует её контейнер виртуализацией.
+        TraceVisibleRows.ExpandAncestors(thread, row);
         // WASDK 2.1: у UIElement нет BringIntoView. Видимость строки считаем
         // до смены выделения: если строка уже во вьюпорте — только перемещаем
         // выделение, список не трогаем; если вне — после выделения доводим
         // строку к середине списка (насколько позволяет запас прокрутки).
         DispatcherQueue.TryEnqueue(() =>
         {
-            tree.UpdateLayout();
-            var scroll = FindDescendant<ScrollViewer>(tree);
+            list.UpdateLayout();
+            var scroll = FindDescendant<ScrollViewer>(list);
             // Смещение строки: по реализованному контейнеру, если он есть;
             // иначе по модели видимых строк. После первой прокрутки к
             // далёким совпадениям контейнеры ещё не реализованы
@@ -615,13 +628,13 @@ public sealed partial class MainWindow : Window
             // и дальнейшие переходы к скрытым строкам молча не срабатывали.
             double? rowTop = null;
             if (scroll is not null &&
-                tree.ContainerFromNode(native) is FrameworkElement container)
-                rowTop = TraceLogContentOffset(container, scroll);
-            rowTop ??= row.Owner is { } owner ? VisibleRowTop(owner, row) : null;
+                list.ContainerFromItem(row) is FrameworkElement container)
+                rowTop = TraceListContentOffset(container, scroll);
+            rowTop ??= VisibleRowTop(thread, row);
             var wasVisible = scroll is not null && rowTop is { } top &&
                              top >= scroll.VerticalOffset &&
                              top + TraceLogRowViewModel.RowHeight <= scroll.VerticalOffset + scroll.ViewportHeight;
-            tree.SelectedNode = native;
+            list.SelectedItem = row;
             if (!wasVisible)
             {
                 // Сначала доводим список к модельному смещению (контейнер
@@ -636,14 +649,14 @@ public sealed partial class MainWindow : Window
                     scroll.ChangeView(null, estimateTarget, null, true);
                 }
                 // Строка была вне экрана (или её контейнер ещё не реализован
-                // виртуализацией): выделение заставит дерево её показать —
+                // виртуализацией): выделение заставит список её показать —
                 // следующим проходом доводим строку к середине списка.
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    tree.UpdateLayout();
-                    if (tree.ContainerFromNode(native) is FrameworkElement centeredContainer &&
-                        FindDescendant<ScrollViewer>(tree) is { } centeredScroll &&
-                        TraceLogContentOffset(centeredContainer, centeredScroll) is { } centeredTop)
+                    list.UpdateLayout();
+                    if (list.ContainerFromItem(row) is FrameworkElement centeredContainer &&
+                        FindDescendant<ScrollViewer>(list) is { } centeredScroll &&
+                        TraceListContentOffset(centeredContainer, centeredScroll) is { } centeredTop)
                     {
                         var centeredHeight = centeredContainer.ActualHeight > 0
                             ? centeredContainer.ActualHeight : TraceLogRowViewModel.RowHeight;
@@ -699,25 +712,45 @@ public sealed partial class MainWindow : Window
     // API), строка целиком — все колонки через табуляцию.
     private void TraceList_ContextRequested(object sender, ContextRequestedEventArgs e)
     {
-        if (sender is not TreeView tree ||
+        if (sender is not ListView list ||
             e.OriginalSource is not DependencyObject source ||
-            FindAncestor<TreeViewItem>(source) is not { } item ||
+            FindAncestor<ListViewItem>(source) is not { } item ||
             FindTraceLogRow(source) is not { } row)
             return;
-        if (row.NativeNode is not null)
-            tree.SelectedNode = row.NativeNode;
+        list.SelectedItem = row;
         var cell = TraceLogCellValue(row, e.TryGetPosition(item, out var position) ? position.X : 0);
+        ShowTraceRowMenu(item, e, cell,
+            $"{row.Number.ToString(CultureInfo.InvariantCulture)}\t{row.TimeText}\t{row.Module}\t{row.ApiText}",
+            list, TraceThreadForList(list));
+    }
+
+    // Общее меню строки трассы (дерево и плоский список): копирование ячейки и строки, экспорт.
+    // У дерева добавляются пакетные операции над узлами; состояния узлов при
+    // переключении видов сохраняются сами: смена вида дерево ↔ список дерево
+    // не пересобирает (пересборка — только при новой версии трассы).
+    private void ShowTraceRowMenu(FrameworkElement item, ContextRequestedEventArgs e, string cell, string rowText,
+        ListView? treeList = null, TraceThreadLogViewModel? treeThread = null)
+    {
         var cellItem = new MenuFlyoutItem { Text = "Копировать ячейку" };
         cellItem.Click += (_, _) => CopyTextToClipboard(cell);
         var rowItem = new MenuFlyoutItem { Text = "Копировать строку" };
-        rowItem.Click += (_, _) => CopyTextToClipboard(
-            $"{row.Number.ToString(CultureInfo.InvariantCulture)}\t{row.TimeText}\t{row.Module}\t{row.ApiText}");
+        rowItem.Click += (_, _) => CopyTextToClipboard(rowText);
         var exportItem = new MenuFlyoutItem { Text = "Экспортировать в файл" };
         exportItem.Click += async (_, _) => await ExportTraceToFileAsync();
         var flyout = new MenuFlyout();
         flyout.Items.Add(cellItem);
         flyout.Items.Add(rowItem);
         flyout.Items.Add(exportItem);
+        if (treeList is not null && treeThread is not null)
+        {
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            var expandItem = new MenuFlyoutItem { Text = "Развернуть всё" };
+            expandItem.Click += (_, _) => SetAllTraceNodesExpanded(treeList, treeThread, true);
+            var collapseItem = new MenuFlyoutItem { Text = "Свернуть всё" };
+            collapseItem.Click += (_, _) => SetAllTraceNodesExpanded(treeList, treeThread, false);
+            flyout.Items.Add(expandItem);
+            flyout.Items.Add(collapseItem);
+        }
         if (e.TryGetPosition(item, out var showPosition))
             flyout.ShowAt(item, showPosition);
         else
@@ -725,16 +758,91 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
     }
 
-    // Штатный экспорт текущей трассы в JSON через диалог сохранения:
-    // формат собирает TraceJsonExporter из сохранённого raw-набора и
-    // строк проекции; запись — только по команде пользователя.
+    // Пакетное сворачивание/разворачивание всего дерева потока: флаги модели
+    // по всем строкам + одна пересборка видимой проекции (Reset). Выбор,
+    // скрытый операцией, переносится на первую видимую строку.
+    // Высота строки дерева фиксирована стилем контейнера и шаблоном (Height=28):
+    // якорь позиции при свернуть/развернуть всё считается через индекс.
+    private const double TraceLogRowHeight = 28;
+
+    private void SetAllTraceNodesExpanded(ListView list, TraceThreadLogViewModel thread, bool expanded)
+    {
+        var selectedBefore = list.SelectedItem as TraceLogRowViewModel;
+        var scroll = FindDescendant<ScrollViewer>(list);
+        var verticalBefore = scroll?.VerticalOffset ?? 0;
+        var horizontalBefore = scroll?.HorizontalOffset ?? 0;
+        var restoreFocus = IsFocusInsideList(list);
+        // Якорь: выбранная строка должна остаться на тех же координатах
+        // вьюпорта (позиция относительно самого скроллера, не контента).
+        double anchorY = -1;
+        if (selectedBefore is not null && scroll is not null &&
+            list.ContainerFromItem(selectedBefore) is ListViewItem anchorContainer)
+            anchorY = anchorContainer.TransformToVisual(scroll)
+                .TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        try
+        {
+            foreach (var row in thread.Rows)
+            {
+                if (row.Node.Expanded == expanded)
+                    continue;
+                row.Node.Expanded = expanded;
+                row.NotifyExpansionChanged();
+            }
+            TraceVisibleRows.Rebuild(thread);
+            UpdateTraceRowStripes(thread, thread.VisibleRows);
+            // Якорь после операции: сама строка, если видима, иначе ближайший
+            // видимый предок (при сворачивании всё — корень). Выделение едет
+            // на якорь, а не на первую строку.
+            var anchor = selectedBefore;
+            while (anchor is not null && thread.VisibleRows.IndexOf(anchor) < 0)
+                anchor = anchor.Parent;
+            if (anchor is not null)
+                list.SelectedItem = anchor;
+            else if (thread.VisibleRows.Count > 0)
+                list.SelectedItem = thread.VisibleRows[0];
+            if (scroll is not null && anchor is not null && anchorY >= 0)
+            {
+                list.UpdateLayout();
+                var target = thread.VisibleRows.IndexOf(anchor) * TraceLogRowHeight - anchorY;
+                var clamped = Math.Clamp(target, 0, Math.Max(0, scroll.ScrollableHeight));
+                scroll.ChangeView(horizontalBefore, clamped, null, disableAnimation: true);
+            }
+            else
+            {
+                if (scroll is not null &&
+                    (Math.Abs(scroll.VerticalOffset - verticalBefore) > 0.5 ||
+                     Math.Abs(scroll.HorizontalOffset - horizontalBefore) > 0.5))
+                    scroll.ChangeView(horizontalBefore, verticalBefore, null, disableAnimation: true);
+                if (list.SelectedItem is TraceLogRowViewModel selected)
+                    list.ScrollIntoView(selected);
+            }
+            if (restoreFocus)
+            {
+                list.UpdateLayout();
+                if (list.SelectedItem is TraceLogRowViewModel focusRow &&
+                    list.ContainerFromItem(focusRow) is Control focusedContainer)
+                    focusedContainer.Focus(FocusState.Programmatic);
+                else
+                    list.Focus(FocusState.Programmatic);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("MainWindow.SetAllTraceNodesExpanded", ex);
+        }
+    }
+
+    // Экспорт: исходный JSON каждого потока, независимо от вида (список / дерево).
+    // Один диалог сохранения задаёт папку и имя; для каждого потока к имени
+    // добавляется суффикс -t<threadId>. Записи берутся из общей трассы в порядке
+    // поступления, поэтому дерево для экспорта не нужно.
     private async Task ExportTraceToFileAsync()
     {
-        if (!HasTraceSnapshot() || _currentTraceRaw.Count == 0)
+        if (!HasTraceSnapshot() || _traceTotal == 0)
             return;
-        var activeThread = GetActiveTraceThread();
-        IReadOnlyList<TraceThreadLogViewModel> threadsForExport = activeThread is not null
-            ? new[] { activeThread } : TraceThreads;
+        var groups = _threadTraces
+            .Select(trace => (ThreadId: trace.ThreadId, Entries: trace.Entries))
+            .ToList();
         try
         {
             // Диалог сохранения — классический Win32: WinRT FileSavePicker
@@ -750,7 +858,7 @@ public sealed partial class MainWindow : Window
                 owner = IntPtr.Zero;
             }
             if (!NativeMethods.TryGetSaveFileName(owner, "Экспорт трассы",
-                    $"glass-trace-{_currentTraceTargetPid}{(activeThread is null ? "" : $"-t{activeThread.ThreadId}")}-{DateTime.Now:yyyyMMdd-HHmmss}.json",
+                    $"glass-trace-{_currentTraceTargetPid}-{DateTime.Now:yyyyMMdd-HHmmss}.json",
                     "JSON trace (*.json)\0*.json\0All files (*.*)\0*.*\0\0", "json",
                     out var path, out var extendedError))
             {
@@ -758,11 +866,18 @@ public sealed partial class MainWindow : Window
                     StudioLog.Warn($"trace export dialog failed: extendedError={extendedError}");
                 return;
             }
-            var json = TraceJsonExporter.Serialize(
-                _currentTraceRaw, threadsForExport,
-                _currentTraceTargetPid, _currentTraceTargetHwnd, _currentTraceTargetClass);
-            await Task.Run(() => File.WriteAllText(path, json, new System.Text.UTF8Encoding(false)));
-            StudioLog.Info($"trace exported path=\"{path}\" entries={_currentTraceRaw.Count} thread={(activeThread is null ? "-" : activeThread.ThreadId.ToString())}");
+            var folder = Path.GetDirectoryName(path) ?? string.Empty;
+            var stem = Path.GetFileNameWithoutExtension(path);
+            var written = new List<string>();
+            foreach (var group in groups)
+            {
+                var json = TraceJsonExporter.SerializeRaw(
+                    group.Entries, group.ThreadId,
+                    _currentTraceTargetPid, _currentTraceTargetHwnd, _currentTraceTargetClass);
+                var target = Path.Combine(folder, $"{stem}-t{group.ThreadId}.json");
+                await Task.Run(() => File.WriteAllText(target, json, new System.Text.UTF8Encoding(false)));
+                written.Add(target);
+            }
         }
         catch (Exception ex)
         {
@@ -772,11 +887,12 @@ public sealed partial class MainWindow : Window
 
     private static TraceLogRowViewModel? FindTraceLogRow(DependencyObject? node)
     {
-        if (node is TreeViewItem { Content: TraceLogTreeNode { Row: { } direct } })
+        // Шаблон списка типизирован строкой: контейнер несёт её напрямую.
+        if (node is ListViewItem { Content: TraceLogRowViewModel direct })
             return direct;
-        for (var current = node; current is not null && current is not TreeViewItem;
+        for (var current = node; current is not null && current is not ListViewItem;
              current = VisualTreeHelper.GetParent(current))
-            if (current is FrameworkElement { DataContext: TraceLogTreeNode { Row: { } row } })
+            if (current is FrameworkElement { DataContext: TraceLogRowViewModel row })
                 return row;
         return null;
     }
@@ -800,76 +916,100 @@ public sealed partial class MainWindow : Window
         Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
     }
 
-    private async void TraceLogTree_KeyDown(object sender, KeyRoutedEventArgs e)
+    private void TraceList_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (sender is not TreeView tree || e.Key is not (VirtualKey.Left or VirtualKey.Right) ||
-            tree.SelectedNode?.Content is not TraceLogRowViewModel row || !row.ShowExpander)
+        if (sender is not ListView list || e.Key is not (VirtualKey.Left or VirtualKey.Right) ||
+            list.SelectedItem is not TraceLogRowViewModel row)
             return;
-        var expand = e.Key == VirtualKey.Right;
-        if (expand == row.Node.Expanded)
-            return; // Let Left/Right navigate to a parent/child in the other state.
-        e.Handled = true;
+        // У ListView нет штатной навигации по дереву (как была у TreeView):
+        // Left/Right и переключают узел, и ходят к родителю/первому ребёнку.
         try
         {
-            await ToggleTraceLogNodeAsync(tree, row);
+            if (e.Key == VirtualKey.Right)
+            {
+                if (row.ShowExpander && !row.Node.Expanded)
+                {
+                    e.Handled = true;
+                    ToggleTraceListNode(list, row);
+                }
+                else if (row.Node.Expanded && row.Children.Count > 0)
+                {
+                    e.Handled = true;
+                    SelectTraceListRow(list, row.Children[0]);
+                }
+            }
+            else if (row.Node.Expanded && row.ShowExpander)
+            {
+                e.Handled = true;
+                ToggleTraceListNode(list, row);
+            }
+            else if (row.Parent is not null)
+            {
+                e.Handled = true;
+                SelectTraceListRow(list, row.Parent);
+            }
         }
         catch (Exception ex)
         {
-            App.LogCrash("MainWindow.TraceLogTree_KeyDown", ex);
+            App.LogCrash("MainWindow.TraceList_KeyDown", ex);
         }
     }
 
-    private void TraceLogTree_Unloaded(object sender, RoutedEventArgs e)
+    // Выделение строки из навигации: цель всегда видима (родитель раскрыт
+    // по построению, первый ребёнок — раскрытием), доводим только вьюпорт.
+    private static void SelectTraceListRow(ListView list, TraceLogRowViewModel row)
     {
-        if (sender is not TreeView tree)
+        list.SelectedItem = row;
+        list.ScrollIntoView(row);
+    }
+
+    private void TraceList_Unloaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ListView list)
             return;
-        if (ReferenceEquals(_selectedTraceLogTree, tree))
+        if (ReferenceEquals(_selectedTraceList, list))
             SetSelectedTraceLogRow(null, null);
-        _traceLogTreeVersions[tree] = _traceLogTreeVersions.GetValueOrDefault(tree) + 1;
-        CancelTraceLogAnimation(tree);
-        if (!_traceLogAnimating.Contains(tree))
-            _traceLogTreeVersions.Remove(tree);
-        foreach (var pair in _traceLogScrollOwners.Where(pair => ReferenceEquals(pair.Value, tree)).ToList())
+        foreach (var pair in _traceLogScrollOwners.Where(pair => ReferenceEquals(pair.Value, list)).ToList())
         {
             pair.Key.ViewChanged -= TraceLogScroll_ViewChanged;
             _traceLogScrollOwners.Remove(pair.Key);
         }
     }
 
-    private void EnsureTraceLogScrollSync(TreeView tree)
+    private void EnsureTraceLogScrollSync(ListView list)
     {
-        var scroll = FindDescendant<ScrollViewer>(tree);
+        var scroll = FindDescendant<ScrollViewer>(list);
         if (scroll is null)
             return;
-        if (_traceLogScrollOwners.TryGetValue(scroll, out var oldTree) &&
-            !ReferenceEquals(oldTree, tree))
+        if (_traceLogScrollOwners.TryGetValue(scroll, out var oldList) &&
+            !ReferenceEquals(oldList, list))
         {
             scroll.ViewChanged -= TraceLogScroll_ViewChanged;
             _traceLogScrollOwners.Remove(scroll);
         }
         if (!_traceLogScrollOwners.ContainsKey(scroll))
         {
-            _traceLogScrollOwners.Add(scroll, tree);
+            _traceLogScrollOwners.Add(scroll, list);
             scroll.ViewChanged += TraceLogScroll_ViewChanged;
         }
-        SyncTraceLogHeaderScroll(tree, scroll);
+        SyncTraceLogHeaderScroll(list, scroll);
     }
 
-    private void SyncTraceLogHeaderScroll(TreeView tree, ScrollViewer? scroll = null)
+    private void SyncTraceLogHeaderScroll(ListView list, ScrollViewer? scroll = null)
     {
-        scroll ??= FindDescendant<ScrollViewer>(tree);
-        var header = FindTraceLogHeaderScroll(tree);
+        scroll ??= FindDescendant<ScrollViewer>(list);
+        var header = FindTraceLogHeaderScroll(list);
         if (scroll is null || header is null)
             return;
         // Никакого синхронного UpdateLayout: метод зовётся из ViewChanged
-        // скролла дерева и из конца RebuildTraceTree, то есть вокруг прохода
-        // раскладки. Принудительный вложенный проход оттуда ломал нативное
-        // измерение (E_FAIL из MeasureOverride хоста вкладок). ChangeView
-        // без этого работает: шапка раскладывается обычным ближайшим тиком.
-        // ChangeView тоже не синхронно: метод зовётся из ViewChanged во
-        // время манипуляции скроллом дерева; синхронное движение второго
-        // скроллера оттуда — реентрантность нативной прокрутки. Ставим на
-        // Low-приоритет и читаем смещение к моменту исполнения (актуальное).
+        // скролла списка, то есть вокруг прохода раскладки. Принудительный
+        // вложенный проход оттуда ломал нативное измерение (E_FAIL из
+        // MeasureOverride хоста вкладок). ChangeView без этого работает:
+        // шапка раскладывается обычным ближайшим тиком. ChangeView тоже не
+        // синхронно: метод зовётся из ViewChanged во время манипуляции
+        // скроллом списка; синхронное движение второго скроллера оттуда —
+        // реентрантность нативной прокрутки. Ставим на Low-приоритет и читаем
+        // смещение к моменту исполнения (актуальное).
         DispatcherQueue.TryEnqueue(
             Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
             () =>
@@ -878,115 +1018,45 @@ public sealed partial class MainWindow : Window
                     return;
                 var horizontalOffset = Math.Max(0, scroll.HorizontalOffset);
                 if (Math.Abs(header.HorizontalOffset - horizontalOffset) > 0.5)
+                {
                     header.ChangeView(horizontalOffset, null, null, disableAnimation: true);
+                }
             });
     }
 
     private void TraceLogScroll_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
         if (sender is ScrollViewer scroll &&
-            _traceLogScrollOwners.TryGetValue(scroll, out var tree))
-            SyncTraceLogHeaderScroll(tree, scroll);
-    }
-
-    private void RebuildTraceTree(TreeView tree, TraceThreadLogViewModel thread)
-    {
-        var scroll = FindDescendant<ScrollViewer>(tree);
-        var oldOffset = scroll?.VerticalOffset ?? 0;
-        var oldHorizontalOffset = scroll?.HorizontalOffset ?? 0;
-        _traceLogTreeVersions[tree] = _traceLogTreeVersions.GetValueOrDefault(tree) + 1;
-        CancelTraceLogAnimation(tree);
-        foreach (var row in thread.Rows)
-        {
-            row.AnimationOffsetY = 0;
-            row.AnimationOpacity = 1;
-        }
-        _suppressTraceTreeEvents.Add(tree);
-        try
-        {
-            tree.RootNodes.Clear();
-            foreach (var row in thread.RootRows)
-                tree.RootNodes.Add(BuildTraceNativeNode(row));
-            // Не форсим синхронный layout на свежем дереве (старый офсет 0):
-            // UpdateLayout по тысячам раскрытых узлов — главный тормоз Apply
-            // на больших Scroll-трассах. Офсет восстанавливаем только там,
-            // где был реальный прокрут (пересборка при смене языка и т.п.).
-            if (scroll is not null &&
-                (Math.Abs(oldOffset) > 0.5 || Math.Abs(oldHorizontalOffset) > 0.5))
-            {
-                tree.UpdateLayout();
-                if (Math.Abs(scroll.VerticalOffset - oldOffset) > 0.5 ||
-                    Math.Abs(scroll.HorizontalOffset - oldHorizontalOffset) > 0.5)
-                    scroll.ChangeView(oldHorizontalOffset, oldOffset, null, disableAnimation: true);
-            }
-        }
-        finally
-        {
-            _suppressTraceTreeEvents.Remove(tree);
-            if (!_traceLogAnimating.Contains(tree))
-                _traceLogTreeVersions.Remove(tree);
-        }
-        EnsureTraceLogScrollSync(tree);
-        StudioLog.Info($"trace tree rebuilt thread={thread.ThreadId} rootRows={thread.RootRows.Count} rootNodes={tree.RootNodes.Count}");
-    }
-
-    private static TreeViewNode BuildTraceNativeNode(TraceLogRowViewModel row)
-    {
-        var native = new TraceLogTreeNode(row);
-        row.NativeNode = native;
-        foreach (var child in row.Children)
-            native.Children.Add(BuildTraceNativeNode(child));
-        // Leaves are not expandable even though their model defaults to
-        // Expanded=true; this keeps native Left/Right navigation predictable.
-        native.IsExpanded = row.Node.Expanded && row.ShowExpander;
-        return native;
+            _traceLogScrollOwners.TryGetValue(scroll, out var list))
+            SyncTraceLogHeaderScroll(list, scroll);
     }
 
     private void ClearTraceThreads()
     {
         SetSelectedTraceLogRow(null, null);
-        // A capture can replace the models while a frame loop is awaiting
-        // Task.Delay. Invalidate that loop before dropping its owner thread.
-        foreach (var tree in _traceLogAnimationCancellation.Keys.ToList())
-        {
-            _traceLogTreeVersions[tree] = _traceLogTreeVersions.GetValueOrDefault(tree) + 1;
-            CancelTraceLogAnimation(tree);
-        }
         foreach (var scroll in _traceLogScrollOwners.Keys.ToList())
             scroll.ViewChanged -= TraceLogScroll_ViewChanged;
         _traceLogScrollOwners.Clear();
         TraceThreads.Clear();
-        _currentTraceRaw = [];
+        // Трассы потоков не трогаем: очистка вкладок не удаляет записи (см. ClearTraceSession).
+        _treeBuiltVersion = -1;
+        _flatBuiltVersion = -1;
+        ClearFlatThreads();
         UpdateTraceUiState();
+        UpdateCustomStatus();
     }
 
-    private void CancelTraceLogAnimation(TreeView tree)
-    {
-        // Rebuild/unload can interrupt the frame loop between native and
-        // model updates. Commit the requested state first so the next tree
-        // construction does not resurrect the old expanded/collapsed branch.
-        if (_traceLogAnimationTargets.TryGetValue(tree, out var target))
-        {
-            target.Row.Node.Expanded = target.Expanded;
-            target.Row.NotifyExpansionChanged();
-            if (target.Row.Owner is not null)
-                UpdateTraceRowStripes(target.Row.Owner);
-        }
-        if (_traceLogAnimationCancellation.TryGetValue(tree, out var cancellation))
-            cancellation.Cancel();
-    }
-
-    private async void TraceLogExpander_Click(object sender, RoutedEventArgs e)
+    private void TraceLogExpander_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button button || button.Tag is not TraceLogNode node ||
             node.ViewRow is not { } row || row.Owner is null)
             return;
-        var tree = FindAncestor<TreeView>(button);
-        if (tree is null)
+        var list = FindAncestor<ListView>(button);
+        if (list is null)
             return;
         try
         {
-            await ToggleTraceLogNodeAsync(tree, row);
+            ToggleTraceListNode(list, row);
         }
         catch (Exception ex)
         {
@@ -994,169 +1064,49 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task ToggleTraceLogNodeAsync(TreeView tree, TraceLogRowViewModel row)
+    // Синхронный тоггл без анимации (NoTraceRowAnimation — фундамент шага 2):
+    // чистый план → одно изменение модели и списка → восстановление
+    // прокрутки/выбора/фокуса. Аниматор (шаг 5) встанет между планом и
+    // применением, точки крепления — AnimationOffsetY/AnimationOpacity строк.
+    private void ToggleTraceListNode(ListView list, TraceLogRowViewModel row)
     {
-        if (row.Owner is null || !_traceLogAnimating.Add(tree))
+        var thread = row.Owner ?? TraceThreadForList(list);
+        if (thread is null)
             return;
-        using var cancellation = new CancellationTokenSource();
-        _traceLogAnimationCancellation[tree] = cancellation;
+        if (!TraceVisibleRows.TryPlanToggle(thread, row, !row.Node.Expanded, out var plan))
+            return;
+        var scroll = FindDescendant<ScrollViewer>(list);
+        var verticalBefore = scroll?.VerticalOffset ?? 0;
+        var horizontalBefore = scroll?.HorizontalOffset ?? 0;
+        var restoreFocus = IsFocusInsideList(list);
+        // Сворачивание прячет непрерывный диапазон за строкой: бывшее выделение
+        // внутри него переносим на сам свёрнутый узел (замер шага 0: индекс
+        // и офсет переживают Reset численно, но указывают уже на другую строку).
+        var selectedHidden = !plan.Expand && plan.RemoveCount > 0 && _selectedTraceLogRow is { } selected &&
+            thread.VisibleRows.IndexOf(selected) is int selectedIndex &&
+            selectedIndex > plan.Index && selectedIndex <= plan.Index + plan.RemoveCount;
         try
         {
-            await AnimateTraceLogToggleAsync(tree, row, cancellation.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            // Rebuild/unload cancels the frame loop; the animation finally
-            // block still restores row properties and commits a consistent state.
+            TraceVisibleRows.ApplyToggle(thread, in plan);
+            UpdateTraceRowStripes(thread, thread.VisibleRows, plan.Index + 1);
+            if (selectedHidden)
+                list.SelectedItem = plan.Row;
+            if (scroll is not null &&
+                (Math.Abs(scroll.VerticalOffset - verticalBefore) > 0.5 ||
+                 Math.Abs(scroll.HorizontalOffset - horizontalBefore) > 0.5))
+                scroll.ChangeView(horizontalBefore, verticalBefore, null, disableAnimation: true);
+            if (restoreFocus)
+            {
+                list.UpdateLayout();
+                if (list.ContainerFromItem(plan.Row) is Control focusedContainer)
+                    focusedContainer.Focus(FocusState.Programmatic);
+                else
+                    list.Focus(FocusState.Programmatic);
+            }
         }
         catch (Exception ex)
         {
-            App.LogCrash("MainWindow.ToggleTraceLogNodeAsync", ex);
-        }
-        finally
-        {
-            if (_traceLogAnimationCancellation.TryGetValue(tree, out var current) &&
-                ReferenceEquals(current, cancellation))
-                _traceLogAnimationCancellation.Remove(tree);
-            _traceLogAnimationTargets.Remove(tree);
-            _traceLogAnimating.Remove(tree);
-            _traceLogTreeVersions.Remove(tree);
-        }
-    }
-
-    private async Task AnimateTraceLogToggleAsync(
-        TreeView tree, TraceLogRowViewModel row, CancellationToken cancellationToken)
-    {
-        var expanding = !row.Node.Expanded;
-        _traceLogAnimationTargets[tree] = (row, expanding);
-        var before = GetVisibleTraceRows(row.Owner!);
-        var oldExpanded = row.Node.Expanded;
-        row.Node.Expanded = expanding;
-        var after = GetVisibleTraceRows(row.Owner!);
-        row.Node.Expanded = oldExpanded;
-        // Use the target projection immediately so following rows already have
-        // the correct stripe while their transforms animate into place.
-        UpdateTraceRowStripes(row.Owner!, after);
-
-        var beforeSet = before.ToHashSet();
-        var afterSet = after.ToHashSet();
-        var added = after.Where(item => !beforeSet.Contains(item)).ToList();
-        var removed = before.Where(item => !afterSet.Contains(item)).ToList();
-        var addedSet = added.ToHashSet();
-        var removedSet = removed.ToHashSet();
-        var union = before.Concat(after).Distinct().ToList();
-        var beforeIndex = before.Select((item, index) => (item, index))
-            .ToDictionary(pair => pair.item, pair => pair.index);
-        var afterIndex = after.Select((item, index) => (item, index))
-            .ToDictionary(pair => pair.item, pair => pair.index);
-        var startOffsets = new Dictionary<TraceLogRowViewModel, double>(union.Count);
-        var targetOffsets = new Dictionary<TraceLogRowViewModel, double>(union.Count);
-
-        foreach (var item in union)
-        {
-            var start = 0d;
-            var target = 0d;
-            if (expanding && beforeSet.Contains(item))
-            {
-                // Native expand inserts rows and moves following containers.
-                // Counter-translate them so their visual position stays put.
-                var shift = added.Count(addedRow => afterIndex[addedRow] < afterIndex[item])
-                            * TraceLogRowViewModel.RowHeight;
-                start = -shift;
-            }
-            else if (!expanding && afterSet.Contains(item))
-            {
-                // Native collapse removes rows at the end of the animation.
-                // Move following rows to the same final positions meanwhile.
-                var shift = removed.Count(removedRow => beforeIndex[removedRow] < beforeIndex[item])
-                            * TraceLogRowViewModel.RowHeight;
-                target = -shift;
-            }
-            startOffsets[item] = start;
-            targetOffsets[item] = target;
-            item.AnimationOffsetY = start;
-            item.AnimationOpacity = expanding && addedSet.Contains(item) ? 0 : 1;
-        }
-
-        var nativeApplied = false;
-        var version = _traceLogTreeVersions.GetValueOrDefault(tree);
-        try
-        {
-            if (expanding)
-            {
-                SetTraceNodeExpanded(tree, row, expanded: true);
-                nativeApplied = true;
-                tree.UpdateLayout();
-                await AnimateTraceLogRowsAsync(union, startOffsets, targetOffsets,
-                    addedSet, removedSet, expanding, cancellationToken);
-            }
-            else
-            {
-                await AnimateTraceLogRowsAsync(union, startOffsets, targetOffsets,
-                    addedSet, removedSet, expanding, cancellationToken);
-                SetTraceNodeExpanded(tree, row, expanded: false);
-                nativeApplied = true;
-                tree.UpdateLayout();
-            }
-        }
-        finally
-        {
-            var stale = _traceLogTreeVersions.GetValueOrDefault(tree) != version;
-            if (!stale)
-            {
-                try
-                {
-                    if (!nativeApplied)
-                        SetTraceNodeExpanded(tree, row, expanding);
-                    tree.UpdateLayout();
-                }
-                catch (Exception ex)
-                {
-                    App.LogCrash("MainWindow.AnimateTraceLogToggleAsync.finalize", ex);
-                }
-            }
-            foreach (var item in union)
-            {
-                item.AnimationOffsetY = 0;
-                item.AnimationOpacity = 1;
-            }
-            row.NotifyExpansionChanged();
-        }
-    }
-
-    private static async Task AnimateTraceLogRowsAsync(
-        IReadOnlyList<TraceLogRowViewModel> rows,
-        IReadOnlyDictionary<TraceLogRowViewModel, double> startOffsets,
-        IReadOnlyDictionary<TraceLogRowViewModel, double> targetOffsets,
-        HashSet<TraceLogRowViewModel> added,
-        HashSet<TraceLogRowViewModel> removed,
-        bool expanding,
-        CancellationToken cancellationToken)
-    {
-        if (!TraceLogAnimationsEnabled())
-            return;
-        const int durationMs = 180;
-        const int frameMs = 16;
-        var startTicks = Environment.TickCount64;
-        while (true)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var elapsed = Environment.TickCount64 - startTicks;
-            var linear = Math.Min(1d, elapsed / (double)durationMs);
-            var eased = 1 - Math.Pow(1 - linear, 3);
-            foreach (var row in rows)
-            {
-                var start = startOffsets[row];
-                var target = targetOffsets[row];
-                row.AnimationOffsetY = start + (target - start) * eased;
-                if (added.Contains(row))
-                    row.AnimationOpacity = expanding ? eased : 1;
-                else if (removed.Contains(row))
-                    row.AnimationOpacity = expanding ? 1 : 1 - eased;
-            }
-            if (linear >= 1)
-                break;
-            await Task.Delay(frameMs, cancellationToken);
+            App.LogCrash("MainWindow.ToggleTraceListNode", ex);
         }
     }
 
@@ -1172,48 +1122,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SetTraceNodeExpanded(TreeView tree, TraceLogRowViewModel row, bool expanded)
-    {
-        var native = row.NativeNode;
-        var scroll = FindDescendant<ScrollViewer>(tree);
-        var offsetBefore = scroll?.VerticalOffset ?? 0;
-        var anchorBefore = native is null ? null : tree.ContainerFromNode(native) as FrameworkElement;
-        var anchorYBefore = anchorBefore is null || scroll is null
-            ? null : TraceLogContentOffset(anchorBefore, scroll);
-        _suppressTraceTreeEvents.Add(tree);
-        try
-        {
-            if (native is not null)
-            {
-                // Close is already a child in the native hierarchy. Expand and
-                // collapse the node only; never insert/remove a second visual
-                // sibling behind the native TreeView's back.
-                if (expanded)
-                {
-                    if (!native.IsExpanded)
-                        tree.Expand(native);
-                }
-                else
-                {
-                    if (native.IsExpanded)
-                        tree.Collapse(native);
-                }
-            }
-            row.Node.Expanded = expanded;
-            row.NotifyExpansionChanged();
-            if (row.Owner is not null)
-                UpdateTraceRowStripes(row.Owner);
-            tree.UpdateLayout();
-            var anchorAfter = native is null ? null : tree.ContainerFromNode(native) as FrameworkElement;
-            RestoreTraceLogScroll(scroll, offsetBefore, anchorAfter, anchorYBefore);
-        }
-        finally
-        {
-            _suppressTraceTreeEvents.Remove(tree);
-        }
-    }
-
-    private static double? TraceLogContentOffset(FrameworkElement element, ScrollViewer scroll)
+    private static double? TraceListContentOffset(FrameworkElement element, ScrollViewer scroll)
     {
         if (scroll.Content is not UIElement content)
             return null;
@@ -1228,54 +1137,12 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static void RestoreTraceLogScroll(ScrollViewer? scroll, double offsetBefore,
-        FrameworkElement? anchorAfter, double? anchorYBefore)
+    private void TraceList_SelectionChanged(object? sender, SelectionChangedEventArgs args)
     {
-        if (scroll is null)
-            return;
-        var horizontalBefore = scroll.HorizontalOffset;
-        scroll.UpdateLayout();
-        if (anchorAfter is not null && anchorYBefore is double beforeY &&
-            TraceLogContentOffset(anchorAfter, scroll) is double afterY)
-        {
-            var target = offsetBefore + afterY - beforeY;
-            if (Math.Abs(scroll.VerticalOffset - target) > 0.5 ||
-                Math.Abs(scroll.HorizontalOffset - horizontalBefore) > 0.5)
-                scroll.ChangeView(horizontalBefore, target, null, disableAnimation: true);
-            return;
-        }
-        if (Math.Abs(scroll.VerticalOffset - offsetBefore) > 0.5 ||
-            Math.Abs(scroll.HorizontalOffset - horizontalBefore) > 0.5)
-            scroll.ChangeView(horizontalBefore, offsetBefore, null, disableAnimation: true);
-    }
-
-    private void TraceLogTree_Expanding(TreeView sender, TreeViewExpandingEventArgs args)
-    {
-        if (_suppressTraceTreeEvents.Contains(sender) || _traceLogAnimating.Contains(sender) ||
-            args.Node.Content is not TraceLogRowViewModel row)
-            return;
-        SetTraceNodeExpanded(sender, row, expanded: true);
-    }
-
-    private void TraceLogTree_Collapsed(TreeView sender, TreeViewCollapsedEventArgs args)
-    {
-        if (_suppressTraceTreeEvents.Contains(sender) || _traceLogAnimating.Contains(sender) ||
-            args.Node.Content is not TraceLogRowViewModel row)
-            return;
-        SetTraceNodeExpanded(sender, row, expanded: false);
-    }
-
-    private void TraceLogTree_SelectionChanged(TreeView sender, TreeViewSelectionChangedEventArgs args)
-    {
-        var row = sender.SelectedNode?.Content as TraceLogRowViewModel;
-        SetSelectedTraceLogRow(sender, row);
+        var row = (sender as ListView)?.SelectedItem as TraceLogRowViewModel;
+        SetSelectedTraceLogRow(sender as ListView, row);
         if (row is not null)
-            ShowTraceLogRow(row);
-    }
-
-    private void ShowTraceLogRow(TraceLogRowViewModel row)
-    {
-        UpdateTraceUiState(row);
+            UpdateTraceUiState(row);
     }
 
     // Native Tick64 is uptime. Convert it with the same wall-clock/uptime

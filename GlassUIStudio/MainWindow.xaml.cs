@@ -34,7 +34,6 @@ public sealed partial class MainWindow : Window
     private TraceStimulusMode _traceStimulusMode = TraceStimulusMode.Default;
     // Последняя применённая трасса для «Экспортировать в файл»: raw-набор
     // хранится отдельно от проекции, цель — по info на момент захвата.
-    private IReadOnlyList<TraceRawEntry> _currentTraceRaw = [];
     private uint _currentTraceTargetPid;
     private long _currentTraceTargetHwnd;
     private string _currentTraceTargetClass = "";
@@ -116,7 +115,8 @@ public sealed partial class MainWindow : Window
         ApplyStudioBackdrop(StudioBackdrop.Load());
         ApplyBusyOverlayFills();
         RestoreLayout();
-        _autoProbe = StudioAutoProbe.Load();
+        _autoProbeChoice = StudioAutoProbe.Load();
+        _autoProbe = _autoProbeChoice;
         AutoProbeToggle.IsOn = _autoProbe;
         _unloadProbeAfterTrace = StudioProbeUnload.Load();
         UnloadProbeToggle.IsOn = _unloadProbeAfterTrace;
@@ -129,20 +129,19 @@ public sealed partial class MainWindow : Window
         ActivateWindowDwellBox.IsEnabled = _activateWindowBeforeTrace;
         _syncingActivateWindow = false;
         _traceClient.TraceCorrected += OnProbeTraceCorrected;
-        // Вкладки потоков: ThreadTabHost держит дерево каждого потока в
+        // Вкладки потоков: ThreadTabHost держит список каждого потока в
         // визуальном дереве постоянно (переключение — только Visibility);
-        // события деревьев и заголовков колонок пробрасываются сюда.
+        // события списков и заголовков колонок пробрасываются сюда.
         TraceThreadTabView.ItemsSource = TraceThreads;
-        TraceThreadTabView.TraceTreeLoaded += TraceLogTree_Loaded;
-        TraceThreadTabView.TraceTreeUnloaded += TraceLogTree_Unloaded;
-        TraceThreadTabView.TraceTreeSizeChanged += TraceLogTree_SizeChanged;
-        TraceThreadTabView.TraceTreeDataContextChanged += TraceLogTree_DataContextChanged;
-        TraceThreadTabView.TraceTreePreviewKeyDown += (s, a) => TraceLogTree_KeyDown(s, (KeyRoutedEventArgs)a);
-        TraceThreadTabView.TraceTreeNodeSelectionChanged += TraceLogTree_SelectionChanged;
-        TraceThreadTabView.TraceTreeContextRequested += (s, a) => TraceList_ContextRequested(s, (ContextRequestedEventArgs)a);
+        TraceThreadTabView.TraceListLoaded += TraceList_Loaded;
+        TraceThreadTabView.TraceListUnloaded += TraceList_Unloaded;
+        TraceThreadTabView.TraceListSizeChanged += TraceList_SizeChanged;
+        TraceThreadTabView.TraceListDataContextChanged += TraceList_DataContextChanged;
+        TraceThreadTabView.TraceListPreviewKeyDown += (s, a) => TraceList_KeyDown(s, (KeyRoutedEventArgs)a);
+        TraceThreadTabView.TraceListSelectionChanged += TraceList_SelectionChanged;
+        TraceThreadTabView.TraceListContextRequested += (s, a) => TraceList_ContextRequested(s, (ContextRequestedEventArgs)a);
+        TraceThreadTabView.TraceListContainerContentChanging += TraceList_ContainerContentChanging;
         TraceThreadTabView.TraceLogExpanderClick += TraceLogExpander_Click;
-        TraceThreadTabView.TraceTreeExpanding += TraceLogTree_Expanding;
-        TraceThreadTabView.TraceTreeCollapsed += TraceLogTree_Collapsed;
         TraceThreadTabView.LogColumnHeaderPointerPressed += (s, a) => LogColumnHeader_PointerPressed(s, (PointerRoutedEventArgs)a);
         TraceThreadTabView.LogColumnHeaderPointerMoved += (s, a) => LogColumnHeader_PointerMoved(s, (PointerRoutedEventArgs)a);
         TraceThreadTabView.LogColumnHeaderPointerReleased += (s, a) => LogColumnHeader_PointerReleased(s, (PointerRoutedEventArgs)a);
@@ -344,6 +343,8 @@ public sealed partial class MainWindow : Window
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        // Живой читатель ручного зонда отпускаем до фоновой выгрузки.
+        CustomShutdownForClose();
         // Выгрузка зонда при закрытии студии может занимать секунды
         // (ожидание _gate + снятие GlassCore.dll из цели): отменяем
         // закрытие, показываем шторку «Завершение работы...» (клики по

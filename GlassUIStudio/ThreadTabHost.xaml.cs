@@ -32,7 +32,7 @@ public sealed partial class ThreadTabHost : UserControl
     private IList<TraceThreadLogViewModel>? _items;
     private int _selectedIndex = -1;
     private readonly Dictionary<TraceThreadLogViewModel, ContentPresenter> _presenters = [];
-    private readonly HashSet<TreeView> _wiredTrees = [];
+    private readonly HashSet<ListView> _wiredLists = [];
     private readonly HashSet<ContentPresenter> _layoutRetryPresenters = [];
     private readonly HashSet<ContentPresenter> _wiredPresenters = [];
     private readonly HashSet<Border> _wiredHeaderBorders = [];
@@ -70,19 +70,17 @@ public sealed partial class ThreadTabHost : UserControl
     public event SelectionChangedEventHandler? SelectionChanged;
     public event EventHandler<ThreadTabCloseRequestedEventArgs>? TabCloseRequested;
 
-    // Проброс событий деревьев потоков (подписывается MainWindow).
-    public event RoutedEventHandler? TraceTreeLoaded;
-    public event RoutedEventHandler? TraceTreeUnloaded;
-    public event EventHandler<SizeChangedEventArgs>? TraceTreeSizeChanged;
-    public event TypedEventHandler<FrameworkElement, DataContextChangedEventArgs>? TraceTreeDataContextChanged;
-    public event RoutedEventHandler? TraceTreePreviewKeyDown;
-    public event TypedEventHandler<TreeView, TreeViewSelectionChangedEventArgs>? TraceTreeNodeSelectionChanged;
-    public event RoutedEventHandler? TraceTreeContextRequested;
-    public event RoutedEventHandler? TraceTreeDoubleTapped;
-    public event TypedEventHandler<TreeView, TreeViewExpandingEventArgs>? TraceTreeExpanding;
-    public event TypedEventHandler<TreeView, TreeViewCollapsedEventArgs>? TraceTreeCollapsed;
+    // Проброс событий списков потоков (подписывается MainWindow).
+    public event RoutedEventHandler? TraceListLoaded;
+    public event RoutedEventHandler? TraceListUnloaded;
+    public event EventHandler<SizeChangedEventArgs>? TraceListSizeChanged;
+    public event TypedEventHandler<FrameworkElement, DataContextChangedEventArgs>? TraceListDataContextChanged;
+    public event RoutedEventHandler? TraceListPreviewKeyDown;
+    public event SelectionChangedEventHandler? TraceListSelectionChanged;
+    public event RoutedEventHandler? TraceListContextRequested;
+    public event TypedEventHandler<ListViewBase, ContainerContentChangingEventArgs>? TraceListContainerContentChanging;
 
-    // Клик раскрытия узла строки в шаблоне TreeView (обработчик — MainWindow).
+    // Клик раскрытия узла строки в шаблоне списка (обработчик — MainWindow).
     public event RoutedEventHandler? TraceLogExpanderClick;
 
     private void TraceLogExpander_Click(object sender, RoutedEventArgs e)
@@ -107,7 +105,8 @@ public sealed partial class ThreadTabHost : UserControl
     {
         var thread = e.Item as TraceThreadLogViewModel
                      ?? e.Tab.Tag as TraceThreadLogViewModel;
-        if (thread is not null)
+        // Во время записи закрытие недопустимо: запрос отбрасывается (кнопка и так скрыта).
+        if (thread is not null && thread.CanClose)
             TabCloseRequested?.Invoke(this, new ThreadTabCloseRequestedEventArgs(thread));
     }
 
@@ -229,7 +228,29 @@ public sealed partial class ThreadTabHost : UserControl
                 // показе проводим его здесь (Loaded/LayoutUpdated могут
                 // уже не сработать в нужном порядке).
                 if (i == _selectedIndex && !_wiredPresenters.Contains(presenter))
+                {
+                    // Шаблон свёрнутого презентера применяется на проходе раскладки,
+                    // который иначе идёт после кадра с пустой вкладкой (до ~0.4 с).
+                    // Выбор вкладки — не проход раскладки, поэтому здесь проводим его
+                    // синхронно: список и заголовок будут на первом же кадре.
+                    try
+                    {
+                        presenter.UpdateLayout();
+                    }
+                    catch (Exception ex)
+                    {
+                        StudioLog.Warn("threadtab sync layout failed: " + ex.Message);
+                    }
                     WirePresenterContent(presenter);
+                }
+                // Показ вкладки (смена выбранного презентера): Loaded списка после
+                // повторного показа (выгрузка при Collapsed) может не прийти.
+                // Настройку колонок и прокрутки повторяем один раз на показ.
+                if (i == _selectedIndex && !ReferenceEquals(_shownPresenter, presenter))
+                {
+                    _shownPresenter = presenter;
+                    ScheduleShownRefresh(presenter);
+                }
             }
         }
     }
@@ -241,29 +262,79 @@ public sealed partial class ThreadTabHost : UserControl
         WirePresenterContent(presenter);
     }
 
-    // Шаблон презентера может примениться позже его Loaded — тогда
-    // проводку повторяем на ближайшем LayoutUpdated.
+    // Презентер считается подключённым, только когда найдены ОБА элемента шаблона:
+    // список и три заголовка колонок. Раньше достаточно было заголовков — тогда
+    // повтор на LayoutUpdated пропускался, список не подключался, его Loaded уже
+    // прошёл, и настройка колонок и курсора разделителя не выполнялась до следующего
+    // выбора вкладки. Пока что-то не найдено — повторяем на ближайшем проходе раскладки.
+    private const int TraceHeaderBorderCount = 3;
+    private const int TraceWireMaxAttempts = 60;
+    private readonly Dictionary<ContentPresenter, int> _wireAttempts = [];
+    private readonly HashSet<ContentPresenter> _wireRetryQueued = [];
+
     private void WirePresenterContent(ContentPresenter presenter)
     {
-        var wired = false;
-        if (FindDescendant<TreeView>(presenter) is { } tree && _wiredTrees.Add(tree))
+        if (_wiredPresenters.Contains(presenter))
+            return;
+        var list = FindDescendant<ListView>(presenter);
+        if (list is not null && _wiredLists.Add(list))
         {
-            WireTree(tree);
-            _wiredPresenters.Add(presenter);
-            if (tree.IsLoaded)
-                StudioLog.Info($"threadtab tree wired already-loaded thread={(presenter.Content as TraceThreadLogViewModel)?.ThreadId}");
-            wired = true;
+            WireList(list);
         }
-        foreach (var border in FindDescendants<Border>(presenter))
+        var headers = FindDescendants<Border>(presenter).Where(border => border.Tag is string).ToList();
+        foreach (var border in headers)
         {
-            if (border.Tag is string && _wiredHeaderBorders.Add(border))
-            {
+            if (_wiredHeaderBorders.Add(border))
                 WireHeaderBorder(border);
-                wired = true;
-            }
         }
-        if (!wired && _layoutRetryPresenters.Add(presenter))
+        if (list is not null && headers.Count >= TraceHeaderBorderCount)
+        {
+            _wiredPresenters.Add(presenter);
+            _layoutRetryPresenters.Remove(presenter);
+            _wireAttempts.Remove(presenter);
+            return;
+        }
+        var attempt = _wireAttempts.GetValueOrDefault(presenter) + 1;
+        _wireAttempts[presenter] = attempt;
+        // Невыбранный презентер не получает проход раскладки: повтор не нужен,
+        // подключение выполнится при показе (UpdateVisibility).
+        if (attempt >= TraceWireMaxAttempts || presenter.Visibility != Visibility.Visible)
+            return;
+        if (_layoutRetryPresenters.Add(presenter))
             presenter.LayoutUpdated += Presenter_LayoutUpdated;
+        ScheduleWireRetry(presenter);
+    }
+
+    // Вкладка показана: не полагаемся на Loaded списка (после Collapsed он может не
+    // прийти). Через очередь диспетчера (Low) — тот же обработчик, что и у Loaded.
+    private ContentPresenter? _shownPresenter;
+
+    private void ScheduleShownRefresh(ContentPresenter presenter)
+    {
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!ReferenceEquals(_shownPresenter, presenter) || presenter.Visibility != Visibility.Visible)
+                return;
+            if (FindDescendant<ListView>(presenter) is { } list)
+            {
+                TraceListLoaded?.Invoke(list, new RoutedEventArgs());
+            }
+        });
+    }
+
+    // Шаблон свёрнутого-и-потом-показанного презентера может не получить проход
+    // раскладки, и LayoutUpdated не придёт. Повтор — через очередь диспетчера
+    // (Low): к этому моменту раскладка уже прошла. Число попыток ограничено.
+    private void ScheduleWireRetry(ContentPresenter presenter)
+    {
+        if (!_wireRetryQueued.Add(presenter))
+            return;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _wireRetryQueued.Remove(presenter);
+            if (_presenters.Values.Contains(presenter) && presenter.Visibility == Visibility.Visible)
+                WirePresenterContent(presenter);
+        });
     }
 
     private void Presenter_LayoutUpdated(object? sender, object e)
@@ -276,24 +347,22 @@ public sealed partial class ThreadTabHost : UserControl
         }
     }
 
-    private void WireTree(TreeView tree)
+    private void WireList(ListView list)
     {
-        tree.Loaded += (s, a) => TraceTreeLoaded?.Invoke(s, a);
-        tree.Unloaded += (s, a) => TraceTreeUnloaded?.Invoke(s, a);
-        tree.SizeChanged += (s, a) => TraceTreeSizeChanged?.Invoke(s, a);
-        tree.DataContextChanged += (s, a) => TraceTreeDataContextChanged?.Invoke(s, a);
-        tree.PreviewKeyDown += (s, a) => TraceTreePreviewKeyDown?.Invoke(s, a);
-        tree.SelectionChanged += (s, a) => TraceTreeNodeSelectionChanged?.Invoke(s, a);
-        tree.ContextRequested += (s, a) => TraceTreeContextRequested?.Invoke(s, a);
-        tree.DoubleTapped += (s, a) => TraceTreeDoubleTapped?.Invoke(s, a);
-        tree.Expanding += (s, a) => TraceTreeExpanding?.Invoke(s, a);
-        tree.Collapsed += (s, a) => TraceTreeCollapsed?.Invoke(s, a);
-        // Дерево свёрнутого презентера загружается при первом показе уже
+        list.Loaded += (s, a) => TraceListLoaded?.Invoke(s, a);
+        list.Unloaded += (s, a) => TraceListUnloaded?.Invoke(s, a);
+        list.SizeChanged += (s, a) => TraceListSizeChanged?.Invoke(s, a);
+        list.DataContextChanged += (s, a) => TraceListDataContextChanged?.Invoke(s, a);
+        list.PreviewKeyDown += (s, a) => TraceListPreviewKeyDown?.Invoke(s, a);
+        list.SelectionChanged += (s, a) => TraceListSelectionChanged?.Invoke(s, a);
+        list.ContextRequested += (s, a) => TraceListContextRequested?.Invoke(s, a);
+        list.ContainerContentChanging += (s, a) => TraceListContainerContentChanging?.Invoke(s, a);
+        // Список свёрнутого презентера загружается при первом показе уже
         // после проводки на LayoutUpdated: его Loaded при этом теряется,
-        // и MainWindow никогда не строит узлы второй вкладки. Если дерево
-        // уже IsLoaded — пробрасываем Loaded вручную один раз.
-        if (tree.IsLoaded)
-            TraceTreeLoaded?.Invoke(tree, new RoutedEventArgs());
+        // и MainWindow никогда не настраивает прокрутку второй вкладки.
+        // Если список уже IsLoaded — пробрасываем Loaded вручную один раз.
+        if (list.IsLoaded)
+            TraceListLoaded?.Invoke(list, new RoutedEventArgs());
     }
 
     private void WireHeaderBorder(Border border)

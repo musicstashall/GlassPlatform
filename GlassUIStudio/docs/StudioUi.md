@@ -540,3 +540,47 @@ that HDC, searching an HDC also returns the opener entries themselves.
 Right-clicking a row cell opens a menu: **Copy cell** copies the value of the
 column under the cursor (number / time / module / API line), and **Copy row**
 copies all columns tab-separated. The clicked row becomes selected.
+
+## Manual (Custom) trace mode and trace view
+
+The trace path combo has a fifth item, **Custom**. It has no stimulus. The trace
+button is the only control and its meaning follows the probe state:
+
+1. **Activate probe** (`ProbeTraceClient.ActivateAsync`, enabled once a target
+   is selected) injects `GlassCore.dll`, applies the API filter, runs
+   `GlassCore_ProbeOnlyInit`, and then starts recording at once
+   (`StartCaptureAsync`). The shared ring is reset and `traceEnabled` is set. A
+   `TraceRingReader` polls the ring tail (`[consumed, traceCount)`) and passes
+   batches to the UI, which appends rows to the flat list without rebuilding it.
+   The target thread is never blocked.
+2. **Deactivate probe** (`DeactivateAsync`) is the only stop. It clears
+   `traceEnabled`, drains the ring tail, waits until the queued UI batches have
+   been applied, and removes the detours. It unloads the DLL by the usual toggle.
+   The collected trace stays visible.
+
+Automatic events also end recording through deactivation, with the reason shown in
+the card status line:
+
+- the collected trace reaches 300 000 records (`CustomTraceMaxRecords`);
+- a reader gap (ring overwritten before it was read; the native ring is 16384
+  entries and only buffers between target and reader);
+- the target process exits (checked by a 1 s timer);
+- the mode is left (Custom to another mode), or the studio closes.
+
+Auto trace in Custom mode:
+
+- **Авто-трассировка** is forced off and disabled while Custom is selected. The
+  user's choice is kept separately (`_autoProbeChoice`, saved to the registry)
+  and restored when Custom is left.
+
+View switch (`Плоский` / `Дерево`, paired toggles at the top right of the trace card):
+
+- While recording, only the flat list is shown. Its rows are appended live.
+- The tree is never built during recording. After recording it is built on demand
+  when **Дерево** is chosen. The build runs under the trace shroud with a spinner.
+  The tree is kept until the trace changes, so switching back is instant.
+- Switching to **Плоский** after an automatic trace builds the flat rows from the
+  collected trace, also under the shroud. Automatic traces still open as a tree.
+- Selecting a flat row drives the same call card as the tree.
+- Both toggles are disabled while recording or while another operation is running.
+- Ctrl+F search works on the tree only.

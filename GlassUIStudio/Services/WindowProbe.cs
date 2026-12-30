@@ -70,7 +70,7 @@ public sealed class WindowNode : INotifyPropertyChanged
         _ => new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
     };
 
-    // Видимость элемента (как в CV.au3): visible / hidden / missing.
+    // Видимость элемента: visible / hidden / missing.
     // Выставляется при построении дерева и при переключении глазом.
     private string _visibilityKind = "visible";
     public string VisibilityKind
@@ -488,7 +488,7 @@ public static class WindowProbe
             return null;
         }
 
-        // Все элементы окна целиком, включая невидимые (как в CV.au3):
+        // Все элементы окна целиком, включая невидимые:
         // видимость показана маркером, скрытые ветки сворачиваются в дереве.
         var cls = ClassNameOf(hwnd);
         var style = (uint)NativeMethods.GetWindowLong32(hwnd, NativeMethods.GWL_STYLE);

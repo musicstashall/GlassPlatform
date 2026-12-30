@@ -8,6 +8,12 @@
   <data name="App_Subtitle" xml:space="preserve"><value>Трассировка WinAPI · дерево окон · конструктор патчей</value></data>
   <data name="Top_NoTarget" xml:space="preserve"><value>Цель не выбрана</value></data>
   <data name="Settings_Title" xml:space="preserve"><value>Настройки</value></data>
+  <data name="Settings_TabGeneral" xml:space="preserve"><value>Основные</value></data>
+  <data name="Settings_TabHotkeys" xml:space="preserve"><value>Горячие клавиши</value></data>
+  <data name="Settings_TabTrace" xml:space="preserve"><value>Трасса</value></data>
+  <data name="Settings_TraceLimitHeader" xml:space="preserve"><value>Лимит записей трассы</value></data>
+  <data name="Settings_TraceLimitDescription" xml:space="preserve"><value>Ручной захват останавливается, когда накоплено столько записей. Шаг 100, до 999 900. Действует со следующего захвата.</value></data>
+  <data name="Settings_TraceLimitLabel" xml:space="preserve"><value>Записей</value></data>
   <data name="Settings_Appearance" xml:space="preserve"><value>Внешний вид</value></data>
   <data name="Settings_Theme" xml:space="preserve"><value>Тема</value></data>
   <data name="Settings_ThemeSystem" xml:space="preserve"><value>Системная</value></data>
@@ -160,4 +166,21 @@
   <data name="TreeMenu_Hide" xml:space="preserve"><value>Скрыть</value></data>
   <data name="TreeMenu_Show" xml:space="preserve"><value>Отобразить</value></data>
   <data name="TreeMenu_SetRule" xml:space="preserve"><value>Задать правило</value></data>
+  <data name="Trace_StimulusHintCustom" xml:space="preserve"><value>Ручной режим: активируйте зонд, чтобы включить запись трассы в реальном времени, для остановки — деактивируйте зонд. В трассу записываются все вызовы во время активного зонда.</value></data>
+  <data name="Trace_ViewFlat" xml:space="preserve"><value>Плоский</value></data>
+  <data name="Trace_ViewTree" xml:space="preserve"><value>Дерево</value></data>
+  <data name="Trace_ViewRebuilding" xml:space="preserve"><value>Перестройка вида…</value></data>
+  <data name="Trace_CustomActivate" xml:space="preserve"><value>Активировать зонд</value></data>
+  <data name="Trace_CustomDeactivate" xml:space="preserve"><value>Деактивировать зонд</value></data>
+  <data name="Trace_CaptureStatusActive" xml:space="preserve"><value>Зонд активен · записей: {0}</value></data>
+  <data name="Trace_CaptureStatusRecording" xml:space="preserve"><value>Запись: {0} из {1}</value></data>
+  <data name="Trace_CaptureStatusStopped" xml:space="preserve"><value>Записей: {0}</value></data>
+  <data name="Trace_StopManual" xml:space="preserve"><value>остановлено вручную</value></data>
+  <data name="Trace_StopLimit" xml:space="preserve"><value>достигнут лимит записей</value></data>
+  <data name="Trace_StopOverflow" xml:space="preserve"><value>кольцо переполнено: часть вызовов потеряна</value></data>
+  <data name="Trace_NoticeOverflowTitle" xml:space="preserve"><value>Кольцо трассы переполнено</value></data>
+  <data name="Trace_NoticeOverflowBody" xml:space="preserve"><value>Часть вызовов потеряна. Зонд остановлен, трасса сохранена.</value></data>
+  <data name="Trace_NoticeLimitTitle" xml:space="preserve"><value>Достигнут лимит записей</value></data>
+  <data name="Trace_NoticeLimitBody" xml:space="preserve"><value>Зонд остановлен на лимите записей, трасса сохранена.</value></data>
+  <data name="Trace_StopTargetGone" xml:space="preserve"><value>процесс цели завершился</value></data>
 </root>

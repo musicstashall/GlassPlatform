@@ -960,7 +960,7 @@ assert "UpdateDwellActivation" in probe_service and "StudioActivateWindow" in ma
 assert "activateStudioBeforeAnalysis" in main_cs
 assert "HasThreadAccess" in main_cs and "trace progress update failed" in main_cs
 assert "GetActiveTraceThread()" in main_cs[main_cs.index("ExportTraceToFileAsync"):]
-assert "remap" in (root / "GlassUIStudio/Services/TraceJsonExporter.cs").read_text(encoding="utf-8")
+assert "SerializeRaw" in (root / "GlassUIStudio/Services/TraceJsonExporter.cs").read_text(encoding="utf-8")
 assert "MoveCursorAway(info.HighlightRect);" in probe_service
 assert trace_client.index("MouseMoveBlockChanged?.Invoke(true)") < trace_client.index("probe stage=inject")
 _session_block = main_cs.index("session.SetTraceTarget(info.Hwnd)")

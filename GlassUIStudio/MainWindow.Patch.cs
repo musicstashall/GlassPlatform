@@ -67,6 +67,7 @@ public sealed partial class MainWindow : Window
             TraceStimulusMode.Hover => "Trace_StimulusHintHover",
             TraceStimulusMode.Scroll => "Trace_StimulusHintScroll",
             TraceStimulusMode.Select => "Trace_StimulusHintSelect",
+            TraceStimulusMode.Custom => "Trace_StimulusHintCustom",
             _ => "Trace_StimulusHintDefault",
         });
         ApplyTraceStimulusHintTint(_traceStimulusMode);
@@ -83,6 +84,7 @@ public sealed partial class MainWindow : Window
             TraceStimulusMode.Hover => ((byte)0, (byte)122, (byte)215),
             TraceStimulusMode.Scroll => ((byte)18, (byte)178, (byte)128),
             TraceStimulusMode.Select => ((byte)124, (byte)96, (byte)230),
+            TraceStimulusMode.Custom => ((byte)220, (byte)38, (byte)38),
             _ => ((byte)122, (byte)134, (byte)153),
         };
         TraceStimulusHintPlate.Background =
@@ -97,8 +99,14 @@ public sealed partial class MainWindow : Window
     {
         if (TraceStimulusCombo.SelectedIndex < 0)
             return;
+        var previousMode = _traceStimulusMode;
         _traceStimulusMode = (TraceStimulusMode)TraceStimulusCombo.SelectedIndex;
         UpdateTraceStimulusHint();
+        // Уход из ручного режима снимает зонд (запись останавливается внутри).
+        if (previousMode == TraceStimulusMode.Custom && _traceStimulusMode != TraceStimulusMode.Custom)
+            _ = CustomDeactivateAsync("Trace_StopManual");
+        // Авто-трассировка выключена и заблокирована в ручном режиме.
+        ApplyAutoProbeForMode();
         if (_probe is not null)
             _probe.MoveCursorAwayOnLock = _autoProbe;
         StudioLog.Info($"trace stimulus mode={_traceStimulusMode}");

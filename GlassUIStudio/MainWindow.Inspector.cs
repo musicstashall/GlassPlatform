@@ -286,7 +286,7 @@ public sealed partial class MainWindow : Window
                     StatusText.Text = connected
                         ? F("Platform_ConnectedFormat", info.ExeName)
                         : F("Platform_StartedNotConnectedFormat", info.ExeName);
-                    if (connected)
+                    if (connected && !IsCustomMode)
                         _ = RunTraceAsync();
                 }
                 else

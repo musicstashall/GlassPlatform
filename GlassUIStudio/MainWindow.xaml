@@ -58,6 +58,111 @@
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
             </Style>
+        <DataTemplate x:Key="TraceFlatThreadContentTemplate" x:DataType="services:TraceFlatThread">
+            <Grid Tag="FlatThreadRoot">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <!-- Шапка в собственной горизонтальной прокрутке (как у дерева); список синхронизирует её. -->
+                <ScrollViewer Grid.Row="0" Tag="FlatHeaderScroll"
+                              HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden"
+                              VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                    <!-- MinWidth, как у строк и заголовка дерева: при широком списке заголовок растягивается вместе со строками. -->
+                    <Border Margin="0" CornerRadius="4,4,0,0" Padding="0" MinWidth="{x:Bind ContentWidth, Mode=OneWay}"
+                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                <!-- Высота заголовка = высоте строки плоского списка (28). -->
+                                <Grid Tag="FlatHeaderGrid" Height="28" MinHeight="28">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="44" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="92" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="132" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Tag="FlatColNumber" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Right"
+                                               VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <Border Grid.Column="1" Tag="number" Background="Transparent" PointerPressed="FlatColumnHeader_PointerPressed" PointerMoved="LogColumnHeader_PointerMoved"
+                                                PointerReleased="LogColumnHeader_PointerReleased"
+                                                PointerEntered="LogColumnHeader_PointerEntered"
+                                                PointerExited="LogColumnHeader_PointerExited">
+                                        <Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                    </Border>
+                                    <TextBlock Tag="FlatColTime" Grid.Column="2" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                    <Border Grid.Column="3" Tag="time" Background="Transparent" PointerPressed="FlatColumnHeader_PointerPressed" PointerMoved="LogColumnHeader_PointerMoved"
+                                                PointerReleased="LogColumnHeader_PointerReleased"
+                                                PointerEntered="LogColumnHeader_PointerEntered"
+                                                PointerExited="LogColumnHeader_PointerExited">
+                                        <Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                    </Border>
+                                    <TextBlock Tag="FlatColModule" Grid.Column="4" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                    <Border Grid.Column="5" Tag="module" Background="Transparent" PointerPressed="FlatColumnHeader_PointerPressed" PointerMoved="LogColumnHeader_PointerMoved"
+                                                PointerReleased="LogColumnHeader_PointerReleased"
+                                                PointerEntered="LogColumnHeader_PointerEntered"
+                                                PointerExited="LogColumnHeader_PointerExited">
+                                        <Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                    </Border>
+                                    <TextBlock Tag="FlatColApi" Grid.Column="6" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                </ScrollViewer>
+                <ListView Grid.Row="1" ItemsSource="{x:Bind Rows}"
+                          ScrollViewer.HorizontalScrollMode="Enabled" ScrollViewer.HorizontalScrollBarVisibility="Hidden"
+                          SelectionMode="Single"
+                          SelectionChanged="TraceFlatList_SelectionChanged" Loaded="TraceFlatList_Loaded"
+                          ContextRequested="TraceFlatList_ContextRequested"
+                          BorderThickness="0" Padding="0,0,0,18"
+                          Background="Transparent" HorizontalContentAlignment="Stretch">
+                    <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem">
+                                        <Setter Property="Padding" Value="0" />
+                                        <Setter Property="Margin" Value="0" />
+                                        <Setter Property="MinHeight" Value="28" />
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                                    </Style>
+                                </ListView.ItemContainerStyle>
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Height="28">
+                                            <Border Background="{ThemeResource SubtleFillColorTertiaryBrush}" Visibility="{Binding StripeVisibility}" />
+                                            <Grid ColumnSpacing="0" Tag="FlatRowGrid">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="44" />
+                                                    <ColumnDefinition Width="6" />
+                                                    <ColumnDefinition Width="92" />
+                                                    <ColumnDefinition Width="6" />
+                                                    <ColumnDefinition Width="132" />
+                                                    <ColumnDefinition Width="6" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding NumberText}" FontSize="12" VerticalAlignment="Center"
+                                                           TextAlignment="Right" Margin="0,0,8,0" />
+                                                <Border Grid.Column="1"><Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" /></Border>
+                                                <TextBlock Grid.Column="2" Text="{Binding TimeText}" FontSize="11"
+                                                           FontFamily="Cascadia Mono, Consolas" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                <Border Grid.Column="3"><Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" /></Border>
+                                                <TextBlock Grid.Column="4" Text="{Binding Caller}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                <Border Grid.Column="5"><Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource CardStrokeColorDefaultBrush}" /></Border>
+                                                <TextBlock Grid.Column="6" Text="{Binding ApiText}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            </Grid>
+                                            <!-- Выделение — оверлей поверх полос (как HighlightBrush у дерева):
+                                                 штатный фон Selected контейнера перекрывается зеброй строк.
+                                                 Кисть ставит код (WindowNode.SelectedHighlightBrush). -->
+                                            <Border Tag="FlatSelectBorder" Margin="1" BorderThickness="3" CornerRadius="6"
+                                                    Background="Transparent" IsHitTestVisible="False" Visibility="Collapsed" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+        </DataTemplate>
         </Grid.Resources>
 
         <Grid.RowDefinitions>
@@ -139,6 +244,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <CommandBar Grid.Column="0" DefaultLabelPosition="Right" Background="Transparent">
                         <CommandBar.PrimaryCommands>
@@ -148,7 +254,35 @@
                             <AppBarButton x:Name="CommandApplyButton" Icon="Accept" Click="CommandBar_Apply_Click" />
                         </CommandBar.PrimaryCommands>
                     </CommandBar>
-                    <CommandBar Grid.Column="1" DefaultLabelPosition="Right" Background="Transparent">
+                    <!-- Уведомления трассы: растягиваются по свободному месту между левой и правой группой команд.
+                         Бордюр и отступы — как у подсказок карточки «Управление зондом»;
+                         фон — критичный цвет темы. Видна только при событии. -->
+                    <Border x:Name="TraceNoticeCard" Grid.Column="1" Visibility="Collapsed"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                            Margin="12,0"
+                            Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
+                            BorderBrush="#607A8699" BorderThickness="1"
+                            CornerRadius="4" Padding="8,6"
+                            Shadow="{StaticResource TraceSearchBarShadow}" Translation="0,0,8">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon x:Name="TraceNoticeIcon" FontSize="16" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock x:Name="TraceNoticeTitle" FontWeight="SemiBold" FontSize="13" TextWrapping="WrapWholeWords" />
+                                <TextBlock x:Name="TraceNoticeBody" FontSize="12" TextWrapping="WrapWholeWords"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" MinWidth="32" MinHeight="32"
+                                    Padding="0" VerticalAlignment="Center" Click="TraceNoticeClose_Click">
+                                <FontIcon Glyph="&#xE711;" FontSize="10" />
+                            </Button>
+                        </Grid>
+                    </Border>
+                    <CommandBar Grid.Column="2" DefaultLabelPosition="Right" Background="Transparent">
                         <CommandBar.PrimaryCommands>
                             <AppBarToggleButton x:Name="PlatformToggleButton" Icon="Play"
                                                 Checked="PlatformToggle_Checked" Unchecked="PlatformToggle_Unchecked" />
@@ -332,18 +466,49 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <Grid HorizontalAlignment="Stretch" Margin="0,0,0,6">
+                        <Grid HorizontalAlignment="Stretch" Margin="0,0,0,6" ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="LogTitleText" Style="{StaticResource SectionTitleStyle}" />
-                            <TextBlock x:Name="TraceSearchHintText" Grid.Column="1" Style="{StaticResource HintStyle}" HorizontalAlignment="Right" TextWrapping="NoWrap" Margin="16,0,0,0" VerticalAlignment="Center" Text="Для поиска нажмите Ctrl+F" />
+                            <TextBlock x:Name="LogTitleText" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TraceCaptureStatusText" Grid.Column="1" Style="{StaticResource HintStyle}" VerticalAlignment="Center" TextWrapping="NoWrap" Visibility="Collapsed" />
+                            <TextBlock x:Name="TraceSearchHintText" Grid.Column="3" Style="{StaticResource HintStyle}" HorizontalAlignment="Right" TextWrapping="NoWrap" VerticalAlignment="Center" Text="Для поиска нажмите Ctrl+F" />
+                            <!-- Вид трассы: сдвоенные переключатели как в выборе продуктов GlassSetup -->
+                            <Border x:Name="TraceViewSwitch" Grid.Column="4" CornerRadius="6" BorderThickness="1" Padding="1"
+                                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="1">
+                                    <ToggleButton x:Name="TraceViewFlatToggle" Click="TraceViewToggle_Click" Padding="8,2" MinHeight="0" MinWidth="0"
+                                                  FontSize="12" CornerRadius="5" BorderThickness="0" />
+                                    <ToggleButton x:Name="TraceViewTreeToggle" Click="TraceViewToggle_Click" Padding="8,2" MinHeight="0" MinWidth="0"
+                                                  FontSize="12" CornerRadius="5" BorderThickness="0" />
+                                </StackPanel>
+                            </Border>
                         </Grid>
                         <local:ThreadTabHost x:Name="TraceThreadTabView" Grid.Row="1" Visibility="Collapsed"
                                  SelectionChanged="TraceThreadTabView_SelectionChanged"
                                  TabCloseRequested="TraceThreadTabView_TabCloseRequested" />
-                            <Border x:Name="TraceSearchBar" Visibility="Collapsed" CornerRadius="8" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0" Canvas.ZIndex="1"
+                        <!-- Плоский живой список: вкладка на поток, как в дереве. Строки добавляются без пересборки. -->
+                        <Grid x:Name="TraceFlatHost" Grid.Row="1" Visibility="Collapsed">
+                            <TabView x:Name="TraceFlatTabView" IsAddTabButtonVisible="False"
+                                    SelectionChanged="TraceFlatTabView_SelectionChanged"
+                                    TabCloseRequested="TraceFlatTabView_TabCloseRequested">
+                                <TabView.TabItemTemplate>
+                                    <DataTemplate x:DataType="services:TraceFlatThread">
+                                        <!-- Content задаётся явно: без него ContentTemplate не применялся,
+                                             и список потока не создавался ни во время сбора, ни после. -->
+                                        <TabViewItem Header="{x:Bind Header, Mode=OneWay}"
+                                                     IsClosable="{x:Bind CanClose, Mode=OneWay}"
+                                                     Content="{x:Bind}"
+                                                     ContentTemplate="{StaticResource TraceFlatThreadContentTemplate}" />
+                                    </DataTemplate>
+                                </TabView.TabItemTemplate>
+                            </TabView>
+                        </Grid>
+                        <Border x:Name="TraceSearchBar" Visibility="Collapsed" CornerRadius="8" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0" Canvas.ZIndex="1"
                                     Padding="8" Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
                                     BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1"
                                     Shadow="{StaticResource TraceSearchBarShadow}" Translation="0,0,16">
@@ -382,6 +547,36 @@
                                    TextWrapping="Wrap" TextAlignment="Center"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Visibility="Visible" IsHitTestVisible="False" />
+                        <!-- Перестройка вида: список очищен, по центру области — бублик, полоска и строка.
+                             Без шторки: ничего под ней не просвечивает, потому что списки скрыты. -->
+                        <StackPanel x:Name="TraceViewBuildPanel" Grid.Row="1" Visibility="Collapsed"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center" Width="260" Spacing="12">
+                            <ProgressRing x:Name="TraceViewBuildRing" Width="40" Height="40"
+                                          HorizontalAlignment="Center" IsActive="False" />
+                            <ProgressBar x:Name="TraceViewBuildBar" Width="220" Height="4"
+                                         Minimum="0" Maximum="100" Value="0" IsIndeterminate="False" />
+                            <TextBlock x:Name="TraceViewBuildText" Style="{StaticResource HintStyle}"
+                                       TextAlignment="Center" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <!-- Шторка карточки «Снимок трассы»: сбор трассы в автоматическом режиме
+                             и перестройка вида дерева/списка. Непрозрачная заливка общая
+                             со шторками студии (ApplyBusyOverlayFills): под ней ничего не видно. -->
+                        <Border x:Name="TraceAnalysisOverlay" Grid.Row="0" Grid.RowSpan="2" CornerRadius="8"
+                                Canvas.ZIndex="10" IsHitTestVisible="True" Visibility="Collapsed">
+                            <Grid>
+                                <!-- Маскирующая кисть: непрозрачный слой темы, под ним ничего не видно. -->
+                                <Rectangle x:Name="TraceAnalysisMaskFill" Fill="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                                <Rectangle x:Name="TraceAnalysisShroudFill" Fill="{ThemeResource LayerFillColorDefaultBrush}" Opacity="0.78" />
+                                <StackPanel Width="260" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                                    <ProgressRing x:Name="TraceAnalysisProgressRing" Width="40" Height="40"
+                                                  HorizontalAlignment="Center" IsActive="False" />
+                                    <ProgressBar x:Name="TraceAnalysisProgressBar" Width="220" Height="4"
+                                                 Minimum="0" Maximum="100" Value="0" IsIndeterminate="False" />
+                                    <TextBlock x:Name="TraceAnalysisProgressText" Style="{StaticResource HintStyle}"
+                                               TextAlignment="Center" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
                     </Grid>
                 </Border>
             </Grid>
@@ -474,6 +669,7 @@
                                             <ComboBoxItem Content="Hover" />
                                             <ComboBoxItem Content="Scroll" />
                                             <ComboBoxItem Content="Select" />
+                                            <ComboBoxItem Content="Custom" />
                                         </ComboBox>
                                     </Grid>
                                     <Border x:Name="TraceStimulusHintPlate" Background="#207A8699"
@@ -620,22 +816,6 @@
                 Background="{ThemeResource LayerFillColorDefaultBrush}">
             <TextBlock x:Name="StatusText" Style="{StaticResource HintStyle}" />
         </Border>
-
-        <!-- Full-window busy shroud used while a trace snapshot is captured and
-             its API call list is analyzed. It is last in Z-order and blocks
-             repeated trace requests while the worker is busy. -->
-        <Grid x:Name="TraceAnalysisOverlay" Grid.Row="0" Grid.RowSpan="4"
-              Canvas.ZIndex="100" Background="Transparent" IsHitTestVisible="True" Visibility="Collapsed">
-            <Rectangle x:Name="TraceAnalysisShroudFill" Fill="{ThemeResource LayerFillColorDefaultBrush}" Opacity="0.78" />
-            <StackPanel Width="320" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
-                <ProgressRing x:Name="TraceAnalysisProgressRing" Width="48" Height="48"
-                              HorizontalAlignment="Center" IsActive="True" />
-                <ProgressBar x:Name="TraceAnalysisProgressBar" Width="280" Height="4"
-                             Minimum="0" Maximum="100" Value="0" IsIndeterminate="False" />
-                <TextBlock x:Name="TraceAnalysisProgressText" Style="{StaticResource HintStyle}"
-                           TextAlignment="Center" TextWrapping="Wrap" />
-            </StackPanel>
-        </Grid>
 
         <!-- Shutdown shroud: covers the window while the probe is unloaded
              during studio close (can take seconds), blocking input until

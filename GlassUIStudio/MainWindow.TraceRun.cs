@@ -71,10 +71,12 @@ public sealed partial class MainWindow : Window
         // Парсер XAML ставит IsOn="True" внутри InitializeComponent —
         // до загрузки значений из реестра в конструкторе. Без guard'а
         // этот сейв затирал сохранённые опции дефолтами (true).
-        if (!_probeOptionsReady)
+        // _syncingAutoProbe — программная синхронизация из ApplyAutoProbeForMode.
+        if (!_probeOptionsReady || _syncingAutoProbe)
             return;
-        _autoProbe = AutoProbeToggle.IsOn;
-        StudioAutoProbe.Save(_autoProbe);
+        _autoProbeChoice = AutoProbeToggle.IsOn;
+        StudioAutoProbe.Save(_autoProbeChoice);
+        _autoProbe = _autoProbeChoice;
         // Манипуляции физическим курсором при захвате цели (увод за
         // пределы элемента) — только в авто-режиме: в ручном студия
         // курсор не трогает, трасса собирается кнопкой.
@@ -82,7 +84,7 @@ public sealed partial class MainWindow : Window
             _probe.MoveCursorAwayOnLock = _autoProbe;
         // При включённой авто-трассировке ручная кнопка не нужна: трасса
         // собирается автоматически при захвате цели.
-        TraceButton.IsEnabled = !_autoProbe && !_traceAnalysisRunning;
+        UpdateTraceButtonState();
         StudioLog.Info($"auto probe {(_autoProbe ? "on" : "off")}");
     }
 
@@ -132,13 +134,13 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"activate window dwellMs={_activateWindowDwellMs}");
     }
 
-    private bool ShowTraceAnalysisOverlay()
+    private bool ShowTraceAnalysisOverlay(string? text = null)
     {
         if (_traceAnalysisOverlayDepth++ > 0)
             return false;
         try
         {
-            TraceAnalysisProgressText.Text = T("Trace_AnalysisRunning");
+            TraceAnalysisProgressText.Text = text ?? T("Trace_AnalysisRunning");
             TraceAnalysisProgressBar.Value = 0;
             TraceAnalysisProgressRing.IsActive = true;
             TraceAnalysisOverlay.Visibility = Visibility.Visible;
@@ -228,6 +230,12 @@ public sealed partial class MainWindow : Window
     {
         if (_traceAnalysisRunning)
             return;
+        // Ручной режим: кнопка сама выбирает активацию / запись / стоп.
+        if (IsCustomMode)
+        {
+            await RunCustomTraceButtonAsync(_selected);
+            return;
+        }
         if (_selected is null || !NativeMethods.IsWindow(_selected.Hwnd))
         {
             return;
@@ -298,7 +306,6 @@ public sealed partial class MainWindow : Window
             SetTraceAnalysisProgress(78);
             await RefreshTraceLog(raw, activateStudioBeforeAnalysis: !platformPresent);
             SetTraceAnalysisProgress(96);
-            StudioLog.Info($"trace log projection: raw={raw.Count} rows={TraceThreads.Sum(thread => GetVisibleTraceRows(thread).Count)} threads={TraceThreads.Count}");
             StudioLog.Info($"trace result: events={events.Count} " +
                            string.Join("; ", events.Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
             SetTraceAnalysisProgress(100);
@@ -314,8 +321,8 @@ public sealed partial class MainWindow : Window
             // Курсор освобождён и при неудачном сборе: студия возвращается
             // в foreground (на успешном пути выше — no-op, уже активна).
             ActivateStudioWindow("after trace collection");
-            TraceButton.IsEnabled = !_autoProbe;
             _traceAnalysisRunning = false;
+            UpdateTraceButtonState();
         }
     }
 

@@ -9,7 +9,6 @@ using System.Text.Json;
 using System.Runtime.CompilerServices;
 using GlassUIStudio.Models;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
 namespace GlassUIStudio.Services;
@@ -65,8 +64,8 @@ public enum TraceSessionKind
 }
 
 // Узел дерева лога вызовов (центр, нижняя карточка): открыватель сессии
-// и его вызовы; закрыватель — последний child открывателя, поэтому native
-// TreeView скрывает всю сессию вместе при collapse.
+// и его вызовы; закрыватель — последний child открывателя, поэтому collapse
+// скрывает всю сессию вместе (дети исключаются из видимой проекции).
 // Клик — подробности в «Выбранном вызове», двойной клик — диалог хука.
 public sealed class TraceLogNode
 {
@@ -185,9 +184,10 @@ public sealed class CallParamRow : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
-// Одна строка визуального API-дерева. Children — сырая иерархия, а не
-// плоский список видимых строк: TreeView сам показывает только раскрытые
-// ветви и не создаёт заново контейнеры остальных строк при expand/collapse.
+// Одна строка визуального API-дерева. Children — сырая иерархия, а
+// видимую проекцию держит TraceVisibleRowList: ListView показывает только
+// раскрытые ветви и не создаёт заново контейнеры остальных строк
+// при expand/collapse.
 public sealed class TraceLogRowViewModel : INotifyPropertyChanged
 {
     public const double RowHeight = 28;
@@ -292,9 +292,68 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     }
     // Линии связи предков. ShowVertical — сплошная линия предка; последняя
     // ячейка — elbow immediate parent с верхним/нижним сегментами.
-    public IReadOnlyList<TraceLogGuideCell> Guides { get; set; } = [];
+    // Вычисляются лениво при первой привязке (только реализованные строки):
+    // построение всех ячеек заранее стоит O(depth) на строку и вешает
+    // проекцию на глубоких цепочках. Набор ячеек структурный (порядок
+    // сиблингов не меняется при expand/collapse), поэтому кэш стабилен.
+    private IReadOnlyList<TraceLogGuideCell>? _guides;
+    public IReadOnlyList<TraceLogGuideCell> Guides => _guides ??= BuildGuideCells();
+
+    private List<TraceLogGuideCell> BuildGuideCells()
+    {
+        var isLast = IsLastAmongSiblings();
+        // isLast-флаги пути от строки вверх до корня; downs.Count == Level.
+        var downs = new List<bool>();
+        for (var current = this; current.Parent is not null; current = current.Parent)
+            downs.Add(current.Parent.Children[^1] == current);
+        var depth = downs.Count;
+        // continues[i] = base || OR(ancestors[i..]) — те же правила, что были
+        // в BuildTraceLogRow: ancestors[i] (ребёнок уровня i — НЕ последний)
+        // равен !downs[depth-1-i].
+        var continuesBase = HasChildren || !isLast;
+        var cells = new List<TraceLogGuideCell>(depth);
+        var suffixOr = new bool[depth];
+        var or = false;
+        for (var i = depth - 1; i >= 0; --i)
+        {
+            or |= !downs[depth - 1 - i];
+            suffixOr[i] = continuesBase || or;
+        }
+        for (var i = 0; i < depth; ++i)
+        {
+            var immediateParent = i == depth - 1;
+            // Keep the existing continuation rules for higher ancestor columns.
+            // The immediate-parent column is different: its vertical ends at
+            // this row's elbow when this is the last child. In particular, an
+            // ancestor's later sibling must not add a bottom segment to EndPaint
+            // (or to any other last child).
+            var continues = suffixOr[i];
+            cells.Add(new TraceLogGuideCell
+            {
+                ShowVertical = !immediateParent && continues,
+                ShowTopVertical = immediateParent || !continues,
+                // A last child has only the top half and the elbow. Its own
+                // children use ShowParentStart in the separate expander slot.
+                ShowBottomVertical = immediateParent && !isLast,
+                ShowElbow = immediateParent,
+            });
+        }
+        // The closer's own parent column is represented by the expander
+        // slot. Keep only the opener's ancestor guides here; the row
+        // template draws the immediate-parent elbow in that slot.
+        if (Node.IsCloser && cells.Count > 0)
+            cells.RemoveAt(cells.Count - 1);
+        return cells;
+    }
+
+    // Последний ли среди сиблингов: для корней — среди RootRows владельца.
+    private bool IsLastAmongSiblings() =>
+        Parent is null
+            ? Owner is null || Owner.RootRows[^1] == this
+            : Parent.Children[^1] == this;
     public ObservableCollection<TraceLogRowViewModel> Children { get; } = [];
-    internal TreeViewNode? NativeNode { get; set; }
+    // Родитель в сырой иерархии (null у корней): для раскрытия предков при поиске.
+    internal TraceLogRowViewModel? Parent { get; set; }
     internal TraceThreadLogViewModel? Owner { get; set; }
 
     // These two properties are changed only for rows affected by a branch
@@ -351,7 +410,7 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
 // Roots не смешиваются между вкладками: даже одинаковый HDC в разных
 // потоках образует разные session contexts. Rows содержит все модели (в том
 // числе скрытые закрытыми ветвями), поэтому ширины и localization применяются
-// без пересоздания TreeView; RootRows — корни для явных TreeViewNode.
+// без пересоздания контейнеров; RootRows — корни видимой проекции.
 public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
 {
     private string _header = "";
@@ -362,9 +421,22 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
         set { if (_header != value) { _header = value; OnPropertyChanged(); } }
     }
 
+    // Закрытие вкладки потока (кнопка на вкладке) — выключено во время записи.
+    private bool _canClose = true;
+    public bool CanClose
+    {
+        get => _canClose;
+        set { if (_canClose != value) { _canClose = value; OnPropertyChanged(); } }
+    }
+
     public List<TraceLogNode> Roots { get; } = [];
     public ObservableCollection<TraceLogRowViewModel> RootRows { get; } = [];
     public ObservableCollection<TraceLogRowViewModel> Rows { get; } = [];
+    // Видимые строки дерева (см. TraceVisibleRows): источник для виртуализированного списка.
+    public TraceVisibleRowList VisibleRows { get; } = new();
+    // Строки по сырому индексу записи (см. TraceVisibleRows.BuildRawIndex):
+    // перенос выбора между плоским видом и деревом. Plain data, не для биндинга.
+    public TraceLogRowViewModel?[] RowByRawIndex { get; set; } = [];
     private double _contentWidth;
     public double ContentWidth
     {
@@ -396,18 +468,6 @@ public sealed class TraceLogGuideCell
     public bool ShowTopVertical { get; set; }
     public bool ShowBottomVertical { get; set; }
     public bool ShowElbow { get; set; }
-}
-
-// RootNodes mode passes a TreeViewNode to ItemTemplate (not its Content).
-// This small adapter keeps the row template strongly typed with x:Bind.
-public sealed class TraceLogTreeNode : TreeViewNode
-{
-    public TraceLogTreeNode(TraceLogRowViewModel row)
-    {
-        Row = row;
-        Content = row;
-    }
-    public TraceLogRowViewModel Row { get; }
 }
 
 public sealed class TraceEventViewModel : INotifyPropertyChanged
@@ -775,6 +835,25 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     // при DisposeAsync. 0 — зондов нет.
     private uint _lastProbePid;
 
+    // ── Ручной (Custom) режим ────────────────────────────────────────────────
+    // Зонд ставится один раз и живёт до явной деактивации: детуры остаются
+    // висеть, запись включается/выключается флагом traceEnabled в секции.
+    // Одноразовый TraceAsync при активном custom-зонде запрещён, чтобы не
+    // инжектить поверх уже установленного зонда.
+    private readonly SemaphoreSlim _customGate = new(1, 1);
+    private PatchSessionClient? _customSession;
+    private IntPtr _customMarker;
+    private IntPtr _customRemoteBase;
+    private string? _customCorePath;
+    private uint _customPid;
+    private bool _customActive;
+
+    public bool IsCustomActive => _customActive;
+    // Сессия ручного зонда для живого читателя кольца (владелец — этот клиент).
+    public PatchSessionClient? CustomSession => _customActive ? _customSession : null;
+    public uint CustomPid => _customPid;
+    public bool HasCustomSession => _customSession is not null;
+
     // Поколение последнего захвата, реально прошедшего под _gate.
     // Фоновая остановка зонда после снапшота сверяет курсоры кольца;
     // исправление публикуется, только пока его поколение актуально.
@@ -808,6 +887,10 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
             return new TraceResult(false,
                 $"architecture mismatch: studio {PatchPaths.Arch} cannot trace {arch} target", []);
+        // Ручной зонд уже установлен: одноразовый снимок поверх него запрещён
+        // (повторный инжект/фильтр/attach ломает активную live-сессию).
+        if (_customActive)
+            return new TraceResult(false, "custom probe is active; deactivate it before a snapshot trace", []);
         // null means "all APIs" for callers that do not use the tree. An
         // explicitly empty tree selection is not the same thing: native
         // ProbeApiFilter.count == 0 means all, so reject it instead of
@@ -1713,6 +1796,11 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     // посреди сбора. Возвращает true, если вызов ProbeStop завершился.
     public async Task<bool> StopProbeAsync(uint pid)
     {
+        if (_customActive)
+        {
+            StudioLog.Warn($"stop probe pid={pid}: custom probe is active; deactivate it first");
+            return false;
+        }
         await _gate.WaitAsync();
         try
         {
@@ -1741,6 +1829,205 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
     }
 
+    // ── Ручной (Custom) режим: постоянный зонд ──────────────────────────────
+    // Активация ставит детуры один раз (инжект + фильтр + ProbeOnlyInit) и
+    // оставляет их висеть; запись включается/выключается флагом traceEnabled
+    // в секции. Целевой поток при этом не блокируется никогда: и запись в
+    // кольцо, и чтение идут в своих ритмах.
+    public async Task<(bool Ok, string Error)> ActivateAsync(uint pid, string arch, IntPtr hwnd,
+        IReadOnlyList<uint>? apiFilter)
+    {
+        if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
+            return (false, $"architecture mismatch: studio {PatchPaths.Arch} cannot trace {arch} target");
+        if (apiFilter is { Count: 0 })
+            return (false, "no probe APIs selected; enable at least one API");
+        if (PlatformLauncher.HasControlWindow(pid))
+            return (false, "platform present (control window): use platform session");
+        await _customGate.WaitAsync();
+        try
+        {
+            if (_customActive)
+                return (true, "");
+            var corePath = FindCoreDll();
+            if (corePath is null)
+                return (false, "GlassCore.dll not found near studio");
+
+            var session = new PatchSessionClient(pid);
+            var marker = IntPtr.Zero;
+            var remoteBase = IntPtr.Zero;
+            var moduleLoaded = false;
+            try
+            {
+                session.SetTraceTarget(hwnd);
+                session.SetTraceEnabled(false);
+                session.ResetTraceDbg();
+
+                marker = NativeMethods.CreateFileMappingW(IntPtr.Zero, IntPtr.Zero,
+                    NativeMethods.PAGE_READWRITE, 0, 4, $"Local\\GlassCore.ProbeOnly.{pid}");
+                if (marker == IntPtr.Zero)
+                    return (false, $"CreateFileMapping(ProbeOnly,{pid}) failed: {Marshal.GetLastWin32Error()}");
+
+                var preExistingBase = FindModuleBaseOnce(pid, "GlassCore.dll");
+                var injectError = InjectDll(pid, corePath);
+                if (injectError is not null)
+                    return (false, injectError);
+                moduleLoaded = true;
+
+                remoteBase = preExistingBase != IntPtr.Zero
+                    ? preExistingBase
+                    : WaitForModuleBase(pid, "GlassCore.dll", 5000);
+                if (remoteBase == IntPtr.Zero)
+                    return (false, "GlassCore.dll did not load in target");
+
+                if (preExistingBase != IntPtr.Zero &&
+                    (!StopProbeRemote(pid, corePath, remoteBase, out var prevErr) || prevErr is not null))
+                    return (false, $"could not reset previous probe: {prevErr ?? "ProbeStop failed"}");
+
+                if (apiFilter is not null &&
+                    !SetRemoteApiFilter(pid, corePath, remoteBase, apiFilter, out var filterErr))
+                    return (false, $"probe api filter failed: {filterErr}");
+
+                if (!CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeOnlyInit",
+                        out var initOk, out var initErr))
+                    return (false, initErr ?? "GlassCore_ProbeOnlyInit call failed");
+                if (!initOk)
+                    return (false, "GlassCore_ProbeOnlyInit returned failure");
+
+                _customSession = session;
+                _customMarker = marker;
+                _customRemoteBase = remoteBase;
+                _customCorePath = corePath;
+                _customPid = pid;
+                _customActive = true;
+                _lastProbePid = pid;
+                return (true, "");
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message);
+            }
+            finally
+            {
+                // Успех: ресурсы перешли в поля и живут до DeactivateAsync.
+                // Ошибка (или уже успешная параллельная активация) — уборка.
+                if (!_customActive || !ReferenceEquals(_customSession, session))
+                {
+                    try { session.SetTraceEnabled(false); } catch { }
+                    if (moduleLoaded)
+                    {
+                        var baseForStop = remoteBase != IntPtr.Zero
+                            ? remoteBase : WaitForModuleBase(pid, "GlassCore.dll", 1000);
+                        if (baseForStop != IntPtr.Zero)
+                            StopProbeRemote(pid, corePath, baseForStop, out _);
+                        if (UnloadAfterTrace)
+                            UnloadProbeDll(pid);
+                    }
+                    if (marker != IntPtr.Zero)
+                        CloseHandle(marker);
+                    session.Dispose();
+                }
+            }
+        }
+        finally
+        {
+            _customGate.Release();
+        }
+    }
+
+    public async Task<(bool Ok, string Error)> StartCaptureAsync()
+    {
+        await _customGate.WaitAsync();
+        try
+        {
+            if (!_customActive || _customSession is null)
+                return (false, "custom probe is not active");
+            _customSession.WaitForRingQuiet();
+            _customSession.ResetTraceRing();
+            _customSession.ResetTraceDbg();
+            _customSession.SetTraceEnabled(true);
+            return (true, "");
+        }
+        finally
+        {
+            _customGate.Release();
+        }
+    }
+
+    public async Task<(bool Ok, string Error)> StopCaptureAsync()
+    {
+        await _customGate.WaitAsync();
+        try
+        {
+            if (!_customActive || _customSession is null)
+                return (false, "custom probe is not active");
+            _customSession.SetTraceEnabled(false);
+            _customSession.WaitForRingQuiet();
+            return (true, "");
+        }
+        finally
+        {
+            _customGate.Release();
+        }
+    }
+
+    // Деактивация: снять детуры и (по тумблеру) выгрузить образ. Платформа
+    // не выгружается — она использует тот же GlassCore.dll (UnloadProbeDll сам
+    // проверяет control-окно).
+    public async Task DeactivateAsync(bool unload)
+    {
+        await _customGate.WaitAsync();
+        try
+        {
+            var session = _customSession;
+            var pid = _customPid;
+            var corePath = _customCorePath ?? FindCoreDll();
+            var remoteBase = _customRemoteBase;
+            var marker = _customMarker;
+            if (session is null && !_customActive)
+                return;
+            // Цель уже завершилась: удалённые вызовы и выгрузка бессмысленны,
+            // секцию просто закрываем.
+            var alive = session is not null && session.IsTargetAlive();
+            try { session?.SetTraceEnabled(false); } catch { }
+            if (alive && session is not null && remoteBase != IntPtr.Zero && corePath is not null)
+                StopProbeRemote(pid, corePath, remoteBase, out var stopErr);
+            if (alive && unload && !PlatformLauncher.HasControlWindow(pid))
+                UnloadProbeDll(pid);
+            if (marker != IntPtr.Zero)
+                CloseHandle(marker);
+            session?.Dispose();
+            if (_lastProbePid == pid)
+                _lastProbePid = 0;
+            _customSession = null;
+            _customMarker = IntPtr.Zero;
+            _customRemoteBase = IntPtr.Zero;
+            _customCorePath = null;
+            _customPid = 0;
+            _customActive = false;
+        }
+        finally
+        {
+            _customGate.Release();
+        }
+    }
+
+    private static bool StopProbeRemote(uint pid, string corePath, IntPtr remoteBase, out string? error)
+    {
+        var called = CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out var ok, out error);
+        if (!called)
+        {
+            error ??= "GlassCore_ProbeStop call failed";
+            return false;
+        }
+        if (!ok)
+        {
+            error = error ?? "GlassCore_ProbeStop returned failure";
+            return false;
+        }
+        error = null;
+        return true;
+    }
+
     // Синхронная выгрузка при закрытии студии: fire-and-forget
     // DisposeAsync() не успевал — процесс уходил раньше, чем
     // удалённый FreeLibrary завершился, и зонд оставался в цели.
@@ -1749,6 +2036,17 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     public void Dispose()
     {
         var gateTaken = false;
+        try
+        {
+            // Ручной зонд должен быть снят до освобождения _gate: иначе
+            // выгрузка образа пойдёт под ещё висящие детуры.
+            if (_customActive)
+                DeactivateAsync(unload: UnloadAfterTrace).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("custom probe deactivate on close failed: " + ex.Message);
+        }
         try
         {
             // Идущая трасса владеет _gate: выгрузка посреди TraceCore
@@ -1785,6 +2083,8 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_customActive)
+            await DeactivateAsync(UnloadAfterTrace);
         await _gate.WaitAsync();
         try
         {

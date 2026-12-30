@@ -430,6 +430,7 @@ public sealed partial class MainWindow : Window
         _treeRoot = null;
         _selectedNode = null;
         _selected = null;
+        UpdateTraceButtonState();
         _treeNodes.Clear();
         WindowTreeView.RootNodes.Clear();
         UpdateWindowTreeEmptyState();
@@ -1184,8 +1185,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // Как в CV.au3: ControlHide / ControlShow по _WinAPI_IsWindowVisible —
-    // один ShowWindow, без прямого трогания стиля окна.
+    // Переключение видимости окна: один ShowWindow по фактической видимости
+    // (NativeMethods.IsWindowVisible), без прямого трогания стиля окна.
     private void ToggleEyeVisibility(WindowNode node)
     {
         if (!NativeMethods.IsWindow(node.Hwnd))
@@ -1328,6 +1329,7 @@ public sealed partial class MainWindow : Window
     private void SelectNodeForEditing(WindowElement info, WindowNode? node, bool highlight = true)
     {
         _selected = info;
+        UpdateTraceButtonState();
         _selectedNode = node;
         UpdateElementCard(info);
         if (highlight)

@@ -18,6 +18,7 @@ public static class StudioRegistry
     public const string UnloadProbeValue = "UnloadProbeAfterTrace";
     public const string ActivateWindowBeforeTraceValue = "ActivateWindowBeforeTrace";
     public const string ActivateWindowDwellMsValue = "ActivateWindowDwellMs";
+    public const string TraceMaxRecordsValue = "TraceMaxRecords";
     // Маска выбранных API зонда: один QWord, бит i — ProbeApis[i] включён.
     // Отсутствует — все включены (как по умолчанию).
     public const string ProbeApisMaskValue = "ProbeApisMask";
@@ -569,4 +570,49 @@ public static class StudioHotkey
         >= 0x70 and <= 0x7B => "F" + (vk - 0x6F),
         _ => ((VirtualKey)vk).ToString(),
     };
+}
+
+/// <summary>Лимит записей ручного захвата трассы (реестр TraceMaxRecords).
+/// Шаг 100; значения вне диапазона зажимаются, не кратные 100 округляются.</summary>
+public static class StudioTraceLimit
+{
+    public const int Default = 300_000;
+    public const int Min = 100;
+    public const int Max = 999_900;
+    public const int Step = 100;
+
+    public static int Normalize(double value)
+    {
+        if (double.IsNaN(value) || double.IsInfinity(value))
+            return Default;
+        var rounded = (int)Math.Round(value / Step, MidpointRounding.AwayFromZero) * Step;
+        return Math.Clamp(rounded, Min, Max);
+    }
+
+    public static int Load()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            return key?.GetValue(StudioRegistry.TraceMaxRecordsValue) is int v ? Normalize(v) : Default;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio trace limit load failed: " + ex.Message);
+            return Default;
+        }
+    }
+
+    public static void Save(int value)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.TraceMaxRecordsValue, Normalize(value), RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("studio trace limit save failed: " + ex.Message);
+        }
+    }
 }

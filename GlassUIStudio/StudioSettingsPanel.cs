@@ -2,6 +2,7 @@ using CommunityToolkit.WinUI.Controls;
 using GlassUIStudio.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using System;
 
 namespace GlassUIStudio;
 
@@ -71,6 +72,12 @@ public sealed partial class StudioSettingsPanel : UserControl
         HotkeyProbeBox.NoneText = G("Settings_HotkeyNone");
         HotkeyProbeBox.RefreshText();
 
+        GeneralTab.Header = G("Settings_TabGeneral");
+        HotkeysTab.Header = G("Settings_TabHotkeys");
+        TraceTab.Header = G("Settings_TabTrace");
+        ApplySettingsCardHeader(TraceLimitCard, "Settings_TraceLimitHeader", "Settings_TraceLimitDescription");
+        TraceLimitBox.Header = G("Settings_TraceLimitLabel");
+
         LanguageLabel.Text = G("Settings_Language");
         LanguageDescription.Text = G("Settings_LanguageDescription");
         RefreshHotkeyStatus();
@@ -126,6 +133,7 @@ public sealed partial class StudioSettingsPanel : UserControl
             SelectBackdrop(StudioBackdrop.Load());
             BusyOverlaySwitch.IsOn = StudioBusyOverlay.Load() == StudioBusyOverlayMode.AcrylicChrome;
             SelectCurrentLanguage();
+            TraceLimitBox.Value = StudioTraceLimit.Load();
             RefreshHotkeyStatus();
         }
         finally
@@ -168,6 +176,22 @@ public sealed partial class StudioSettingsPanel : UserControl
         StudioBusyOverlay.Save(mode);
         BusyOverlayChanged?.Invoke(mode);
         StudioLog.Info($"settings busy overlay changed mode={mode}");
+    }
+
+    private void TraceLimitBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        if (_loading)
+            return;
+        // Значение нормализуется (шаг 100, диапазон) и сохраняется; NumberBox
+        // показывает нормализованное значение.
+        var value = StudioTraceLimit.Normalize(args.NewValue);
+        StudioTraceLimit.Save(value);
+        if (!double.IsNaN(args.NewValue) && Math.Abs(sender.Value - value) > 0.5)
+        {
+            _loading = true;
+            try { sender.Value = value; }
+            finally { _loading = false; }
+        }
     }
 
     private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

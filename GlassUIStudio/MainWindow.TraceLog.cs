@@ -40,14 +40,10 @@ public sealed partial class MainWindow : Window
     private Grid? _dragLogHeader;
     private double _dragLogStartX;
     private double _dragLogStartWidth;
-    private readonly HashSet<TreeView> _traceLogAnimating = [];
-    private readonly HashSet<TreeView> _suppressTraceTreeEvents = [];
-    private readonly Dictionary<TreeView, CancellationTokenSource> _traceLogAnimationCancellation = [];
-    private readonly Dictionary<TreeView, (TraceLogRowViewModel Row, bool Expanded)> _traceLogAnimationTargets = [];
-    private readonly Dictionary<TreeView, long> _traceLogTreeVersions = [];
-    private readonly HashSet<TreeView> _traceTreeRebuildQueued = [];
-    private readonly HashSet<TreeView> _traceWidthRefreshQueued = [];
-    private readonly Dictionary<ScrollViewer, TreeView> _traceLogScrollOwners = [];
+    private readonly HashSet<ListView> _traceWidthRefreshQueued = [];
+    private readonly Dictionary<ScrollViewer, ListView> _traceLogScrollOwners = [];
+    // Уровень 0 (корни) раскрыт, с уровня 1 и глубже строки свёрнуты по умолчанию.
+    private const int TraceTreeExpandedLevels = 1;
     private TraceLogRowViewModel? _selectedTraceLogRow;
     private readonly List<TraceLogRowViewModel> _traceSearchMatches = [];
     private int _traceSearchIndex = -1;
@@ -55,7 +51,7 @@ public sealed partial class MainWindow : Window
     private bool _traceSearchWrap = true;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _traceSearchTimer;
     private int _traceSearchGeneration;
-    private TreeView? _selectedTraceLogTree;
+    private ListView? _selectedTraceList;
 
     private static Grid? FindTraceLogHeader(DependencyObject node)
     {
@@ -83,11 +79,11 @@ public sealed partial class MainWindow : Window
         return null;
     }
 
-    private static ScrollViewer? FindTraceLogHeaderScroll(TreeView tree)
+    private static ScrollViewer? FindTraceLogHeaderScroll(ListView list)
     {
-        // The header and TreeView are siblings. Walk upwards to their common
+        // The header and ListView are siblings. Walk upwards to their common
         // tab content, then find the tagged header scroll viewer.
-        for (var current = VisualTreeHelper.GetParent(tree); current is not null;
+        for (var current = VisualTreeHelper.GetParent(list); current is not null;
              current = VisualTreeHelper.GetParent(current))
         {
             if (current is TabView)
@@ -112,6 +108,8 @@ public sealed partial class MainWindow : Window
                 header.ColumnDefinitions[0].Width = new GridLength(_logNumberWidth);
                 header.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
                 header.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
+                // Заголовок показываем только после проставления подписей и ширин (см. XAML).
+                header.Opacity = 1;
             }
             else if (current is TextBlock { Tag: "LogColNumber" } number)
                 number.Text = T("Log_ColNumber");
@@ -127,6 +125,12 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // Координаты перетаскивания — относительно корня окна. Заголовок дерева
+    // находится в ScrollViewer и сам сдвигается (смещение прокрутки и MinWidth
+    // меняются на каждом шаге), поэтому его собственные координаты не годятся:
+    // граница колонки отставала от указателя и уезжала дальше, чем ширина.
+    private UIElement? DragRootElement() => Content as UIElement;
+
     private void LogColumnHeader_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         if (sender is not Border { Tag: string kind } border ||
@@ -134,7 +138,7 @@ public sealed partial class MainWindow : Window
             return;
         _dragLogColumn = kind;
         _dragLogHeader = header;
-        _dragLogStartX = e.GetCurrentPoint(header).Position.X;
+        _dragLogStartX = e.GetCurrentPoint(DragRootElement()).Position.X;
         _dragLogStartWidth = kind switch
         {
             "number" => _logNumberWidth,
@@ -144,7 +148,7 @@ public sealed partial class MainWindow : Window
         _dragLogPendingWidth = _dragLogStartWidth;
         _dragLogHeaders = CollectLogHeaderGrids();
         _dragLogThread = header.DataContext as TraceThreadLogViewModel ??
-                         (GetActiveTraceLogTree() is { } activeTree ? TraceThreadForTree(activeTree) : null);
+                         (GetActiveTraceList() is { } activeList ? TraceThreadForList(activeList) : null);
         (_dragLogRowGrids, _dragLogSurfaces) = CollectLogDragGrids();
         border.CapturePointer(e.Pointer);
         SetSplitterCursor(border, "right");
@@ -155,7 +159,7 @@ public sealed partial class MainWindow : Window
     {
         if (_dragLogColumn is null || _dragLogHeader is null)
             return;
-        var dx = e.GetCurrentPoint(_dragLogHeader).Position.X - _dragLogStartX;
+        var dx = e.GetCurrentPoint(DragRootElement()).Position.X - _dragLogStartX;
         var min = _dragLogColumn switch { "number" => 32d, "time" => 60d, _ => 60d };
         // Ширину не ограничиваем вьюпортом заголовка: суммарная ширина
         // уходит в горизонтальную прокрутку списка (заголовок следует за ней).
@@ -195,6 +199,7 @@ public sealed partial class MainWindow : Window
         // Финальное применение — ко всем потокам и полному заголовку:
         // ширины из вью-моделей переpush-ятся в реализованные строки.
         SetLogColumnWidth(kind, width, applyToAllThreads: true);
+        ApplyFlatColumnWidths();
         (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
         SetSplitterCursor(sender as UIElement, null);
         e.Handled = true;
@@ -252,16 +257,16 @@ public sealed partial class MainWindow : Window
     }
 
     // Во время драга строки ещё не реализованы заново: собираем видимые
-    // контейнеры активного дерева один раз (на нажатие) и двигаем их
+    // контейнеры активного списка один раз (на нажатие) и двигаем их
     // колонки напрямую — это и даёт движение в реальном времени.
     private (List<Grid> RowGrids, List<(Grid Surface, double BaseMinWidth)> Surfaces) CollectLogDragGrids()
     {
         var rowGrids = new List<Grid>();
         var surfaces = new List<(Grid, double)>();
-        if (GetActiveTraceLogTree() is not { } tree)
+        if (GetActiveTraceList() is not { } list)
             return (rowGrids, surfaces);
         var stack = new Stack<DependencyObject>();
-        stack.Push(tree);
+        stack.Push(list);
         while (stack.Count > 0)
         {
             var current = stack.Pop();
@@ -279,14 +284,184 @@ public sealed partial class MainWindow : Window
     private void ApplyLogDragVisualWidths()
     {
         foreach (var grid in _dragLogRowGrids)
-        {
-            grid.ColumnDefinitions[0].Width = new GridLength(_logNumberWidth);
-            grid.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
-            grid.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
-        }
+            ApplyLogDragColumnWidths(grid);
         var delta = _dragLogPendingWidth - _dragLogStartWidth;
         foreach (var (surface, baseMinWidth) in _dragLogSurfaces)
             surface.MinWidth = Math.Max(0, baseMinWidth + delta);
+    }
+
+    private void ApplyLogDragColumnWidths(Grid grid)
+    {
+        grid.ColumnDefinitions[0].Width = new GridLength(_logNumberWidth);
+        grid.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
+        grid.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
+    }
+
+    // Новые контейнеры дерева получают текущие ширины при создании — как
+    // плоский список своим ContainerContentChanging: переработанный посреди
+    // перетаскивания контейнер иначе привязывается к устаревшим ширинам
+    // модели (обновляются только на отпускании), его разделители встают на
+    // ширине момента нажатия, а заголовок едет дальше — «лесенка».
+    private void TraceList_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (_dragLogColumn is null || args.ItemContainer is null)
+            return;
+        if (FindLogRowGrid(args.ItemContainer) is { } grid)
+        {
+            ApplyLogDragColumnWidths(grid);
+        }
+    }
+
+    private static Grid? FindLogRowGrid(DependencyObject root)
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is Grid { Tag: "LogRowGrid" } grid)
+                return grid;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return null;
+    }
+
+    private List<Grid> CollectFlatRowGrids() => CollectByTag<Grid>(TraceFlatTabView, "FlatRowGrid");
+
+    // Обход визуального дерева: элементы с нужным Tag под корнем (realized only).
+    private static List<T> CollectByTag<T>(DependencyObject? root, string tag) where T : FrameworkElement
+    {
+        var result = new List<T>();
+        if (root is null)
+            return result;
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is T element && element.Tag is string value && value == tag)
+                result.Add(element);
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return result;
+    }
+
+    private static Grid? FindTagAncestor(DependencyObject node, string tag)
+    {
+        for (var current = node; current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is Grid grid && grid.Tag is string value && value == tag)
+                return grid;
+        }
+        return null;
+    }
+
+    // Плоский список: ширины заголовков и видимых строк из общих значений колонок.
+    private void ApplyFlatColumnWidths()
+    {
+        foreach (var header in CollectByTag<Grid>(TraceFlatTabView, "FlatHeaderGrid"))
+        {
+            header.ColumnDefinitions[0].Width = new GridLength(_logNumberWidth);
+            header.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
+            header.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
+        }
+        // Ширина содержимого — как у дерева: строки не уже своего потока.
+        foreach (var thread in _flatThreads)
+            thread.ContentWidth = FlatThreadContentWidth(thread);
+        foreach (var (thread, list) in _flatViews)
+        {
+            foreach (var grid in CollectByTag<Grid>(list, "FlatRowGrid"))
+            {
+                ApplyFlatWidthsToRow(grid);
+                grid.MinWidth = thread.ContentWidth;
+            }
+        }
+    }
+
+    private void ApplyFlatWidthsToRow(Grid grid)
+    {
+        grid.ColumnDefinitions[0].Width = new GridLength(_logNumberWidth);
+        grid.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
+        grid.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
+    }
+
+    // Новые контейнеры плоского списка получают текущие ширины при создании.
+    private void TraceFlatList_ContainerContentChanging(ListViewBase sender,
+        ContainerContentChangingEventArgs args)
+    {
+        var grid = FindFlatRowGrid(args.ItemContainer);
+        if (grid is null)
+            return;
+        ApplyFlatWidthsToRow(grid);
+        if (sender.DataContext is TraceFlatThread thread)
+            grid.MinWidth = thread.ContentWidth;
+        // Переработанный контейнер выбранной строки заново показывает оверлей.
+        if (args.Item is TraceFlatRow selected &&
+            sender.DataContext is TraceFlatThread selectedThread &&
+            _flatSelectedRows.TryGetValue(selectedThread, out var current) &&
+            ReferenceEquals(current, selected) &&
+            args.ItemContainer is ListViewItem selectedContainer)
+            ShowFlatSelectionBorder(selectedContainer);
+    }
+
+    private static Border? FindFlatSelectionBorder(DependencyObject root)
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is Border { Tag: "FlatSelectBorder" } border)
+                return border;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return null;
+    }
+
+    private static Grid? FindFlatRowGrid(DependencyObject root)
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is Grid { Tag: "FlatRowGrid" } grid)
+                return grid;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return null;
+    }
+
+    private void FlatColumnHeader_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is not Border { Tag: string kind } border ||
+            FindTagAncestor(border, "FlatHeaderGrid") is not { } header)
+            return;
+        _dragLogColumn = kind;
+        _dragLogHeader = header;
+        _dragLogStartX = e.GetCurrentPoint(DragRootElement()).Position.X;
+        _dragLogStartWidth = kind switch
+        {
+            "number" => _logNumberWidth,
+            "time" => _logTimeWidth,
+            _ => _logModuleWidth,
+        };
+        _dragLogPendingWidth = _dragLogStartWidth;
+        _dragLogHeaders = CollectByTag<Grid>(TraceFlatTabView, "FlatHeaderGrid");
+        _dragLogThread = null;
+        _dragLogSurfaces = [];
+        _dragLogRowGrids = CollectFlatRowGrids();
+        border.CapturePointer(e.Pointer);
+        SetSplitterCursor(border, "right");
+        e.Handled = true;
     }
 
     private void SetLogColumnWidth(string kind, double width, bool applyToAllThreads)
@@ -461,10 +636,10 @@ public sealed partial class MainWindow : Window
     // Закрыватель сессии получает того же родителя, что и открыватель: их
     // левый отступ совпадает, а внутренние вызовы остаются на уровень ниже.
     private List<TraceThreadLogViewModel> BuildTraceLogProjection(
-        IReadOnlyList<TraceRawEntry> raw, TraceLogBuildOptions options)
+        IReadOnlyList<TraceRawEntry> raw, TraceLogBuildOptions options, IProgress<double>? progress = null)
     {
         // Plain model construction only. No TraceThreads, visual-tree, or
-        // TreeView access belongs to this method: callers run it on a worker.
+        // ListView access belongs to this method: callers run it on a worker.
         var projection = new List<TraceThreadLogViewModel>();
         var count = raw.Count;
         if (count == 0)
@@ -536,6 +711,10 @@ public sealed partial class MainWindow : Window
 
         for (var i = 0; i < count; ++i)
         {
+            // Первый проход по записям — основной объём работы: отчёт о прогрессе
+            // (0..0.9) раз в 4096 записей для оценки оставшегося времени.
+            if ((i & 4095) == 0)
+                progress?.Report(0.75 * i / count);
             var entry = raw[i];
             var threadSessions = ActiveList(entry.ThreadId);
             if (IsTraceSessionOpener(entry.Api) && entry.Hdc != 0)
@@ -861,22 +1040,50 @@ public sealed partial class MainWindow : Window
             stack.Add(i);
         }
 
-        int ResolvedSession(int index, HashSet<int>? seen = null)
+        // ResolvedSession memo: f(i) follows apiParents strictly upward (every
+        // link points to a later ring index, so cycles are impossible and the
+        // old per-call HashSet guard never fired). f(i) is the nearest
+        // session at or above i, else ownSessions[i]. Without memo the
+        // session-less chain case re-walks to the top for every row:
+        // O(N·depth). Memoized with top-down backfill it is O(N) total and
+        // allocates nothing per call.
+        var rsMemo = new int[count];
+        Array.Fill(rsMemo, -2); // -2 — not resolved yet
+        var rsPath = new List<int>();
+
+        bool UseApiParent(int i) =>
+            !openers[i] && !closers[i] && !exactHdc[i] &&
+            raw[i].HasCallDepth && HasNativeTraceContext(raw[i]);
+
+        int ResolvedSession(int index)
         {
             if (index < 0)
                 return -1;
-            seen ??= new HashSet<int>();
-            if (!seen.Add(index))
-                return -1;
-            var useApiParent = !openers[index] && !closers[index] && !exactHdc[index] &&
-                               raw[index].HasCallDepth && HasNativeTraceContext(raw[index]);
-            if (useApiParent)
+            var result = -1;
+            var current = index;
+            rsPath.Clear();
+            while (current >= 0 && rsMemo[current] == -2)
             {
-                var parentSession = ResolvedSession(apiParents[index], seen);
-                if (parentSession >= 0)
-                    return parentSession;
+                if (!UseApiParent(current))
+                {
+                    rsMemo[current] = ownSessions[current];
+                    break;
+                }
+                rsPath.Add(current);
+                current = apiParents[current];
             }
-            return ownSessions[index];
+            if (current >= 0)
+                result = rsMemo[current];
+            // Backfill top-down: every level inherits the nearest session
+            // found above it, else keeps its own — exactly what the old
+            // recursion unwound to.
+            for (var k = rsPath.Count - 1; k >= 0; --k)
+            {
+                if (result < 0)
+                    result = ownSessions[rsPath[k]];
+                rsMemo[rsPath[k]] = result;
+            }
+            return rsMemo[index];
         }
 
         // A call with an unknown HDC can still belong to the session represented
@@ -1111,26 +1318,65 @@ public sealed partial class MainWindow : Window
         return projection;
     }
 
-    private async Task RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw, bool activateStudioBeforeAnalysis = false)
+    // Автоматический режим: снимок делится на трассы потоков; дерево — лениво (см. выше).
+    private async Task RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw, bool activateStudioBeforeAnalysis = false,
+        IProgress<double>? progress = null)
     {
         // Разбор зондовой трассы стартует с активной студией: пользователь
         // только что работал в исследуемом окне, и проекция должна
         // открыться перед глазами, а не под чужим окном.
         if (activateStudioBeforeAnalysis)
             ActivateStudioWindowBeforeAnalysis();
+        ReplaceTraceStore(raw);
+        // Дерево строится только при виде «дерево»; при виде «список» оно строится
+        // при переключении (SetTraceViewAsync), когда версия трассы отличается.
+        if (_traceView == TraceViewKind.Tree)
+            await BuildTreeFromTracesAsync(progress);
+    }
+
+    // Дерево: каждый поток строится из своей трассы (без общего снимка).
+    // Вызывается только при переключении на дерево или после автоматического разбора.
+    private async Task BuildTreeFromTracesAsync(IProgress<double>? progress = null)
+    {
         // Capture the layout values and one wall-clock/uptime anchor on the UI
         // thread, then build the complete plain projection away from UI.
         _traceLogTimeAnchor = TraceLogTimeAnchor.Capture();
         var options = CurrentTraceLogBuildOptions();
         SetTraceAnalysisProgress(80);
-        StudioLog.Info($"trace log projection start raw={raw.Count}");
-        var projectionWatch = System.Diagnostics.Stopwatch.StartNew();
-        var projection = await Task.Run(() => BuildTraceLogProjection(raw, options));
-        StudioLog.Info($"trace log projection built raw={raw.Count} ms={projectionWatch.ElapsedMilliseconds}");
+        var traces = _threadTraces.ToList();
+        var total = Math.Max(1, _traceTotal);
+        // Проекции потоков независимы (каждая — только своя трасса, без UI),
+        // поэтому строятся параллельно на пуле потоков. Результаты складываются
+        // по индексу, порядок вкладок совпадает с порядком потоков.
+        var parts = new List<TraceThreadLogViewModel>[traces.Count];
+        var done = 0L;
+        var tasks = new Task[traces.Count];
+        for (var i = 0; i < traces.Count; i++)
+        {
+            var index = i;
+            var entries = traces[i].Entries;
+            tasks[i] = Task.Run(() =>
+            {
+                parts[index] = BuildTraceLogProjection(entries, options);
+                var now = Interlocked.Add(ref done, entries.Count);
+                progress?.Report(0.75 * now / total);
+            });
+        }
+        await Task.WhenAll(tasks);
+        var projection = new List<TraceThreadLogViewModel>();
+        foreach (var part in parts)
+            projection.AddRange(part);
         SetTraceAnalysisProgress(92);
         var applyWatch = System.Diagnostics.Stopwatch.StartNew();
+        _traceView = TraceViewKind.Tree;
+        progress?.Report(0.75);
         ApplyTraceLogProjection(projection);
-        _currentTraceRaw = raw;
+        // Версия ставится после применения: очистка вкладок её сбрасывает.
+        _treeBuiltVersion = _traceVersion;
+        // Видимые проекции всех вкладок уже привязаны списками через ItemsSource
+        // (см. ApplyTraceLogProjection): под шторкой строить больше нечего.
+        progress?.Report(1);
+        UpdateCustomStatus();
         StudioLog.Info($"trace log applied ms={applyWatch.ElapsedMilliseconds}");
     }
 
@@ -1237,14 +1483,13 @@ public sealed partial class MainWindow : Window
         if (TraceThreads.Count > 0)
             TraceThreadTabView.SelectedIndex = 0;
 
-        // Rows are already built by the worker. Only native containers and
-        // layout remain here; do not call RebuildTraceLogRows and duplicate
-        // the expensive model construction on the UI thread.
+        // Rows are already built by the worker; the ListView binds VisibleRows
+        // directly, so no native nodes are built here at all. Re-raise the
+        // visible projection on the UI thread: the worker already raised Reset
+        // while nobody was bound, and collection notifications must originate
+        // on the UI thread once the ListView is listening.
         foreach (var thread in TraceThreads)
-        {
-            foreach (var tree in FindTraceLogTrees(thread))
-                RebuildTraceTree(tree, thread);
-        }
+            TraceVisibleRows.Rebuild(thread);
         UpdateTraceUiState();
     }
 
@@ -1264,134 +1509,69 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void RebuildTraceLogRows(TraceThreadLogViewModel? onlyThread = null)
-    {
-        foreach (var thread in TraceThreads)
-        {
-            if (onlyThread is not null && !ReferenceEquals(thread, onlyThread))
-                continue;
-
-            // This method runs for a new raw capture, never for an expander
-            // click. TreeView expands/collapses its existing RootNodes instead.
-            BuildTraceLogRows(thread, CurrentTraceLogBuildOptions());
-            foreach (var tree in FindTraceLogTrees(thread))
-                RebuildTraceTree(tree, thread);
-        }
-    }
-
     private void BuildTraceLogRows(TraceThreadLogViewModel thread, TraceLogBuildOptions options)
     {
         thread.Rows.Clear();
         thread.RootRows.Clear();
-        for (var i = 0; i < thread.Roots.Count; i++)
+        // Iterative pre-order walk (parent before descendants, same order as
+        // the old recursion): recursion depth equals tree depth, and a deep
+        // API chain overflows the worker thread stack and kills the process —
+        // StackOverflowException is uncatchable. Guide cells are NOT built
+        // here (O(depth) per row); TraceLogRowViewModel computes them lazily
+        // from Parent links when a row is realized.
+        var stack = new Stack<(TraceLogNode Node, TraceLogRowViewModel? Parent, TraceSessionKind Inherited, int Depth, bool IsLast)>();
+        for (var i = thread.Roots.Count - 1; i >= 0; --i)
+            stack.Push((thread.Roots[i], null, TraceSessionKind.None, 0, i == thread.Roots.Count - 1));
+        while (stack.TryPop(out var frame))
         {
-            var row = BuildTraceLogRow(thread, thread.Roots[i],
-                isLast: i == thread.Roots.Count - 1,
-                ancestors: [], inheritedSession: TraceSessionKind.None, options: options);
-            thread.RootRows.Add(row);
+            var node = frame.Node;
+            var session = node.SessionKind == TraceSessionKind.None ? frame.Inherited : node.SessionKind;
+            var apiText = FormatTraceLogApi(node.Entry);
+            var (apiPrefix, apiTextBody, apiSuffix) = SplitTraceLogApiText(node.Entry, apiText);
+
+            var row = new TraceLogRowViewModel
+            {
+                Node = node,
+                Owner = thread,
+                Number = 0, // assigned logically by RenumberTraceRows after the build
+                TimeText = FormatTraceLogTime(node.Entry.Tick64, options.TimeAnchor),
+                TimeAnchor = options.TimeAnchor,
+                Module = string.IsNullOrEmpty(node.Entry.Caller) ? "—" : node.Entry.Caller,
+                ApiText = apiText,
+                ApiPrefix = apiPrefix,
+                ApiTextBody = apiTextBody,
+                ApiSuffix = apiSuffix,
+                Level = frame.Depth,
+                SessionKind = session,
+                AnomalyText = node.IsUnmatchedCloser ? options.UnmatchedCloserText
+                    : node.IsBufferedCacheDc ? options.CachedDcText
+                    : node.IsUnclosed ? options.UnclosedSessionText : "",
+                NumberWidth = new GridLength(options.NumberWidth),
+                TimeWidth = new GridLength(options.TimeWidth),
+                ModuleWidth = new GridLength(options.ModuleWidth),
+            };
+            node.ViewRow = row;
+            row.Parent = frame.Parent;
+            // Раскрыты только корни: глубже строки свёрнуты по умолчанию (см. TraceTreeExpandedLevels).
+            if (node.HasChildren)
+                node.Expanded = frame.Depth < TraceTreeExpandedLevels;
+            thread.Rows.Add(row);
+            if (frame.Parent is null)
+                thread.RootRows.Add(row);
+            else
+                frame.Parent.Children.Add(row);
+
+            var children = node.Children;
+            for (var i = children.Count - 1; i >= 0; --i)
+                stack.Push((children[i], row, session, frame.Depth + 1, i == children.Count - 1));
         }
         RenumberTraceRows(thread);
+        TraceVisibleRows.Rebuild(thread);
+        TraceVisibleRows.BuildRawIndex(thread);
+        // Полосы — по уже собранной видимой проекции, а не отдельным обходом:
+        // тот же порядок, без рекурсии и без промежуточного списка.
+        UpdateTraceRowStripes(thread, thread.VisibleRows);
         UpdateTraceContentWidth(thread);
-    }
-
-    private TraceLogRowViewModel BuildTraceLogRow(
-        TraceThreadLogViewModel thread, TraceLogNode node, bool isLast,
-        IReadOnlyList<bool> ancestors, TraceSessionKind inheritedSession,
-        TraceLogBuildOptions options)
-    {
-        var session = node.SessionKind == TraceSessionKind.None ? inheritedSession : node.SessionKind;
-        var guides = new List<TraceLogGuideCell>(ancestors.Count);
-        // continues[i] = base || OR(ancestors[i..]) — суффиксный OR за O(depth)
-        // вместо вложенного цикла: на глубоких цепочках сессий старый вариант
-        // давал O(depth^2) на строку и вешал студию на Scroll-трассах.
-        var continuesBase = node.HasChildren || !isLast;
-        var suffixOr = new bool[ancestors.Count];
-        var or = false;
-        for (var i = ancestors.Count - 1; i >= 0; --i)
-        {
-            or |= ancestors[i];
-            suffixOr[i] = continuesBase || or;
-        }
-        for (var i = 0; i < ancestors.Count; ++i)
-        {
-            var immediateParent = i == ancestors.Count - 1;
-            // Keep the existing continuation rules for higher ancestor columns.
-            // The immediate-parent column is different: its vertical ends at
-            // this row's elbow when this is the last child. In particular, an
-            // ancestor's later sibling must not add a bottom segment to EndPaint
-            // (or to any other last child).
-            var continues = suffixOr[i];
-            guides.Add(new TraceLogGuideCell
-            {
-                ShowVertical = !immediateParent && continues,
-                ShowTopVertical = immediateParent || !continues,
-                // A last child has only the top half and the elbow. Its own
-                // children use ShowParentStart in the separate expander slot.
-                ShowBottomVertical = immediateParent && !isLast,
-                ShowElbow = immediateParent,
-            });
-        }
-
-        var apiText = FormatTraceLogApi(node.Entry);
-        var (apiPrefix, apiTextBody, apiSuffix) = SplitTraceLogApiText(node.Entry, apiText);
-
-        var row = new TraceLogRowViewModel
-        {
-            Node = node,
-            Owner = thread,
-            Number = 0, // assigned logically by RenumberTraceRows after the build
-            TimeText = FormatTraceLogTime(node.Entry.Tick64, options.TimeAnchor),
-            TimeAnchor = options.TimeAnchor,
-            Module = string.IsNullOrEmpty(node.Entry.Caller) ? "—" : node.Entry.Caller,
-            ApiText = apiText,
-            ApiPrefix = apiPrefix,
-            ApiTextBody = apiTextBody,
-            ApiSuffix = apiSuffix,
-            Level = ancestors.Count,
-            SessionKind = session,
-            AnomalyText = node.IsUnmatchedCloser ? options.UnmatchedCloserText
-                : node.IsBufferedCacheDc ? options.CachedDcText
-                : node.IsUnclosed ? options.UnclosedSessionText : "",
-            NumberWidth = new GridLength(options.NumberWidth),
-            TimeWidth = new GridLength(options.TimeWidth),
-            ModuleWidth = new GridLength(options.ModuleWidth),
-            // The closer's own parent column is represented by the expander
-            // slot. Keep only the opener's ancestor guides here; the row
-            // template draws the immediate-parent elbow in that slot.
-            Guides = node.IsCloser
-                ? guides.Take(Math.Max(0, ancestors.Count - 1)).ToList()
-                : guides,
-        };
-        node.ViewRow = row;
-        thread.Rows.Add(row);
-
-        var childAncestors = new List<bool>(ancestors) { !isLast };
-        for (var i = 0; i < node.Children.Count; i++)
-        {
-            var child = BuildTraceLogRow(thread, node.Children[i],
-                isLast: i == node.Children.Count - 1,
-                ancestors: childAncestors, inheritedSession: session, options: options);
-            row.Children.Add(child);
-        }
-        return row;
-    }
-
-    private static List<TraceLogRowViewModel> GetVisibleTraceRows(TraceThreadLogViewModel thread)
-    {
-        var result = new List<TraceLogRowViewModel>();
-        void Visit(TraceLogRowViewModel row)
-        {
-            result.Add(row);
-            // Close is the last child of its opener. A collapsed opener
-            // therefore hides the complete API branch and its close together.
-            if (!row.Node.Expanded)
-                return;
-            foreach (var child in row.Children)
-                Visit(child);
-        }
-        foreach (var root in thread.RootRows)
-            Visit(root);
-        return result;
     }
 
     private static void RenumberTraceRows(TraceThreadLogViewModel thread)
@@ -1411,35 +1591,31 @@ public sealed partial class MainWindow : Window
         var number = 0;
         foreach (var row in thread.Rows)
             row.Number = ++number;
-        UpdateTraceRowStripes(thread);
     }
 
     private static void UpdateTraceRowStripes(TraceThreadLogViewModel thread,
-        IReadOnlyList<TraceLogRowViewModel>? visibleRows = null)
+        IReadOnlyList<TraceLogRowViewModel> visibleRows, int startIndex = 0)
     {
-        // This is called for expansion changes, not for a new capture. Do not
-        // clear Rows/RootNodes or rebuild the TreeView here: native containers
-        // and the current scroll/animation state must remain intact. The
-        // setter on IsAltRow updates only rows whose parity actually changed.
-        // An explicit target list lets the stripe follow an animated toggle
-        // without waiting for native containers to finish changing.
-        var visible = visibleRows ?? GetVisibleTraceRows(thread);
-        for (var i = 0; i < visible.Count; ++i)
-            visible[i].IsAltRow = (i & 1) == 1;
+        // Stripe parity follows the visible projection, not the capture
+        // number. A toggle changes only the range after the toggled row, so
+        // callers pass the first affected index and the prefix is skipped.
+        // The setter on IsAltRow updates only rows whose parity changed.
+        for (var i = Math.Max(0, startIndex); i < visibleRows.Count; ++i)
+            visibleRows[i].IsAltRow = (i & 1) == 1;
     }
 
-    private static TraceThreadLogViewModel? TraceThreadForTree(TreeView tree)
+    private static TraceThreadLogViewModel? TraceThreadForList(ListView list)
     {
-        if (tree.DataContext is TraceThreadLogViewModel thread)
+        if (list.DataContext is TraceThreadLogViewModel thread)
             return thread;
-        if (tree.Tag is TraceThreadLogViewModel taggedThread)
+        if (list.Tag is TraceThreadLogViewModel taggedThread)
             return taggedThread;
-        return FindAncestor<ContentPresenter>(tree)?.Content as TraceThreadLogViewModel;
+        return FindAncestor<ContentPresenter>(list)?.Content as TraceThreadLogViewModel;
     }
 
-    private List<TreeView> FindTraceLogTrees(TraceThreadLogViewModel thread)
+    private List<ListView> FindTraceLists(TraceThreadLogViewModel thread)
     {
-        var result = new List<TreeView>();
+        var result = new List<ListView>();
         if (TraceThreadTabView is null)
             return result;
         var stack = new Stack<DependencyObject>();
@@ -1447,8 +1623,8 @@ public sealed partial class MainWindow : Window
         while (stack.Count > 0)
         {
             var current = stack.Pop();
-            if (current is TreeView tree && ReferenceEquals(TraceThreadForTree(tree), thread))
-                result.Add(tree);
+            if (current is ListView list && ReferenceEquals(TraceThreadForList(list), thread))
+                result.Add(list);
             var count = VisualTreeHelper.GetChildrenCount(current);
             for (var i = count - 1; i >= 0; --i)
                 stack.Push(VisualTreeHelper.GetChild(current, i));
@@ -1456,40 +1632,40 @@ public sealed partial class MainWindow : Window
         return result;
     }
 
-    // Внутренний ScrollViewer дерева не берёт attached-свойства ScrollViewer.*
-    // с контрола TreeView: горизонтальную прокрутку включаем в рантайме,
+    // Внутренний ScrollViewer списка не берёт attached-свойства ScrollViewer.*
+    // с контрола ListView: горизонтальную прокрутку включаем в рантайме,
     // иначе широкая строка упирается в край без полосы прокрутки.
-    private static void ConfigureTraceLogHorizontalScroll(TreeView tree)
+    private static void ConfigureTraceLogHorizontalScroll(ListView list)
     {
-        if (FindDescendant<ScrollViewer>(tree) is { } scroll)
+        if (FindDescendant<ScrollViewer>(list) is { } scroll)
         {
             // Auto: полоса появляется только когда строка шире вьюпорта.
             scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
             scroll.HorizontalScrollMode = ScrollMode.Enabled;
         }
         // Нижний отступ внутри прокручиваемой области: Padding самого
-        // TreeView в прокручиваемую область не включается, и полоса
+        // ListView в прокручиваемую область не включается, и полоса
         // прокрутки перекрывала нижнюю строку даже в конце списка.
         // Правый запас под вертикальную полосу — не отступ presenter
         // (он добавлял бы диапазон прокрутки), а часть требуемой ширины
-        // строк (TraceTreeRightPadding); обновится в RefreshTraceThreadWidth.
-        if (TraceThreadForTree(tree) is { } thread)
-            thread.RightPaddingWidth = TraceTreeRightPadding(tree);
-        if (FindDescendant<ItemsPresenter>(tree) is { } presenter)
+        // строк (TraceListRightPadding); обновится в RefreshTraceThreadWidth.
+        if (TraceThreadForList(list) is { } thread)
+            thread.RightPaddingWidth = TraceListRightPadding(list);
+        if (FindDescendant<ItemsPresenter>(list) is { } presenter)
             presenter.Margin = new Thickness(0, 0, 0, 20);
         // Контейнеры могли быть реализованы до включения горизонтальной
         // прокрутки (Loaded приходит после первого прохода раскладки):
-        // перемеряем дерево в новой конфигурации.
-        tree.InvalidateMeasure();
+        // перемеряем список в новой конфигурации.
+        list.InvalidateMeasure();
     }
 
-    // Ширина вертикальной полосы дерева по самому ScrollBar: в оверлейном
+    // Ширина вертикальной полосы списка по самому ScrollBar: в оверлейном
     // режиме полоса не уменьшает вьюпорт (разница ширин контрола и вьюпорта
     // равна 0), поэтому меряем элемент напрямую; полосы нет — 0.
-    private static double TraceTreeVerticalBarWidth(TreeView tree)
+    private static double TraceListVerticalBarWidth(ListView list)
     {
         var stack = new Stack<DependencyObject>();
-        stack.Push(tree);
+        stack.Push(list);
         while (stack.Count > 0)
         {
             var current = stack.Pop();
@@ -1509,14 +1685,14 @@ public sealed partial class MainWindow : Window
     // полоса плавает поверх вьюпорта и не уменьшает его: полоса видна, а
     // вьюпорт равен полной ширине контрола. В обычном режиме полоса уже
     // вне вьюпорта, запас не нужен и не должен добавляться к ширине.
-    private static double TraceTreeRightPadding(TreeView tree)
+    private static double TraceListRightPadding(ListView list)
     {
-        var barWidth = TraceTreeVerticalBarWidth(tree);
+        var barWidth = TraceListVerticalBarWidth(list);
         if (barWidth <= 0)
             return 0;
-        var scroll = FindDescendant<ScrollViewer>(tree);
-        return scroll is not null && tree.ActualWidth > 0 &&
-               scroll.ViewportWidth >= tree.ActualWidth - 0.5
+        var scroll = FindDescendant<ScrollViewer>(list);
+        return scroll is not null && list.ActualWidth > 0 &&
+               scroll.ViewportWidth >= list.ActualWidth - 0.5
             ? barWidth
             : 0;
     }
@@ -1524,89 +1700,63 @@ public sealed partial class MainWindow : Window
     // Базовая требуемая ширина поверхности строки: вьюпорт без запаса
     // под вертикальную полосу (запас добавляется один раз — к ширине
     // самой широкой строки в UpdateTraceContentWidth).
-    private static double TraceTreeViewportWidth(TreeView tree)
+    private static double TraceListViewportWidth(ListView list)
     {
-        var viewport = FindDescendant<ScrollViewer>(tree)?.ViewportWidth ?? 0;
+        var viewport = FindDescendant<ScrollViewer>(list)?.ViewportWidth ?? 0;
         if (viewport <= 0)
-            return tree.ActualWidth;
-        return viewport - TraceTreeRightPadding(tree);
+            return list.ActualWidth;
+        return viewport - TraceListRightPadding(list);
     }
 
-    private void RefreshTraceThreadWidth(TreeView tree, TraceThreadLogViewModel thread)
+    private void RefreshTraceThreadWidth(ListView list, TraceThreadLogViewModel thread)
     {
-        var viewport = TraceTreeViewportWidth(tree);
+        var viewport = TraceListViewportWidth(list);
         if (viewport > 0)
             thread.ViewportWidth = viewport;
-        thread.RightPaddingWidth = TraceTreeRightPadding(tree);
+        thread.RightPaddingWidth = TraceListRightPadding(list);
         UpdateTraceContentWidth(thread);
-        if (FindDescendant<ItemsPresenter>(tree) is { } presenter)
+        if (FindDescendant<ItemsPresenter>(list) is { } presenter)
             presenter.Margin = new Thickness(0, 0, 0, 20);
     }
 
     // Ширину содержимого выставляем после загрузки окна и расстановки всех
-    // сепараторов: на Loaded дерево может ещё не иметь финальной ширины,
+    // сепараторов: на Loaded список может ещё не иметь финальной ширины,
     // отложенный проход (Low) выполняется после раскладки.
-    private void EnqueueTraceThreadWidthRefresh(TreeView tree)
+    private void EnqueueTraceThreadWidthRefresh(ListView list)
     {
-        if (!_traceWidthRefreshQueued.Add(tree))
+        if (!_traceWidthRefreshQueued.Add(list))
             return;
         var enqueued = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            _traceWidthRefreshQueued.Remove(tree);
-            if (TraceThreadForTree(tree) is { } liveThread)
+            _traceWidthRefreshQueued.Remove(list);
+            if (TraceThreadForList(list) is { } liveThread)
             {
-                RefreshTraceThreadWidth(tree, liveThread);
+                RefreshTraceThreadWidth(list, liveThread);
                 RefreshTraceLogHeaders();
             }
         });
         if (!enqueued)
-            _traceWidthRefreshQueued.Remove(tree);
+            _traceWidthRefreshQueued.Remove(list);
     }
 
-    // Пересборку дерева из Loaded/DataContextChanged нельзя делать синхронно:
-    // оба события приходят во время прохода раскладки, и замена RootNodes
-    // посреди Measure нативного TreeView возвращает E_FAIL из MeasureOverride
-    // (поймано на ThreadTabHost: this=TraceThreadTabView, 0x80004005).
-    // Откладываем пересборку на Low-приоритет диспетчера — после прохода
-    // раскладки; дублирующиеся события одного дерева схлопываем множеством.
-    private void EnqueueTraceTreeRebuild(TreeView tree, TraceThreadLogViewModel thread)
+    // Видимая проекция уже привязана через ItemsSource: Loaded/DataContextChanged
+    // только настраивают прокрутку и ширины. Тяжёлой пересборки здесь нет —
+    // E_FAIL из старого прохода (замена RootNodes посреди Measure) невозможен.
+    private void TraceList_Loaded(object sender, RoutedEventArgs e)
     {
-        if (!_traceTreeRebuildQueued.Add(tree))
+        if (sender is not ListView list || TraceThreadForList(list) is not { } thread)
             return;
-        var enqueued = DispatcherQueue.TryEnqueue(
-            Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-            () =>
-            {
-                _traceTreeRebuildQueued.Remove(tree);
-                // Презентер/модель могли смениться новым применением трассы,
-                // пока колбэк ждал в очереди: пересобираем только актуальную пару.
-                if (!TraceThreads.Any(candidate => ReferenceEquals(candidate, thread)) ||
-                    !ReferenceEquals(TraceThreadForTree(tree), thread))
-                    return;
-                ConfigureTraceLogHorizontalScroll(tree);
-                RebuildTraceTree(tree, thread);
-                SynchronizeTraceLogSelection(tree);
-                RefreshTraceLogHeaders();
-                EnqueueTraceThreadWidthRefresh(tree);
-            });
-        if (!enqueued)
-            _traceTreeRebuildQueued.Remove(tree);
+        ConfigureTraceLogHorizontalScroll(list);
+        EnsureTraceLogScrollSync(list);
+        EnqueueTraceThreadWidthRefresh(list);
     }
 
-    private void TraceLogTree_Loaded(object sender, RoutedEventArgs e)
+    private void TraceList_SizeChanged(object? sender, SizeChangedEventArgs e)
     {
-        if (sender is not TreeView tree || TraceThreadForTree(tree) is not { } thread)
+        if (sender is not ListView list || TraceThreadForList(list) is not { } thread)
             return;
-        StudioLog.Info($"trace tree loaded thread={thread.ThreadId} rootRows={thread.RootRows.Count} rootNodes={tree.RootNodes.Count}");
-        EnqueueTraceTreeRebuild(tree, thread);
-    }
-
-    private void TraceLogTree_SizeChanged(object? sender, SizeChangedEventArgs e)
-    {
-        if (sender is not TreeView tree || TraceThreadForTree(tree) is not { } thread)
-            return;
-        var viewportWidth = TraceTreeViewportWidth(tree);
-        var rightPadding = TraceTreeRightPadding(tree);
+        var viewportWidth = TraceListViewportWidth(list);
+        var rightPadding = TraceListRightPadding(list);
         if (viewportWidth <= 0 ||
             (Math.Abs(thread.ViewportWidth - viewportWidth) <= 0.5 &&
              Math.Abs(thread.RightPaddingWidth - rightPadding) <= 0.5))
@@ -1617,85 +1767,33 @@ public sealed partial class MainWindow : Window
         // время прохода раскладки, а обновление MinWidth реализованных
         // контейнеров оттуда — мутация раскладки посреди её же прохода.
         // Отложенный пересчёт уже есть: EnqueueTraceThreadWidthRefresh (Low).
-        EnqueueTraceThreadWidthRefresh(tree);
+        EnqueueTraceThreadWidthRefresh(list);
     }
 
-    private void TraceLogTree_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs e)
+    private void TraceList_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs e)
     {
-        if (sender is not TreeView tree || !tree.IsLoaded ||
+        if (sender is not ListView list || !list.IsLoaded ||
             e.NewValue is not TraceThreadLogViewModel thread)
             return;
-        EnqueueTraceTreeRebuild(tree, thread);
+        ConfigureTraceLogHorizontalScroll(list);
+        EnsureTraceLogScrollSync(list);
+        EnqueueTraceThreadWidthRefresh(list);
     }
-
-    private TraceThreadLogViewModel? _pendingTabShowEnsureThread;
 
     private void TraceThreadTabView_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
-        // Деревья потоков постоянны (ThreadTabHost): выбранное дерево уже
-        // в визуальном дереве и загружено — синхронизируем выделение
-        // сразу, без пересборки при возврате на вкладку.
+        // Списки потоков постоянны (ThreadTabHost): выбранный список уже
+        // в визуальном дереве и привязан к видимой проекции — синхронизируем
+        // выделение сразу, без пересборки при возврате на вкладку.
         var thread = GetActiveTraceThread();
-        var tree = thread is not null
-            ? FindTraceLogTrees(thread).FirstOrDefault(candidate => candidate.IsLoaded)
+        var list = thread is not null
+            ? FindTraceLists(thread).FirstOrDefault(candidate => candidate.IsLoaded)
             : null;
-        // Страховка первого показа вкладки: дерево свёрнутого презентера
-        // строится по его Loaded, и эта цепочка может не сработать —
-        // шаблон применяется при показе, когда события проводки уже
-        // прошли. Если у активного потока строки есть, а узлов нет,
-        // строим сейчас (или на ближайшем LayoutUpdated). Уже
-        // построенное дерево не трогаем: прокрут/раскрытие сохраняются.
-        if (thread is not null && thread.RootRows.Count > 0 &&
-            (tree is null || tree.RootNodes.Count == 0))
-        {
-            StudioLog.Info($"trace tab show ensure-built thread={thread.ThreadId} tree={(tree is null ? "missing" : "empty")}");
-            EnsureActiveTraceTreeBuilt(thread, tree);
-        }
-        if (tree is null)
+        if (list is null)
             SetSelectedTraceLogRow(null, null);
         else
-            SynchronizeTraceLogSelection(tree);
+            SynchronizeTraceLogSelection(list);
         ClearTraceSearchMatches();
-    }
-
-    private void EnsureActiveTraceTreeBuilt(TraceThreadLogViewModel thread, TreeView? tree)
-    {
-        tree ??= FindTraceLogTrees(thread).FirstOrDefault();
-        if (tree is not null)
-        {
-            if (tree.RootNodes.Count == 0)
-                EnqueueTraceTreeRebuild(tree, thread);
-            return;
-        }
-        // Шаблон презентера ещё не применён: достроим на ближайшем
-        // проходе раскладки после показа (дерево появится в визуальном
-        // дереве уже к моменту LayoutUpdated).
-        if (!ReferenceEquals(_pendingTabShowEnsureThread, thread))
-        {
-            _pendingTabShowEnsureThread = thread;
-            TraceThreadTabView.LayoutUpdated += TraceThreadTabView_LayoutUpdated;
-        }
-    }
-
-    private void TraceThreadTabView_LayoutUpdated(object? sender, object e)
-    {
-        var thread = _pendingTabShowEnsureThread;
-        if (thread is null || !TraceThreads.Any(candidate => ReferenceEquals(candidate, thread)))
-        {
-            TraceThreadTabView.LayoutUpdated -= TraceThreadTabView_LayoutUpdated;
-            _pendingTabShowEnsureThread = null;
-            return;
-        }
-        var tree = FindTraceLogTrees(thread).FirstOrDefault();
-        if (tree is null)
-            return; // шаблон ещё не применён — следующий проход раскладки
-        TraceThreadTabView.LayoutUpdated -= TraceThreadTabView_LayoutUpdated;
-        _pendingTabShowEnsureThread = null;
-        if (tree.RootNodes.Count == 0 && thread.RootRows.Count > 0)
-        {
-            StudioLog.Info($"trace tab show ensure-built(layout) thread={thread.ThreadId}");
-            EnqueueTraceTreeRebuild(tree, thread);
-        }
     }
 
     private void TraceThreadTabView_TabCloseRequested(
@@ -1713,18 +1811,13 @@ public sealed partial class MainWindow : Window
         var selectedThread = selectedIndex >= 0 && selectedIndex < TraceThreads.Count
             ? TraceThreads[selectedIndex] : null;
 
-        // Invalidate animations and selection before dropping the owner model.
-        // Other tabs keep their own rows, expansion state and selection.
+        // Drop selection before dropping the owner model. Other tabs keep
+        // their own rows, expansion state and selection.
         if (ReferenceEquals(_selectedTraceLogRow?.Owner, thread))
             SetSelectedTraceLogRow(null, null);
-        foreach (var tree in FindTraceLogTrees(thread))
-        {
-            _traceLogTreeVersions[tree] =
-                _traceLogTreeVersions.GetValueOrDefault(tree) + 1;
-            CancelTraceLogAnimation(tree);
-        }
 
         TraceThreads.RemoveAt(index);
+        RemoveTraceThreadData(thread.ThreadId);
         if (TraceThreads.Count == 0)
         {
             SetSelectedTraceLogRow(null, null);
@@ -1744,23 +1837,27 @@ public sealed partial class MainWindow : Window
         UpdateTraceUiState();
     }
 
-    private void SynchronizeTraceLogSelection(TreeView tree)
+    private void SynchronizeTraceLogSelection(ListView list)
     {
-        var row = tree.SelectedNode?.Content as TraceLogRowViewModel;
-        var thread = TraceThreadForTree(tree);
+        var row = list.SelectedItem as TraceLogRowViewModel;
+        var thread = TraceThreadForList(list);
         if (row is not null && (thread is null || !thread.Rows.Contains(row)))
-            row = null; // The native node can outlive a replaced row model.
-        SetSelectedTraceLogRow(tree, row);
+        {
+            // The selected item can outlive a replaced row model.
+            row = null;
+            list.SelectedItem = null;
+        }
+        SetSelectedTraceLogRow(list, row);
     }
 
-    private void SetSelectedTraceLogRow(TreeView? tree, TraceLogRowViewModel? row)
+    private void SetSelectedTraceLogRow(ListView? list, TraceLogRowViewModel? row)
     {
-        if (!ReferenceEquals(_selectedTraceLogTree, tree) ||
+        if (!ReferenceEquals(_selectedTraceList, list) ||
             !ReferenceEquals(_selectedTraceLogRow, row))
         {
             if (_selectedTraceLogRow is not null)
                 _selectedTraceLogRow.HighlightBrush = WindowNode.NoHighlightBrush;
-            _selectedTraceLogTree = tree;
+            _selectedTraceList = list;
             _selectedTraceLogRow = row;
             if (row is not null)
                 row.HighlightBrush = WindowNode.SelectedHighlightBrush;
@@ -1769,5 +1866,5 @@ public sealed partial class MainWindow : Window
     }
 
     private bool HasTraceSnapshot() =>
-        TraceThreads.Any(thread => thread.Rows.Count > 0);
+        TraceThreads.Any(thread => thread.Rows.Count > 0) || _flatTotal > 0;
 }
