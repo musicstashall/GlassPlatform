@@ -1332,7 +1332,6 @@ public sealed partial class MainWindow : Window
         SetTraceAnalysisProgress(80);
         var traces = _threadTraces.ToList();
         var total = Math.Max(1, _traceTotal);
-        var projectionWatch = System.Diagnostics.Stopwatch.StartNew();
         // Проекции потоков независимы (каждая — только своя трасса, без UI),
         // поэтому строятся параллельно на пуле потоков. Результаты складываются
         // по индексу, порядок вкладок совпадает с порядком потоков.
@@ -1476,7 +1475,6 @@ public sealed partial class MainWindow : Window
         // visible projection on the UI thread: the worker already raised Reset
         // while nobody was bound, and collection notifications must originate
         // on the UI thread once the ListView is listening.
-        var visibleWatch = System.Diagnostics.Stopwatch.StartNew();
         foreach (var thread in TraceThreads)
             TraceVisibleRows.Rebuild(thread);
         UpdateTraceUiState();

@@ -1075,7 +1075,6 @@ public sealed partial class MainWindow : Window
             return;
         if (!TraceVisibleRows.TryPlanToggle(thread, row, !row.Node.Expanded, out var plan))
             return;
-        var watch = System.Diagnostics.Stopwatch.StartNew();
         var scroll = FindDescendant<ScrollViewer>(list);
         var verticalBefore = scroll?.VerticalOffset ?? 0;
         var horizontalBefore = scroll?.HorizontalOffset ?? 0;

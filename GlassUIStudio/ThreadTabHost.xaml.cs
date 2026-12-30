@@ -276,12 +276,10 @@ public sealed partial class ThreadTabHost : UserControl
     {
         if (_wiredPresenters.Contains(presenter))
             return;
-        var threadId = (presenter.Content as TraceThreadLogViewModel)?.ThreadId;
         var list = FindDescendant<ListView>(presenter);
         if (list is not null && _wiredLists.Add(list))
         {
             WireList(list);
-            if (list.IsLoaded)
         }
         var headers = FindDescendants<Border>(presenter).Where(border => border.Tag is string).ToList();
         foreach (var border in headers)
@@ -298,7 +296,6 @@ public sealed partial class ThreadTabHost : UserControl
         }
         var attempt = _wireAttempts.GetValueOrDefault(presenter) + 1;
         _wireAttempts[presenter] = attempt;
-        if (attempt <= 3 || attempt == TraceWireMaxAttempts)
         // Невыбранный презентер не получает проход раскладки: повтор не нужен,
         // подключение выполнится при показе (UpdateVisibility).
         if (attempt >= TraceWireMaxAttempts || presenter.Visibility != Visibility.Visible)
