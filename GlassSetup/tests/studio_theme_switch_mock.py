@@ -58,11 +58,23 @@ check("ThemeHeaderCombo" not in MAIN_XAML, "the header combo box is gone")
 check("ThemeHeaderCombo" not in SETTINGS_CS and "ThemeHeaderCombo" not in PROBE_CS,
       "no code still drives the header combo box")
 
-light = re.search(r'<ToggleButton x:Name="ThemeLightToggle".*?</ToggleButton>', MAIN_XAML, re.S)
-dark = re.search(r'<ToggleButton x:Name="ThemeDarkToggle".*?</ToggleButton>', MAIN_XAML, re.S)
+light = re.search(r'<ToggleButton x:Name="ThemeLightToggle"[^>]*/>', MAIN_XAML, re.S)
+dark = re.search(r'<ToggleButton x:Name="ThemeDarkToggle"[^>]*/>', MAIN_XAML, re.S)
 check(light is not None and dark is not None, "the header has two toggle buttons")
-check('Glyph="&#xE706;"' in light.group(0), "the light button shows the sun glyph E706")
-check('Glyph="&#xE708;"' in dark.group(0), "the dark button shows the moon glyph E708")
+check('Content="&#xE706;"' in light.group(0), "the light button shows the sun glyph E706")
+check('Content="&#xE708;"' in dark.group(0), "the dark button shows the moon glyph E708")
+for match, label in ((light, "light"), (dark, "dark")):
+    tag = match.group(0)
+    check('FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"' in tag,
+          f"the {label} glyph uses the icon font with the Windows 10 fallback")
+    check('FontSize="14"' in tag, f"the {label} glyph keeps one size")
+    check("<TextBlock" not in tag,
+          f"the {label} glyph is string content, so the template can colour it")
+segment_style = re.search(r'<Style x:Key="ThemeHeaderToggleStyle".*?</Style>', MAIN_XAML, re.S).group(0)
+check('FontFamily="{TemplateBinding FontFamily}"' in segment_style,
+      "the presenter renders the glyph in the icon font")
+check('FontSize="{TemplateBinding FontSize}"' in segment_style,
+      "the presenter renders the glyph at the button size")
 for match, label in ((light, "light"), (dark, "dark")):
     tag = match.group(0)
     check('Click="ThemeHeaderToggle_Click"' in tag, f"the {label} button reports clicks")
@@ -101,8 +113,10 @@ thumb_radius = re.search(r'CornerRadius="(\d+)"', thumb_tag)
 check(thumb_radius is not None and radius is not None and padding is not None and
       int(thumb_radius.group(1)) == int(radius.group(1)) - int(padding.group(1)),
       "the thumb radius is the border radius minus the padding, so it fits the pill")
-check('Background="{ThemeResource ControlFillColorSecondaryBrush}"' in thumb_tag,
-      "the thumb is a theme brush, not a colour")
+check('Background="{ThemeResource AccentFillColorDefaultBrush}"' in thumb_tag,
+      "the active fill is the accent brush, so it is visible in both themes")
+check('HorizontalAlignment="Stretch"' in thumb_tag and 'VerticalAlignment="Stretch"' in thumb_tag,
+      "the fill covers the whole half instead of shrinking to its content")
 check('Grid.Column="0"' in thumb_tag, "the thumb starts on the light side")
 check("Grid.SetColumn(ThemeHeaderThumb, effective == 2 ? 1 : 0);" in SETTINGS_CS,
       "the thumb moves to the active column")
@@ -114,13 +128,18 @@ for match, label in ((light, "light"), (dark, "dark")):
           f"the {label} button uses the flat segment style")
     for attribute in ("BorderThickness", "BorderBrush", "Background", "Width=", "Height="):
         check(attribute not in tag, f"the {label} button sets no {attribute.rstrip('=')} itself")
-    check('CornerRadius="14"' in tag, f"the {label} button rounds its hover highlight")
+    check('CornerRadius="15"' in tag, f"the {label} button rounds its highlight")
 
 style = re.search(r'<Style x:Key="ThemeHeaderToggleStyle".*?</Style>', MAIN_XAML, re.S)
 check(style is not None, "the flat segment style exists")
 style_text = style.group(0)
 check("<ControlTemplate TargetType=\"ToggleButton\">" in style_text, "the style replaces the template")
-check("<Border" not in style_text, "the template draws no border of its own")
+check("BorderThickness" not in style_text.split("<ControlTemplate")[1].split("</ControlTemplate>")[0],
+      "the template draws no frame of its own")
+check('x:Name="SegmentHover" Background="Transparent" Opacity="0"' in style_text,
+      "the hover layer is transparent until it is needed")
+check(style_text.index('x:Name="SegmentHover"') < style_text.index('x:Name="SegmentIcon"'),
+      "the hover layer sits between the fill and the icon")
 check("Background=\"Transparent\"" in style_text, "the idle segment is fully transparent")
 check('Value="{ThemeResource SubtleFillColorSecondaryBrush}"' in style_text,
       "hover is a subtle fill that keeps the pill readable")
@@ -133,6 +152,29 @@ check('CornerRadius="{TemplateBinding CornerRadius}"' in style_text,
 pair = MAIN_XAML[MAIN_XAML.index('x:Name="ThemeHeaderSwitch"'):MAIN_XAML.index('x:Name="SettingsButton"')]
 check("<StackPanel" not in pair, "the halves are not stacked with a gap")
 check(pair.count("<ColumnDefinition") == 2, "the pair is two columns")
+check(pair.count('<ColumnDefinition Width="*" />') == 2,
+      "the halves are equal stars, so they split the pill evenly")
+check('Width="84"' in switch_tag and 'Height="32"' in switch_tag,
+      "the pill has one size, so the halves never depend on the header width")
+check(84 - 2 * 1 >= 2 * 38, "the pill is wide enough for two halves of at least 38 px")
+check('Height="32"' in switch_tag,
+      "the pill is as tall as the settings button next to it, so both are easy to hit")
+check('HorizontalAlignment="Right"' in switch_tag,
+      "the pill does not stretch with the title bar")
+# The whole segment is the click target, and the icon is centred by the presenter
+# rather than by its own position in the segment.
+check('<Grid x:Name="Segment" Background="Transparent"' in style_text,
+      "the template root is transparent, so the whole segment takes the click")
+segment_tag = re.search(r'<Grid x:Name="Segment".*?>', style_text, re.S).group(0)
+check('HorizontalAlignment="Stretch"' in segment_tag and 'VerticalAlignment="Stretch"' in segment_tag,
+      "the template root fills the button")
+icon_tag = re.search(r'<ContentPresenter x:Name="SegmentIcon".*?/>', style_text, re.S).group(0)
+check('HorizontalAlignment="Stretch"' in icon_tag and
+      'HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"' in icon_tag,
+      "the icon presenter fills the segment and centres its content")
+check('<Setter Property="HorizontalContentAlignment" Value="Center" />' in style_text and
+      '<Setter Property="VerticalContentAlignment" Value="Center" />' in style_text,
+      "the content alignment is centred in the style")
 check('Orientation="Horizontal"' not in pair, "no leftover horizontal stacking")
 check('Grid.Column="1"' in pair, "the dark button sits in the second column")
 

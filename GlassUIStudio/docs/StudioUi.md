@@ -635,13 +635,24 @@ outline is a semicircle at both ends. The pair behaves as one control - pressing
 side only ever lights that side, and pressing the side that is already lit is not
 a way to turn the theme off.
 
-The halves do not paint themselves. A single rounded thumb (`ThemeHeaderThumb`,
-radius = border radius minus the padding) sits behind them and moves to the active
-column, and both buttons use a flat segment style whose template draws no
-background and no border: the idle side therefore blends into the pill, and the
-two halves cannot produce a seam or a notched inner edge the way two rounded
-backgrounds side by side would. The only thing a button paints is its own hover or
-press fill, rounded to the same radius, so the feedback never reaches the rim.
+The pill is 84 x 32 with two equal halves of 41 px, the same height as the
+settings button next to it, so the whole half is a generous click target: the
+template root is a transparent grid that fills the button, and the glyph is
+centred by the content presenter instead of sitting wherever its own box lands.
+
+The halves do not paint a background of their own. A single rounded thumb
+(`ThemeHeaderThumb`, radius = border radius minus the padding, the accent fill)
+sits behind them and moves to the active column, so the active side is one clean
+rounded fill and the idle side blends into the pill - two rounded backgrounds side
+by side would leave a seam on the inner edge. The glyph of the active side is
+drawn in the on-accent colour and the idle one in the secondary text colour; the
+glyphs are string content of the button (not a nested `TextBlock`) so the template
+can colour them, and the icon font is `Segoe Fluent Icons, Segoe MDL2 Assets`.
+
+Hover and press are a separate layer inside the button, above the fill, so the
+feedback is visible on the active side too: subtle secondary on hover, subtle
+tertiary while pressed, both rounded to the segment radius and both disabled for
+the segment that is not the current one.
 
 The pair shows the **effective** theme, not the stored mode, because there are only
 two buttons: mode 0 ("System") is resolved to the current system side through

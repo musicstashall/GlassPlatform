@@ -124,8 +124,11 @@ with the reason. Attach the studio log for every `fail`.
     system theme, where the moon stores System. The pair must never end with both
     sides unlit, and the outline must stay a semicircle at both ends.
     Zoom in on the switch: the inactive half must blend into the pill (no frame, no
-    background of its own), the active half must be one rounded fill with no seam
-    between the halves, and hovering a half must not produce a jagged inner edge.
+    background of its own), the active half must be one accent fill with no seam
+    between the halves, both glyphs must sit in the centre of their halves, and
+    hovering either half - including the active one - must show a clear highlight
+    without a jagged inner edge. Click near the edges of a half, not only on the
+    glyph: the whole half must respond.
 39. Toggle the project-files switch and read the card. Expected: the card says only
     that project files of the extension open with the studio, the switch reads on
     and off, and the result line appears under the card without moving the dialog.

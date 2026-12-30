@@ -23,9 +23,10 @@
             <!-- Сегмент пары ToggleButton в заголовке (тема). Свой шаблон нужен
                  потому, что штатный ToggleButton рисует фон и рамку с обеих
                  сторон: выключенная кнопка не сливалась с обоймой, а на стыке
-                 с включённой давала рваный край. Здесь сама кнопка не рисует
-                 ни фона, ни рамки — только подсветку под указателем и нажатие;
-                 светится отдельный «бегунок» (ThemeHeaderThumb) за кнопками. -->
+                 с включённой давала рваный край. Здесь кнопка не рисует ни фона,
+                 ни рамки — заливку включённой стороны даёт «бегунок» под ней
+                 (ThemeHeaderThumb), а ховер и нажатие — отдельный слой поверх,
+                 поэтому подсветка видна и на активной стороне. -->
             <Style x:Key="ThemeHeaderToggleStyle" TargetType="ToggleButton">
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
@@ -33,55 +34,81 @@
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="MinWidth" Value="0" />
                 <Setter Property="MinHeight" Value="0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="VerticalAlignment" Value="Stretch" />
                 <Setter Property="HorizontalContentAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ToggleButton">
+                            <!-- Вся площадь сегмента — зона клика (Background=Transparent
+                                 у корня), поэтому попадать по нему легко, а иконка
+                                 центрируется презентером, а не своей позицией. -->
                             <Grid x:Name="Segment" Background="Transparent"
+                                  HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                   CornerRadius="{TemplateBinding CornerRadius}">
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">
                                         <VisualState x:Name="Normal">
                                             <VisualState.Setters>
-                                                <Setter Target="Segment.Background" Value="Transparent" />
+                                                <Setter Target="SegmentHover.Opacity" Value="0" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="PointerOver">
                                             <VisualState.Setters>
-                                                <Setter Target="Segment.Background"
+                                                <Setter Target="SegmentHover.Opacity" Value="1" />
+                                                <Setter Target="SegmentHover.Background"
                                                         Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Pressed">
                                             <VisualState.Setters>
-                                                <Setter Target="Segment.Background"
+                                                <Setter Target="SegmentHover.Opacity" Value="1" />
+                                                <Setter Target="SegmentHover.Background"
                                                         Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Disabled">
                                             <VisualState.Setters>
-                                                <Setter Target="Segment.Background" Value="Transparent" />
-                                                <Setter Target="SegmentIcon.Foreground"
-                                                        Value="{ThemeResource TextFillColorDisabledBrush}" />
+                                                <Setter Target="SegmentHover.Opacity" Value="0" />
+                                                <Setter Target="SegmentIcon.Opacity" Value="0.35" />
                                             </VisualState.Setters>
                                         </VisualState>
                                     </VisualStateGroup>
                                     <VisualStateGroup x:Name="CheckStates">
-                                        <VisualState x:Name="Unchecked" />
-                                        <VisualState x:Name="Checked" />
+                                        <VisualState x:Name="Unchecked">
+                                            <VisualState.Setters>
+                                                <Setter Target="SegmentIcon.Foreground"
+                                                        Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Checked">
+                                            <VisualState.Setters>
+                                                <Setter Target="SegmentIcon.Foreground"
+                                                        Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
                                         <VisualState x:Name="Indeterminate" />
                                     </VisualStateGroup>
                                 </VisualStateManager.VisualStateGroups>
-                                <!-- Рамки и фона нет: фон сегмента просвечивает из
-                                     обоймы, поэтому у выключенной стороны нет
-                                     собственного края, а у включённой — стыка. -->
+                                <!-- Ховер/нажатие: слой над «бегунком», поэтому подсветка
+                                     видна и на залитой активной стороне. -->
+                                <Border x:Name="SegmentHover" Background="Transparent" Opacity="0"
+                                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                        CornerRadius="{TemplateBinding CornerRadius}" />
+                                <!-- Глиф — строковый Content, а не вложенный TextBlock:
+                                     только тогда Foreground из CheckStates реально
+                                     красит иконку (у вложенного TextBlock он не
+                                     наследуется). -->
                                 <ContentPresenter x:Name="SegmentIcon"
                                                   Content="{TemplateBinding Content}"
                                                   ContentTemplate="{TemplateBinding ContentTemplate}"
                                                   Foreground="{TemplateBinding Foreground}"
-                                                  HorizontalAlignment="Center"
-                                                  VerticalAlignment="Center" />
+                                                  FontFamily="{TemplateBinding FontFamily}"
+                                                  FontSize="{TemplateBinding FontSize}"
+                                                  HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
                             </Grid>
                         </ControlTemplate>
                     </Setter.Value>
@@ -291,31 +318,37 @@
                          срезает глиф 20px внутри кнопки 32px. -->
                     <TitleBar.RightHeader>
                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <Border x:Name="ThemeHeaderSwitch" Height="30" Padding="1"
-                                    CornerRadius="15" BorderThickness="1"
+                            <!-- Высота 32 — вровень с шестерёнкой настроек рядом,
+                                 ширина 84 даёт половине 41 px: попадать легко.
+                                 Радиус — половина высоты (16), у кнопок и заливки
+                                 на 1 px меньше (паддинг обоймы). -->
+                            <Border x:Name="ThemeHeaderSwitch" Height="32" Width="84" Padding="1"
+                                    CornerRadius="16" BorderThickness="1"
                                     BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
-                                    VerticalAlignment="Center">
+                                    HorizontalAlignment="Right" VerticalAlignment="Center">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="38" />
-                                        <ColumnDefinition Width="38" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <!-- Подсветка действующей стороны: один скруглённый
-                                         прямоугольник, переезжает в колонку темы. Поэтому
-                                         стыков и внутренних краёв у кнопок нет вовсе. -->
+                                    <!-- Заливка действующей стороны: один скруглённый
+                                         прямоугольник, переезжает в колонку темы. Кнопки
+                                         ничего не рисуют, поэтому стыков и внутренних
+                                         краёв нет, а ховер ложится поверх заливки. -->
                                     <Border x:Name="ThemeHeaderThumb" Grid.Column="0"
-                                            CornerRadius="14" Margin="0"
-                                            Background="{ThemeResource ControlFillColorSecondaryBrush}" />
+                                            CornerRadius="15" Margin="0"
+                                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                            Background="{ThemeResource AccentFillColorDefaultBrush}" />
                                     <ToggleButton x:Name="ThemeLightToggle" Grid.Column="0"
                                                   Style="{StaticResource ThemeHeaderToggleStyle}"
-                                                  CornerRadius="14" Click="ThemeHeaderToggle_Click">
-                                        <FontIcon Glyph="&#xE706;" FontSize="14" />
-                                    </ToggleButton>
+                                                  CornerRadius="15" Click="ThemeHeaderToggle_Click"
+                                                  Content="&#xE706;" FontSize="14"
+                                                  FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
                                     <ToggleButton x:Name="ThemeDarkToggle" Grid.Column="1"
                                                   Style="{StaticResource ThemeHeaderToggleStyle}"
-                                                  CornerRadius="14" Click="ThemeHeaderToggle_Click">
-                                        <FontIcon Glyph="&#xE708;" FontSize="14" />
-                                    </ToggleButton>
+                                                  CornerRadius="15" Click="ThemeHeaderToggle_Click"
+                                                  Content="&#xE708;" FontSize="14"
+                                                  FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
                                 </Grid>
                             </Border>
                             <Button x:Name="SettingsButton" Click="Settings_Click" VerticalAlignment="Center"
