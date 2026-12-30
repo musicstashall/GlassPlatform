@@ -228,7 +228,21 @@ public sealed partial class ThreadTabHost : UserControl
                 // показе проводим его здесь (Loaded/LayoutUpdated могут
                 // уже не сработать в нужном порядке).
                 if (i == _selectedIndex && !_wiredPresenters.Contains(presenter))
+                {
+                    // Шаблон свёрнутого презентера применяется на проходе раскладки,
+                    // который иначе идёт после кадра с пустой вкладкой (до ~0.4 с).
+                    // Выбор вкладки — не проход раскладки, поэтому здесь проводим его
+                    // синхронно: список и заголовок будут на первом же кадре.
+                    try
+                    {
+                        presenter.UpdateLayout();
+                    }
+                    catch (Exception ex)
+                    {
+                        StudioLog.Warn("threadtab sync layout failed: " + ex.Message);
+                    }
                     WirePresenterContent(presenter);
+                }
                 // Показ вкладки (смена выбранного презентера): Loaded списка после
                 // повторного показа (выгрузка при Collapsed) может не прийти.
                 // Настройку колонок и прокрутки повторяем один раз на показ.
