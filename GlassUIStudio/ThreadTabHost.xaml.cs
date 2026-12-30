@@ -246,6 +246,9 @@ public sealed partial class ThreadTabHost : UserControl
     // прошёл, и настройка колонок и курсора разделителя не выполнялась до следующего
     // выбора вкладки. Пока что-то не найдено — повторяем на ближайшем проходе раскладки.
     private const int TraceHeaderBorderCount = 3;
+    private const int TraceWireMaxAttempts = 60;
+    private readonly Dictionary<ContentPresenter, int> _wireAttempts = [];
+    private readonly HashSet<ContentPresenter> _wireRetryQueued = [];
 
     private void WirePresenterContent(ContentPresenter presenter)
     {
@@ -269,12 +272,35 @@ public sealed partial class ThreadTabHost : UserControl
         {
             _wiredPresenters.Add(presenter);
             _layoutRetryPresenters.Remove(presenter);
+            _wireAttempts.Remove(presenter);
             StudioLog.Info($"threadtab presenter wired thread={threadId} headers={headers.Count}");
             return;
         }
-        StudioLog.Info($"threadtab presenter pending thread={threadId} list={(list is null ? "no" : "yes")} headers={headers.Count}");
+        var attempt = _wireAttempts.GetValueOrDefault(presenter) + 1;
+        _wireAttempts[presenter] = attempt;
+        if (attempt <= 3 || attempt == TraceWireMaxAttempts)
+            StudioLog.Info($"threadtab presenter pending thread={threadId} attempt={attempt} " +
+                           $"list={(list is null ? "no" : "yes")} headers={headers.Count}");
+        if (attempt >= TraceWireMaxAttempts)
+            return;
         if (_layoutRetryPresenters.Add(presenter))
             presenter.LayoutUpdated += Presenter_LayoutUpdated;
+        ScheduleWireRetry(presenter);
+    }
+
+    // Шаблон свёрнутого-и-потом-показанного презентера может не получить проход
+    // раскладки, и LayoutUpdated не придёт. Повтор — через очередь диспетчера
+    // (Low): к этому моменту раскладка уже прошла. Число попыток ограничено.
+    private void ScheduleWireRetry(ContentPresenter presenter)
+    {
+        if (!_wireRetryQueued.Add(presenter))
+            return;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _wireRetryQueued.Remove(presenter);
+            if (_presenters.Values.Contains(presenter))
+                WirePresenterContent(presenter);
+        });
     }
 
     private void Presenter_LayoutUpdated(object? sender, object e)
