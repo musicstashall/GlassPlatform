@@ -1237,8 +1237,24 @@ public sealed partial class MainWindow : Window
             return;
         var item = FindTreeItemAtPoint(treeView, e);
         var node = item is null ? null : ResolveWindowNode(item);
-        if (node is null || node.Hwnd == IntPtr.Zero || !NativeMethods.IsWindow(node.Hwnd))
+        if (node is null)
             return;
+        var isRoot = ReferenceEquals(node, _treeRoot);
+        if (node.Hwnd == IntPtr.Zero || !NativeMethods.IsWindow(node.Hwnd))
+        {
+            // Офлайн-снимок проекта: HWND нет ни у одного узла, поэтому меню
+            // открывается только на корне — и в нём одно действие, поиск окна.
+            if (!isRoot || _projectManifest is null)
+                return;
+            var findOnly = new MenuFlyout();
+            findOnly.Items.Add(CreateFindWindowMenuItem());
+            if (e.TryGetPosition(treeView, out var findPosition))
+                findOnly.ShowAt(treeView, findPosition);
+            else
+                findOnly.ShowAt(treeView);
+            e.Handled = true;
+            return;
+        }
 
         var flyout = new MenuFlyout();
 
@@ -1273,11 +1289,27 @@ public sealed partial class MainWindow : Window
             StudioLog.Info("tree menu: set rule (not implemented yet)");
         flyout.Items.Add(setRule);
 
+        // Корень проекта: «Найти окно» — то же действие, что у уведомления о
+        // пропавшем окне проекта.
+        if (isRoot && _projectManifest is not null)
+        {
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            flyout.Items.Add(CreateFindWindowMenuItem());
+        }
+
         if (e.TryGetPosition(treeView, out var position))
             flyout.ShowAt(treeView, position);
         else
             flyout.ShowAt(treeView);
         e.Handled = true;
+    }
+
+    // Пункт «Найти окно»: ищет окно цели проекта и возобновляет анализ.
+    private MenuFlyoutItem CreateFindWindowMenuItem()
+    {
+        var item = new MenuFlyoutItem { Text = T("Project_FindWindowAction") };
+        item.Click += (_, _) => FindProjectWindow();
+        return item;
     }
 
     private static TreeViewItem? FindTreeItemAtPoint(TreeView treeView, ContextRequestedEventArgs e)

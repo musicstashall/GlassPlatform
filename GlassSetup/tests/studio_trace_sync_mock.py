@@ -14,7 +14,7 @@ Rules under test
    without loading the view twice.
 3. Selecting a mode in the combo box by the user shows the stored trace of that
    (node, mode), including the empty list for a missing trace.
-4. Notice bars are closable; a dismissed bar stays hidden until its condition
+4. Notice bars are closable; a dismissed notice stays hidden until its condition
    changes and then shows again.
 """
 from __future__ import annotations
@@ -143,40 +143,39 @@ if not state["condition"]:
 check(notice_visible(state["dismissed"], True) is True,
       "the bar shows again after the condition changed")
 
-check('IsClosable="True"' in XAML, "notice bars must be closable")
-check('CloseButtonClick="ArchWarningBar_CloseButtonClick"' in XAML,
-      "arch warning bar needs its close handler")
-check('CloseButtonClick="ProjectNoticeBar_CloseButtonClick"' in XAML,
-      "project notice bar needs its close handler")
+# Notice bars live in the studio-wide notice system (MainWindow.Notices.cs):
+# they are built in code, closable, and dismissed per notice key.
+NOTICES = read("GlassUIStudio/MainWindow.Notices.cs")
+
+check('x:Name="NoticeStripHost"' in XAML, "the pinned notice strip is missing")
+check('x:Name="NoticeMirrorCard"' in XAML, "the notice mirror card is missing")
+check("IsClosable = true," in NOTICES, "notice bars must be closable")
+check("bar.CloseButtonClick += (_, _) => DismissPinnedNotice(notice);" in NOTICES,
+      "a pinned notice must be dismissed through its own bar")
 check("private long _archWarningDismissedHwnd;" in MAIN_XAML_CS,
       "arch warning dismissal must be scoped to a window")
-check("ArchWarningBar_CloseButtonClick(InfoBar sender, object args)" in PROBE,
-      "arch warning close handler is missing")
-check("_archWarningDismissedHwnd = _archMismatchInfo?.Hwnd.ToInt64() ?? 0;" in PROBE,
+check("_archWarningDismissedHwnd = _archMismatchInfo?.Hwnd.ToInt64() ?? 0;" in PROBE or
+      "_archWarningDismissedHwnd = info.Hwnd.ToInt64()" in PROBE,
       "arch warning close handler must remember the window")
 check("_archWarningDismissedHwnd = 0;" in PROBE,
       "arch warning dismissal must reset when the condition clears")
+check("onDismissed: () => _archWarningDismissedHwnd = info.Hwnd.ToInt64()" in PROBE,
+      "the dismissal must be attached to the shown notice")
 
-# Dismissal is addressed to the shown notice, never to the bar as a whole.
-check("private enum ProjectNoticeKind { None, Foreign, Minimized }" in PROJECT_MODE,
-      "project notice kind is missing")
-check("private long _noticeDismissedHwnd;" in PROJECT_MODE and
-      "private bool _minimizedNoticeDismissed;" in PROJECT_MODE,
-      "project notice dismissals must be per kind")
-check("Microsoft.UI.Xaml.Controls.InfoBar sender, object args" in PROJECT_MODE,
-      "project notice close handler is missing")
-check("_minimizedNoticeDismissed = true;" in PROJECT_MODE and
-      "_noticeKind == ProjectNoticeKind.Foreign && _lastTargetRejected is { } rejected" in PROJECT_MODE,
-      "close handler must dismiss the notice it actually shows")
-check("_noticeDismissedHwnd = rejected.Hwnd.ToInt64();" in PROJECT_MODE,
-      "a dismissed foreign notice must be scoped to its hwnd")
-check("if (_noticeDismissedHwnd != 0 && _noticeDismissedHwnd == foreignHwnd)" in PROJECT_MODE,
-      "a dismissed foreign notice must not be re-shown for the same window")
-check("manifest is null || _minimizedNoticeDismissed" in PROJECT_MODE,
+# The named kinds (foreign / minimized) are gone: the minimized condition is the
+# only sticky project notice and it keeps its own flag.
+check("ProjectNoticeKind" not in PROJECT_MODE,
+      "the foreign-target notice kind must be gone")
+check("private bool _minimizedNoticeDismissed;" in PROJECT_MODE,
+      "the minimized notice needs a dismissal flag")
+check("onDismissed: () => _minimizedNoticeDismissed = true" in PROJECT_MODE,
+      "the minimized notice must remember the dismissal")
+check("_minimizedNoticeDismissed = false;" in PROJECT_MODE,
+      "the minimized dismissal must reset when the condition clears")
+check("if (manifest is null || _minimizedNoticeDismissed)" in PROJECT_MODE,
       "a dismissed minimized notice must not be re-shown")
-check("_noticeDismissedHwnd = 0;" in PROJECT_MODE and
-      "_minimizedNoticeDismissed = false;" in PROJECT_MODE,
-      "project notice dismissals must reset")
+check("Project_ForeignTarget" not in PROJECT_MODE,
+      "the foreign-target notice is gone from the project mode")
 
 
 def arch_visible(dismissed_hwnd: int, hwnd: int) -> bool:

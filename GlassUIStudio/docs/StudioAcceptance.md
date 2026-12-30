@@ -142,6 +142,24 @@ with the reason. Attach the studio log for every `fail`.
     between the pairs. Between Save and Apply there must be no hairline at all,
     only the gap.
 
+41. Watch a notice appear. Expected: it slides down over the middle column at that
+    column's width, then moves below the ribbon and stretches to the full window
+    width. Colours follow the category: red for the bitness mismatch and the trace
+    ring overflow, yellow for a minimized target, the record limit and a missing
+    project window, green for a project that just opened or saved. Close a yellow
+    notice in the mirror with its X: it must not appear below the ribbon. A green
+    notice must never appear there, even if the mirror is left alone.
+42. Open a project whose window is closed. Expected: a yellow notice says the window
+    was not found and asks to start the process; its «Find window» button searches
+    again, connects the window when it appears and reports the result. Start the
+    process, then use «Find window» in the context menu of the tree root: same
+    result.
+43. Minimize the project target and reopen the project. Expected: a yellow notice
+    says the analysis is impossible and offers «Restore»; the button restores the
+    window and binds the live tree without reopening the project.
+44. Look at «Collect API trace»: it must read as a pressed toggle while the probe is
+    active and release itself when the capture stops on its own.
+
 ## 8. What this pass does not cover
 
 - The installer and `GlassSetup` integration: out of scope until the studio is

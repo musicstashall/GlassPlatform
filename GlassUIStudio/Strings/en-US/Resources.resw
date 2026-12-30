@@ -29,7 +29,7 @@
   <data name="Settings_FileAssociationRemoved" xml:space="preserve"><value>Done: the association was removed for this user.</value></data>
   <data name="Settings_FileAssociationFailed" xml:space="preserve"><value>Could not change the association:</value></data>
   <data name="Association_FriendlyName" xml:space="preserve"><value>GlassUI Studio project</value></data>
-  <data name="Settings_HotkeyProbe" xml:space="preserve"><value>Probe: advance aim phase</value></data>
+  <data name="Settings_HotkeyProbe" xml:space="preserve"><value>Probe: advance the aim phase</value></data>
   <data name="Settings_HotkeyCaptureHint" xml:space="preserve"><value>Press a key chord (at least one of Ctrl, Alt, Win is required); Esc cancels.</value></data>
   <data name="Settings_HotkeyNone" xml:space="preserve"><value>Not assigned</value></data>
   <data name="Settings_HotkeyBusyHint" xml:space="preserve"><value>The chord is taken by another app: the probe works through the HUD only.</value></data>
@@ -84,17 +84,17 @@
   <data name="Trace_LogUnclosedSession" xml:space="preserve"><value>unclosed session</value></data>
   <data name="Trace_LogCachedDc" xml:space="preserve"><value>DC in uxtheme cache</value></data>
   <data name="ArchWarningTitle" xml:space="preserve"><value>Architecture mismatch — analysis is blocked</value></data>
-  <data name="ArchWarningMessageFormat" xml:space="preserve"><value>Target {0} is {1}, but this Studio is {2}. Only {2} applications can be analyzed; the Probe cursor shows a prohibition sign.</value></data>
-  <data name="Trace_UnsupportedSuffix" xml:space="preserve"><value> · trace only, no IAT patch hook yet</value></data>
+  <data name="ArchWarningMessageFormat" xml:space="preserve"><value>Target {0} has unsupported bitness {1}; choose a target with bitness {2}.</value></data>
+  <data name="Trace_UnsupportedSuffix" xml:space="preserve"><value> · trace only, no IAT hook yet</value></data>
   <data name="Trace_ServiceSuffix" xml:space="preserve"><value> · service call</value></data>
   <data name="Trace_HandledSuffix" xml:space="preserve"><value> · handled by platform</value></data>
   <data name="Trace_NoCallerSuffix" xml:space="preserve"><value> · caller unknown — row cannot be used in a rule</value></data>
   <data name="Status_ReadyFormat" xml:space="preserve"><value>Ready. {0} — hover a window element; click locks it, Esc cancels.</value></data>
-  <data name="Status_HotkeyUnavailable" xml:space="preserve"><value>The global probe hotkey is unavailable: turn on HUD in the ribbon to arm the probe.</value></data>
-  <data name="Status_AimFormat" xml:space="preserve"><value>Aim: click locks the element; {0} — Interact; Esc cancels.</value></data>
-  <data name="Status_InteractFormat" xml:space="preserve"><value>Interact: clicks go to the target; {0} or the HUD grip returns to Aim; Esc cancels.</value></data>
-  <data name="Status_LockedFormat" xml:space="preserve"><value>Locked: {0}; Esc exits Probe.</value></data>
-  <data name="Status_ProbeExited" xml:space="preserve"><value>Probe exited. The tree and patch remain as a snapshot; click a live HWND node to highlight it.</value></data>
+  <data name="Status_HotkeyUnavailable" xml:space="preserve"><value>The global probe hotkey is taken by another app: aiming works through the HUD only.</value></data>
+  <data name="Status_AimFormat" xml:space="preserve"><value>Aim: click locks the element; Esc cancels.</value></data>
+  <data name="Status_InteractFormat" xml:space="preserve"><value>Clicks go to the target; {0} or the HUD grip returns to Aim; Esc cancels.</value></data>
+  <data name="Status_LockedFormat" xml:space="preserve"><value>Locked: {0}; Esc exits the probe.</value></data>
+  <data name="Status_ProbeExited" xml:space="preserve"><value>The probe session is over. The tree remains as a snapshot; click a live HWND node to highlight it.</value></data>
   <data name="Status_ProbeErrorFormat" xml:space="preserve"><value>Probe error: {0}</value></data>
   <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>This HWND no longer exists; the tree is a snapshot of the last target state.</value></data>
   <data name="Tree_Title" xml:space="preserve"><value>Windows</value></data>
@@ -196,10 +196,14 @@
   <data name="Trace_NodeDeleteTrace" xml:space="preserve"><value>Delete this trace</value></data>
   <data name="Trace_NodeDeleteAll" xml:space="preserve"><value>Delete all traces of this node</value></data>
   <data name="Status_OfflineNodeTrace" xml:space="preserve"><value>The window is gone — showing the stored trace.</value></data>
-  <data name="Project_ForeignTargetTitle" xml:space="preserve"><value>Target is outside the project</value></data>
-  <data name="Project_ForeignTargetBody" xml:space="preserve"><value>Project “{0}” targets {1}; capturing {2} is blocked.</value></data>
-  <data name="Project_MinimizedTargetTitle" xml:space="preserve"><value>Target window is minimized</value></data>
-  <data name="Project_MinimizedTargetBody" xml:space="preserve"><value>Project “{0}” target {1} is minimized; showing the saved snapshot. Restore the window, then reopen the project or lock it to go live.</value></data>
+  <data name="Project_MinimizedTargetBody" xml:space="preserve"><value>Target {1} of project “{0}” is minimized; analysis is not possible. Restore the window, or click “Restore” to restore it and connect it to the analysis.</value></data>
+  <data name="Project_RestoreWindowAction" xml:space="preserve"><value>Restore</value></data>
+  <data name="Project_FindWindowAction" xml:space="preserve"><value>Find window</value></data>
+  <data name="Project_TargetMissingTitle" xml:space="preserve"><value>Project window not found</value></data>
+  <data name="Project_TargetMissingBody" xml:space="preserve"><value>Window {0} of project “{1}” was not found. Start the process to resume the analysis, then click “Find window”.</value></data>
+  <data name="Project_TargetMissingStatus" xml:space="preserve"><value>Target window {0} was not found: start the process and search again.</value></data>
+  <data name="Project_TargetConnectedFormat" xml:space="preserve"><value>Target window {0} was found and connected to the analysis.</value></data>
+  <data name="Project_NoProject" xml:space="preserve"><value>No project is open.</value></data>
   <data name="Probe_MinimizedLock" xml:space="preserve"><value>Capture refused: the target window is minimized.</value></data>
   <data name="Project_OpenedFormat" xml:space="preserve"><value>Project “{0}” opened ({1} traces).</value></data>
   <data name="Project_OpenFailed" xml:space="preserve"><value>Project open failed: {0}</value></data>
@@ -214,8 +218,8 @@
   <data name="Trace_StopManual" xml:space="preserve"><value>stopped manually</value></data>
   <data name="Trace_StopLimit" xml:space="preserve"><value>record limit reached</value></data>
   <data name="Trace_StopOverflow" xml:space="preserve"><value>ring overflow: some calls were lost</value></data>
-  <data name="Trace_NoticeOverflowTitle" xml:space="preserve"><value>Trace buffer overflowed</value></data>
-  <data name="Trace_NoticeOverflowBody" xml:space="preserve"><value>Some calls were lost. The probe is stopped; the trace is kept.</value></data>
+  <data name="Trace_NoticeOverflowTitle" xml:space="preserve"><value>Trace ring overflowed</value></data>
+  <data name="Trace_NoticeOverflowBody" xml:space="preserve"><value>The probe is deactivated — start the analysis again.</value></data>
   <data name="Trace_NoticeLimitTitle" xml:space="preserve"><value>Record limit reached</value></data>
   <data name="Trace_NoticeLimitBody" xml:space="preserve"><value>The probe is stopped at the record limit; the trace is kept.</value></data>
   <data name="Trace_StopTargetGone" xml:space="preserve"><value>target process exited</value></data>

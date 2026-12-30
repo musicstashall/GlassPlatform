@@ -110,9 +110,8 @@ public sealed partial class MainWindow : Window
         if (_selected is not null)
             UpdateElementCard(_selected);
         UpdateArchWarning();
-        // Этап 5: жёлтая панель проекта тоже переводится на лету.
-        if (ProjectNoticeBar.IsOpen)
-            OnProbeTargetRejected(_lastTargetRejected);
+        // Уведомления проекта (свёрнутая цель, пропавшее окно) — тоже на лету.
+        RefreshProjectNotices();
         UpdateApiTreeEmptyState();
         UpdateWindowTreeEmptyState();
         UpdateTraceUiState();
@@ -129,6 +128,7 @@ public sealed partial class MainWindow : Window
             StopCaptureAvailabilityMonitoring();
         _probeState = state;
         StudioLog.Info("probe state -> " + state);
+        UpdateTraceButtonState();
         switch (state)
         {
             case ProbeService.ProbeState.Aim:
@@ -355,34 +355,26 @@ public sealed partial class MainWindow : Window
         UpdateArchWarning();
     }
 
+    // Расхождение разрядности — красное уведомление: анализ заблокирован.
+    // Крестик отклоняет его только для этого окна; следующая цель с другой
+    // разрядностью и повторное расхождение после снятия показываются снова.
     private void UpdateArchWarning()
     {
-        if (_archMismatchInfo is null)
+        const string key = "arch-mismatch";
+        var info = _archMismatchInfo;
+        if (info is null)
         {
-            ArchWarningBar.IsOpen = false;
-            ArchWarningBar.Visibility = Visibility.Collapsed;
-            // Условие ушло: следующее расхождение снова показываем.
+            HideNotice(key);
             _archWarningDismissedHwnd = 0;
             return;
         }
-        // Полосу закрыли крестиком именно для этого окна — не возвращаем.
+        // Уведомление закрыли именно для этого окна — не возвращаем.
         if (_archWarningDismissedHwnd != 0 &&
-            _archWarningDismissedHwnd == _archMismatchInfo.Hwnd.ToInt64())
+            _archWarningDismissedHwnd == info.Hwnd.ToInt64())
             return;
-        var info = _archMismatchInfo;
-        ArchWarningBar.Title = T("ArchWarningTitle");
-        ArchWarningBar.Message = F("ArchWarningMessageFormat", info.ExeName, info.ProcessArch, PatchPaths.Arch);
-        ArchWarningBar.Visibility = Visibility.Visible;
-        ArchWarningBar.IsOpen = true;
-    }
-
-    // Крестик полосы: скрываем её для этого окна; следующая цель с другой
-    // разрядностью и повторное расхождение после снятия показываются снова.
-    private void ArchWarningBar_CloseButtonClick(InfoBar sender, object args)
-    {
-        _archWarningDismissedHwnd = _archMismatchInfo?.Hwnd.ToInt64() ?? 0;
-        sender.IsOpen = false;
-        sender.Visibility = Visibility.Collapsed;
-        StudioLog.Info("arch warning dismissed by user");
+        ShowNotice(key, StudioNoticeSeverity.Critical,
+            T("ArchWarningTitle"),
+            F("ArchWarningMessageFormat", info.ExeName, info.ProcessArch, PatchPaths.Arch),
+            onDismissed: () => _archWarningDismissedHwnd = info.Hwnd.ToInt64());
     }
 }

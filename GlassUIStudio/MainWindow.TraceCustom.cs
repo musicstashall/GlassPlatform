@@ -84,6 +84,9 @@ public sealed partial class MainWindow
         if (TraceButton is null)
             return;
         var busy = _traceAnalysisRunning;
+        // Кнопка — тумблер: включена, пока зонд активен (идёт запись в цели
+        // или ещё не завершён разовый сбор).
+        TraceButton.IsChecked = ProbeActiveForButton();
         if (!IsCustomMode)
         {
             TraceButton.Content = T("Btn_Trace");
@@ -103,6 +106,11 @@ public sealed partial class MainWindow
         UpdateTraceViewToggles();
         UpdateCustomStatus();
     }
+
+    // «Зонд активен» для тумблера трассы: идёт запись в цели (ручной режим),
+    // идёт разовый сбор или ещё не завершена активация.
+    private bool ProbeActiveForButton() =>
+        _traceClient.IsCustomActive || _customCapturing || _traceAnalysisRunning;
 
     // Вход кнопки трассы в ручном режиме: активен зонд — деактивация,
     // иначе — активация (с немедленным стартом записи).
@@ -188,7 +196,9 @@ public sealed partial class MainWindow
             _customStopNote = "";
             _customStopRequested = false;
             _customMaxRecords = StudioTraceLimit.Load();
-            HideTraceNotice();
+            // Новая запись снимает уведомления прошлой.
+            HideNotice(TraceOverflowNoticeKey);
+            HideNotice(TraceLimitNoticeKey);
             ResetCustomTraceData();
 
             _customAliveTimer ??= DispatcherQueue.CreateTimer();
@@ -243,9 +253,11 @@ public sealed partial class MainWindow
         _customStopNote = reasonKey;
         // Остановка по переполнению или лимиту — явное уведомление; ручная остановка — без него.
         if (reasonKey == "Trace_StopOverflow")
-            ShowTraceNotice(T("Trace_NoticeOverflowTitle"), T("Trace_NoticeOverflowBody"));
+            ShowNotice(TraceOverflowNoticeKey, StudioNoticeSeverity.Critical,
+                T("Trace_NoticeOverflowTitle"), T("Trace_NoticeOverflowBody"));
         else if (reasonKey == "Trace_StopLimit")
-            ShowTraceNotice(T("Trace_NoticeLimitTitle"), T("Trace_NoticeLimitBody"));
+            ShowNotice(TraceLimitNoticeKey, StudioNoticeSeverity.Caution,
+                T("Trace_NoticeLimitTitle"), T("Trace_NoticeLimitBody"));
         _customAliveTimer?.Stop();
         if (_customCapturing)
             await StopRecordingCoreAsync();
@@ -611,95 +623,10 @@ public sealed partial class MainWindow
         _treeBuiltVersion = -1;
     }
 
-    // Уведомления: popup-карточка поверх окна (NoticePopupHost, ширина 500;
-    // цвета — как уведомления GlassSettings: критично — красная подложка).
-    // Появление — выездом сверху вниз (сдвиг + проявление 260 мс); скрытие —
-    // симметрично вверх с затуханием (180 мс). Повторный показ поверх видимой
-    // карточки только меняет текст. Раскадровки останавливают друг друга,
-    // чтобы быстрые пары событий не оставляли карточку в полусостоянии.
-    private Storyboard? _noticeShowBoard;
-    private Storyboard? _noticeHideBoard;
-    // Начальный сдвиг выезда: карточка ~90 px высотой, запас — за верхний край.
-    private const double NoticeSlideFromY = -112;
-
-    private void ShowTraceNotice(string title, string body)
-    {
-        if (TraceNoticeCard is null || TraceNoticeSlide is null)
-            return;
-        TraceNoticeCard.Background = NoticeBrush("SystemFillColorCriticalBackgroundBrush");
-        TraceNoticeIcon.Glyph = "\uE783";
-        TraceNoticeIcon.Foreground = NoticeBrush("SystemFillColorCriticalBrush");
-        TraceNoticeTitle.Text = title;
-        TraceNoticeBody.Text = body;
-        if (TraceNoticeCard.Visibility == Visibility.Visible)
-            return;
-        _noticeHideBoard?.Stop();
-        TraceNoticeCard.Visibility = Visibility.Visible;
-        _noticeShowBoard?.Stop();
-        var board = new Storyboard();
-        var slide = new DoubleAnimation
-        {
-            From = NoticeSlideFromY,
-            To = 0,
-            Duration = TimeSpan.FromMilliseconds(260),
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
-        };
-        Storyboard.SetTarget(slide, TraceNoticeSlide);
-        Storyboard.SetTargetProperty(slide, "Y");
-        var fade = new DoubleAnimation
-        {
-            From = 0,
-            To = 1,
-            Duration = TimeSpan.FromMilliseconds(260),
-        };
-        Storyboard.SetTarget(fade, TraceNoticeCard);
-        Storyboard.SetTargetProperty(fade, "Opacity");
-        board.Children.Add(slide);
-        board.Children.Add(fade);
-        _noticeShowBoard = board;
-        board.Begin();
-    }
-
-    private void HideTraceNotice()
-    {
-        if (TraceNoticeCard is null || TraceNoticeSlide is null ||
-            TraceNoticeCard.Visibility != Visibility.Visible)
-            return;
-        _noticeShowBoard?.Stop();
-        _noticeHideBoard?.Stop();
-        var board = new Storyboard();
-        var slide = new DoubleAnimation
-        {
-            From = 0,
-            To = NoticeSlideFromY,
-            Duration = TimeSpan.FromMilliseconds(180),
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn },
-        };
-        Storyboard.SetTarget(slide, TraceNoticeSlide);
-        Storyboard.SetTargetProperty(slide, "Y");
-        var fade = new DoubleAnimation
-        {
-            From = 1,
-            To = 0,
-            Duration = TimeSpan.FromMilliseconds(180),
-        };
-        Storyboard.SetTarget(fade, TraceNoticeCard);
-        Storyboard.SetTargetProperty(fade, "Opacity");
-        board.Children.Add(slide);
-        board.Children.Add(fade);
-        _noticeHideBoard = board;
-        board.Completed += (s, e) =>
-        {
-            if (ReferenceEquals(_noticeHideBoard, board))
-                TraceNoticeCard.Visibility = Visibility.Collapsed;
-        };
-        board.Begin();
-    }
-
-    private void TraceNoticeClose_Click(object sender, RoutedEventArgs e) => HideTraceNotice();
-
-    private static Brush? NoticeBrush(string key) =>
-        Application.Current.Resources.TryGetValue(key, out var value) ? value as Brush : null;
+    // Уведомления трассы живут в общей системе (MainWindow.Notices.cs): переполнение
+    // кольца — красное (данные потеряны), лимит записей — жёлтое.
+    private const string TraceOverflowNoticeKey = "trace-overflow";
+    private const string TraceLimitNoticeKey = "trace-limit";
 
     // Контекстное меню плоского списка: то же, что у дерева (копирование ячейки/строки, экспорт).
     private void TraceFlatList_ContextRequested(object sender, ContextRequestedEventArgs e)

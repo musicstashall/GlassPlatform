@@ -25,6 +25,9 @@ public sealed partial class MainWindow
     // (workspace project\ baseline + draft\), not to a free draft.
     private bool _draftViewIsOverlay;
 
+    // Крестик уведомления «окно цели свёрнуто»: не возвращаем до смены состояния.
+    private bool _minimizedNoticeDismissed;
+
     private bool IsProjectTarget(string exe) =>
         _projectManifest is not null &&
         exe.Equals(_projectManifest.TargetExe, StringComparison.OrdinalIgnoreCase);
@@ -115,9 +118,9 @@ public sealed partial class MainWindow
             // Список последних проектов в меню «Открыть».
             StudioRecentProjects.Remember(filePath);
             _projectManifest = bundle.Manifest;
-            _noticeKind = ProjectNoticeKind.None;
-            _noticeDismissedHwnd = 0;
             _minimizedNoticeDismissed = false;
+            HideNotice(MinimizedNoticeKey);
+            HideNotice(TargetMissingNoticeKey);
             _probe.ExeFilter = exe => IsProjectTarget(exe);
             BindProjectDraftView();
             RefreshProjectTitle();
@@ -172,6 +175,16 @@ public sealed partial class MainWindow
             else
                 StudioLog.Info($"project opened: {projectName} ({traceCount} traces), target absent — offline snapshot shown.");
             StatusText.Text = F("Project_OpenedFormat", projectName, traceCount);
+            // Зелёное общее уведомление: проект открыт. Кнопки действия нет,
+            // поэтому в штатном месте оно не закрепляется — только зеркало.
+            ShowNotice("project-opened", StudioNoticeSeverity.Success,
+                title: "", message: F("Project_OpenedFormat", projectName, traceCount));
+            // Окно цели не найдено — жёлтое уведомление с кнопкой «Найти окно»:
+            // анализ возобновится, как только пользователь запустит процесс.
+            if (liveBound || TargetProcessRunning(bundle.Manifest.TargetExe))
+                HideNotice(TargetMissingNoticeKey);
+            else
+                ShowProjectTargetMissingNotice();
         }
         catch (Exception ex)
         {
@@ -180,39 +193,116 @@ public sealed partial class MainWindow
         }
     }
 
-    // Live rebind on open: the lock path without capture side effects.
-    // Builds the live tree of a running target, binds map ids (stored
-    // traces graft, gone-since-save nodes stay offline) and arms capture
-    // monitoring so a fresh trace can be collected right after open.
-    // Never starts a trace; the draft view stays on the project overlay.
-    // Sticky yellow notice while the project target stays minimized: the
-    // tree is a snapshot, not live. Re-asserted wherever the transient
-    // foreign-target notice would otherwise clear the bar.
+    // ── Уведомления проекта ────────────────────────────────────────────────
+
+    // Ключи уведомлений проекта: одно и то же состояние не плодит полосы.
+    private const string MinimizedNoticeKey = "project-minimized";
+    private const string TargetMissingNoticeKey = "project-target-missing";
+
+    // Жёлтое уведомление, пока окно цели проекта свёрнуто: дерево — снимок,
+    // анализ невозможен. Кнопка «Восстановить» разворачивает окно и сразу
+    // подключает живое дерево.
     private void ShowMinimizedTargetNotice()
     {
         var manifest = _projectManifest;
         if (manifest is null || _minimizedNoticeDismissed)
             return;
-        _noticeKind = ProjectNoticeKind.Minimized;
-        ProjectNoticeBar.Title = T("Project_MinimizedTargetTitle");
-        ProjectNoticeBar.Message = F("Project_MinimizedTargetBody",
-            ProjectDisplayName(), manifest.TargetExe);
-        ProjectNoticeBar.Severity = Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning;
-        ProjectNoticeBar.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
-        ProjectNoticeBar.IsOpen = true;
+        ShowNotice(MinimizedNoticeKey, StudioNoticeSeverity.Caution,
+            title: "",
+            message: F("Project_MinimizedTargetBody",
+                ProjectDisplayName(), manifest.TargetExe),
+            actionText: T("Project_RestoreWindowAction"),
+            action: RestoreProjectTargetWindow,
+            onDismissed: () => _minimizedNoticeDismissed = true);
     }
 
     private void HideMinimizedTargetNotice()
     {
-        ProjectNoticeBar.IsOpen = false;
-        ProjectNoticeBar.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
-        // Условие ушло: закрытая крестиком полоса снова доступна.
+        HideNotice(MinimizedNoticeKey);
+        // Условие ушло: закрытое крестиком уведомление снова доступно.
         _minimizedNoticeDismissed = false;
-        _noticeKind = ProjectNoticeKind.None;
+    }
+
+    // «Восстановить»: разворачиваем окно цели и сразу подключаем живое дерево.
+    // Развернуть нечего — показываем уведомление «Найти окно».
+    private async void RestoreProjectTargetWindow()
+    {
+        var manifest = _projectManifest;
+        if (manifest is null)
+            return;
+        var root = FindLiveTargetRoot(manifest.TargetExe);
+        if (root == IntPtr.Zero)
+        {
+            ShowProjectTargetMissingNotice();
+            return;
+        }
+        if (NativeMethods.IsIconic(root))
+            NativeMethods.ShowWindow(root, NativeMethods.SW_RESTORE);
+        await TryBindLiveProjectTargetAsync(manifest);
+    }
+
+    // Жёлтое уведомление «окно проекта не найдено» с кнопкой «Найти окно»:
+    // после загрузки проекта без живого окна анализ возобновляется, как только
+    // пользователь запустит процесс.
+    private void ShowProjectTargetMissingNotice()
+    {
+        var manifest = _projectManifest;
+        if (manifest is null)
+            return;
+        ShowNotice(TargetMissingNoticeKey, StudioNoticeSeverity.Caution,
+            T("Project_TargetMissingTitle"),
+            F("Project_TargetMissingBody", manifest.TargetExe, ProjectDisplayName()),
+            actionText: T("Project_FindWindowAction"),
+            action: FindProjectWindow);
+    }
+
+    // «Найти окно» (уведомление и меню корневого узла дерева): ищем окно цели
+    // среди окон верхнего уровня, разворачиваем свёрнутое и подключаем живое
+    // дерево к анализу; не нашли — строка состояния просит запустить процесс.
+    private async void FindProjectWindow()
+    {
+        var manifest = _projectManifest;
+        if (manifest is null)
+        {
+            StatusText.Text = T("Project_NoProject");
+            return;
+        }
+        var root = FindLiveTargetRoot(manifest.TargetExe);
+        if (root == IntPtr.Zero)
+        {
+            StatusText.Text = F("Project_TargetMissingStatus", manifest.TargetExe);
+            ShowProjectTargetMissingNotice();
+            return;
+        }
+        if (NativeMethods.IsIconic(root))
+            NativeMethods.ShowWindow(root, NativeMethods.SW_RESTORE);
+        var bound = await TryBindLiveProjectTargetAsync(manifest);
+        if (!bound)
+            return;
+        HideNotice(TargetMissingNoticeKey);
+        StatusText.Text = F("Project_TargetConnectedFormat", manifest.TargetExe);
+    }
+
+    // Смена языка: живые уведомления проекта пересобираются из T()/F().
+    private void RefreshProjectNotices()
+    {
+        var manifest = _projectManifest;
+        if (manifest is null)
+            return;
+        var root = FindLiveTargetRoot(manifest.TargetExe);
+        if (root == IntPtr.Zero)
+            ShowProjectTargetMissingNotice();
+        else if (NativeMethods.IsIconic(root))
+            ShowMinimizedTargetNotice();
     }
 
     private bool IsShowingSnapshotTree() => _treeRoot is null || _treeRoot.Hwnd == IntPtr.Zero;
 
+    // Live rebind on open: the lock path without capture side effects.
+    // Builds the live tree of a running target, binds map ids (stored
+    // traces graft, gone-since-save nodes stay offline) and arms capture
+    // monitoring so a fresh trace can be collected right after open.
+    // Never starts a trace; the draft view stays on the project overlay.
     private async Task<bool> TryBindLiveProjectTargetAsync(ProjectManifest manifest)
     {
         var root = FindLiveTargetRoot(manifest.TargetExe);
@@ -331,10 +421,8 @@ public sealed partial class MainWindow
         _draftViewExe = "";
         _draftViewArch = "";
         _draftViewPid = 0;
-        ProjectNoticeBar.IsOpen = false;
-        ProjectNoticeBar.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
-        _noticeKind = ProjectNoticeKind.None;
-        _noticeDismissedHwnd = 0;
+        HideNotice(MinimizedNoticeKey);
+        HideNotice(TargetMissingNoticeKey);
         _minimizedNoticeDismissed = false;
         RefreshProjectTitle();
         WriteProjectSessionInfo();
@@ -387,70 +475,23 @@ public sealed partial class MainWindow
         }
     }
 
-    // Last foreign-exe hover for notice re-localization; null clears it.
-    private WindowElement? _lastTargetRejected;
-
-    // Что сейчас показывает полоса проекта. Крестик отклоняет уведомление
-    // адресно: для конкретной чужой цели (hwnd) или для состояния «цель
-    // свёрнута» — остальные уведомления это не подавляет.
-    private enum ProjectNoticeKind { None, Foreign, Minimized }
-
-    private ProjectNoticeKind _noticeKind;
-    private long _noticeDismissedHwnd;
-    private bool _minimizedNoticeDismissed;
-
-    // Yellow project notice: shown while aiming at a foreign exe in project
-    // mode, hidden as soon as the cursor returns to the target (null event).
+    // Показ снимка вместо живого дерева: единственное состояние проекта,
+    // которое держит уведомление. Отдельного уведомления «цель вне проекта»
+    // нет — такая ситуация в рабочем сценарии не возникает: чужая цель просто
+    // отклоняется курсором запрета и отказом захвата.
     private void OnProbeTargetRejected(WindowElement? info)
     {
-        _lastTargetRejected = info;
+        // Состояние снимка проверяем на уходе курсора с чужой цели: под
+        // курсором ничего не изменилось, а перечисление окон стоит времени.
+        if (info is not null)
+            return;
         var manifest = _projectManifest;
-        if (info is null || manifest is null)
-        {
-            // Чужая цель ушла из-под курсора: отклонение полосы для неё
-            // больше не действует.
-            _noticeDismissedHwnd = 0;
-            // The minimized-target condition outlives aim sessions: keep its
-            // notice instead of clearing the bar while a snapshot is shown.
-            if (manifest is not null && IsShowingSnapshotTree())
-            {
-                var miniRoot = FindLiveTargetRoot(manifest.TargetExe);
-                if (miniRoot != IntPtr.Zero && NativeMethods.IsIconic(miniRoot))
-                {
-                    ShowMinimizedTargetNotice();
-                    return;
-                }
-            }
+        if (manifest is null || !IsShowingSnapshotTree())
+            return;
+        var miniRoot = FindLiveTargetRoot(manifest.TargetExe);
+        if (miniRoot != IntPtr.Zero && NativeMethods.IsIconic(miniRoot))
+            ShowMinimizedTargetNotice();
+        else
             HideMinimizedTargetNotice();
-            return;
-        }
-        // Полосу закрыли крестиком именно для этой чужой цели — не возвращаем.
-        var foreignHwnd = info.Hwnd.ToInt64();
-        if (_noticeDismissedHwnd != 0 && _noticeDismissedHwnd == foreignHwnd)
-            return;
-        _noticeKind = ProjectNoticeKind.Foreign;
-        ProjectNoticeBar.Title = T("Project_ForeignTargetTitle");
-        ProjectNoticeBar.Message = F("Project_ForeignTargetBody",
-            ProjectDisplayName(),
-            manifest.TargetExe,
-            info.ExeName);
-        ProjectNoticeBar.Severity = Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning;
-        ProjectNoticeBar.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
-        ProjectNoticeBar.IsOpen = true;
-    }
-
-    // Крестик полосы проекта: отклоняет только показанное уведомление
-    // (чужую цель — по hwnd, свёрнутую цель — по состоянию).
-    private void ProjectNoticeBar_CloseButtonClick(
-        Microsoft.UI.Xaml.Controls.InfoBar sender, object args)
-    {
-        if (_noticeKind == ProjectNoticeKind.Minimized)
-            _minimizedNoticeDismissed = true;
-        else if (_noticeKind == ProjectNoticeKind.Foreign && _lastTargetRejected is { } rejected)
-            _noticeDismissedHwnd = rejected.Hwnd.ToInt64();
-        _noticeKind = ProjectNoticeKind.None;
-        sender.IsOpen = false;
-        sender.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
-        StudioLog.Info("project notice dismissed by user");
     }
 }

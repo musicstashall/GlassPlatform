@@ -799,6 +799,45 @@ stock `AppBarSeparator` cannot carry the graded heights, so it is not used here.
   the new path at the top of the recent list.
 - **Apply** stays a stub: the patch constructor is not built yet.
 
+## Notifications
+
+Every message the studio reports about an event goes through one system
+(`MainWindow.Notices.cs`), modelled on the GlassSettings notice pair: a floating
+mirror plus a strip in the layout, with a policy deciding which notices may be
+pinned.
+
+Three categories, three colours:
+
+| Category | Colour | Used for |
+| --- | --- | --- |
+| Critical | red | analysis blocked or data lost: bitness mismatch, trace ring overflow |
+| Caution | yellow | needs attention, usually with an action: target window minimized, record limit reached, project window missing |
+| Success | green | informational: project opened, project saved |
+
+Presentation is two-step. A notice appears first in the **mirror**: a card that
+slides down over the middle window column and takes exactly that column's width
+(it follows the splitter). After three seconds it moves to the **regular place**
+below the ribbon, where the bar stretches to the full window width. Closing the
+mirror with X cancels the move: such a notice never reaches the regular place.
+Green notices without an action button follow the GlassSettings rule
+(`IsInformationalMirrorOnly`) and are never pinned at all — they only ever show
+in the mirror.
+
+A notice that needs the user's decision carries one action button, placed to the
+left of the X with its own gap. The current actions are **Restore** (restore the
+minimized project window and bind the live tree) and **Find window** (search the
+target window again and resume the analysis). The same find-window action is in
+the context menu of the tree root, including the offline project snapshot whose
+nodes carry no HWND.
+
+## Trace button
+
+«Collect API trace» is a `ToggleButton`: it is on while the probe is active —
+during a manual capture in the target, during a one-off collection and while the
+activation is still in flight — and off when nothing is being recorded. The
+checked state comes from the probe, not from the last click, so the button also
+turns itself off when a capture stops on its own (ring overflow, record limit).
+
 ## Probe HUD toggle
 
 The ribbon carries a **HUD** toggle left of the platform toggle (a deliberate

@@ -134,7 +134,10 @@ for name in ("CommandOpenRecentButton", "CommandSaveMenuButton"):
     check(tag is not None, f"{name} is a plain narrow button")
     opening = re.search(r'<Button x:Name="' + name + r'"[^>]*>', XAML, re.S).group(0)
     check('Width="22"' in opening, f"{name} takes a narrow split zone")
-    check('Height="32"' in opening, f"{name} matches the ribbon height")
+    # 36, not 32: the labelled half's visible box is the AppBarButton inner border,
+    # inset 6 px top and bottom inside the 48 px bar, so a 32-high half looked
+    # shorter than the button it belongs to.
+    check('Height="36"' in opening, f"{name} matches the labelled half's visible box")
     check('Style="{StaticResource SubtleButtonStyle}"' in opening,
           f"{name} stays a subtle icon button")
     check('<FontIcon Glyph="&#xE70D;" FontSize="9" />' in tag.group(1),
@@ -153,7 +156,7 @@ for name in ("CommandOpenRecentButton", "CommandSaveMenuButton"):
     pair = re.search(
         r'<AppBarElementContainer VerticalContentAlignment="Center">\s*'
         r'<StackPanel Orientation="Horizontal" VerticalAlignment="Center">.*?'
-        r'<Rectangle Width="1" Height="16"[^>]*/>\s*'
+        r'<Rectangle Width="1" Height="18"[^>]*/>\s*'
         r'<Button x:Name="' + name + r'"', XAML, re.S)
     check(pair is not None,
           f"{name} must share the ribbon centre line with its labelled half")
@@ -167,12 +170,14 @@ check(len(dividers) == 3,
 for divider in dividers:
     check('Fill="{ThemeResource DividerStrokeColorDefaultBrush}"' in divider,
           "every ribbon divider uses the shared divider brush")
-inside_pair = [d for d in dividers if 'Height="16"' in d]
-between_pairs = [d for d in dividers if 'Height="32"' in d]
+inside_pair = [d for d in dividers if 'Height="18"' in d]
+between_pairs = [d for d in dividers if 'Height="36"' in d]
 check(len(inside_pair) == 2,
       "the divider inside a pair is half the button height")
 check(len(between_pairs) == 1,
       "the divider between the pairs is exactly the button height")
+check('Height="32"' not in "".join(dividers) and 'Width="22" Height="32"' not in XAML,
+      "the shorter 32 px split geometry is gone")
 check(all('Height="' in d for d in dividers),
       "both divider heights are fixed; nothing stretches over the bar")
 check('<AppBarElementContainer VerticalContentAlignment="Stretch">' not in XAML,

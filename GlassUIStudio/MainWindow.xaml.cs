@@ -412,6 +412,10 @@ public sealed partial class MainWindow : Window
         }
         StudioLog.Info((silent ? "project saved silently: " : "project saved: ") + path);
         StudioRecentProjects.Remember(path);
+        // Зелёное общее уведомление: файл записан. Действия нет — в штатном
+        // месте оно не закрепляется, остаётся зеркало.
+        ShowNotice("project-saved", StudioNoticeSeverity.Success,
+            title: "", message: F("Project_SavedFormat", Path.GetFileName(path)));
         if (silent)
         {
             // Вид уже привязан к этому файлу — переоткрывать нечего.

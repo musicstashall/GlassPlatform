@@ -84,18 +84,18 @@
   <data name="Trace_LogUnclosedSession" xml:space="preserve"><value>сессия не закрыта в снимке</value></data>
   <data name="Trace_LogCachedDc" xml:space="preserve"><value>DC в кэше uxtheme</value></data>
   <data name="ArchWarningTitle" xml:space="preserve"><value>Несовпадение битности — анализ заблокирован</value></data>
-  <data name="ArchWarningMessageFormat" xml:space="preserve"><value>Цель {0} имеет разрядность {1}, а эта студия — {2}. Анализировать можно только {2}-приложения; курсор Probe показывает знак запрета.</value></data>
+  <data name="ArchWarningMessageFormat" xml:space="preserve"><value>Цель {0} имеет неподдерживаемую разрядность {1}, выберите цель с разрядностью {2}.</value></data>
   <data name="Trace_UnsupportedSuffix" xml:space="preserve"><value> · только трасса, IAT-хука пока нет</value></data>
   <data name="Trace_ServiceSuffix" xml:space="preserve"><value> · служебный вызов</value></data>
   <data name="Trace_HandledSuffix" xml:space="preserve"><value> · обработан платформой</value></data>
   <data name="Trace_NoCallerSuffix" xml:space="preserve"><value> · вызыватель не определён — строку нельзя выбрать в правило</value></data>
   <data name="Status_ReadyFormat" xml:space="preserve"><value>Готово. {0} — наведение на элемент окна; щелчок фиксирует, Esc отменяет.</value></data>
-  <data name="Status_HotkeyUnavailable" xml:space="preserve"><value>Глобальная горячая клавиша зонда недоступна: включите HUD в ленте, чтобы включить прицеливание.</value></data>
-  <data name="Status_AimFormat" xml:space="preserve"><value>Наведение: щелчок фиксирует элемент; {0} — «Взаимодействие»; Esc — отмена.</value></data>
-  <data name="Status_InteractFormat" xml:space="preserve"><value>Взаимодействие: клики идут цели; {0} или ручка HUD — обратно в наведение; Esc — отмена.</value></data>
-  <data name="Status_LockedFormat" xml:space="preserve"><value>Зафиксировано: {0}; Esc — выход из Probe.</value></data>
-  <data name="Status_ProbeExited" xml:space="preserve"><value>Probe завершён. Дерево и патч остались как снимок; клик по живому HWND-узлу подсветит его.</value></data>
-  <data name="Status_ProbeErrorFormat" xml:space="preserve"><value>Ошибка Probe: {0}</value></data>
+  <data name="Status_HotkeyUnavailable" xml:space="preserve"><value>Глобальная горячая клавиша зонда занята другим приложением: прицеливание работает только через HUD.</value></data>
+  <data name="Status_AimFormat" xml:space="preserve"><value>Наведение: щелчок фиксирует элемент; Esc — отмена.</value></data>
+  <data name="Status_InteractFormat" xml:space="preserve"><value>Клики уходят цели; {0} или ручка HUD — обратно в наведение; Esc — отмена.</value></data>
+  <data name="Status_LockedFormat" xml:space="preserve"><value>Зафиксировано: {0}; Esc — выход из зонда.</value></data>
+  <data name="Status_ProbeExited" xml:space="preserve"><value>Зонд завершён. Дерево осталось как снимок; клик по живому HWND-узлу подсветит его.</value></data>
+  <data name="Status_ProbeErrorFormat" xml:space="preserve"><value>Ошибка зонда: {0}</value></data>
   <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>Этот HWND больше не существует; дерево — снимок последнего состояния цели.</value></data>
   <data name="Tree_Title" xml:space="preserve"><value>Окна</value></data>
   <data name="Tree_EmptyHintFormat" xml:space="preserve"><value>Дерево пока пусто. С помощью HUB курсора ({0}), наведите на окно и зафиксируйте элемент — здесь появится иерархия окон.</value></data>
@@ -107,8 +107,8 @@
   <data name="PatchState_NotDownloaded" xml:space="preserve"><value>не скачан</value></data>
   <data name="Scope_AllProcesses" xml:space="preserve"><value>все процессы</value></data>
   <data name="Scope_ThisProcess" xml:space="preserve"><value>этот процесс</value></data>
-  <data name="Probe_FaultCreate" xml:space="preserve"><value>не удалось создать окна overlay Probe</value></data>
-  <data name="Probe_FaultThreadFormat" xml:space="preserve"><value>ошибка потока Probe: {0}</value></data>
+  <data name="Probe_FaultCreate" xml:space="preserve"><value>не удалось создать окна оверлея зонда</value></data>
+  <data name="Probe_FaultThreadFormat" xml:space="preserve"><value>ошибка потока зонда: {0}</value></data>
   <data name="Kind_ContainerGeneric" xml:space="preserve"><value>Контейнер (обычный) — GenericContainer</value></data>
   <data name="Role_Control" xml:space="preserve"><value>Control — дочерний контрол</value></data>
   <data name="Btn_StartPlatformFormat" xml:space="preserve">
@@ -196,10 +196,14 @@
   <data name="Trace_NodeDeleteTrace" xml:space="preserve"><value>Удалить эту трассу</value></data>
   <data name="Trace_NodeDeleteAll" xml:space="preserve"><value>Удалить все трассы этого узла</value></data>
   <data name="Status_OfflineNodeTrace" xml:space="preserve"><value>Окно закрыто — показана сохранённая трасса.</value></data>
-  <data name="Project_ForeignTargetTitle" xml:space="preserve"><value>Цель вне проекта</value></data>
-  <data name="Project_ForeignTargetBody" xml:space="preserve"><value>Проект «{0}» нацелен на {1}; захват {2} запрещён.</value></data>
-  <data name="Project_MinimizedTargetTitle" xml:space="preserve"><value>Окно цели свёрнуто</value></data>
-  <data name="Project_MinimizedTargetBody" xml:space="preserve"><value>Окно цели {1} проекта «{0}» свёрнуто; показан сохранённый снимок. Разверните окно, затем переоткройте проект или захватите его, чтобы привязать живое дерево.</value></data>
+  <data name="Project_MinimizedTargetBody" xml:space="preserve"><value>Окно цели {1} проекта «{0}» свёрнуто; анализ невозможен. Разверните окно, либо кликните «Восстановить», чтобы развернуть и подключить окно к анализу.</value></data>
+  <data name="Project_RestoreWindowAction" xml:space="preserve"><value>Восстановить</value></data>
+  <data name="Project_FindWindowAction" xml:space="preserve"><value>Найти окно</value></data>
+  <data name="Project_TargetMissingTitle" xml:space="preserve"><value>Окно проекта не найдено</value></data>
+  <data name="Project_TargetMissingBody" xml:space="preserve"><value>Окно {0} проекта «{1}» не найдено. Запустите процесс, чтобы возобновить анализ, и нажмите «Найти окно».</value></data>
+  <data name="Project_TargetMissingStatus" xml:space="preserve"><value>Окно цели {0} не найдено: запустите процесс и повторите поиск.</value></data>
+  <data name="Project_TargetConnectedFormat" xml:space="preserve"><value>Окно цели {0} найдено и подключено к анализу.</value></data>
+  <data name="Project_NoProject" xml:space="preserve"><value>Проект не открыт.</value></data>
   <data name="Probe_MinimizedLock" xml:space="preserve"><value>Захват отклонён: окно цели свёрнуто.</value></data>
   <data name="Project_OpenedFormat" xml:space="preserve"><value>Проект «{0}» открыт (трасс: {1}).</value></data>
   <data name="Project_OpenFailed" xml:space="preserve"><value>Не удалось открыть проект: {0}</value></data>
@@ -215,7 +219,7 @@
   <data name="Trace_StopLimit" xml:space="preserve"><value>достигнут лимит записей</value></data>
   <data name="Trace_StopOverflow" xml:space="preserve"><value>кольцо переполнено: часть вызовов потеряна</value></data>
   <data name="Trace_NoticeOverflowTitle" xml:space="preserve"><value>Кольцо трассы переполнено</value></data>
-  <data name="Trace_NoticeOverflowBody" xml:space="preserve"><value>Часть вызовов потеряна. Зонд остановлен, трасса сохранена.</value></data>
+  <data name="Trace_NoticeOverflowBody" xml:space="preserve"><value>Зонд деактивирован, приступайте к анализу.</value></data>
   <data name="Trace_NoticeLimitTitle" xml:space="preserve"><value>Достигнут лимит записей</value></data>
   <data name="Trace_NoticeLimitBody" xml:space="preserve"><value>Зонд остановлен на лимите записей, трасса сохранена.</value></data>
   <data name="Trace_StopTargetGone" xml:space="preserve"><value>процесс цели завершился</value></data>

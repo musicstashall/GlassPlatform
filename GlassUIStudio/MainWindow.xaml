@@ -380,10 +380,12 @@
                             <!-- Открыть: сплит-секция. Сама кнопка — диалог, вторая
                                  половина — меню из десяти последних проектов.
                                  Половина сделана узкой кнопкой с мелким шевроном
-                                 (FontSize 9, ширина 22): штатный AppBarButton
-                                 растягивал зону до размера иконки, и шеврон читался
-                                 как вторая галочка — рядом с «Применить» (Accept)
-                                 они выглядели одинаково.
+                                 (FontSize 9, ширина 22, высота 36 — как у видимой
+                                 рамки основной кнопки, иначе пара выглядела ниже):
+                                 штатный AppBarButton растягивал зону до размера
+                                 иконки, и шеврон читался как вторая галочка —
+                                 рядом с «Применить» (Accept) они выглядели
+                                 одинаково.
                                  У AppBarElementContainer по умолчанию
                                  VerticalContentAlignment=Top, и содержимое вставало
                                  к верхнему краю полосы (48): шеврон уезжал на 8 выше
@@ -393,12 +395,12 @@
                             <AppBarElementContainer VerticalContentAlignment="Center">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <!-- Разделитель внутри пары — вдвое ниже кнопок. -->
-                                    <Rectangle Width="1" Height="16" Margin="1,0,1,0"
+                                    <Rectangle Width="1" Height="18" Margin="1,0,1,0"
                                                VerticalAlignment="Center"
                                                Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
                                     <Button x:Name="CommandOpenRecentButton"
                                             Style="{StaticResource SubtleButtonStyle}"
-                                            Width="22" Height="32" Padding="0" MinWidth="0"
+                                            Width="22" Height="36" Padding="0" MinWidth="0"
                                             VerticalAlignment="Center">
                                         <FontIcon Glyph="&#xE70D;" FontSize="9" />
                                         <Button.Flyout>
@@ -408,9 +410,9 @@
                                     </Button>
                                 </StackPanel>
                             </AppBarElementContainer>
-                            <!-- Разделитель между парами — ровно в высоту кнопки (32). -->
+                            <!-- Разделитель между парами — ровно в высоту кнопки (36). -->
                             <AppBarElementContainer VerticalContentAlignment="Center">
-                                <Rectangle Width="1" Height="32" Margin="4,0,4,0"
+                                <Rectangle Width="1" Height="36" Margin="4,0,4,0"
                                            VerticalAlignment="Center"
                                            Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             </AppBarElementContainer>
@@ -420,12 +422,12 @@
                             <AppBarButton x:Name="CommandSaveButton" Icon="Save" Click="CommandBar_Save_Click" />
                             <AppBarElementContainer VerticalContentAlignment="Center">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Rectangle Width="1" Height="16" Margin="1,0,1,0"
+                                    <Rectangle Width="1" Height="18" Margin="1,0,1,0"
                                                VerticalAlignment="Center"
                                                Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
                                     <Button x:Name="CommandSaveMenuButton"
                                             Style="{StaticResource SubtleButtonStyle}"
-                                            Width="22" Height="32" Padding="0" MinWidth="0"
+                                            Width="22" Height="36" Padding="0" MinWidth="0"
                                             VerticalAlignment="Center">
                                         <FontIcon Glyph="&#xE70D;" FontSize="9" />
                                         <Button.Flyout>
@@ -462,17 +464,12 @@
             </Grid>
         </Border>
 
-        <!-- Полосы уведомлений закрываются крестиком: состояние, из которого
-             они выведены (разрядность цели, чужая цель проекта, свёрнутая
-             цель), помнит флаг отклонения — полоса не возвращается до смены
-             состояния, а после неё показывается снова. -->
-        <InfoBar x:Name="ArchWarningBar" Grid.Row="1" Margin="16,8,16,0" IsOpen="False" Visibility="Collapsed"
-                 IsClosable="True" Severity="Warning"
-                 CloseButtonClick="ArchWarningBar_CloseButtonClick" />
-
-        <InfoBar x:Name="ProjectNoticeBar" Grid.Row="1" Margin="16,8,16,0" IsOpen="False" Visibility="Collapsed"
-                 IsClosable="True" Severity="Warning"
-                 CloseButtonClick="ProjectNoticeBar_CloseButtonClick" />
+        <!-- Штатное место уведомлений: полоса под лентой на всю ширину окна.
+             Сюда уведомление попадает из зеркала (см. NoticePopupHost), кроме
+             двух случаев: зеркало закрыли крестиком и уведомление общего
+             характера (зелёное без кнопки действия) — такие не закрепляются.
+             Полосы создаются кодом: MainWindow.Notices.cs. -->
+        <StackPanel x:Name="NoticeStripHost" Grid.Row="1" Spacing="8" />
 
         <Grid x:Name="WorkspaceGrid" Grid.Row="2">
             <Grid.ColumnDefinitions>
@@ -630,7 +627,8 @@
             </Border>
 
             <!-- CENTER: редактор хуков, лог вызовов по потокам -->
-            <Grid x:Name="CenterGrid" Grid.Column="2" Padding="2.5,10,2.5,10">
+            <Grid x:Name="CenterGrid" Grid.Column="2" Padding="2.5,10,2.5,10"
+                  SizeChanged="CenterGrid_SizeChanged">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="1.2*" />
                     <RowDefinition Height="7" />
@@ -897,7 +895,11 @@
                                                    ValueChanged="ActivateWindowDwell_ValueChanged" />
                                     </Grid>
                                     <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="0,2,0,0" />
-                                    <Button x:Name="TraceButton" HorizontalAlignment="Right" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" MinWidth="150" />
+                                    <!-- Тумблер: включён, пока зонд активен. AccentButtonStyle
+                                         сюда не подходит — он объявлен для Button, а не
+                                         для ToggleButton. -->
+                                    <ToggleButton x:Name="TraceButton" HorizontalAlignment="Right"
+                                                  Click="Trace_Click" MinWidth="150" />
                                 </StackPanel>
                                 <StackPanel x:Name="HookBlockedPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" Visibility="Collapsed">
                                     <TextBlock x:Name="HookBlockedText" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="280" />
@@ -1015,35 +1017,45 @@
         </Border>
 
         <!-- Popup уведомлений трассы: парит поверх окна, но живёт в разметке
-             главного окна (выше шторок), по центру сверху, ширина 500. У хоста
+             главного окна (выше шторок), по центру сверху. У хоста
              нет фона, поэтому клики проходят мимо карточки в окно; видна
              карточка только при событии. Появление — выездом сверху вниз
-             (сдвиг + проявление, см. ShowTraceNotice). -->
+             (сдвиг + проявление, см. MainWindow.Notices.cs). -->
         <Grid x:Name="NoticePopupHost" Grid.Row="0" Grid.RowSpan="4" Canvas.ZIndex="103">
-            <Border x:Name="TraceNoticeCard" Visibility="Collapsed"
-                    HorizontalAlignment="Center" VerticalAlignment="Top"
+            <!-- Зеркало уведомления: выпадающая карточка ровно над средней
+                 колонкой окна (ширина и левый край выставляются кодом в
+                 PositionNoticeMirror). Подложка и иконка — по категории:
+                 красная, жёлтая, зелёная. Кнопка действия стоит с отступом от
+                 крестика, у крестика — закрытие зеркала без закрепления. -->
+            <Border x:Name="NoticeMirrorCard" Visibility="Collapsed"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"
                     Margin="0,8,0,0" Width="500"
                     Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
                     BorderBrush="#607A8699" BorderThickness="1"
                     CornerRadius="4" Padding="8,6"
                     Shadow="{StaticResource TraceSearchBarShadow}" Translation="0,0,8">
                 <Border.RenderTransform>
-                    <TranslateTransform x:Name="TraceNoticeSlide" Y="0" />
+                    <TranslateTransform x:Name="NoticeMirrorSlide" Y="0" />
                 </Border.RenderTransform>
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <FontIcon x:Name="TraceNoticeIcon" FontSize="16" VerticalAlignment="Center" />
+                    <FontIcon x:Name="NoticeMirrorIcon" FontSize="16" VerticalAlignment="Center" />
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                        <TextBlock x:Name="TraceNoticeTitle" FontWeight="SemiBold" FontSize="13" TextWrapping="WrapWholeWords" />
-                        <TextBlock x:Name="TraceNoticeBody" FontSize="12" TextWrapping="WrapWholeWords"
+                        <TextBlock x:Name="NoticeMirrorTitle" FontWeight="SemiBold" FontSize="13" TextWrapping="WrapWholeWords" />
+                        <TextBlock x:Name="NoticeMirrorBody" FontSize="12" TextWrapping="WrapWholeWords"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
-                    <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" MinWidth="32" MinHeight="32"
-                            Padding="0" VerticalAlignment="Center" Click="TraceNoticeClose_Click">
+                    <Button x:Name="NoticeMirrorAction" Grid.Column="2" Visibility="Collapsed"
+                            MinWidth="120" VerticalAlignment="Center"
+                            Click="NoticeMirrorAction_Click" />
+                    <Button x:Name="NoticeMirrorClose" Grid.Column="3" Style="{StaticResource SubtleButtonStyle}"
+                            MinWidth="32" MinHeight="32" Padding="0" VerticalAlignment="Center"
+                            Click="NoticeMirrorClose_Click">
                         <FontIcon Glyph="&#xE711;" FontSize="10" />
                     </Button>
                 </Grid>
