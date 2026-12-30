@@ -127,6 +127,8 @@ public sealed partial class MainWindow : Window
                 header.ColumnDefinitions[0].Width = new GridLength(_logNumberWidth);
                 header.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
                 header.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
+                // Заголовок показываем только после проставления подписей и ширин (см. XAML).
+                header.Opacity = 1;
             }
             else if (current is TextBlock { Tag: "LogColNumber" } number)
                 number.Text = T("Log_ColNumber");

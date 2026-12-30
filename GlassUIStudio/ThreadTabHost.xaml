@@ -91,7 +91,9 @@
                                                 <Border Margin="0" CornerRadius="4,4,0,0" Padding="0"
                                                         Background="{ThemeResource SubtleFillColorSecondaryBrush}">
                                                     <!-- Высота заголовка = высоте строки дерева (28). -->
-                                                    <Grid Tag="LogHeaderGrid" Height="28" MinHeight="28"
+                                                    <!-- Скрыт до RefreshTraceLogHeaders: подписи и ширины колонок
+                                                         проставляются кодом после первого показа, без скрытия текст мигал. -->
+                                                    <Grid Tag="LogHeaderGrid" Height="28" MinHeight="28" Opacity="0"
                                                           MinWidth="{x:Bind ContentWidth, Mode=OneWay}">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="44" />
