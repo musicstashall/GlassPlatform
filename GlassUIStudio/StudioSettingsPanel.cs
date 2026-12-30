@@ -69,6 +69,10 @@ public sealed partial class StudioSettingsPanel : UserControl
         ApplySettingsCardHeader(BusyOverlayCard, "Settings_BusyOverlayHeader", "Settings_BusyOverlayDescription");
         BusyOverlaySwitch.OnContent = G("Settings_BusyOverlayModeAcrylic");
         BusyOverlaySwitch.OffContent = G("Settings_BusyOverlayModeDim");
+        ApplySettingsCardHeader(FileAssociationCard, "Settings_FileAssociationHeader",
+            "Settings_FileAssociationDescription");
+        FileAssociationSwitch.OnContent = G("Settings_FileAssociationOn");
+        FileAssociationSwitch.OffContent = G("Settings_FileAssociationOff");
         ApplySettingsCardHeader(HotkeyCard, "Settings_Hotkeys", "Settings_HotkeyProbe");
         HotkeyProbeResetButton.Content = G("Settings_HotkeyReset");
         HotkeyProbeBox.PromptText = G("Settings_HotkeyPrompt");
@@ -130,6 +134,10 @@ public sealed partial class StudioSettingsPanel : UserControl
         _loading = true;
         try
         {
+            // Ассоциация живёт в HKCU и зависит от пути студии: состояние читаем
+            // каждый раз, а не храним рядом с настройками.
+            FileAssociationSwitch.IsOn = StudioFileAssociation.IsRegistered();
+            FileAssociationHint.Visibility = Visibility.Collapsed;
             StudioHotkey.Load(out _hotkeyModifiers, out _hotkeyVk);
             HotkeyProbeBox.SetCombination(_hotkeyModifiers, _hotkeyVk);
             SelectTheme(StudioTheme.Load());
@@ -167,6 +175,47 @@ public sealed partial class StudioSettingsPanel : UserControl
         StudioBackdrop.Save(mode);
         BackdropChanged?.Invoke(mode);
         StudioLog.Info($"settings backdrop changed mode={mode}");
+    }
+
+    // Переключатель ассоциации: пишем/снимаем ключи в HKCU\Software\Classes и
+    // просим проводник перечитать их. Ошибка возвращает переключатель назад и
+    // объясняет причину подсказкой под карточкой.
+    private void FileAssociationSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+            return;
+        if (FileAssociationSwitch.IsOn)
+        {
+            if (!StudioFileAssociation.Register(out var error))
+            {
+                SetFileAssociationSwitch(on: false);
+                ShowFileAssociationHint(G("Settings_FileAssociationFailed") + " " + error);
+                return;
+            }
+            ShowFileAssociationHint(G("Settings_FileAssociationRegistered"));
+            return;
+        }
+        StudioFileAssociation.Unregister();
+        ShowFileAssociationHint(G("Settings_FileAssociationRemoved"));
+    }
+
+    private void SetFileAssociationSwitch(bool on)
+    {
+        _loading = true;
+        try
+        {
+            FileAssociationSwitch.IsOn = on;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void ShowFileAssociationHint(string text)
+    {
+        FileAssociationHint.Text = text;
+        FileAssociationHint.Visibility = Visibility.Visible;
     }
 
     private void BusyOverlaySwitch_Toggled(object sender, RoutedEventArgs e)

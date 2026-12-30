@@ -609,6 +609,32 @@ follows whichever the user changes last.
 - Nothing is reloaded while a capture or a custom recording is running; the
   loader skips those states and the collected trace stays visible.
 
+## Project files association
+
+`.glassproj` files can be associated with the studio per Windows user, without the
+installer and without elevation: the switch lives in the settings dialog under
+**Project files** and writes only `HKCU\Software\Classes`.
+
+- ProgID `GlassPlatform.StudioProject` carries the localized friendly name, the
+  icon and `shell\open\command` = `"<studio exe>" "%1"`; the `.glassproj` key's
+  default value points at that ProgID;
+- the icon is `Assets\glassproj.ico` when the build has it, otherwise the studio
+  executable's own icon, so the association is useful before the project icon
+  exists;
+- after writing or removing the keys the studio calls `SHChangeNotify(
+  SHCNE_ASSOCCHANGED)` so Explorer re-reads the association without a restart;
+- switching it off removes the ProgID only when its command really leads to this
+  copy of the studio, and clears the `.glassproj` value only when it points at
+  that ProgID — a foreign association, or the same studio installed elsewhere, is
+  never touched;
+- the switch reads the real registry state every time the dialog opens, so a moved
+  executable shows as "not associated" instead of lying, and a failed write reverts
+  the switch with the reason underneath the card.
+
+Double-clicking a project therefore lands on the ordinary command-line path: a
+running studio takes the project over (`StudioInstanceRouter`), and a cold start
+opens it in this instance.
+
 ## Ribbon: open and save split sections
 
 Both project buttons in the ribbon are split sections; the left half does the plain

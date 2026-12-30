@@ -53,6 +53,21 @@
                             OffContent=""
                             Toggled="BusyOverlaySwitch_Toggled" />
                     </toolkit:SettingsCard>
+                    <!-- Ассоциация .glassproj: только текущий пользователь (HKCU),
+                         установщик не участвует. -->
+                    <toolkit:SettingsCard x:Name="FileAssociationCard" Header="" Description="">
+                        <ToggleSwitch
+                            x:Name="FileAssociationSwitch"
+                            Style="{StaticResource CompactToggleSwitchStyle}"
+                            OnContent=""
+                            OffContent=""
+                            Toggled="FileAssociationSwitch_Toggled" />
+                    </toolkit:SettingsCard>
+                    <TextBlock
+                        x:Name="FileAssociationHint"
+                        Margin="4,2,0,0"
+                        Visibility="Collapsed"
+                        Style="{StaticResource SecondaryCaptionTextStyle}" />
                 </StackPanel>
                 <Border
                     Grid.Column="1"

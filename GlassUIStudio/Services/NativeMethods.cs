@@ -429,6 +429,14 @@ public static class NativeMethods
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern uint RegisterWindowMessageW(string name);
 
+    // Проводник перечитывает ассоциации после смены .glassproj в HKCU.
+    public const int SHCNE_ASSOCCHANGED = 0x08000000;
+    public const uint SHCNF_IDLIST = 0x0000;
+    public const uint SHCNF_FLUSH = 0x1000;
+
+    [DllImport("shell32.dll")]
+    public static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
+
     // Сабклассинг главного окна: comctl32 держит цепочку сабклассов, поэтому
     // наш обработчик не мешает сабклассам WinUI и других библиотек.
     public delegate IntPtr SubclassProc(

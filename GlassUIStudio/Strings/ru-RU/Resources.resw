@@ -21,6 +21,14 @@
   <data name="Settings_ThemeDark" xml:space="preserve"><value>Тёмная</value></data>
   <data name="Settings_Language" xml:space="preserve"><value>Язык</value></data>
   <data name="Settings_Hotkeys" xml:space="preserve"><value>Горячие клавиши</value></data>
+  <data name="Settings_FileAssociationHeader" xml:space="preserve"><value>Файлы проектов</value></data>
+  <data name="Settings_FileAssociationDescription" xml:space="preserve"><value>Открывать файлы проектов .glassproj этой студией. Выбор действует только для текущего пользователя Windows и снимается этим же переключателем.</value></data>
+  <data name="Settings_FileAssociationOn" xml:space="preserve"><value>Этой студией</value></data>
+  <data name="Settings_FileAssociationOff" xml:space="preserve"><value>Как в Windows</value></data>
+  <data name="Settings_FileAssociationRegistered" xml:space="preserve"><value>Готово: файлы .glassproj открываются в этой студии.</value></data>
+  <data name="Settings_FileAssociationRemoved" xml:space="preserve"><value>Готово: привязка снята для текущего пользователя.</value></data>
+  <data name="Settings_FileAssociationFailed" xml:space="preserve"><value>Не удалось изменить привязку:</value></data>
+  <data name="Association_FriendlyName" xml:space="preserve"><value>Проект GlassUI Studio</value></data>
   <data name="Settings_HotkeyProbe" xml:space="preserve"><value>Зонд: сменить фазу прицеливания</value></data>
   <data name="Settings_HotkeyCaptureHint" xml:space="preserve"><value>Нажмите комбинацию клавиш (нужна хотя бы одна из Ctrl, Alt, Win); Esc — отмена.</value></data>
   <data name="Settings_HotkeyNone" xml:space="preserve"><value>Не назначено</value></data>

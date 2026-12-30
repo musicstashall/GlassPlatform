@@ -21,6 +21,14 @@
   <data name="Settings_ThemeDark" xml:space="preserve"><value>Dark</value></data>
   <data name="Settings_Language" xml:space="preserve"><value>Language</value></data>
   <data name="Settings_Hotkeys" xml:space="preserve"><value>Keyboard shortcuts</value></data>
+  <data name="Settings_FileAssociationHeader" xml:space="preserve"><value>Project files</value></data>
+  <data name="Settings_FileAssociationDescription" xml:space="preserve"><value>Open .glassproj project files with this studio. The choice applies to the current Windows user only and can be switched off here.</value></data>
+  <data name="Settings_FileAssociationOn" xml:space="preserve"><value>This studio</value></data>
+  <data name="Settings_FileAssociationOff" xml:space="preserve"><value>Windows default</value></data>
+  <data name="Settings_FileAssociationRegistered" xml:space="preserve"><value>Done: .glassproj files now open in this studio.</value></data>
+  <data name="Settings_FileAssociationRemoved" xml:space="preserve"><value>Done: the association was removed for this user.</value></data>
+  <data name="Settings_FileAssociationFailed" xml:space="preserve"><value>Could not change the association:</value></data>
+  <data name="Association_FriendlyName" xml:space="preserve"><value>GlassUI Studio project</value></data>
   <data name="Settings_HotkeyProbe" xml:space="preserve"><value>Probe: advance aim phase</value></data>
   <data name="Settings_HotkeyCaptureHint" xml:space="preserve"><value>Press a key chord (at least one of Ctrl, Alt, Win is required); Esc cancels.</value></data>
   <data name="Settings_HotkeyNone" xml:space="preserve"><value>Not assigned</value></data>
