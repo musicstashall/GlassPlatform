@@ -102,7 +102,20 @@ public sealed partial class MainWindow
         var idsByNode = new Dictionary<MapWindow, string>();
         map.ResolveIds(live, idsByNode, new List<TreeSnapshotNode>());
         ApplyMapIds(live, root, idsByNode);
-        return map.ToSnapshot(exe, arch);
+        var built = map.ToSnapshot(exe, arch);
+        // Припаркованные (-32000) прямоугольники свёрнутых окон в файл не пишем:
+        // при чтении они выглядели бы позицией с большими отрицательными значениями.
+        var zeroed = 0;
+        foreach (var entry in built.Nodes)
+        {
+            if (!WindowProbe.IsParkedRect(entry.Left, entry.Top))
+                continue;
+            entry.Left = entry.Top = entry.Right = entry.Bottom = 0;
+            zeroed++;
+        }
+        if (zeroed > 0)
+            StudioLog.Warn($"snapshot: {zeroed} parked rect(s) zeroed before writing tree.json.");
+        return built;
     }
 
     // Checked API checkboxes, mirroring SaveApiTreeSelection (mask over the

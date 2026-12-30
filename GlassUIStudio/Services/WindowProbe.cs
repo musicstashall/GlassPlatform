@@ -524,6 +524,16 @@ public static class WindowProbe
         return NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT) != hwnd;
     }
 
+    // Windows parks minimized windows near (-32000, -32000): every screen
+    // coordinate of the subtree carries that offset. Such rects are real
+    // API results but useless as geometry — never persist or display them
+    // as window position. Real multi-monitor layouts never reach -31000.
+    public static bool IsParkedRect(NativeMethods.RECT rect) =>
+        IsParkedRect(rect.Left, rect.Top);
+
+    public static bool IsParkedRect(int left, int top) =>
+        left <= -31000 && top <= -31000;
+
     public static NativeMethods.RECT WindowRect(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))

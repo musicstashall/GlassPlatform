@@ -157,23 +157,48 @@ public sealed partial class MainWindow
     // card, pill and stored-trace loader keep working without a window.
     // Стиль, прямоугольник и тексты — из сохранённых данных узла (карта),
     // поэтому офлайн-карточка заполнена, как у живого окна.
-    private WindowElement DraftElementForNode(WindowNode node) =>
-        NativeMethods.IsWindow(node.Hwnd)
-            ? WindowProbe.Describe(node.Hwnd)
-            : new WindowElement
+    private WindowElement DraftElementForNode(WindowNode node)
+    {
+        if (!NativeMethods.IsWindow(node.Hwnd))
+            return OfflineDraftElement(node);
+        var live = WindowProbe.Describe(node.Hwnd);
+        // The target was minimized after the tree was built: live geometry
+        // is parked (-32000) junk. Show the stored snapshot rect instead —
+        // same card, last-good position.
+        if (WindowProbe.IsParkedRect(live.Rect) && node.MapId.Length != 0)
+        {
+            var stored = _draftViewMap?.Entries.FirstOrDefault(e => e.Id == node.MapId);
+            if (stored is not null)
             {
-                Hwnd = node.Hwnd,
-                ClassName = node.ClassName,
-                Title = node.Title,
-                ProcessId = _draftViewPid,
-                ExeName = _draftViewExe,
-                ProcessArch = _draftViewArch,
-                IsPopup = node.IsPopup,
-                Style = node.Style,
-                ExStyle = node.ExStyle,
-                Rect = node.Rect,
-                HighlightRect = node.Rect,
-            };
+                var rect = new NativeMethods.RECT
+                {
+                    Left = stored.Left,
+                    Top = stored.Top,
+                    Right = stored.Right,
+                    Bottom = stored.Bottom,
+                };
+                live.Rect = rect;
+                live.HighlightRect = rect;
+                StudioLog.Info($"element card: parked live rect replaced with stored snapshot for {node.MapId}.");
+            }
+        }
+        return live;
+    }
+
+    private WindowElement OfflineDraftElement(WindowNode node) => new()
+    {
+        Hwnd = node.Hwnd,
+        ClassName = node.ClassName,
+        Title = node.Title,
+        ProcessId = _draftViewPid,
+        ExeName = _draftViewExe,
+        ProcessArch = _draftViewArch,
+        IsPopup = node.IsPopup,
+        Style = node.Style,
+        ExStyle = node.ExStyle,
+        Rect = node.Rect,
+        HighlightRect = node.Rect,
+    };
 
     private void OpenNodeTraceFlyout(WindowNode node, FrameworkElement anchor)
     {

@@ -262,6 +262,14 @@ public sealed partial class MainWindow : Window
         // Этап 4: полное дерево — один раз после захвата и в фоне (HWND-вызовы
         // BuildTree не обязаны идти на UI-потоке); при ведении выше — только цепочка.
         var rootOwner = info.RootOwnerHwnd != IntPtr.Zero ? info.RootOwnerHwnd : info.Hwnd;
+        if (NativeMethods.IsIconic(rootOwner))
+        {
+            // Minimized between the lock click and the tree build: its
+            // geometry is parked (-32000) junk, refuse instead of saving it.
+            StudioLog.Warn($"lock refused: target {info.ClassName} minimized during capture.");
+            StatusText.Text = T("Probe_MinimizedLock");
+            return;
+        }
         var selected = info.Hwnd;
         WindowNode? root = null;
         try

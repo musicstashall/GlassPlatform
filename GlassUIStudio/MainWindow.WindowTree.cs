@@ -1350,7 +1350,9 @@ public sealed partial class MainWindow : Window
         else
         {
             _selectedOffline = false;
-            info = WindowProbe.Describe(node.Hwnd);
+            // Через DraftElementForNode: у свёрнутой цели живая геометрия —
+            // припаркованный (-32000) мусор, подменяется сохранённым снимком.
+            info = DraftElementForNode(node);
             StudioLog.Info($"tree node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName} style=0x{info.Style:X8}");
             SelectNodeForEditing(info, node, highlight: true);
             // Этап 3: выбор узла подменяет вид сохранённой трассой (узел, режим).

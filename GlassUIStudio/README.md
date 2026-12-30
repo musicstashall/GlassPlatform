@@ -32,6 +32,11 @@ its patch-authoring UI is not complete: the library/editor commands and the
   depends on window activation. Candidate filtering rejects the desktop shell
   (`Progman`/`WorkerW` ancestors) but never common controls such as
   `SysListView32`/`SysHeader32`, so child windows of a target stay capturable.
+  Minimized (iconic) targets are declined by live binding, probe lock and
+  capture with a notice instead of exposing parked `−32000` rectangles as
+  position. The element card replaces parked live rects with the stored
+  project snapshot, `tree.json` reads zero parked entries, and saves never
+  persist them (warned in the log).
 - **Window tree and inspector** — the tree contains HWND snapshots, not a
   decomposition of non-HWND XAML elements. Hovering shows the ancestor chain;
   locking builds the captured hierarchy. The inspector shows element

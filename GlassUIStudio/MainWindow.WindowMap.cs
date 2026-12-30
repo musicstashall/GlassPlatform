@@ -57,13 +57,17 @@ public sealed partial class MainWindow
         node.Style = entry.Style;
         node.ExStyle = entry.ExStyle;
         node.ControlId = entry.ControlId;
-        node.Rect = new NativeMethods.RECT
-        {
-            Left = entry.Left,
-            Top = entry.Top,
-            Right = entry.Right,
-            Bottom = entry.Bottom,
-        };
+        // Старый мусорный снимок (свёрнутое окно, -32000) позицией не является:
+        // в модель уходит ноль, а не большие отрицательные значения.
+        node.Rect = WindowProbe.IsParkedRect(entry.Left, entry.Top)
+            ? default
+            : new NativeMethods.RECT
+            {
+                Left = entry.Left,
+                Top = entry.Top,
+                Right = entry.Right,
+                Bottom = entry.Bottom,
+            };
         node.VisibilityKind = "missing";
     }
 

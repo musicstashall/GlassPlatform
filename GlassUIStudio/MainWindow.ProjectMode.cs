@@ -157,7 +157,13 @@ public sealed partial class MainWindow
             if (liveBound)
                 StudioLog.Info($"project opened: {projectName} ({traceCount} traces), target live — live tree bound.");
             else if (TargetProcessRunning(bundle.Manifest.TargetExe))
-                StudioLog.Info($"project opened: {projectName} ({traceCount} traces), target running — snapshot shown, lock it to go live.");
+            {
+                var miniRoot = FindLiveTargetRoot(bundle.Manifest.TargetExe);
+                if (miniRoot != IntPtr.Zero && NativeMethods.IsIconic(miniRoot))
+                    StudioLog.Info($"project opened: {projectName} ({traceCount} traces), target minimized — snapshot shown, restore it to go live.");
+                else
+                    StudioLog.Info($"project opened: {projectName} ({traceCount} traces), target running — snapshot shown, lock it to go live.");
+            }
             else
                 StudioLog.Info($"project opened: {projectName} ({traceCount} traces), target absent — offline snapshot shown.");
             StatusText.Text = F("Project_OpenedFormat", projectName, traceCount);
@@ -174,11 +180,42 @@ public sealed partial class MainWindow
     // traces graft, gone-since-save nodes stay offline) and arms capture
     // monitoring so a fresh trace can be collected right after open.
     // Never starts a trace; the draft view stays on the project overlay.
+    // Sticky yellow notice while the project target stays minimized: the
+    // tree is a snapshot, not live. Re-asserted wherever the transient
+    // foreign-target notice would otherwise clear the bar.
+    private void ShowMinimizedTargetNotice()
+    {
+        var manifest = _projectManifest;
+        if (manifest is null)
+            return;
+        ProjectNoticeBar.Title = T("Project_MinimizedTargetTitle");
+        ProjectNoticeBar.Message = F("Project_MinimizedTargetBody",
+            ProjectDisplayName(), manifest.TargetExe);
+        ProjectNoticeBar.Severity = Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning;
+        ProjectNoticeBar.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+        ProjectNoticeBar.IsOpen = true;
+    }
+
+    private void HideMinimizedTargetNotice()
+    {
+        ProjectNoticeBar.IsOpen = false;
+        ProjectNoticeBar.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+    }
+
+    private bool IsShowingSnapshotTree() => _treeRoot is null || _treeRoot.Hwnd == IntPtr.Zero;
+
     private async Task<bool> TryBindLiveProjectTargetAsync(ProjectManifest manifest)
     {
         var root = FindLiveTargetRoot(manifest.TargetExe);
         if (root == IntPtr.Zero)
             return false;
+        if (NativeMethods.IsIconic(root))
+        {
+            StudioLog.Info("project live bind declined: target is minimized.");
+            ShowMinimizedTargetNotice();
+            return false;
+        }
+        HideMinimizedTargetNotice();
         WindowElement info;
         try
         {
@@ -224,10 +261,16 @@ public sealed partial class MainWindow
 
     // First visible top-level window of the target exe in z-order (what the
     // user sees). Unowned mains preferred; owned popups only as fallback.
-    // Bitness must match the manifest, same guard as the aim hit-test.
+    // Minimized (iconic) windows still pass IsWindowVisible but report
+    // parked (-32000) geometry, so non-iconic candidates win every tier;
+    // an iconic-only match is returned for the caller to decline with
+    // a notice (snapshot instead of junk). Bitness must match the manifest,
+    // same guard as the aim hit-test.
     private static IntPtr FindLiveTargetRoot(string targetExe)
     {
-        var fallback = IntPtr.Zero;
+        var iconicMain = IntPtr.Zero;
+        var owned = IntPtr.Zero;
+        var iconicOwned = IntPtr.Zero;
         var found = IntPtr.Zero;
         NativeMethods.EnumWindows((hwnd, _) =>
         {
@@ -240,19 +283,28 @@ public sealed partial class MainWindow
                 return true;
             if (!WindowProbe.MatchesStudioArch(hwnd))
                 return true;
-            if (NativeMethods.GetWindow(hwnd, NativeMethods.GW_OWNER) != IntPtr.Zero)
+            var isOwned = NativeMethods.GetWindow(hwnd, NativeMethods.GW_OWNER) != IntPtr.Zero;
+            var isIconic = NativeMethods.IsIconic(hwnd);
+            if (!isOwned && !isIconic)
             {
-                if (fallback == IntPtr.Zero)
-                    fallback = hwnd;
-                return true;
+                found = hwnd;
+                return false;
             }
-            found = hwnd;
-            return false;
+            if (!isOwned && iconicMain == IntPtr.Zero)
+                iconicMain = hwnd;
+            else if (isOwned && !isIconic && owned == IntPtr.Zero)
+                owned = hwnd;
+            else if (isOwned && isIconic && iconicOwned == IntPtr.Zero)
+                iconicOwned = hwnd;
+            return true;
         }, IntPtr.Zero);
-        var root = found != IntPtr.Zero ? found : fallback;
+        var root = found != IntPtr.Zero ? found
+            : iconicMain != IntPtr.Zero ? iconicMain
+            : owned != IntPtr.Zero ? owned : iconicOwned;
         if (root != IntPtr.Zero)
             StudioLog.Info($"project live target: exe={targetExe} hwnd=0x{root.ToInt64():X} " +
-                $"class={WindowProbe.ClassNameOf(root)}");
+                $"class={WindowProbe.ClassNameOf(root)}" +
+                (NativeMethods.IsIconic(root) ? " (minimized)" : ""));
         return root;
     }
 
@@ -334,8 +386,18 @@ public sealed partial class MainWindow
         var manifest = _projectManifest;
         if (info is null || manifest is null)
         {
-            ProjectNoticeBar.IsOpen = false;
-            ProjectNoticeBar.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+            // The minimized-target condition outlives aim sessions: keep its
+            // notice instead of clearing the bar while a snapshot is shown.
+            if (manifest is not null && IsShowingSnapshotTree())
+            {
+                var miniRoot = FindLiveTargetRoot(manifest.TargetExe);
+                if (miniRoot != IntPtr.Zero && NativeMethods.IsIconic(miniRoot))
+                {
+                    ShowMinimizedTargetNotice();
+                    return;
+                }
+            }
+            HideMinimizedTargetNotice();
             return;
         }
         ProjectNoticeBar.Title = T("Project_ForeignTargetTitle");
