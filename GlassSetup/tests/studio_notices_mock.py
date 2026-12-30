@@ -85,7 +85,9 @@ class Mirror:
     The strip is not a slot: `pinned` only says the notice has its own bar, and
     bars are never replaced. The mirror shows one card at a time, in arrival
     order; the card's time is NoticeMirrorDwellMs, and it only advances when
-    something waits behind it.
+    something waits behind it. A notice is shown in one place at a time: it is
+    announced by the card first, and only when the card is gone does it get its
+    bar in the regular place.
     """
 
     def __init__(self) -> None:
@@ -93,15 +95,19 @@ class Mirror:
         self.current: Notice | None = None
 
     def show(self, notice: Notice) -> None:
-        """ShowNotice: the bar comes first, the mirror queues the card."""
+        """ShowNotice: the card announces the notice, the bar waits its turn."""
         if notice.dismissed:
             return
-        if not mirror_only(notice):
-            notice.pinned = True
         if notice not in self.queue:
             self.queue.append(notice)
         if self.current is None:
             self.next()
+
+    def retire(self, notice: Notice) -> None:
+        """The card is gone: only now does the notice get its bar."""
+        if not notice.dismissed and not mirror_only(notice):
+            notice.pinned = True
+        notice.in_mirror = False
 
     def next(self) -> None:
         while self.queue:
@@ -117,7 +123,7 @@ class Mirror:
         """The card's time is up: the next one in the queue replaces it."""
         if self.current is None or not self.queue:
             return
-        self.current.in_mirror = False
+        self.retire(self.current)
         self.current = None
         self.next()
 
@@ -125,7 +131,7 @@ class Mirror:
         """First user activity in the window: the card leaves, the queue moves."""
         if self.current is None:
             return
-        self.current.in_mirror = False
+        self.retire(self.current)
         self.current = None
         self.next()
 
@@ -155,7 +161,8 @@ mirror = Mirror()
 red = Notice("critical")
 mirror.show(red)
 check(red.in_mirror, "the card announces the notice over the middle column")
-check(red.pinned, "the bar in the regular place appears at once")
+check(not red.pinned,
+      "the mirror and the regular place must never show the same notice at once")
 check(not mirror_only(red), "a red notice is never mirror-only")
 
 green = Notice("success")
@@ -163,20 +170,20 @@ mirror.show(green)
 check(green in mirror.queue and green.in_mirror is False,
       "a second notice waits for its card")
 check(not green.pinned, "a green notice without an action is mirror-only and is never pinned")
-check(red.pinned, "the regular place accumulates: the first bar is still there")
+check(not red.pinned, "the announced notice still has no bar while its card is up")
 mirror.dwell()
 check(green.in_mirror and red.in_mirror is False,
       "the card's time is up: the next notice in the queue takes the mirror")
-check(red.pinned, "the replaced card keeps its bar in the regular place")
+check(red.pinned, "the bar appears when the card is gone, and the strip accumulates")
 mirror.activity()
 check(green.in_mirror is False and not green.pinned,
       "activity removes the card; a green notice is not pinned")
 
 green_action = Notice("success", "Find window")
 mirror.show(green_action)
-check(green_action.pinned and green_action.in_mirror,
-      "a green notice with an action has a bar and still announces itself")
-check(red.pinned and green_action.pinned, "the regular place keeps every notice")
+check(not green_action.pinned and green_action.in_mirror,
+      "a green notice with an action announces itself first and gets its bar later")
+check(red.pinned, "the regular place keeps every notice that was already announced")
 check(not mirror.queue and green_action.in_mirror,
       "with nothing waiting the card stays until activity")
 mirror.dwell()
@@ -191,8 +198,8 @@ check(red.pinned is False and mirror.current is None,
 
 action_notice = Notice("caution", "Restore")
 mirror.show(action_notice)
-check(action_notice.in_mirror and action_notice.pinned,
-      "the mirror announces the notice that already has its bar")
+check(action_notice.in_mirror and not action_notice.pinned,
+      "the card comes first; the bar with the same action comes after it")
 mirror.activity()
 check(not action_notice.in_mirror and action_notice.pinned and not action_notice.dismissed,
       "the mirror's action button takes the card away, not the notice")
@@ -225,13 +232,27 @@ check("private void ScheduleMirrorAdvance()" in NOTICES and
       "the remaining time of the current card decides when the queue moves")
 check("if (_mirrorQueue.Count > 0)\n                ScheduleMirrorAdvance();" in NOTICES,
       "an empty queue must not move the card: it waits for the user")
-check("HideNoticeMirror(animate: !instant, onHidden: ShowNextMirrorNotice);" in NOTICES,
+check("HideNoticeMirror(animate: !instant, onHidden: () => RetireMirrorCard(key));" in NOTICES and
+      "ShowNextMirrorNotice();" in NOTICES.split("private void RetireMirrorCard")[1],
       "the next card comes in after the previous one has slid out")
 check('private static bool IsMirrorOnlyNotice(StudioNotice notice) =>' in NOTICES and
       'notice.Severity == StudioNoticeSeverity.Success && notice.Action is null;' in NOTICES,
       "the mirror-only rule must follow the GlassSettings policy")
-check("if (!IsMirrorOnlyNotice(notice))\n            PinNotice(notice);" in NOTICES,
-      "the bar appears at once; only a green notice without an action has none")
+show_body = NOTICES.split("private void ShowNotice(")[1].split("private void HideNotice(")[0]
+check("PinNotice(notice);" not in show_body,
+      "a notice must not get its bar while the mirror is still announcing it")
+check("if (!IsMirrorOnlyNotice(notice))\n            PinNotice(notice);" not in NOTICES,
+      "the strip must not be filled the moment a notice appears")
+check("HideNoticeMirror(animate: !instant, onHidden: () => RetireMirrorCard(key));" in NOTICES,
+      "the bar comes exactly when the card has gone")
+check("private void RetireMirrorCard(string key)" in NOTICES and
+      "PinNoticeIfAnnounced(notice);" in NOTICES.split("private void RetireMirrorCard")[1],
+      "a retired card pins its notice in the regular place")
+check("private void PinNoticeIfAnnounced(StudioNotice notice)" in NOTICES and
+      "string.Equals(_mirrorClosingKey, notice.Key, StringComparison.Ordinal) ||" in NOTICES,
+      "the close animation counts as still announced, so the two never overlap")
+check("if (_mirrorClosingKey is { } closing)" in NOTICES,
+      "a card whose exit was interrupted must still reach the strip")
 check("notice.Bar = bar;" in NOTICES and "NoticeStripPanel.Children.Add(bar);" in NOTICES and
       "Children.Clear" not in NOTICES,
       "the regular place accumulates every notice and never replaces one")
@@ -319,7 +340,7 @@ check("notice.Dismissed = true;" in NOTICES and "notice.OnDismissed?.Invoke();" 
       "the mirror X must dismiss the notice for its condition")
 check("private void HideNoticeMirror(bool animate = true, Action? onHidden = null)" in NOTICES and
       "AdvanceMirror(instant: true);" in NOTICES and
-      "HideNoticeMirror(animate: !instant, onHidden: ShowNextMirrorNotice);" in NOTICES,
+      "HideNoticeMirror(animate: !instant, onHidden: () => RetireMirrorCard(key));" in NOTICES,
       "the X hides the card at once, while activity animates it out before the next one")
 check("To = NoticeSlideToY," in NOTICES and "NoticeSlideToY = NoticeSlideFromY" in NOTICES,
       "the mirror leaves upwards, behind the same edge it came from")

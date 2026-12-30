@@ -190,17 +190,20 @@ with the reason. Attach the studio log for every `fail`.
     present the global chord as ready to press; it must not mention another studio.
     Switch the HUD on: the line becomes the usual ready hint with the chord.
 49. Show a yellow notice with an action («Restore» or «Find window») and press the
-    button while its condition still holds (the window is still gone). Pressed in
-    the mirror: the card leaves and the queue moves on, while the bar below the
-    ribbon keeps the same button. Pressed in that bar: the bar stays with its
+    button while its condition still holds (the window is still gone). No notice
+    may ever be visible in the mirror and below the ribbon at the same time: the
+    card comes first, and the bar with the same button appears when the card is
+    gone. Pressed in the mirror: the card leaves and the queue moves on, while the
+    bar below the ribbon keeps the same button. Pressed in that bar: the bar stays with its
     button for another try. In both cases the notice disappears only when the
     window is bound, the project is closed, or its X is pressed.
 50. Save a project and open another one. Expected: a green card confirms each
     action at the middle column's width, and its bar (if it has one) is below the
     ribbon. When a state notice appears in the same moment (the target window is
-    missing or minimized), that notice already has its own bar below the ribbon,
-    button included; the green card is shown first and the next card takes over
-    after three seconds, not instantly. Saving followed by the automatic reopen
+    missing or minimized), that notice is announced by its card and gets its bar
+    below the ribbon, button included, only after that card is gone; the green
+    card is shown first and the next card takes over after three seconds, not
+    instantly. Saving followed by the automatic reopen
     must confirm once («project saved»), not twice.
 
 ## 8. What this pass does not cover

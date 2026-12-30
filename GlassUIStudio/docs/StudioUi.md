@@ -814,10 +814,16 @@ Three categories, three colours:
 | Caution | yellow | needs attention, usually with an action: target window minimized, record limit reached, project window missing |
 | Success | green | informational: project opened, project saved |
 
+A notice is shown in one place at a time, never in both at once: the card
+announces it, and the bar appears only when the card is gone — closed by the
+user's activity, by its X, by its action button or by its time running out. That
+way the same message is never duplicated in two places on the same screen, and
+the strip still ends up holding everything that was announced.
+
 The two places have different jobs. The **regular place** below the ribbon is
-permanent: every notice gets its own bar there the moment it appears, the bars
-accumulate in arrival order and stretch to the full window width, and nothing is
-ever replaced by a newer notice. The strip keeps the workspace top offset (the
+permanent: every announced notice gets its own bar there, the bars accumulate in
+arrival order and stretch to the full window width, and nothing is ever replaced
+by a newer notice. The strip keeps the workspace top offset (the
 same 10 px the column cards start with) and adds no side margins, so the bar is
 separated from the ribbon divider by the same gap that separates it from the cards
 below — a bar glued to the divider looked shifted upwards. Three bars fit; the
@@ -833,11 +839,15 @@ that column's width (it follows the splitter) and leaves upwards behind the edge
 came from. A card lives `NoticeMirrorDwellMs` (three seconds) and is replaced by
 the next one in the queue only when something waits behind it — with nothing
 waiting it stays until the user acts, so a queue never moves by itself for no
-reason. The card closes on the first activity in the window (a press, the wheel or
+reason. The notice's bar is added the moment its card is retired, in the same
+event; while the card slides out it already counts as gone, so an interrupted
+exit animation cannot swallow the bar. The card closes on the first activity in
+the window (a press, the wheel or
 a key), and the queue then advances; hovering is not activity, and presses inside
 the card itself are work with the notice, not a reason to close it. The X closes
-the card at once, without the slide-up, and removes the notice entirely — bar
-included; that notice does not come back until its condition changes. Green
+the card at once, without the slide-up, and removes the notice entirely — its
+bar too, if it already had one; that notice does not come back until its
+condition changes. Green
 notices without an action button follow the GlassSettings rule
 (`IsInformationalMirrorOnly`) and never get a bar at all: they only ever pass
 through the mirror, and the X or the activity simply removes them. A save does not
