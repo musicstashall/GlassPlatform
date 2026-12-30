@@ -243,6 +243,23 @@ check("return IntPtr.Zero;" in owner_body,
 check("StudioHudChannel.ClearOwner(_studioHwnd);" in owner_body.split("return new IntPtr(1);")[0],
       "the record is cleared only on a confirmed release")
 
+# A studio whose HUD was off has nothing to report: "HUD turned off: another
+# studio switched it on" would describe a switch that never happened here.
+before_had_hud = owner_body.split("if (hadHud)")[0]
+after_clear = owner_body.split("StudioHudChannel.ClearOwner(_studioHwnd);")[-1]
+check("Hud_TakenOverFormat" not in before_had_hud and "Hud_TakenOverFormat" not in after_clear,
+      "the takeover line belongs only to a studio that actually had the HUD on")
+check('F("Hud_TakenOverFormat", requesterPid)' in owner_body.split("if (hadHud)")[1],
+      "the studio that had the HUD on reports the takeover")
+check("return new HudClaim(true, 0, HudReleaseOutcome.NoOwner, false);" in CHANNEL,
+      "a studio that already owns the record must not report a takeover of itself")
+unchecked_body = WINDOW.split("private void HudToggle_Unchecked")[1].split("private void ClaimHudOwnership")[0]
+check('T("Hud_OffStatus")' in unchecked_body,
+      "switching the HUD off reports the plain state, not a foreign owner")
+claim_body = WINDOW.split("private void ClaimHudOwnership()")[1]
+check('T("Hud_OnStatus")' in claim_body and 'F("Hud_TookOverFormat", claim.HeldByPid)' in claim_body,
+      "switching the HUD on reports either the plain state or the takeover")
+
 check("public readonly record struct HudClaim(" in CHANNEL,
       "the claim must report whether it acquired the HUD")
 check("public enum HudReleaseOutcome" in CHANNEL, "the release must report its outcome")
@@ -298,7 +315,7 @@ for language in ("en-US", "ru-RU"):
     resw = read(f"GlassUIStudio/Strings/{language}/Resources.resw")
     for key in ("Hud_TakenOverFormat", "Hud_TakenOverUnknown", "Hud_TookOverFormat",
                 "Hud_HeldByFormat", "Hud_ReleaseFailed", "Hud_OwnerNotSaved",
-                "Settings_HotkeyHudHint"):
+                "Hud_OnStatus", "Hud_OffStatus", "Settings_HotkeyHudHint"):
         check(f'name="{key}"' in resw, f"{language} is missing {key}")
 
 check("release message" in DOCS, "the release message must be documented")

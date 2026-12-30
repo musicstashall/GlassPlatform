@@ -451,6 +451,8 @@ public sealed class PatchSessionClient : IDisposable
     // Вызывается только с рабочего потока читателя.
     private Dictionary<long, string>? _liveModuleNames;
     private long _liveModuleNamesAt;
+    // Переиспользуемый буфер чтения кольца живым читателем (см. ReadTraceEntries).
+    private byte[] _traceReadBuffer = Array.Empty<byte>();
 
     public IReadOnlyList<TraceRawEntry> ResolveLiveCallers(IReadOnlyList<TraceRawEntry> entries)
     {
@@ -484,18 +486,39 @@ public sealed class PatchSessionClient : IDisposable
 
     public IReadOnlyList<TraceRawEntry> ReadTraceEntries(long firstSeq, int count)
     {
-        if (count <= 0 || _view == IntPtr.Zero)
+        if (count <= 0 || _view == IntPtr.Zero || firstSeq < 0)
             return Array.Empty<TraceRawEntry>();
+        count = (int)Math.Min(count, TraceCapacity);
+        // Слоты кольца идут подряд, поэтому нужный диапазон — не больше двух
+        // смежных кусков: от слота firstSeq до конца кольца и с его начала.
+        // Копируем куски целиком, а не по записи: копия на каждую запись
+        // (624 байта) отнимала у читателя больше времени, чем он имеет между
+        // опросами, а не успевший читатель и есть причина переполнения —
+        // кольцо вмещает 16 384 записи, и всё, что записано сверх этого между
+        // двумя чтениями, теряется.
+        var slot = (int)(firstSeq % TraceCapacity);
+        // Буфер копии живёт между чтениями: два с половиной мегабайта на
+        // батч из 4096 записей попадали бы в LOH на каждом опросе, а читатель
+        // и так работает в своём потоке (ResolveLiveCallers уже объявлен
+        // однопоточным). Растёт только если батч стал больше.
+        var needed = count * TraceEntrySize;
+        if (_traceReadBuffer.Length < needed)
+            _traceReadBuffer = new byte[needed];
+        var buffer = _traceReadBuffer;
+        var copied = 0;
+        while (copied < count)
+        {
+            var chunk = Math.Min(count - copied, TraceCapacity - slot);
+            Marshal.Copy(
+                IntPtr.Add(_view, OffTrace + slot * TraceEntrySize),
+                buffer, copied * TraceEntrySize, chunk * TraceEntrySize);
+            copied += chunk;
+            slot = 0;
+        }
         var result = new List<TraceRawEntry>(count);
-        var buffer = new byte[TraceEntrySize];
         for (var k = 0; k < count; k++)
         {
-            var seq = firstSeq + k;
-            if (seq < 0)
-                continue;
-            var slot = (int)(seq % TraceCapacity);
-            Marshal.Copy(IntPtr.Add(_view, OffTrace + slot * TraceEntrySize), buffer, 0, TraceEntrySize);
-            var entry = DecodeTraceEntry(buffer, 0);
+            var entry = DecodeTraceEntry(buffer, k * TraceEntrySize);
             if (entry is not null)
                 result.Add(entry);
         }

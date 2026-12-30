@@ -157,10 +157,13 @@ check("_ => InfoBarSeverity.Success," in NOTICES,
       "green notices map to the success bar")
 
 # --- 3. Mirror geometry and the full-width strip ------------------------------
-check('x:Name="NoticeStripHost" Grid.Row="1" Spacing="8"' in XAML,
+check('x:Name="NoticeStripHost" Grid.Row="1"' in XAML and 'Spacing="8"' in XAML,
       "the pinned strip sits under the ribbon")
-check("NoticeStripHost" in XAML and 'Margin=' not in XAML.split('x:Name="NoticeStripHost"')[1].split('/>')[0],
-      "the pinned strip must span the whole window width, without side margins")
+strip = XAML.split('x:Name="NoticeStripHost"')[1].split('/>')[0]
+check('Margin="0,10,0,0"' in strip,
+      "the pinned strip keeps the workspace top offset and no side margins")
+check('Margin="0,10,0,0"' in strip and "WorkspaceGrid" in XAML,
+      "the strip's top offset matches the column cards' top margin, so the bar is not glued to the ribbon")
 check('x:Name="CenterGrid"' in XAML and 'SizeChanged="CenterGrid_SizeChanged"' in XAML,
       "the middle column must report its width to the mirror")
 check("var width = CenterGrid.ActualWidth;" in NOTICES,
@@ -238,8 +241,13 @@ check("Project_MinimizedTargetTitle" not in RU and "Project_MinimizedTargetTitle
 check("Project_ForeignTargetTitle" not in RU and "Project_ForeignTargetBody" not in RU,
       "the impossible foreign-target notice is gone")
 check(RU["Trace_NoticeOverflowTitle"] == "Кольцо трассы переполнено" and
-      RU["Trace_NoticeOverflowBody"] == "Зонд деактивирован, приступайте к анализу.",
-      "the ring overflow notice must say the probe is deactivated")
+      RU["Trace_NoticeOverflowBody"].startswith("Зонд деактивирован, приступайте к анализу.") and
+      "{0}" in RU["Trace_NoticeOverflowBody"],
+      "the ring overflow notice must say the probe is deactivated and how many records were lost")
+check('F("Trace_NoticeOverflowBody", _customLostRecords.ToString("N0", CultureInfo.CurrentCulture))' in TRACE_CUSTOM,
+      "the overflow notice must report the number of lost records")
+check("_customLostRecords += batch.GapCount;" in TRACE_CUSTOM,
+      "the reader's gap count must be accumulated for the notice")
 check("HUD" in RU["Status_HotkeyUnavailable"] and "занята" in RU["Status_HotkeyUnavailable"],
       "the hotkey message must describe the busy chord, not a disabled HUD")
 check("Взаимодействие" not in RU["Status_AimFormat"],
@@ -255,5 +263,30 @@ for key in ("Project_TargetMissingTitle", "Project_TargetMissingBody",
             "Project_TargetMissingStatus", "Project_TargetConnectedFormat",
             "Project_NoProject"):
     check(key in EN and key in RU, f"{key} is missing from the strings")
+
+# --- 8. Ring capacity versus the record limit --------------------------------
+SESSION = read("GlassUIStudio/Services/PatchSessionClient.cs")
+READER = read("GlassUIStudio/Services/TraceRingReader.cs")
+CAPACITY = 16384
+
+
+def lost_in_burst(written_between_reads: int, capacity: int = CAPACITY) -> int:
+    """Entries the ring overwrote before the reader copied them."""
+    return max(0, written_between_reads - capacity)
+
+
+check(lost_in_burst(CAPACITY) == 0 and lost_in_burst(CAPACITY + 1) == 1,
+      "a burst that fits the ring loses nothing")
+check(lost_in_burst(40_000) == 40_000 - CAPACITY,
+      "a burst above the ring size loses exactly the difference")
+check("internal const int TraceCapacity = 16384;" in SESSION,
+      "the shared ring is a 16 384-slot live buffer")
+check("private const int TraceRingPollMs = 15;" in READER,
+      "the reader must poll fast enough for the ring not to wrap between reads")
+check("while (copied < count)" in SESSION and
+      "buffer, copied * TraceEntrySize, chunk * TraceEntrySize);" in SESSION,
+      "the live reader copies the ring in contiguous chunks, not one 624-byte copy per entry")
+check("TraceCapacity" not in TRACE_CUSTOM and "_customMaxRecords" in TRACE_CUSTOM,
+      "the record limit is the studio's stop threshold, not the ring size")
 
 print(f"studio_notices_mock: {checks} checks passed")

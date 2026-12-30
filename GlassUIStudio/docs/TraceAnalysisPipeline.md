@@ -108,6 +108,34 @@ truncated and `PatchSessionClient` logs
 `session trace ring overflow`; an unmatched closer in that case must not be
 interpreted as a native or managed session-pairing failure.
 
+### 3a. Live reader of a manual capture
+
+A manual capture does not wait for the stop: `TraceRingReader` drains the same
+16384-slot ring while the target writes into it, and the studio keeps the records
+in its own list. The ring is a hand-over buffer between the target and the
+studio, not storage, so the two numbers are different things: the ring holds
+16384 entries at a time, while the "Trace" setting (up to 999 900 records) is the
+threshold at which the studio stops the capture. Selecting 300 000 records
+therefore does not enlarge the ring — it only says how many records the session
+collects.
+
+The reader keeps up or the ring wraps. Native recording never waits for a reader:
+an entry that is overwritten before it was copied is gone. The reader therefore
+copies the needed range in at most two contiguous `Marshal.Copy` calls (the slots
+are contiguous, so a range is one run up to the end of the ring plus one run from
+its start) instead of a 624-byte copy per entry, and polls every 15 ms when there
+is nothing to read while pumping without a pause when it has fallen behind.
+
+If the reader is still more than 16384 entries behind, the oldest records have
+been overwritten. The reported gap is not the record limit: it is the number of
+entries the ring wrapped past the reader, and it is accumulated into
+`_customLostRecords` for the notice, which states how many records were lost. The
+capture then stops the same way a manual stop does — the probe is deactivated,
+the collected trace stays — because a trace with an invisible hole is worse than
+a stopped one. A capture that stops long before the configured threshold has not
+hit the limit: it lost the race against the writer, and the notice now says so
+with the numbers.
+
 There is no automatic snapshot JSON export on the capture path. The
 user-invoked "Export to file" item in the trace list context menu opens
 a save dialog and writes the current analyzed trace as JSON through

@@ -116,7 +116,9 @@ public static class StudioHudChannel
             if (owner.Pid == Environment.ProcessId && owner.Hwnd == mine)
             {
                 // Мы и так владелец: ничего не спрашиваем и не перезаписываем.
-                return new HudClaim(true, Environment.ProcessId, HudReleaseOutcome.NoOwner, false);
+                // HeldByPid здесь 0: захвата не было, и строка состояния не
+                // должна сообщать «забран у другой студии» про самих себя.
+                return new HudClaim(true, 0, HudReleaseOutcome.NoOwner, false);
             }
             if (IsLive(owner))
             {

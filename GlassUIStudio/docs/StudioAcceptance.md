@@ -159,6 +159,18 @@ with the reason. Attach the studio log for every `fail`.
     window and binds the live tree without reopening the project.
 44. Look at «Collect API trace»: it must read as a pressed toggle while the probe is
     active and release itself when the capture stops on its own.
+45. Wait for a notice to be pinned below the ribbon. Expected: the bar keeps the
+    same gap above (towards the ribbon divider) as below (towards the column
+    cards), no side margins, and its text and icon sit centred in the bar.
+46. Collect a manual trace with the record limit well above what is reached.
+    Expected: the capture continues until the limit or a manual stop; if the
+    target's call stream outruns the reader, the red notice names the number of
+    records the ring wrapped past the reader, and it must never be confused with
+    the limit notice.
+47. Switch the HUD on and off. Expected: the status line reports the HUD on and the
+    HUD off respectively; start a second studio with its HUD off and switch the HUD
+    on there — the first studio reports the takeover with the other pid, while a
+    studio whose HUD was already off says nothing about a takeover.
 
 ## 8. What this pass does not cover
 

@@ -25,7 +25,17 @@ public sealed class TraceRingReader
 
     public event Action<TraceRingBatch>? BatchReady;
 
-    public TraceRingReader(PatchSessionClient session, int pollMs = 50, int maxBatch = 4096)
+    // Пауза между опросами, когда читать нечего. Кольцо вмещает 16 384
+    // записи и писателя не ждёт: всё, что цель запишет за паузу, должно
+    // поместиться в кольцо. Пятьдесят миллисекунд — это 16 384 записи за
+    // 327 000 записей в секунду, и плотный поток вызовов (перерисовка
+    // тяжёлого окна) их превышал: кольцо оборачивалось под читателем, и
+    // запись останавливалась «переполнением». Опрос раз в 15 мс поднимает
+    // этот порог до ~1 000 000 записей в секунду, оставаясь для цели
+    // незаметным: чтение — два счётчика в общей секции.
+    private const int TraceRingPollMs = 15;
+
+    public TraceRingReader(PatchSessionClient session, int pollMs = TraceRingPollMs, int maxBatch = 4096)
     {
         _session = session;
         _pollMs = Math.Max(10, pollMs);

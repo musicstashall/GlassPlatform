@@ -184,6 +184,8 @@
   <data name="Hud_OwnerNotSaved" xml:space="preserve"><value>HUD не включён: не удалось сохранить владельца в настройках.</value></data>
   <data name="Hud_TookOverFormat" xml:space="preserve"><value>HUD включён: забран у другой студии (pid {0}).</value></data>
   <data name="Hud_TakenOverUnknown" xml:space="preserve"><value>HUD отключён: другая студия включила его у себя.</value></data>
+  <data name="Hud_OnStatus" xml:space="preserve"><value>HUD включён.</value></data>
+  <data name="Hud_OffStatus" xml:space="preserve"><value>HUD выключен.</value></data>
   <data name="Trace_PatchConstructorHint" xml:space="preserve"><value>Для создания патча перейдите к элементу окна и в его меню выберите «Задать правило».</value></data>
   <data name="TreeMenu_Redraw" xml:space="preserve"><value>Перерисовать</value></data>
   <data name="TreeMenu_Hide" xml:space="preserve"><value>Скрыть</value></data>
@@ -219,7 +221,7 @@
   <data name="Trace_StopLimit" xml:space="preserve"><value>достигнут лимит записей</value></data>
   <data name="Trace_StopOverflow" xml:space="preserve"><value>кольцо переполнено: часть вызовов потеряна</value></data>
   <data name="Trace_NoticeOverflowTitle" xml:space="preserve"><value>Кольцо трассы переполнено</value></data>
-  <data name="Trace_NoticeOverflowBody" xml:space="preserve"><value>Зонд деактивирован, приступайте к анализу.</value></data>
+  <data name="Trace_NoticeOverflowBody" xml:space="preserve"><value>Зонд деактивирован, приступайте к анализу. Потеряно записей: {0} — поток вызовов превысил скорость чтения кольца.</value></data>
   <data name="Trace_NoticeLimitTitle" xml:space="preserve"><value>Достигнут лимит записей</value></data>
   <data name="Trace_NoticeLimitBody" xml:space="preserve"><value>Зонд остановлен на лимите записей, трасса сохранена.</value></data>
   <data name="Trace_StopTargetGone" xml:space="preserve"><value>процесс цели завершился</value></data>

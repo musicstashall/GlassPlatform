@@ -810,15 +810,19 @@ Three categories, three colours:
 
 | Category | Colour | Used for |
 | --- | --- | --- |
-| Critical | red | analysis blocked or data lost: bitness mismatch, trace ring overflow |
+| Critical | red | analysis blocked or data lost: bitness mismatch, trace ring overflow (the body names how many records the ring wrapped past the reader) |
 | Caution | yellow | needs attention, usually with an action: target window minimized, record limit reached, project window missing |
 | Success | green | informational: project opened, project saved |
 
 Presentation is two-step. A notice appears first in the **mirror**: a card that
 slides down over the middle window column and takes exactly that column's width
 (it follows the splitter). After three seconds it moves to the **regular place**
-below the ribbon, where the bar stretches to the full window width. Closing the
-mirror with X cancels the move: such a notice never reaches the regular place.
+below the ribbon, where the bar stretches to the full window width. The strip
+keeps the workspace top offset (the same 10 px the column cards start with) and
+adds no side margins, so the bar is separated from the ribbon divider by the same
+gap that separates it from the cards below — a bar glued to the divider looked
+shifted upwards. Closing the mirror with X cancels the move: such a notice never
+reaches the regular place.
 Green notices without an action button follow the GlassSettings rule
 (`IsInformationalMirrorOnly`) and are never pinned at all — they only ever show
 in the mirror.
@@ -905,7 +909,11 @@ the system) and is the only one that may install `WH_MOUSE_LL` and
 the two install points refuse, so even the mouse-move block used while tracing
 cannot hook the input — and it does not register the hotkey at all, so the key
 does nothing in that instance. Turning the HUD off cancels a running capture
-session, unhooks the input and restores the cursor. Together with the hand-over above this means exactly one
+session, unhooks the input and restores the cursor. The status line describes the
+HUD itself, not a foreign studio: switching it on reports either the plain on
+state or the takeover (with the pid), switching it off reports that the HUD is
+off, and a studio whose HUD was never on stays silent when another instance takes
+it over instead of claiming its own HUD was turned off. Together with the hand-over above this means exactly one
 studio can capture at a time, and its input hooks exist only while it owns the
 HUD. The settings panel says so instead of reporting a busy combination: with the
 HUD off it explains that the key works only while the HUD is on.

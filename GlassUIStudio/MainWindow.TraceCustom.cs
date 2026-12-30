@@ -47,6 +47,10 @@ public sealed partial class MainWindow
     private TraceViewKind _traceView = TraceViewKind.Tree;
     private bool _customCapturing;
     private bool _customOverflow;
+    // Сколько записей кольцо перезаписало, пока читатель до них не дошёл:
+    // число попадает в уведомление о переполнении, иначе причина остановки
+    // («почему на 24 964 записях, если лимит 300 000») остаётся невидимой.
+    private long _customLostRecords;
     private bool _customStopRequested;
     // Трассы потоков (в порядке первого появления) — единственный источник для списка,
     // дерева и экспорта. Общего снимка нет.
@@ -254,7 +258,8 @@ public sealed partial class MainWindow
         // Остановка по переполнению или лимиту — явное уведомление; ручная остановка — без него.
         if (reasonKey == "Trace_StopOverflow")
             ShowNotice(TraceOverflowNoticeKey, StudioNoticeSeverity.Critical,
-                T("Trace_NoticeOverflowTitle"), T("Trace_NoticeOverflowBody"));
+                T("Trace_NoticeOverflowTitle"),
+                F("Trace_NoticeOverflowBody", _customLostRecords.ToString("N0", CultureInfo.CurrentCulture)));
         else if (reasonKey == "Trace_StopLimit")
             ShowNotice(TraceLimitNoticeKey, StudioNoticeSeverity.Caution,
                 T("Trace_NoticeLimitTitle"), T("Trace_NoticeLimitBody"));
@@ -334,7 +339,10 @@ public sealed partial class MainWindow
     private void ApplyCustomBatch(TraceRingBatch batch)
     {
         if (batch.GapCount > 0)
+        {
             _customOverflow = true;
+            _customLostRecords += batch.GapCount;
+        }
         var anchor = _customAnchor ?? TraceLogTimeAnchor.Capture();
         var wasEmpty = _flatTotal == 0;
         var followTail = _customCapturing && SelectedFlatThread() is { FollowTail: true };
@@ -401,6 +409,7 @@ public sealed partial class MainWindow
     {
         ClearTraceSession();
         _customOverflow = false;
+        _customLostRecords = 0;
         EnsureFlatListBound();
     }
 

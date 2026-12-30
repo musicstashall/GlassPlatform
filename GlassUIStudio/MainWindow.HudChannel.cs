@@ -77,12 +77,17 @@ public sealed partial class MainWindow
         var released = _probe?.ReleaseForHandover() ?? true;
         if (released)
         {
+            // Строку состояния меняем, только если HUD здесь был включён: иначе
+            // «HUD отключён: другая студия включила его у себя» сообщало бы о
+            // том, чего не было, — HUD здесь просто не был включён.
             if (hadHud)
+            {
                 SetHudToggleChecked(false);
+                StatusText.Text = requesterPid > 0
+                    ? F("Hud_TakenOverFormat", requesterPid)
+                    : T("Hud_TakenOverUnknown");
+            }
             StudioHudChannel.ClearOwner(_studioHwnd);
-            StatusText.Text = requesterPid > 0
-                ? F("Hud_TakenOverFormat", requesterPid)
-                : T("Hud_TakenOverUnknown");
             StudioLog.Info($"hud channel: hooks released for pid={requesterPid} (hadHud={hadHud}).");
             return new IntPtr(1);
         }
@@ -101,6 +106,10 @@ public sealed partial class MainWindow
             return;
         StudioHudChannel.ClearOwner(_studioHwnd);
         SetHudEnabled(false);
+        // Выключенный HUD — это просто выключенный HUD: строка состояния
+        // говорит о нём самом, а не о другом экземпляре, который мог его
+        // держать раньше.
+        StatusText.Text = T("Hud_OffStatus");
         StudioLog.Info("hud: off.");
     }
 
@@ -120,8 +129,9 @@ public sealed partial class MainWindow
             return;
         }
         SetHudEnabled(true);
-        if (claim.HeldByPid > 0)
-            StatusText.Text = F("Hud_TookOverFormat", claim.HeldByPid);
+        StatusText.Text = claim.HeldByPid > 0
+            ? F("Hud_TookOverFormat", claim.HeldByPid)
+            : T("Hud_OnStatus");
         StudioLog.Info(claim.HeldByPid > 0
             ? $"hud: on (took over from pid={claim.HeldByPid})."
             : "hud: on (claimed).");

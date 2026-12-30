@@ -184,6 +184,8 @@
   <data name="Hud_OwnerNotSaved" xml:space="preserve"><value>HUD is not on: could not save the owner in the settings.</value></data>
   <data name="Hud_TookOverFormat" xml:space="preserve"><value>HUD on: taken over from the other studio (pid {0}).</value></data>
   <data name="Hud_TakenOverUnknown" xml:space="preserve"><value>HUD turned off: another studio switched it on.</value></data>
+  <data name="Hud_OnStatus" xml:space="preserve"><value>HUD is on.</value></data>
+  <data name="Hud_OffStatus" xml:space="preserve"><value>HUD is off.</value></data>
   <data name="Trace_PatchConstructorHint" xml:space="preserve"><value>To create a patch, go to a window element and choose “Set rule” in its menu.</value></data>
   <data name="TreeMenu_Redraw" xml:space="preserve"><value>Redraw</value></data>
   <data name="TreeMenu_Hide" xml:space="preserve"><value>Hide</value></data>
@@ -219,7 +221,7 @@
   <data name="Trace_StopLimit" xml:space="preserve"><value>record limit reached</value></data>
   <data name="Trace_StopOverflow" xml:space="preserve"><value>ring overflow: some calls were lost</value></data>
   <data name="Trace_NoticeOverflowTitle" xml:space="preserve"><value>Trace ring overflowed</value></data>
-  <data name="Trace_NoticeOverflowBody" xml:space="preserve"><value>The probe is deactivated — start the analysis again.</value></data>
+  <data name="Trace_NoticeOverflowBody" xml:space="preserve"><value>The probe is deactivated — start the analysis again. Records lost: {0} — the call stream outran the ring reader.</value></data>
   <data name="Trace_NoticeLimitTitle" xml:space="preserve"><value>Record limit reached</value></data>
   <data name="Trace_NoticeLimitBody" xml:space="preserve"><value>The probe is stopped at the record limit; the trace is kept.</value></data>
   <data name="Trace_StopTargetGone" xml:space="preserve"><value>target process exited</value></data>
