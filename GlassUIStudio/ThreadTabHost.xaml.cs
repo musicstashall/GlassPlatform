@@ -229,6 +229,10 @@ public sealed partial class ThreadTabHost : UserControl
                 // уже не сработать в нужном порядке).
                 if (i == _selectedIndex && !_wiredPresenters.Contains(presenter))
                     WirePresenterContent(presenter);
+                // Показ вкладки: Loaded списка после повторного показа (выгрузка при
+                // Collapsed) может не прийти. Настройку колонок и прокрутки повторяем явно.
+                if (i == _selectedIndex)
+                    ScheduleShownRefresh(presenter);
             }
         }
     }
@@ -286,6 +290,22 @@ public sealed partial class ThreadTabHost : UserControl
         if (_layoutRetryPresenters.Add(presenter))
             presenter.LayoutUpdated += Presenter_LayoutUpdated;
         ScheduleWireRetry(presenter);
+    }
+
+    // Вкладка показана: не полагаемся на Loaded списка (после Collapsed он может не
+    // прийти). Через очередь диспетчера (Low) — тот же обработчик, что и у Loaded.
+    private void ScheduleShownRefresh(ContentPresenter presenter)
+    {
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!_presenters.Values.Contains(presenter) || presenter.Visibility != Visibility.Visible)
+                return;
+            if (FindDescendant<ListView>(presenter) is { } list)
+            {
+                StudioLog.Info($"threadtab shown refresh thread={(presenter.Content as TraceThreadLogViewModel)?.ThreadId} listLoaded={list.IsLoaded}");
+                TraceListLoaded?.Invoke(list, new RoutedEventArgs());
+            }
+        });
     }
 
     // Шаблон свёрнутого-и-потом-показанного презентера может не получить проход
