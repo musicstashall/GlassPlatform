@@ -24,9 +24,12 @@ its patch-authoring UI is not complete: the library/editor commands and the
   HUD starts hidden and is shown by the labelled **HUD** toggle in the ribbon;
   its visibility is not persisted, and the global hotkey works regardless. The
   HUD belongs to the user: studios share one owner record (pid, window handle,
-  process start time) in the studio registry key, send a registered release
-  message into that window, and any studio may replace a record whose process and
-  window are gone. The studio that switched the HUD on last keeps it.
+  process start time) in the studio registry key and send a registered release
+  message into that window. Ownership moves only after the previous holder has
+  cancelled its capture session and confirmed that its mouse and keyboard hooks
+  are gone; a holder that does not answer keeps the record and the claimant keeps
+  its HUD off. A record whose process and window are gone owns no hooks, so any
+  studio may replace it. The studio that switched the HUD on last keeps it.
   **Aim** mode tracks the HWND under the cursor and locks it on a click;
   **Interact** mode lets the target application receive input. The overlay uses
   an embedded reticle cursor, a layered highlight frame and low-level input

@@ -7,18 +7,25 @@ namespace GlassUIStudio.Services.Project;
 // Канал взаимодействия экземпляров студии по поводу HUD.
 //
 // Правило: HUD у пользователя один, и владеет им тот, кто включил последним.
+// Важна не запись, а хуки: держатель навешивает WH_MOUSE_LL и WH_KEYBOARD_LL,
+// и Windows зовёт хуки всех процессов — пока прежний держатель их не снял, две
+// студии делят курсор, ESC и прицел. Поэтому владение переходит только после
+// того, как прежний держатель подтвердил, что отпустил захват.
+//
 // Обмен — через окно владельца, без файлов и без опроса:
 //   1. новый владелец читает запись (pid;hwnd;время старта процесса) из реестра
 //      студии — это адрес, куда отправить сообщение;
 //   2. проверяет, живы ли pid и окно (окно должно принадлежать тому же pid);
-//   3. шлёт в это окно зарегистрированное сообщение «отпусти HUD»; владелец
-//      его получает, гасит свой HUD и стирает запись;
-//   4. записывает себя владельцем — одна запись на все экземпляры, один
-//      держатель HUD.
-// Если окно не ответило (зависло), сообщение ставится в очередь — владелец
-// отпустит HUD, когда освободится. Запись, у которой уже нет ни процесса, ни
-// окна, не считается владельцем: любой экземпляр вправе стереть её и
-// перезаписать на себя, поэтому падение студии ничего не блокирует.
+//   3. синхронно шлёт в это окно зарегистрированное сообщение «отпусти HUD» и
+//      ждёт ответа: держатель отменяет сессию захвата (снимает хуки), гасит HUD,
+//      стирает запись и отвечает, что хуков больше нет;
+//   4. только после подтверждения записывает себя владельцем и включает HUD.
+// Не подтвердил (занят, завис, окно чужого уровня целостности) — владение НЕ
+// переходит: HUD остаётся выключенным, запись остаётся за держателем, в очередь
+// ставится повторное сообщение, чтобы он отпустил захват, как освободится.
+// Запись, у которой уже нет ни процесса, ни окна, не считается владельцем:
+// хуков за ней тоже нет, поэтому любой экземпляр вправе стереть её и записать
+// себя — падение студии ничего не блокирует.
 public static class StudioHudChannel
 {
     // Имя сообщения общее для всех процессов; идентификатор выдаёт система.
@@ -34,6 +41,25 @@ public static class StudioHudChannel
     // Владелец: pid для проверки живости, hwnd как адрес сообщения и время
     // старта процесса, чтобы переиспользованный pid не считался владельцем.
     public readonly record struct StudioHudOwner(int Pid, long Hwnd, long StartTicks);
+
+    // Чем закончилась просьба освободить захват.
+    public enum HudReleaseOutcome
+    {
+        // Никого не просили: владельца не было или его окно уже умерло.
+        NoOwner,
+        // Держатель ответил, что хуки сняты, — владение можно забирать.
+        Released,
+        // Держатель не подтвердил (занят): сообщение в очереди, хуки ещё живы.
+        Pending,
+        // Сообщение не доставить (чужой уровень целостности, очередь переполнена).
+        Blocked,
+    }
+
+    // Итог захвата: acquired — HUD можно включать; heldByPid — кто держит хуки.
+    public readonly record struct HudClaim(
+        bool Acquired, int HeldByPid, HudReleaseOutcome Release, bool RecordFailed);
+
+    private const uint ReleaseTimeoutMs = 1000;
 
     public static bool TryReadOwner(out StudioHudOwner owner)
     {
@@ -52,27 +78,6 @@ public static class StudioHudChannel
         if (!TryParseOwner(raw, out owner))
             return false;
         return IsLive(owner);
-    }
-
-    // Запись владельца: перезаписывается целиком, побеждает последний.
-    public static void PublishOwner(IntPtr hwnd)
-    {
-        var ticks = CurrentStartTicks();
-        var raw = string.Join(';',
-            Environment.ProcessId.ToString(CultureInfo.InvariantCulture),
-            hwnd.ToInt64().ToString(CultureInfo.InvariantCulture),
-            ticks.ToString(CultureInfo.InvariantCulture));
-        try
-        {
-            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
-            key?.SetValue(StudioRegistry.HudOwnerValue, raw, RegistryValueKind.String);
-            StudioLog.Info($"hud channel: owner record written pid={Environment.ProcessId} hwnd=0x{hwnd.ToInt64():X}");
-        }
-        catch (Exception ex) when (ex is UnauthorizedAccessException || ex is System.Security.SecurityException ||
-                                   ex is IOException)
-        {
-            StudioLog.Warn("hud channel: owner record write failed: " + ex.Message);
-        }
     }
 
     // Стирает запись, если она наша, либо если за ней уже нет ни процесса, ни
@@ -99,34 +104,77 @@ public static class StudioHudChannel
         }
     }
 
-    // Захват HUD: спросить живого владельца, стереть мёртвую запись, записать
-    // себя. previousPid — кому ушло сообщение (0, если владельца не было).
-    public static bool Claim(IntPtr hwnd, out int previousPid)
+    // Захват HUD: спросить живого владельца, дождаться, пока он снимет хуки,
+    // и только тогда записать себя. Хуки важнее записи: без подтверждения
+    // владение не переходит, иначе на экране окажутся два захвата.
+    public static HudClaim Claim(IntPtr hwnd)
     {
-        previousPid = 0;
         var mine = hwnd.ToInt64();
+        var released = HudReleaseOutcome.NoOwner;
+        var heldBy = 0;
         if (TryParseOwner(CurrentRaw(), out var owner))
         {
             if (owner.Pid == Environment.ProcessId && owner.Hwnd == mine)
             {
                 // Мы и так владелец: ничего не спрашиваем и не перезаписываем.
-                return true;
+                return new HudClaim(true, Environment.ProcessId, HudReleaseOutcome.NoOwner, false);
             }
             if (IsLive(owner))
             {
-                previousPid = owner.Pid;
-                RequestRelease(owner);
+                heldBy = owner.Pid;
+                released = RequestRelease(owner);
+                if (released == HudReleaseOutcome.NoOwner)
+                {
+                    // Окно умерло между проверкой и отправкой: хуков тоже нет.
+                    DeleteRecord();
+                    StudioLog.Info($"hud channel: pid={owner.Pid} went away; record replaced.");
+                }
+                else if (released != HudReleaseOutcome.Released)
+                {
+                    // Держатель не подтвердил: его хуки ещё работают, свой HUD не
+                    // включаем и чужую запись не трогаем.
+                    StudioLog.Warn($"hud channel: pid={owner.Pid} did not release its hooks ({released}); HUD stays off here.");
+                    return new HudClaim(false, heldBy, released, false);
+                }
             }
             else
             {
-                // Ни процесса, ни окна: запись мёртвая, её вправе стереть любой
-                // экземпляр — и сразу записать на себя.
+                // Ни процесса, ни окна — значит, и хуков нет: запись мёртвая, её
+                // вправе стереть любой экземпляр и сразу записать на себя.
                 DeleteRecord();
                 StudioLog.Info($"hud channel: stale owner record replaced pid={owner.Pid} hwnd=0x{owner.Hwnd:X}.");
             }
         }
-        PublishOwner(hwnd);
-        return true;
+        if (!PublishOwner(hwnd))
+        {
+            // Без записи мы были бы держателем, о котором никто не знает.
+            StudioLog.Warn("hud channel: owner record was not saved; HUD stays off here.");
+            return new HudClaim(false, 0, released, true);
+        }
+        return new HudClaim(true, heldBy, released, false);
+    }
+
+    // Запись владельца: перезаписывается целиком, побеждает последний.
+    public static bool PublishOwner(IntPtr hwnd)
+    {
+        var ticks = CurrentStartTicks();
+        var raw = string.Join(';',
+            Environment.ProcessId.ToString(CultureInfo.InvariantCulture),
+            hwnd.ToInt64().ToString(CultureInfo.InvariantCulture),
+            ticks.ToString(CultureInfo.InvariantCulture));
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.HudOwnerValue, raw, RegistryValueKind.String);
+            StudioLog.Info($"hud channel: owner record written pid={Environment.ProcessId} hwnd=0x{hwnd.ToInt64():X}");
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException || ex is System.Security.SecurityException ||
+                                   ex is IOException)
+        {
+            StudioLog.Warn("hud channel: owner record write failed: " + ex.Message);
+            return false;
+        }
     }
 
     // Запись описывает это окно этого процесса (и процесс ещё тот самый).
@@ -137,37 +185,46 @@ public static class StudioHudChannel
         return owner.Pid == Environment.ProcessId && owner.Hwnd == hwnd.ToInt64();
     }
 
-    // Просит владельца отпустить HUD: синхронно (ждём до 1 с), при занятом
-    // окне — сообщением в очередь. Возвращает false, если окна уже нет.
-    public static bool RequestRelease(StudioHudOwner owner)
+    // Просит владельца отпустить HUD и ждёт подтверждения, что хуки сняты:
+    // ответ 1 — держатель отменил сессию захвата и больше не ловит ввод.
+    public static HudReleaseOutcome RequestRelease(StudioHudOwner owner)
     {
         var hwnd = new IntPtr(owner.Hwnd);
         if (!NativeMethods.IsWindow(hwnd))
-            return false;
+            return HudReleaseOutcome.NoOwner;
         var requester = new IntPtr(Environment.ProcessId);
         try
         {
             var sent = NativeMethods.SendMessageTimeoutW(
                 hwnd, ReleaseMessage, requester, IntPtr.Zero,
-                NativeMethods.SMTO_ABORTIFHUNG, 1000, out _);
+                NativeMethods.SMTO_ABORTIFHUNG, ReleaseTimeoutMs, out var reply);
             if (sent != IntPtr.Zero)
             {
-                StudioLog.Info($"hud channel: release requested from pid={owner.Pid} hwnd=0x{owner.Hwnd:X} (sync).");
-                return true;
+                if (reply != UIntPtr.Zero)
+                {
+                    StudioLog.Info($"hud channel: pid={owner.Pid} released its hooks.");
+                    return HudReleaseOutcome.Released;
+                }
+                // Обработчик выполнился, но захват снять не удалось: держатель
+                // отпустит хуки, когда его overlay-поток освободится.
+                StudioLog.Warn($"hud channel: pid={owner.Pid} answered but still holds its hooks.");
+                return HudReleaseOutcome.Pending;
             }
-            // Владелец не ответил: сообщение останется в его очереди и будет
-            // обработано, когда он освободится.
+            // Ответа нет: сообщение в очереди, его обработают при первой же
+            // возможности — тогда и снимут хуки.
             if (NativeMethods.PostMessageW(hwnd, ReleaseMessage, requester, IntPtr.Zero))
             {
                 StudioLog.Warn($"hud channel: pid={owner.Pid} did not answer; release message queued.");
-                return true;
+                return HudReleaseOutcome.Pending;
             }
+            StudioLog.Warn($"hud channel: release message to pid={owner.Pid} was not delivered.");
+            return HudReleaseOutcome.Blocked;
         }
         catch (Exception ex) when (ex is InvalidOperationException || ex is System.ComponentModel.Win32Exception)
         {
             StudioLog.Warn("hud channel: release request failed: " + ex.Message);
+            return HudReleaseOutcome.Blocked;
         }
-        return false;
     }
 
     private static void DeleteRecord()

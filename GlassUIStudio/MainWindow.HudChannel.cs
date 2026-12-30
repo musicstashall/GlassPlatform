@@ -1,15 +1,21 @@
 // Этап 7 (продолжение): HUD — один на пользователя, обмен по каналу сообщений.
 //
 // Правило: включил HUD — занял; включает другой — у предыдущего HUD гаснет.
-// Одна запись владельца на все экземпляры, один держатель HUD. Взаимодействие
-// идёт по окну владельца (StudioHudChannel):
-//   * включение читает запись, проверяет, живы ли pid и окно, и шлёт в это окно
-//     сообщение «отпусти HUD»;
-//   * владелец по сообщению гасит свой HUD, снимает тумблер и стирает запись;
-//   * новый владелец записывает себя и включает HUD.
+// Одна запись владельца на все экземпляры, один держатель HUD. Важна не запись,
+// а хуки: держатель навешивает WH_MOUSE_LL и WH_KEYBOARD_LL, и Windows зовёт
+// хуки всех процессов — пока прежний держатель их не снял, две студии делят
+// курсор, ESC и прицел.
+//
+// Порядок (StudioHudChannel):
+//   * включение читает запись, проверяет живость pid и окна и синхронно шлёт в
+//     это окно сообщение «отпусти HUD»;
+//   * владелец по сообщению отменяет сессию захвата (именно это снимает хуки),
+//     гасит HUD, снимает тумблер, стирает запись и отвечает, что хуков нет;
+//   * только после такого подтверждения новый владелец записывает себя и
+//     включает HUD; не подтвердили — HUD остаётся выключенным, запись за
+//     держателем, а в его очередь уходит повторное сообщение.
 // Запись, за которой уже нет ни процесса, ни окна, владельцем не считается:
-// её стирает и перезаписывает на себя тот, кто включает HUD. Опроса нет —
-// всё происходит по сообщению.
+// хуков за ней нет, её стирает и перезаписывает на себя тот, кто включает HUD.
 using GlassUIStudio.Services;
 using GlassUIStudio.Services.Project;
 using Microsoft.UI.Xaml;
@@ -57,29 +63,34 @@ public sealed partial class MainWindow
         IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr data)
     {
         if (msg == StudioHudChannel.ReleaseMessage)
-        {
-            s_hudChannelTarget?.OnHudReleaseRequested(wParam.ToInt32());
-            return IntPtr.Zero;
-        }
+            return s_hudChannelTarget?.OnHudReleaseRequested(wParam.ToInt32()) ?? IntPtr.Zero;
         return NativeMethods.DefSubclassProc(hwnd, msg, wParam, lParam);
     }
 
-    // Пришло «отпусти HUD» от другого экземпляра (pid в wParam): гасим свой
-    // HUD и стираем свою запись. Работаем на UI-потоке, обработчик короткий.
-    private void OnHudReleaseRequested(int requesterPid)
+    // Пришло «отпусти HUD» от другого экземпляра (pid в wParam). Отвечаем 1
+    // только когда хуки действительно сняты: пока они живы, второй захват
+    // включать нельзя. Работаем на UI-потоке, обработчик короткий.
+    private IntPtr OnHudReleaseRequested(int requesterPid)
     {
-        if (HudToggle.IsChecked != true)
+        var hadHud = HudToggle.IsChecked == true;
+        // Отмена сессии — это и есть освобождение хуков мыши и клавиатуры.
+        var released = _probe?.ReleaseForHandover() ?? true;
+        if (released)
         {
-            StudioLog.Info($"hud channel: release request from pid={requesterPid} ignored; HUD is off here.");
-            return;
+            if (hadHud)
+                SetHudToggleChecked(false);
+            StudioHudChannel.ClearOwner(_studioHwnd);
+            StatusText.Text = requesterPid > 0
+                ? F("Hud_TakenOverFormat", requesterPid)
+                : T("Hud_TakenOverUnknown");
+            StudioLog.Info($"hud channel: hooks released for pid={requesterPid} (hadHud={hadHud}).");
+            return new IntPtr(1);
         }
-        SetHudEnabled(false);
-        SetHudToggleChecked(false);
-        StudioHudChannel.ClearOwner(_studioHwnd);
-        StatusText.Text = requesterPid > 0
-            ? F("Hud_TakenOverFormat", requesterPid)
-            : T("Hud_TakenOverUnknown");
-        StudioLog.Info($"hud channel: HUD released for pid={requesterPid}.");
+        // Захват не снялся (overlay-поток занят): остаёмся держателем, запись не
+        // трогаем — повторное сообщение придёт, когда он освободится.
+        StatusText.Text = T("Hud_ReleaseFailed");
+        StudioLog.Warn($"hud channel: could not release hooks for pid={requesterPid}; still the owner.");
+        return IntPtr.Zero;
     }
 
     private void HudToggle_Checked(object sender, RoutedEventArgs e) => ClaimHudOwnership();
@@ -93,27 +104,27 @@ public sealed partial class MainWindow
         StudioLog.Info("hud: off.");
     }
 
-    // Включение HUD: спросить текущего владельца, записать себя, включить.
+    // Включение HUD: спросить держателя, дождаться снятия его хуков и только
+    // тогда записать себя и включить HUD.
     private void ClaimHudOwnership()
     {
         if (_syncingHudToggle)
             return;
-        StudioHudChannel.Claim(_studioHwnd, out var previousPid);
-        SetHudEnabled(true);
-        if (previousPid > 0)
-            StatusText.Text = F("Hud_TookOverFormat", previousPid);
-        StudioLog.Info(previousPid > 0
-            ? $"hud: on (took over from pid={previousPid})."
-            : "hud: on (claimed).");
-    }
-
-    // Запись владельца несёт только pid/hwnd/время старта, но переиздаём её
-    // при смене проекта: так владелец остаётся «свежим» после долгой работы.
-    private void RefreshHudOwnerRecord()
-    {
-        if (HudToggle.IsChecked != true)
+        var claim = StudioHudChannel.Claim(_studioHwnd);
+        if (!claim.Acquired)
+        {
+            SetHudToggleChecked(false);
+            StatusText.Text = claim.RecordFailed
+                ? T("Hud_OwnerNotSaved")
+                : F("Hud_ReleasePendingFormat", claim.HeldByPid);
             return;
-        StudioHudChannel.PublishOwner(_studioHwnd);
+        }
+        SetHudEnabled(true);
+        if (claim.HeldByPid > 0)
+            StatusText.Text = F("Hud_TookOverFormat", claim.HeldByPid);
+        StudioLog.Info(claim.HeldByPid > 0
+            ? $"hud: on (took over from pid={claim.HeldByPid})."
+            : "hud: on (claimed).");
     }
 
     private void SetHudToggleChecked(bool value)

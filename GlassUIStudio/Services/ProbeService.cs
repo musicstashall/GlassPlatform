@@ -203,6 +203,40 @@ public sealed class ProbeService : IDisposable
             NativeMethods.PostMessageW(_hidden, WM_PROBE_CANCEL, IntPtr.Zero, IntPtr.Zero);
     }
 
+    // Хуки мыши и клавиатуры навешаны, пока идёт сессия захвата: тумблер HUD их
+    // не снимает.
+    public bool HooksInstalled => _mouseHook != IntPtr.Zero || _keyboardHook != IntPtr.Zero;
+
+    // Передача владения HUD другому экземпляру студии: прежний держатель обязан
+    // снять свои хуки, иначе обе студии будут двигать курсор и ловить ESC.
+    // Отменяем сессию и прячем HUD на overlay-потоке синхронно и подтверждаем,
+    // что хуков больше нет. true — держатель отпустил захват.
+    public bool ReleaseForHandover()
+    {
+        var hidden = _hidden;
+        if (hidden == IntPtr.Zero)
+        {
+            _hudEnabled = false;
+            return true;
+        }
+        SendOverlay(hidden, WM_PROBE_CANCEL);
+        SendOverlay(hidden, WM_PROBE_SET_HUD);
+        _hudEnabled = false;
+        var released = !HooksInstalled;
+        StudioLog.Info($"hud handover: release requested, hooks released={released} state={_state}");
+        return released;
+    }
+
+    // Сообщение overlay-потоку: сначала синхронно (нужен факт выполнения),
+    // при занятом потоке — в очередь, он всё равно его обработает.
+    private static void SendOverlay(IntPtr hidden, uint msg, IntPtr wParam = default)
+    {
+        var sent = NativeMethods.SendMessageTimeoutW(hidden, msg, wParam, IntPtr.Zero,
+            NativeMethods.SMTO_ABORTIFHUNG, 1000, out _);
+        if (sent == IntPtr.Zero)
+            NativeMethods.PostMessageW(hidden, msg, wParam, IntPtr.Zero);
+    }
+
     public void SetHighlight(IntPtr hwnd)
     {
         if (_hidden != IntPtr.Zero)

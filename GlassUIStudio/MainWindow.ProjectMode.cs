@@ -120,7 +120,6 @@ public sealed partial class MainWindow
             BindProjectDraftView();
             RefreshProjectTitle();
             WriteProjectSessionInfo();
-            RefreshHudOwnerRecord();
             var traceCount = _draftViewIndex?.Traces.Values.Sum(m => m.Count) ?? 0;
             var projectName = ProjectDisplayName();
             // Without a live target the project snapshot becomes the shown
@@ -337,7 +336,6 @@ public sealed partial class MainWindow
         _minimizedNoticeDismissed = false;
         RefreshProjectTitle();
         WriteProjectSessionInfo();
-        RefreshHudOwnerRecord();
         // Badges/dots belonged to the project index; recompute against
         // nothing so the live tree (if any) shows a clean state.
         QueueDraftMarksRefresh();

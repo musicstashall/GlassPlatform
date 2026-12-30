@@ -4,13 +4,19 @@
 Windows is not available in the portable environment, so the small model below
 mirrors the interaction, and source checks keep the production paths in place.
 
-The channel: one owner record for all studios. The current owner publishes its
-address (pid, hwnd, process start time) into the studio registry key. A studio
-that switches the HUD on reads that address, verifies that the pid and the window
-still exist, sends a registered window message to that window, and the owner
-releases the HUD. A record whose process and window are gone is dead: any studio
-may drop it and write itself in its place. There is no file card, no polling and
-no settle delay.
+What matters is not the record but the hooks: a studio owns the HUD while its
+WH_MOUSE_LL / WH_KEYBOARD_LL hooks are installed, and Windows calls the hooks of
+every process. One owner record therefore has to mean one hook holder.
+
+The channel: the owner publishes its address (pid, hwnd, process start time) into
+the studio registry key. A studio that switches the HUD on reads that address,
+checks that the pid and the window still exist, sends a registered window message
+to that window and waits for the reply. The owner cancels its capture session
+(that is what unhooks it), hides the HUD, clears the record and answers whether
+the hooks are gone. Only a confirmed release transfers ownership; an owner that
+does not answer (busy, hung, blocked by UIPI) keeps the record, and the claimant
+keeps its HUD off. A record whose process and window are gone holds no hooks, so
+any studio may drop it and write itself in place.
 """
 from __future__ import annotations
 
@@ -25,6 +31,7 @@ def read(relative: str) -> str:
 
 CHANNEL = read("GlassUIStudio/Services/Project/StudioHudChannel.cs")
 WINDOW = read("GlassUIStudio/MainWindow.HudChannel.cs")
+PROBE = read("GlassUIStudio/Services/ProbeService.cs")
 MAIN_CS = read("GlassUIStudio/MainWindow.xaml.cs")
 MAIN_PROBE = read("GlassUIStudio/MainWindow.Probe.cs")
 PROJECT_MODE = read("GlassUIStudio/MainWindow.ProjectMode.cs")
@@ -47,19 +54,26 @@ class Studio:
         self.pid = pid
         self.name = name
         self.hud = False
+        self.hooks = False       # WH_MOUSE_LL / WH_KEYBOARD_LL installed
+        self.overlay_busy = False
         self.ticks = 100 + pid
 
     @property
     def hwnd(self) -> int:
         return 1000 + self.pid
 
-    def release(self, record: dict) -> None:
-        """Owner side of the release message."""
-        if not self.hud:
-            return
+    def start_capture(self) -> None:
+        self.hooks = True
+
+    def release(self, record: dict) -> int:
+        """Owner side of the release message: reply 1 only if the hooks are gone."""
+        if self.overlay_busy:
+            return 0
+        self.hooks = False          # cancel session == UninstallHooks
         self.hud = False
         if record.get("pid") == self.pid:
             record.clear()
+        return 1
 
 
 def is_live(record: dict, alive: dict[int, int], windows: set[int]) -> bool:
@@ -70,34 +84,26 @@ def is_live(record: dict, alive: dict[int, int], windows: set[int]) -> bool:
     return alive.get(pid) == record.get("ticks")
 
 
-def claim(who: Studio, record: dict, alive: dict[int, int], windows: set[int]) -> int:
-    """Mirror of StudioHudChannel.Claim: returns the pid that was asked."""
+def claim(who: Studio, record: dict, alive: dict[int, int], windows: set[int]) -> tuple[bool, int]:
+    """Mirror of StudioHudChannel.Claim: (acquired, holder pid)."""
     previous = 0
     if record:
         if record.get("pid") == who.pid and record.get("hwnd") == who.hwnd:
-            return 0
+            return True, 0
         if is_live(record, alive, windows):
-            previous = record["pid"]
-            by_pid(previous).release(record)
+            holder = studios[record["pid"]]
+            if holder.release(record) != 1:
+                # No confirmation: the holder still has its hooks.
+                return False, holder.pid
+            previous = holder.pid
         else:
-            # Dead record: any studio may drop it and write itself in place.
+            # No process and no window -> no hooks behind the record.
             record.clear()
     record.update(pid=who.pid, hwnd=who.hwnd, ticks=who.ticks)
     windows.add(who.hwnd)
     who.hud = True
-    return previous
-
-
-def clear(record: dict, self_pid: int, self_hwnd: int,
-          alive: dict[int, int], windows: set[int]) -> bool:
-    """Mirror of StudioHudChannel.ClearOwner: ours, or a dead record."""
-    if not record:
-        return False
-    ours = record.get("pid") == self_pid and record.get("hwnd") == self_hwnd
-    if not ours and is_live(record, alive, windows):
-        return False
-    record.clear()
-    return True
+    who.hooks = False   # hooks appear with the capture session, not with the toggle
+    return True, previous
 
 
 record: dict = {}
@@ -105,116 +111,125 @@ alive = {1: 101, 2: 102, 3: 103}
 windows: set[int] = set()
 a, b, c = Studio(1, "A"), Studio(2, "B"), Studio(3, "C")
 studios = {studio.pid: studio for studio in (a, b, c)}
-by_pid = lambda pid: studios[pid]  # noqa: E731
 
-check(claim(a, record, alive, windows) == 0, "the first studio takes the HUD itself")
+acquired, holder = claim(a, record, alive, windows)
+check(acquired and holder == 0, "the first studio takes the HUD itself")
 check(a.hud and record["pid"] == 1, "the record points at the first studio")
 
-check(claim(b, record, alive, windows) == 1, "the second studio asks the first one")
-check(b.hud is True, "the second studio gets the HUD")
-check(a.hud is False, "the previous owner released the HUD on the message")
+# The first studio is aiming: its hooks are live.
+a.start_capture()
+check(a.hooks is True, "aiming installs the hooks")
+
+acquired, holder = claim(b, record, alive, windows)
+check(acquired and holder == 1, "the second studio asks the first one")
+check(a.hooks is False, "the previous holder released its hooks before the handover")
+check(b.hud is True and a.hud is False, "exactly one studio has the HUD")
 check(record["pid"] == 2, "one record, one holder: it now points at the second studio")
 
-check(claim(c, record, alive, windows) == 2, "the third studio asks the second one")
-check(c.hud is True and b.hud is False, "the third studio wins the same way")
-check(record["pid"] == 3, "the record follows the last claimant")
+# The holder is busy: no confirmation, so no handover.
+b.start_capture()
+b.overlay_busy = True
+acquired, holder = claim(c, record, alive, windows)
+check(acquired is False, "a holder that did not release its hooks blocks the claim")
+check(c.hud is False, "the claimant keeps its own HUD off")
+check(record["pid"] == 2, "the record still belongs to the busy holder")
+check(is_live(record, alive, windows), "the busy holder is still alive and recorded")
 
-check(claim(c, record, alive, windows) == 0, "re-claiming costs no message")
-check(c.hud is True and record["pid"] == 3, "the owner keeps its record")
+# It finishes later: the same claim succeeds and the hooks are released first.
+b.overlay_busy = False
+acquired, holder = claim(c, record, alive, windows)
+check(acquired and holder == 2, "the retry takes over once the holder released")
+check(b.hooks is False and b.hud is False, "the old holder has nothing left running")
+check(record["pid"] == 3 and c.hud is True, "the record follows the confirmed handover")
 
-# A dead owner is not asked; the dead record is simply replaced.
+# A record without a process and a window holds no hooks: anyone may replace it.
 c.hud = False
 windows.discard(c.hwnd)
 alive.pop(3)
 check(is_live(record, alive, windows) is False, "a dead window invalidates the record")
-check(claim(a, record, alive, windows) == 0, "nobody is asked when the owner is dead")
+acquired, holder = claim(a, record, alive, windows)
+check(acquired and holder == 0, "nobody is asked when the record is dead")
 check(a.hud is True and record["pid"] == 1, "the dead record was overwritten in place")
 
-# A live foreign record is never deleted by a non-owner.
-record.clear()
-record.update(pid=2, hwnd=b.hwnd, ticks=b.ticks)
-windows.add(b.hwnd)
-check(clear(record, self_pid=1, self_hwnd=a.hwnd, alive=alive, windows=windows) is False,
-      "a live foreign record survives")
-check(record.get("pid") == 2, "the live foreign record is intact")
-# ... but a dead one may be dropped by any studio.
-record.clear()
-record.update(pid=2, hwnd=b.hwnd, ticks=b.ticks)
-windows.discard(b.hwnd)
-check(clear(record, self_pid=1, self_hwnd=a.hwnd, alive=alive, windows=windows) is True,
-      "a dead record may be removed by any studio")
-check(not record, "the dead record is gone")
-a.release(record)
-check(not record, "releasing with no HUD on leaves nothing behind")
 
+# --- 2. Source: hooks are the contract ------------------------------------
+check("public bool HooksInstalled => _mouseHook != IntPtr.Zero || _keyboardHook != IntPtr.Zero;" in PROBE,
+      "the probe must expose whether the hooks are installed")
+check("public bool ReleaseForHandover()" in PROBE,
+      "the owner needs an explicit hook-release path")
+release_body = PROBE.split("public bool ReleaseForHandover()")[1].split("private static void SendOverlay")[0]
+check("SendOverlay(hidden, WM_PROBE_CANCEL);" in release_body,
+      "releasing must cancel the capture session (that is what unhooks)")
+check("SendOverlay(hidden, WM_PROBE_SET_HUD);" in release_body,
+      "releasing must hide the HUD")
+check("var released = !HooksInstalled;" in release_body,
+      "releasing must verify that the hooks are gone, not assume it")
+check("NativeMethods.SendMessageTimeoutW(hidden, msg, wParam, IntPtr.Zero," in PROBE,
+      "the overlay must be asked synchronously so the answer means something")
+check("NativeMethods.PostMessageW(hidden, msg, wParam, IntPtr.Zero);" in PROBE,
+      "a busy overlay still gets the message, queued")
 
-# --- 2. Source: the channel is window messages, not files -----------------
-check('private const string ReleaseMessageName = "GlassUIStudio.HudRelease";' in CHANNEL,
-      "the release message must have a shared name")
-check("NativeMethods.RegisterWindowMessageW(ReleaseMessageName)" in CHANNEL,
-      "the message id must come from RegisterWindowMessageW")
-check("NativeMethods.SendMessageTimeoutW(" in CHANNEL,
-      "the owner must be asked synchronously with a timeout")
-check("NativeMethods.SMTO_ABORTIFHUNG" in CHANNEL,
-      "a hung owner must not stall the claimant")
-check("NativeMethods.PostMessageW(hwnd, ReleaseMessage, requester, IntPtr.Zero)" in CHANNEL,
-      "an owner that did not answer must get a queued message")
-check("NativeMethods.GetWindowThreadProcessId(hwnd, out var windowPid)" in CHANNEL,
-      "the window must be checked against the recorded pid")
-check("process.StartTime.ToUniversalTime().Ticks == owner.StartTicks" in CHANNEL,
-      "the record must be validated against pid reuse")
-check("StudioRegistry.HudOwnerValue" in CHANNEL and "HudOwnerValue" in SETTINGS,
-      "the owner record must live in the studio registry key")
+owner_body = WINDOW.split("private IntPtr OnHudReleaseRequested(int requesterPid)")[1]
+check("_probe?.ReleaseForHandover() ?? true" in owner_body,
+      "the owner must release the hooks before answering")
+check("return new IntPtr(1);" in owner_body,
+      "the owner must confirm the release")
+check("return IntPtr.Zero;" in owner_body,
+      "the owner must not confirm a release it could not perform")
+check("StudioHudChannel.ClearOwner(_studioHwnd);" in owner_body.split("return new IntPtr(1);")[0],
+      "the record is cleared only on a confirmed release")
+
+check("public readonly record struct HudClaim(" in CHANNEL,
+      "the claim must report whether it acquired the HUD")
+check("public enum HudReleaseOutcome" in CHANNEL, "the release must report its outcome")
+check("if (released != HudReleaseOutcome.Released)" in CHANNEL,
+      "a claim must be refused without a confirmed release")
+check("out var reply)" in CHANNEL and "if (reply != UIntPtr.Zero)" in CHANNEL,
+      "the message result must be read, not just the delivery")
+check("if (!PublishOwner(hwnd))" in CHANNEL,
+      "the HUD must not be enabled without an owner record")
+check("public static bool PublishOwner(IntPtr hwnd)" in CHANNEL,
+      "the record write must report failure")
+check("HudReleaseOutcome.Blocked" in CHANNEL,
+      "an undeliverable message (UIPI, full queue) must be distinguished")
 check("if (!ours && IsLive(owner))" in CHANNEL,
       "a live foreign record must never be cleared")
 check("hud-owner.json" not in CHANNEL and "hud-owner.json" not in WINDOW,
       "the channel must not use a file card")
-check("Newtonsoft" not in CHANNEL, "no extra dependencies")
+check("DispatcherTimer" not in WINDOW and "Timer" not in WINDOW,
+      "the channel must not poll or wait on a timer")
+check("StudioRegistry.HudOwnerValue" in CHANNEL and "HudOwnerValue" in SETTINGS,
+      "the owner record must live in the studio registry key")
 
-check("public static extern bool SetWindowSubclass(" in NATIVE and
-      "public static extern IntPtr DefSubclassProc(" in NATIVE,
+check("private static IntPtr OnHudChannelMessage(" in WINDOW and
+      "NativeMethods.SetWindowSubclass(" in WINDOW,
       "the main window must be subclassed to receive the message")
-check("NativeMethods.SetWindowSubclass(" in WINDOW and
-      "NativeMethods.DefSubclassProc(hwnd, msg, wParam, lParam)" in WINDOW,
-      "the channel must install the subclass and forward other messages")
-check("s_releaseMessage" in CHANNEL, "the message id is resolved once")
-check("msg == StudioHudChannel.ReleaseMessage" in WINDOW,
-      "the subclass proc must handle the release message")
-check("private void OnHudReleaseRequested(int requesterPid)" in WINDOW,
-      "the owner side must react to the release message")
-release_body = WINDOW.split("private void OnHudReleaseRequested(int requesterPid)")[1]
-check("StudioHudChannel.ClearOwner(_studioHwnd);" in release_body,
-      "releasing must clear the owner record")
-check("SetHudEnabled(false);" in release_body,
-      "releasing must turn the HUD off")
-check("SetHudToggleChecked(false);" in release_body,
-      "releasing must drop the toggle")
-check("StudioHudChannel.Claim(_studioHwnd, out var previousPid);" in WINDOW,
-      "claiming must go through the channel")
-check("public static bool Claim(IntPtr hwnd, out int previousPid)" in CHANNEL,
-      "the claim flow must live in the channel")
-check("RequestRelease(owner);" in CHANNEL.split("public static bool Claim")[1],
-      "a live owner must be asked before the record is overwritten")
-check("DeleteRecord();" in CHANNEL.split("public static bool Claim")[1],
-      "a dead owner record must be dropped in place")
-check("DispatcherTimer" not in WINDOW and "_hudSettleTimer" not in WINDOW,
-      "the channel must not poll or wait after a claim")
-check("previousPid" in WINDOW, "the status line must report a takeover")
+check("NativeMethods.RegisterWindowMessageW(ReleaseMessageName)" in CHANNEL,
+      "the message id must come from RegisterWindowMessageW")
+check("NativeMethods.SMTO_ABORTIFHUNG" in CHANNEL,
+      "a hung owner must not stall the claimant forever")
+check("NativeMethods.GetWindowThreadProcessId(hwnd, out var windowPid)" in CHANNEL,
+      "the window must be checked against the recorded pid")
 check("InstallHudChannel();" in MAIN_CS and "CloseHudChannel();" in MAIN_CS,
       "the channel must be installed and closed with the window")
-check("RefreshHudOwnerRecord();" in PROJECT_MODE,
-      "the record must be re-published on project open/close")
+check("RefreshHudOwnerRecord" not in PROJECT_MODE,
+      "opening a project must not overwrite a foreign owner record")
 check("HudToggle_Checked" not in MAIN_PROBE,
       "the old non-exclusive toggle handler must stay gone")
+check("public static extern bool SetWindowSubclass(" in NATIVE and
+      "public static extern IntPtr DefSubclassProc(" in NATIVE,
+      "the subclass P/Invokes must exist")
 
 
 # --- 3. Localization and docs ---------------------------------------------
 for language in ("en-US", "ru-RU"):
     resw = read(f"GlassUIStudio/Strings/{language}/Resources.resw")
-    for key in ("Hud_TakenOverFormat", "Hud_TakenOverUnknown", "Hud_TookOverFormat"):
+    for key in ("Hud_TakenOverFormat", "Hud_TakenOverUnknown", "Hud_TookOverFormat",
+                "Hud_ReleasePendingFormat", "Hud_ReleaseFailed", "Hud_OwnerNotSaved"):
         check(f'name="{key}"' in resw, f"{language} is missing {key}")
 
 check("release message" in DOCS, "the release message must be documented")
+check("hooks" in DOCS, "the docs must say that the hooks are what is being handed over")
 check("RegisterHotKey" in DOCS, "the docs must say how the hotkey relates to the HUD")
 
 print(f"studio_hud_channel_mock: {checks} checks passed")

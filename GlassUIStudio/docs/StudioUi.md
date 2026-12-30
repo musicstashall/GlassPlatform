@@ -626,37 +626,47 @@ the probe HUD button, the on-screen grip that arms the probe on click or drag:
   studio without a way to aim.
 
 The HUD belongs to the user, not to a process: at most one studio has it on, and
-that is **the studio which switched it on last**. Windows gives no way to attribute
-low-level input hooks to a process — every process installs its own hook and the
-system calls all of them — so two studios with a visible HUD would aim at once and
-fight over the cursor, ESC, clicks and the reticle. Studios therefore talk to each
-other directly:
+that is **the studio which switched it on last**. What is actually handed over is
+not a flag but the input hooks: the owner installs `WH_MOUSE_LL` and
+`WH_KEYBOARD_LL`, and Windows calls the hooks of every process, so two studios
+with the HUD on would move the cursor, eat ESC and draw a reticle at once. The
+toggle only shows the HUD button — the hooks belong to the capture session — so a
+handover has to end the session, not just hide a window.
+
+Studios therefore talk to each other directly, and ownership moves only on an
+acknowledgement:
 
 - the studio that switches the HUD on publishes its address — pid, window handle
   and process start time — into the studio registry key (`HudOwner`);
 - a studio that wants the HUD reads that address, checks that the process and the
   window still exist (the window must belong to the recorded pid, so a reused pid
   or a recycled handle is rejected) and sends a registered **release message**
-  (`GlassUIStudio.HudRelease`) into that window;
-- the owner handles the message on its UI thread, turns its own HUD off, drops the
-  toggle, clears the record and reports who took over in the status line;
-- an owner whose window does not answer within one second gets the same message
-  queued (`PostMessageW`), so it releases as soon as it is unblocked — the
-  claimant does not wait for it;
-- a record whose process and window are already gone is dead: it owns nothing, so
-  any studio may drop it and write itself in its place instead of sending
-  anything;
-- after asking, the claimant publishes its own record and turns the HUD on —
-  there is one record for all studios and therefore one holder of the HUD, and no
-  check afterwards;
+  (`GlassUIStudio.HudRelease`) into that window **synchronously**, waiting up to
+  one second for the answer;
+- the owner handles the message on its UI thread: it cancels the capture session
+  on its overlay thread — that call is what unhooks the mouse and keyboard — hides
+  the HUD, drops the toggle, clears the record, and answers `1` only if the hooks
+  are really gone;
+- only that answer transfers ownership: the claimant then publishes its record
+  and turns the HUD on. An owner that answers `0`, or does not answer within a
+  second, keeps the record and the hooks, the claimant keeps its own HUD off and
+  reports who holds it, and the release message stays queued so the holder
+  releases as soon as it is unblocked — the retry is the user switching the HUD on
+  again, there is no timer and no polling;
+- an undeliverable message (a studio started as administrator is a different
+  integrity level, or the queue is full) is logged and treated the same way: no
+  handover, no second HUD;
+- a record whose process and window are already gone owns no hooks, so any studio
+  may drop it and write itself in its place;
+- a studio that cannot write its own record does not turn the HUD on: it would be
+  a hook holder nobody knows about;
 - closing the studio clears its record and removes the window subclass, so the
-  next studio can take the HUD without a delay. No file is involved, and there is
-  no polling loop.
+  next studio can take the HUD without a delay. No file is involved.
 
 The global probe hotkey is outside this channel: `RegisterHotKey` is already
 system-exclusive, so the second studio cannot register it and falls back to the
-HUD. Aiming itself is not leased yet, which leaves one asymmetric case: a studio
-that owns the hotkey can arm while another studio owns the HUD.
+HUD. Aiming started from the hotkey while the HUD toggle is off therefore keeps
+its hooks without an owner record — the one remaining asymmetry.
 
 ## Notices
 
