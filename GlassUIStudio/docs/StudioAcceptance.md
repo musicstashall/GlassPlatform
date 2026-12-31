@@ -33,7 +33,10 @@ with the reason. Attach the studio log for every `fail`.
 8. With a loaded, previously saved project, press **Save** without changing
    anything. Expected: no dialog, no confirmation, the file timestamp changes.
 9. Change the tree or add a trace and press **Save**. Expected: silent save; after
-   closing and reopening the file the change is there.
+   closing and reopening the file the change is there. The amber unsaved dot of
+   every captured node goes out at that press, while the tree, the selection and
+   the shown trace stay exactly as they were — another capture raises the dot
+   again, because it is genuinely newer than the file.
 10. Press the chevron next to **Save** and choose the save-as item. Expected: the
     dialog appears and the new path becomes the project of this window; the path
     row shows it.

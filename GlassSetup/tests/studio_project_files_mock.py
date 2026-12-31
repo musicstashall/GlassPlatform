@@ -231,6 +231,27 @@ silent_tail = save_body.rsplit("if (silent)", 1)[1]
 check("return;" in silent_tail.split("OpenProjectFile(path);")[0],
       "a silent save returns before re-binding; only a save-as re-binds the view")
 
+# A silent save rebases the working copy: the written bundle becomes the
+# baseline and the draft is emptied, so the amber "unsaved" dots go out
+# without reopening the project (the tree and the selection stay).
+check("await RebaseWorkingCopyAfterSaveAsync(ws, bundle);" in silent_tail,
+      "a silent save must rebase the working copy after writing")
+REBASE = PROJECT_MODE.split("private async Task RebaseWorkingCopyAfterSaveAsync(", 1)[1] \
+    .split("public void CloseProject()", 1)[0]
+check("ProjectWorkingCopy.UnpackBundle(bundle, workspace.ProjectDir, out var error)" in REBASE,
+      "the rebase must unpack the written bundle over the baseline")
+check("ProjectWorkspace.TryDeleteTree(workspace.DraftDir);" in REBASE,
+      "the rebase must empty the draft, or the dots would stay")
+check("Directory.CreateDirectory(workspace.DraftDir);" in REBASE,
+      "the draft directory stays in place, empty")
+check("RefreshDraftViewIndex();" in REBASE,
+      "the rebase must rebuild the view index")
+check("QueueDraftMarksRefresh();" in REBASE,
+      "the rebase must refresh the node marks")
+check("ResetTraceListsForProject();" not in REBASE and
+      "TryBindLiveProjectTargetAsync" not in REBASE,
+      "the rebase must not reopen or re-bind the shown tree")
+
 # Storage.
 check("public const int MaxCount = 10;" in STORE, "the list holds ten projects")
 check("RegistryValueKind.MultiString" in STORE, "the paths must be stored as a string list")

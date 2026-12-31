@@ -738,6 +738,44 @@ public sealed partial class MainWindow
         ResetTraceListsForProject();
     }
 
+    // Сохранение поверх открытого файла не переоткрывает проект, поэтому
+    // рабочая копия приводится к записанному здесь же: baseline пересобирается
+    // из того же бандла, что ушёл в архив, черновик очищается, индекс вида и
+    // точки узлов перечитываются. Иначе baseline оставался старым, черновик —
+    // с записанными трассами, и янтарная точка «несохранено» продолжала
+    // гореть при уже сохранённом проекте. Дерево, выделение и показанная
+    // трасса не трогаются: содержимое то же, меняется только происхождение.
+    private async Task RebaseWorkingCopyAfterSaveAsync(ProjectWorkspace workspace, ProjectBundle bundle)
+    {
+        var rebased = await Task.Run(() =>
+        {
+            if (!ProjectWorkingCopy.UnpackBundle(bundle, workspace.ProjectDir, out var error))
+            {
+                StudioLog.Warn("project save: baseline rebase failed: " + error);
+                return false;
+            }
+            ProjectWorkspace.TryDeleteTree(workspace.DraftDir);
+            try
+            {
+                // Каталог черновика остаётся на месте, пустым: его наличие —
+                // часть раскладки рабочей копии, и следующий захват пишет в него.
+                Directory.CreateDirectory(workspace.DraftDir);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                StudioLog.Warn("project save: draft dir recreate failed: " + ex.Message);
+            }
+            return true;
+        }).ConfigureAwait(true);
+        if (!rebased)
+            return;
+        // Индекс — оверлей baseline+черновик; после пересборки baseline в нём
+        // не остаётся ни одной черновой трассы, поэтому точек больше нет.
+        RefreshDraftViewIndex();
+        QueueDraftMarksRefresh();
+        StudioLog.Info("project save: working copy rebased, unsaved marks cleared.");
+    }
+
     // Закрытие проекта — возврат к состоянию старта: ни цели, ни дерева, ни
     // трасс, ни уведомлений, ни выбранного элемента. Файл проекта остаётся на
     // диске, рабочая копия в workspace больше не нужна и удаляется.

@@ -76,6 +76,14 @@ unsaved dot, the chevron that opens the node menu and the eye button follow each
 other with 2–3 px between them, so the counter no longer floats away from the
 chevron that belongs to it.
 
+The unsaved dot speaks about the open project, not about the capture: it is
+raised by a draft trace that is newer than the project baseline or missing from
+it, and it goes out on a save into the project file. That save rebases the
+working copy in place — the written archive becomes the baseline and the draft
+is emptied — so nothing has to be reopened and the tree, the selection and the
+shown trace are left as they are; the next capture raises the dot again, because
+it is genuinely newer than what the file holds.
+
 While a project is open, one timer per second re-reads the target state and
 applies it to the markers. The loop never stops: the state of the window is the
 one thing it reports, on every tick, so a target that is closed and started again

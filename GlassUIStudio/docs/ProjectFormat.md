@@ -120,6 +120,15 @@ them looking at the same target would otherwise share one draft. Reads show the
 draft on top of the baseline, so a node with a trace only in the draft is marked
 unsaved. Saving merges both layers, then rewrites the archive.
 
+A save into the file the project was opened from does not reopen the project, so
+it also rebases the working copy: the bundle it just wrote is unpacked over
+`project\` and `draft\` is emptied (the directory stays, the dot goes). The
+baseline is therefore the archive again, no file is left marked unsaved, the
+view index and the node marks are recomputed, and the shown tree, the selection
+and the loaded trace stay as they were. A save-as needs no rebase of its
+own — it binds the written file by opening it, which unpacks a fresh baseline
+and drops the draft.
+
 `session.json` is what makes a second double-click cheap: `StudioInstanceRouter`
 scans those directories, ignores records of dead processes and of reused pids
 (start time mismatch), asks the live instance to activate its window and exits

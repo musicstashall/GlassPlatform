@@ -422,7 +422,13 @@ public sealed partial class MainWindow : Window
             title: "", message: F("Project_SavedFormat", Path.GetFileName(path)));
         if (silent)
         {
-            // Вид уже привязан к этому файлу — переоткрывать нечего.
+            // Вид уже привязан к этому файлу — переоткрывать нечего. Но рабочий
+            // каталог остался прежним: baseline — старый, черновик — с только
+            // что записанными трассами, поэтому янтарные точки «несохранено»
+            // жили бы дальше, хотя расхождения с файлом больше нет. Пересборка
+            // рабочей копии гасит их без переоткрытия: дерево, выделение и
+            // показанная трасса остаются на месте.
+            await RebaseWorkingCopyAfterSaveAsync(ws, bundle);
             StatusText.Text = F("Project_SavedFormat", Path.GetFileName(path));
             return;
         }
