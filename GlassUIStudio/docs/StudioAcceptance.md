@@ -300,11 +300,13 @@ with the reason. Attach the studio log for every `fail`.
     studio and the target, reopen the file. Expected: one group per stored
     top-level window, both shown at once, their traces reachable offline.
 66. **Tab tongue and caption.** With three or more threads in one trace, look at
-    the tabs. Expected: the tint covers the entire tab tongue — down to its edges
-    and under the close button — and reads as a light tint, not a saturated block;
-    the line-count caption stands immediately to the right of the tab letter, not
-    at the tab's right edge, not on a second line and not next to the X. With one
-    thread there is no tint at all.
+    the tabs. Expected: the tint covers the entire tab tongue — from edge to edge
+    and under the close button, with no unpainted margin on the sides — and reads
+    as a light wash (12%), not a saturated block; the line-count caption stands
+    at the right edge of the content area, immediately left of the X, on the
+    letter's line. Selecting a tab drops its bottom line, hovering washes it
+    slightly, and a tab that cannot be closed shows no X. With one thread there is
+    no tint at all.
 
 ## 8. What this pass does not cover
 

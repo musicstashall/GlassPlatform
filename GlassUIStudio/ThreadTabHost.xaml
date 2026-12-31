@@ -77,39 +77,124 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- Язычок вкладки: собственный отступ TabViewItem убран, иначе подкраска
-             до краёв язычка не достаёт и висит прямоугольником в середине.
-             Заголовок растянут на всю вкладку, закрытие остаётся поверх. -->
+        <!-- Язычок вкладки со своим шаблоном: штатный TabViewItem красит только
+             внутреннюю область с отступами 8,3,4,3, поэтому подкраска потока в
+             нём всегда висела прямоугольником в середине вкладки. Здесь слои
+             идут от края до края: фон язычка темы, серый слой наведения, а
+             поверх — шапка на всю вкладку (она и рисует тинт), причём крестик
+             стоит поверх шапки у правого края. Имена частей (ContentPresenter,
+             CloseButton) обязательны: TabViewItem ищет их в шаблоне сам. -->
         <Style x:Key="TraceTabItemStyle" TargetType="TabViewItem">
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="0,0,2,0" />
+            <Setter Property="Background" Value="{ThemeResource TabViewItemHeaderBackground}" />
+            <Setter Property="Foreground" Value="{ThemeResource TabViewItemHeaderForeground}" />
             <Setter Property="MinWidth" Value="0" />
-            <Setter Property="MinHeight" Value="0" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Margin" Value="0,0,2,0" />
+            <Setter Property="CornerRadius" Value="8,8,0,0" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabViewItem">
+                        <Grid x:Name="LayoutRoot" Background="Transparent">
+                            <Border x:Name="TabTongue" Background="{TemplateBinding Background}"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Control.IsTemplateFocusTarget="True" />
+                            <!-- Наведение и нажатие — слой под шапкой: тинт
+                                 полупрозрачный, поэтому серый слой виден сквозь
+                                 него, а цвет потока не теряется. -->
+                            <Border x:Name="HoverOverlay" Opacity="0"
+                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                    CornerRadius="{TemplateBinding CornerRadius}" />
+                            <ContentPresenter x:Name="ContentPresenter" Content=""
+                                              ContentTemplate="{TemplateBinding HeaderTemplate}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              HorizontalAlignment="Stretch"
+                                              VerticalAlignment="Stretch" />
+                            <Button x:Name="CloseButton"
+                                    HorizontalAlignment="Right" VerticalAlignment="Center"
+                                    Width="32" Height="24" Padding="0" Margin="4,0,2,0"
+                                    IsTabStop="False" Background="Transparent" BorderThickness="0"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                <FontIcon Glyph="&#xE711;" FontSize="10" />
+                            </Button>
+                            <!-- Линия под вкладкой: у выбранной её нет — она
+                                 сливается с содержимым, как в штатном TabView. -->
+                            <Border x:Name="BottomBorderLine" Height="1" VerticalAlignment="Bottom"
+                                    Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.5" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.8" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Selected">
+                                        <VisualState.Setters>
+                                            <Setter Target="BottomBorderLine.Visibility" Value="Collapsed" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="PointerOverSelected">
+                                        <VisualState.Setters>
+                                            <Setter Target="BottomBorderLine.Visibility" Value="Collapsed" />
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.5" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="PressedSelected">
+                                        <VisualState.Setters>
+                                            <Setter Target="BottomBorderLine.Visibility" Value="Collapsed" />
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.8" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="SelectedDisabled" />
+                                </VisualStateGroup>
+                                <VisualStateGroup x:Name="DisabledStates">
+                                    <VisualState x:Name="Enabled" />
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="LayoutRoot.Opacity" Value="0.4" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                                <VisualStateGroup x:Name="CloseIconStates">
+                                    <VisualState x:Name="CloseButtonVisible" />
+                                    <VisualState x:Name="CloseButtonCollapsed">
+                                        <VisualState.Setters>
+                                            <Setter Target="CloseButton.Visibility" Value="Collapsed" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <!-- Вкладка потока дерева — как у плоского списка: буква и число строк
-             трассы вместо ThreadId (он остался в тултипе). Счётчик стоит справа
-             от буквы, а не у правого края вкладки: он относится к потоку, а не к
-             закрытию и читается вместе с буквой. Подкраска — светлый оттенок
-             потока (альфа 16%, TraceThreadTabStyle), и закрашивает язычок
-             целиком: у Border нулевые левый и верхний отступы, а правым
-             отрицательным отступом подкраска уходит под крестик закрытия.
-             Текст при этом остаётся в границах заголовка (правый padding). -->
+             трассы вместо ThreadId (он остался в тултипе). Счётчик — мелким
+             шрифтом у правого края язычка, слева от крестика: он относится к
+             трассе потока и читается там, где вкладка заканчивается. -->
         <DataTemplate x:Key="TraceThreadTabHeaderTemplate" x:DataType="services:TraceThreadLogViewModel">
-            <Border Background="{x:Bind TabTint, Mode=OneWay}" CornerRadius="6,6,0,0"
-                    Padding="10,3,34,3" Margin="0,0,-34,0" MinWidth="40" MinHeight="28"
-                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-                <Grid ColumnSpacing="6">
+            <!-- Шапка на всю вкладку: сплошная заливка от края до края, справа
+                 зарезервировано место под крестик (32 + зазор), поэтому подпись
+                 числа строк стоит у правого края — слева от крестика. -->
+            <Border Background="{x:Bind TabTint, Mode=OneWay}" CornerRadius="8,8,0,0"
+                    Padding="12,0,40,0" MinHeight="32">
+                <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="{x:Bind TabLabel, Mode=OneWay}" FontSize="12" FontWeight="SemiBold"
-                               VerticalAlignment="Center" />
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     <TextBlock Grid.Column="1" Text="{x:Bind LineCountText, Mode=OneWay}" FontSize="10"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               VerticalAlignment="Center" />
+                               HorizontalAlignment="Right" VerticalAlignment="Center" />
                 </Grid>
             </Border>
         </DataTemplate>

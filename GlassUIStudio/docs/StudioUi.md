@@ -686,22 +686,29 @@ follows whichever the user changes last.
 - **Trace tabs carry the thread's letter, not its id**: `A`, `B`, `C`… (the
   ordinal of the thread in the session — both the tree and the flat view take it
   from the same place, so one thread reads the same in both) and, in a small
-  caption on the letter's own line **right after the letter**, how many lines the
-  thread's trace holds («12 456 lines»). The caption belongs to the thread, not
-  to the close button: it sits in a narrow column that hugs the letter instead of
-  being pushed to the tab's right edge, so the count never wraps onto a second
-  line, never sticks to the X and never ends up on the far side of the tab from
-  the letter it describes. The thread id is not needed
+  caption on the letter's own line, how many lines the thread's trace holds
+  («12 456 lines»). The caption is pressed against the right edge of the content
+  area — immediately to the left of the close button, whose place the header
+  reserves with its right padding — so it reads as the end of the tab strip and
+  never wraps onto a second line under the letter. The thread id is not needed
   for building patches, so it moved to the tab tooltip. With more than one
   thread every tab tongue is tinted with its own colour from a fixed palette,
-  shifted per session so the assignment looks random: the alpha is a light 16%
-  (`0x28`), which stays readable in both themes, and a single thread carries no
-  tint at all — there is nothing to tell apart. The tint fills the **whole
-  tongue**: the tab container style drops the `TabViewItem` padding and stretches
-  the header, and the header's negative right margin carries the colour under the
-  close button, with the text kept inside the header by its right padding. A tint
-  that only covered the header's own box used to leave a coloured rectangle
-  floating in the middle of the tab. While rows stream in, the caption is refreshed
+  shifted per session so the assignment looks random: the alpha is a light 12%
+  (`0x1F`), which stays readable in both themes, and a single thread carries no
+  tint at all — there is nothing to tell apart.
+- **The tint fills the whole tab tongue**, and that needs the item's own
+  template: the stock `TabViewItem` paints only its inner area, which is padded
+  by `TabViewItemHeaderPadding` (8,3,4,3) and reshaped by the selected-state
+  margins, so a colour applied to the header floats as a rectangle in the middle
+  of the tab and never reaches the edges. `TraceTabItemStyle` therefore replaces
+  the template with three full-bleed layers — the theme tongue background, a
+  hover/press wash, and the stretched header that draws the tint — with the close
+  button drawn on top at the right edge. The parts `TabViewItem` looks up by name
+  (`ContentPresenter`, `CloseButton`) and the states it drives
+  (`CloseButtonVisible`/`CloseButtonCollapsed`, `Selected`, `PointerOver`,
+  `Pressed`, `Disabled`) are kept, so closing, keyboard focus and selection still
+  work; a non-closable tab hides its X, and the selected tab drops its bottom
+  line so it merges with the content below. While rows stream in, the caption is refreshed
   at most every 150 ms (one binding update per row would compete with the list
   itself) and is set exactly once the recording is read out. The tints themselves
   are **not** part of the shared tab-style helper: the tree projection is built on

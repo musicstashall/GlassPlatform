@@ -334,8 +334,9 @@ def tab_letter(ordinal: int) -> str:
 assert [tab_letter(i) for i in (0, 1, 25, 26, 27)] == ["A", "B", "Z", "AA", "AB"]
 check("public static string LetterFor(int ordinal)" in TAB_STYLE,
       "the tab letter must come from one place")
-check("Color.FromArgb(0x28," in TAB_STYLE and "Color.FromArgb(0x38," not in TAB_STYLE,
-      "a tab tint keeps a light 16% alpha so the text stays readable in both themes")
+check("Color.FromArgb(0x1F," in TAB_STYLE and "Color.FromArgb(0x28," not in TAB_STYLE and
+      "Color.FromArgb(0x38," not in TAB_STYLE,
+      "a tab tint keeps a light 12% alpha so the text stays readable in both themes")
 check('StudioResources.Format("Trace_TabLinesFormat"' in TAB_STYLE,
       "the line count caption must be localized")
 check("TraceThreadTabStyle.LinesText(_lineCount)" in FLAT_THREAD,
@@ -385,10 +386,11 @@ check("thread.LineCount = _threadTraceById.TryGetValue(thread.ThreadId, out var 
       "the tree tab counts the thread's records, as the flat list does")
 check("DecorateTreeTab(thread);" in read("GlassUIStudio/MainWindow.TraceLog.cs"),
       "the tree tabs take the same letter and tint as the flat ones")
-# Вкладка — «язычок»: подкраска обязана закрашивать его целиком, поэтому у
-# контейнера вкладки нет собственных отступов, а заголовок растянут. Счётчик
-# строк стоит справа от буквы (узкая колонка по содержимому), а не у правого
-# края вкладки: он относится к потоку, а не к кнопке закрытия.
+# Вкладка — «язычок». Штатный TabViewItem красит только внутреннюю область с
+# отступами, поэтому у нас собственный шаблон: слои идут от края до края, шапка
+# растянута на всю вкладку (она рисует тинт), а крестик стоит поверх неё у
+# правого края. Подпись числа строк прижата к правому краю — слева от крестика,
+# место под который зарезервировано правым отступом шапки.
 for name, source in (("TraceFlatTabHeaderTemplate", XAML), ("TraceThreadTabHeaderTemplate", TAB_HOST_XAML)):
     check(f'x:Key="{name}"' in source, f"{name} must exist")
     header = source[source.index(f'x:Key="{name}"'):]
@@ -397,24 +399,35 @@ for name, source in (("TraceFlatTabHeaderTemplate", XAML), ("TraceThreadTabHeade
           f"{name} shows the letter and the line count")
     check("RowDefinition" not in header,
           f"{name} keeps the count on the letter's line, not in a second row")
-    check('Grid.Column="1"' in header and 'ColumnSpacing="6"' in header,
-          f"{name} puts the count right after the letter with a small gap")
-    check('ColumnDefinition Width="*"' not in header and
-          'HorizontalAlignment="Right"' not in header,
-          f"{name} must not push the count to the right edge next to the close button")
-    check('HorizontalAlignment="Stretch"' in header and 'Margin="0,0,-34,0"' in header and
-          'Padding="10,3,34,3"' in header,
-          f"{name} fills the whole tab tongue, including the area under the close button")
-    check(source.count('Style="{StaticResource TraceTabItemStyle}"') == 1 and
-          'x:Key="TraceTabItemStyle"' in source,
-          f"{name}'s tab item applies the padding-free style (TabView has no "
-          f"container style of its own)")
+    check('Grid.Column="1"' in header and 'HorizontalAlignment="Right"' in header,
+          f"{name} keeps the count at the right edge of the content area")
+    check('ColumnDefinition Width="*"' in header and 'Padding="12,0,40,0"' in header,
+          f"{name} stretches the letter and reserves the close button's place, so the "
+          f"count lands just left of the X")
+    check('Margin="0,0,-' not in header,
+          f"{name} must not fake the fill with a negative margin: the tint covers the "
+          f"whole tongue by construction")
+
     item_style = source[source.index('x:Key="TraceTabItemStyle"'):]
     item_style = item_style[:item_style.index("</Style>")]
-    check('<Setter Property="Padding" Value="0" />' in item_style and
-          '<Setter Property="HorizontalContentAlignment" Value="Stretch" />' in item_style,
-          f"{name}'s tab container carries no padding of its own and stretches the "
-          f"header, or the tint cannot reach the edges of the tongue")
+    check('<ControlTemplate TargetType="TabViewItem">' in item_style,
+          f"{name}'s tab item carries its own template: the stock one pads the header "
+          f"and the tint never reaches the edges of the tongue")
+    check('x:Name="ContentPresenter"' in item_style and
+          'x:Name="CloseButton"' in item_style,
+          f"{name}'s template keeps the parts TabViewItem looks up by name")
+    check('x:Name="ContentPresenter" Content=""' in item_style and
+          'HorizontalAlignment="Stretch"' in item_style,
+          f"{name} stretches the header across the whole tab")
+    check('x:Name="CloseButtonCollapsed"' in item_style and
+          '<Setter Target="CloseButton.Visibility" Value="Collapsed" />' in item_style,
+          f"{name} honours a tab that cannot be closed")
+    check('x:Name="Selected"' in item_style and
+          '<Setter Target="BottomBorderLine.Visibility" Value="Collapsed" />' in item_style,
+          f"{name} merges the selected tab with the content below it")
+    check(source.count('Style="{StaticResource TraceTabItemStyle}"') == 1,
+          f"{name}'s tab item applies the style")
+
 check('Header="{x:Bind Header, Mode=OneWay}"' not in XAML and
       'Header="{x:Bind Header, Mode=OneWay}"' not in TAB_HOST_XAML,
       "the ThreadId header string is no longer displayed on a tab")
