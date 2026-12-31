@@ -13,6 +13,7 @@
 using System.Diagnostics;
 using GlassUIStudio.Services;
 using GlassUIStudio.Services.Project;
+using Microsoft.UI.Xaml;
 
 namespace GlassUIStudio;
 
@@ -184,6 +185,9 @@ public sealed partial class MainWindow
             }
             else
                 StudioLog.Info($"project opened: {projectName} ({traceCount} traces), target absent — offline snapshot shown.");
+            // Отсюда и до закрытия проекта состояние окна цели ведётся
+            // таймером: маркеры и возврат к живому дереву.
+            StartProjectTargetMonitoring();
             StatusText.Text = F("Project_OpenedFormat", projectName, traceCount);
             // Зелёное общее уведомление: проект открыт. Кнопки действия нет,
             // поэтому в штатном месте оно не закрепляется — только зеркало.
@@ -375,6 +379,25 @@ public sealed partial class MainWindow
     // Never starts a trace; the draft view stays on the project overlay.
     private async Task<bool> TryBindLiveProjectTargetAsync(ProjectManifest manifest)
     {
+        // Тик состояния окна и кнопки «Найти окно»/«Восстановить» не должны
+        // строить дерево одновременно: второй вход отвечает «не вышло».
+        if (_projectLiveBindRunning)
+            return false;
+        _projectLiveBindRunning = true;
+        try
+        {
+            return await BindLiveProjectTargetCoreAsync(manifest);
+        }
+        finally
+        {
+            _projectLiveBindRunning = false;
+        }
+    }
+
+    private bool _projectLiveBindRunning;
+
+    private async Task<bool> BindLiveProjectTargetCoreAsync(ProjectManifest manifest)
+    {
         var root = FindLiveTargetRoot(manifest.TargetExe);
         if (root == IntPtr.Zero)
             return false;
@@ -491,11 +514,71 @@ public sealed partial class MainWindow
         return root;
     }
 
+    // Состояние окна цели проверяется раз в секунду, пока проект открыт.
+    // Маркеры дерева (жёлтые у свёрнутой цели) и переход на живое дерево,
+    // когда окно снова на экране, — единственное, что от него зависит:
+    // снимок остаётся рабочим деревом с доступными трассами.
+    private DispatcherTimer? _projectTargetTimer;
+
+    private void StartProjectTargetMonitoring()
+    {
+        StopProjectTargetMonitoring();
+        _projectTargetTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _projectTargetTimer.Tick += OnProjectTargetTick;
+        _projectTargetTimer.Start();
+        RefreshProjectTargetWindowState();
+    }
+
+    private void StopProjectTargetMonitoring()
+    {
+        if (_projectTargetTimer is null)
+            return;
+        _projectTargetTimer.Stop();
+        _projectTargetTimer.Tick -= OnProjectTargetTick;
+        _projectTargetTimer = null;
+    }
+
+    private void OnProjectTargetTick(object? sender, object? e) =>
+        RefreshProjectTargetWindowState();
+
+    private void RefreshProjectTargetWindowState()
+    {
+        var manifest = _projectManifest;
+        if (manifest is null)
+            return;
+        var state = CurrentTargetWindowState();
+        SetTargetMinimized(_treeRoot, state == TargetWindowState.Minimized);
+        if (state == TargetWindowState.Minimized)
+            ShowMinimizedTargetNotice();
+        else
+            HideMinimizedTargetNotice();
+        // Снимок — не приговор: окно цели снова на экране, значит студия
+        // снова показывает живое дерево, и карточки возвращаются к живой
+        // геометрии. Свёрнутое или закрытое окно бинд не проходит, а идущая
+        // запись или разбор дерево под собой не меняют.
+        if (state != TargetWindowState.Live || !IsShowingSnapshotTree())
+            return;
+        if (_customCapturing || _traceAnalysisRunning)
+            return;
+        _ = BindProjectLiveTreeAsync(manifest);
+    }
+
+    // Живой бинд по возвращении окна идёт тем же путём, что «Найти окно» и
+    // «Восстановить»: тот же бинд и те же списки трасс проекта после него.
+    private async Task BindProjectLiveTreeAsync(ProjectManifest manifest)
+    {
+        if (!await TryBindLiveProjectTargetAsync(manifest))
+            return;
+        StudioLog.Info("project target window is back; live tree bound.");
+        ResetTraceListsForProject();
+    }
+
     // Закрытие проекта — возврат к состоянию старта: ни цели, ни дерева, ни
     // трасс, ни уведомлений, ни выбранного элемента. Файл проекта остаётся на
     // диске, рабочая копия в workspace больше не нужна и удаляется.
     public void CloseProject()
     {
+        StopProjectTargetMonitoring();
         // Захват и запись принадлежат прежнему состоянию: закрытый проект не
         // оставляет ни прицела, ни идущей записи.
         if (_probeState != ProbeService.ProbeState.Idle)

@@ -52,7 +52,33 @@ window's actual visibility in the target process, not the moment of capture:
 - window hidden, or effectively hidden under a hidden ancestor — closed eye
   (`\uE7B3`, Hide);
 - destroyed HWND — closed eye, and the red `missing` marker in the
-  visibility dot column.
+  visibility dot column;
+- minimized target window — every marker is amber (`E8A33D`) instead of red:
+  the nodes exist and belong to the target, they are simply not on screen, so
+  "the window is gone" would be a lie. The marker is an overlay on top of the
+  computed per-node state (`WindowNode.TargetMinimized`), so restoring the
+  window brings the previous marker back without rebuilding the tree.
+
+Rows never dim and never go disabled because of the window state: a snapshot
+tree of a project — target closed or minimized — stays fully readable and every
+node is selectable, and only the markers (the dot and the eye) say what the
+target window is doing. A project is therefore openable without its window at
+all: the tree, the stored traces and the element card are all served from the
+saved map, and the card names its source in a `Geometry` row (`live`,
+`snapshot · window minimized`, `snapshot · window closed`) so that stored sizes
+are never presented as the current ones.
+
+The right edge of a node row is one packed group: the trace counter, the
+unsaved dot, the chevron that opens the node menu and the eye button follow each
+other with 2–3 px between them, so the counter no longer floats away from the
+chevron that belongs to it.
+
+While a project is open, one timer per second re-reads the target state and
+applies it to the markers. The same tick returns the studio to the live tree as
+soon as the target window is on screen again (a second bind entry point is
+guarded, so a click on «Find window» and the timer never build the tree at
+once): markers turn green or grey again, and the element cards go back to live
+geometry.
 
 Visibility is effective, computed like display state: a node is shown only
 when its own `WS_VISIBLE` bit is set **and** every ancestor is shown.
@@ -613,6 +639,22 @@ follows whichever the user changes last.
   traces in both cases — a project opened while its window was missing behaves
   like one opened with the window already found, and the log names the overlay
   state of every live bind.
+- **The node menu** (chevron on the tree row) is as wide as its content: the
+  rows are short, so a fixed minimum width only left an empty band on the right.
+  The row's action buttons sit at the right edge of the menu, not at the edge of
+  a stretched row.
+- **Trace tabs carry the thread's letter, not its id**: `A`, `B`, `C`… (the
+  ordinal of the thread in the session — both the tree and the flat view take it
+  from the same place, so one thread reads the same in both) and, in a caption
+  at the right bottom corner with an indent from the close button, how many
+  lines the thread's trace holds («12 456 lines»). The thread id is not needed
+  for building patches, so it moved to the tab tooltip. With more than one
+  thread every tab tongue is tinted with its own colour from a fixed palette,
+  shifted per session so the assignment looks random: the alpha (22%) keeps the
+  text readable in both themes, and a single thread carries no tint at all —
+  there is nothing to tell apart. While rows stream in, the caption is refreshed
+  at most every 150 ms (one binding update per row would compete with the list
+  itself) and is set exactly once the recording is read out.
 - **Picking a trace row** in the node menu (chevron on the tree row) moves the
   combo to that row's mode and then loads it. The menu path and the node path
   share one guarded setter, so a programmatic combo change never loads the view

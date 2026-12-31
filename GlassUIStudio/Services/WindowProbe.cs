@@ -24,6 +24,10 @@ public sealed class WindowElement
     public uint Style { get; set; }
     public uint ExStyle { get; set; }
     public string ParentClassName { get; set; } = "";
+    // Откуда карточка берёт размеры и позицию: пусто — окно прочитано прямо
+    // сейчас; иначе причина, по которой показан сохранённый снимок (окно
+    // свёрнуто или уже закрыто). Карточка называет это строкой Geometry.
+    public string GeometrySource { get; set; } = "";
     public string DisplayName => ClassName;
 }
 
@@ -104,7 +108,30 @@ public sealed class WindowNode : INotifyPropertyChanged
         }
     }
 
-    public Brush VisibilityBrush => _visibilityKind switch
+    // Свёрнутое окно цели: узлы на экране отсутствуют, но окно живо и
+    // принадлежит исследуемому процессу — жёлтый маркер, а не красный
+    // («окно исчезло»). Накладывается поверх посчитанного вида, поэтому
+    // возврат окна восстанавливает прежний маркер без пересчёта дерева.
+    private bool _targetMinimized;
+    public bool TargetMinimized
+    {
+        get => _targetMinimized;
+        set
+        {
+            if (_targetMinimized == value)
+                return;
+            _targetMinimized = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(VisibilityBrush));
+            OnPropertyChanged(nameof(EyeGlyph));
+            OnPropertyChanged(nameof(EyeOpacity));
+        }
+    }
+
+    public static readonly Brush MinimizedMarkerBrush =
+        new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xE8, 0xA3, 0x3D));
+
+    public Brush VisibilityBrush => _targetMinimized ? MinimizedMarkerBrush : _visibilityKind switch
     {
         "visible" => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x10, 0x7C, 0x10)),
         "hidden" => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9C, 0x9C, 0x9C)),
@@ -161,8 +188,10 @@ public sealed class WindowNode : INotifyPropertyChanged
     // на момент захвата, поэтому окно, скрытое/показанное самой целью,
     // меняет символ без перестройки дерева. Скрытие из подбора (_isHidden,
     // тумблер глаза) дополнительно приглушает символ прозрачностью.
-    public string EyeGlyph => _visibilityKind == "visible" ? "\uE890" : "\uE7B3";
-    public double EyeOpacity => _isHidden ? 0.35 : _visibilityKind == "visible" ? 1.0 : 0.6;
+    public string EyeGlyph =>
+        _targetMinimized || _visibilityKind != "visible" ? "\uE7B3" : "\uE890";
+    public double EyeOpacity =>
+        _targetMinimized ? 0.6 : _isHidden ? 0.35 : _visibilityKind == "visible" ? 1.0 : 0.6;
 
     // Полосатость строк дерева окна, как у дерева трассы: чередование по
     // видимому порядку строк присваивается в MainWindow.AddTreeNodes.
@@ -241,24 +270,6 @@ public sealed class WindowNode : INotifyPropertyChanged
 
     public Visibility UnsavedDotVisibility =>
         _hasUnsavedTraces ? Visibility.Visible : Visibility.Collapsed;
-
-    // Offline node: its HWND is gone, but draft traces survive and stay
-    // selectable; the row is dimmed so liveness is obvious at a glance.
-    private bool _isOffline;
-    public bool IsOffline
-    {
-        get => _isOffline;
-        set
-        {
-            if (_isOffline == value)
-                return;
-            _isOffline = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(NodeOpacity));
-        }
-    }
-
-    public double NodeOpacity => _isOffline ? 0.45 : 1.0;
 
     // Глаз заблокирован скрытым родителем: потомки скрытого элемента
     // показывают закрытый глаз, клики по ним не обрабатываются.

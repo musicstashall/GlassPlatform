@@ -114,6 +114,13 @@ public sealed partial class MainWindow : Window
             new() { Name = "Position", Value = $"{info.Rect.Left}, {info.Rect.Top}" },
             new() { Name = "Screen coordinates",
                     Value = $"{rect.Left}, {rect.Top}, {rect.Right}, {rect.Bottom}" },
+            // Размеры и позиция выше — либо с экрана прямо сейчас, либо из
+            // сохранённого снимка: у свёрнутого окна живая геометрия
+            // припаркована, и карточка обязана сказать, что она показывает.
+            new() { Name = "Geometry",
+                    Value = string.IsNullOrEmpty(info.GeometrySource)
+                        ? "live"
+                        : "snapshot · " + info.GeometrySource },
             new() { Name = "Window text", Value = string.IsNullOrWhiteSpace(info.Title) ? "—" : info.Title },
             new() { Name = "Process",
                     Value = $"{info.ExeName} · {info.ProcessArch} · PID {info.ProcessId}" },

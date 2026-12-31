@@ -75,7 +75,6 @@ public sealed partial class MainWindow
             {
                 node.TraceModeCount = count;
                 node.TraceBadgeBrush = TraceStimulusColors.ToBrush(latest);
-                node.IsOffline = !NativeMethods.IsWindow(node.Hwnd);
                 // Этап 5: янтарная точка — черновик новее baseline проекта
                 // или отсутствует в нём; в свободном анализе всегда пусто.
                 node.HasUnsavedTraces = unsaved;
@@ -179,6 +178,9 @@ public sealed partial class MainWindow
                 };
                 live.Rect = rect;
                 live.HighlightRect = rect;
+                // Карточка говорит, что размеры — сохранённые, а не с экрана:
+                // у свёрнутого окна живая геометрия припаркована.
+                live.GeometrySource = "window minimized";
                 StudioLog.Info($"element card: parked live rect replaced with stored snapshot for {node.MapId}.");
             }
         }
@@ -198,6 +200,9 @@ public sealed partial class MainWindow
         ExStyle = node.ExStyle,
         Rect = node.Rect,
         HighlightRect = node.Rect,
+        // Офлайн-узел: размеры и позиция — из сохранённого снимка, не с экрана.
+        // Причина — по состоянию окна цели: свёрнутое окно не «закрыто».
+        GeometrySource = node.TargetMinimized ? "window minimized" : "window closed",
     };
 
     private void OpenNodeTraceFlyout(WindowNode node, FrameworkElement anchor)
@@ -227,7 +232,9 @@ public sealed partial class MainWindow
             return;
         rows.Sort((a, b) => b.Header.CapturedUtc.CompareTo(a.Header.CapturedUtc));
 
-        var panel = new StackPanel { Spacing = 0, MinWidth = 300 };
+        // Ширину меню задаёт содержимое: строки сами по себе короткие, и
+        // фиксированный минимум (300 px) оставлял справа пустое поле.
+        var panel = new StackPanel { Spacing = 0 };
         // Заголовок меню выделяется: класс — полужирным, ниже (если
         // есть) приглушённый титул окна, затем разделитель перед пунктами.
         // Отступ слева 12px — вровень с текстом пунктов (маркер 4 +

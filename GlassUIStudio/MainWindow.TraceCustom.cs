@@ -328,6 +328,14 @@ public sealed partial class MainWindow
         var marker = new TaskCompletionSource();
         if (DispatcherQueue.TryEnqueue(() => marker.TrySetResult()))
             await marker.Task;
+        // Все строки уже на месте: подписи вкладок получают точное число.
+        RefreshFlatLineCounts();
+    }
+
+    private void RefreshFlatLineCounts()
+    {
+        foreach (var thread in _flatThreads)
+            thread.FlushLineCount(thread.Rows.Count);
     }
 
     // Вызывается на рабочем потоке читателя: только постановка в UI-очередь.
@@ -435,6 +443,24 @@ public sealed partial class MainWindow
         var selected = TraceFlatTabView.SelectedItem as TraceFlatThread;
         if (_flatThreads.Count > 0 && (selected is null || !_flatThreads.Contains(selected)))
             TraceFlatTabView.SelectedItem = _flatThreads[0];
+        RefreshThreadTabTints();
+    }
+
+    // Язычки вкладок подкрашиваются, только когда потоков несколько: один
+    // поток различать не с чем. Оттенок — по номеру потока, поэтому он один
+    // и тот же у дерева и у плоского списка.
+    private void RefreshThreadTabTints()
+    {
+        var flatTinted = _flatThreads.Count > 1;
+        foreach (var thread in _flatThreads)
+            thread.TabTint = flatTinted
+                ? TraceThreadTabStyle.TintFor(OrdinalForThread(thread.ThreadId))
+                : TraceThreadTabStyle.Transparent;
+        var treeTinted = TraceThreads.Count > 1;
+        foreach (var thread in TraceThreads)
+            thread.TabTint = treeTinted
+                ? TraceThreadTabStyle.TintFor(OrdinalForThread(thread.ThreadId))
+                : TraceThreadTabStyle.Transparent;
     }
 
     // Выбор вкладки потока: какой список сейчас показан.
@@ -524,6 +550,47 @@ public sealed partial class MainWindow
             : _flatThreads.FirstOrDefault();
     }
 
+    // Порядковый номер потока в сеансе. Букву вкладки выдают обе проекции —
+    // дерево и плоский список, — поэтому она берётся отсюда, а не из порядка
+    // построения вида: один поток читается одинаково в обоих.
+    private readonly Dictionary<uint, int> _threadOrdinals = [];
+    private int _nextThreadOrdinal;
+
+    private int OrdinalForThread(uint threadId)
+    {
+        if (_threadOrdinals.TryGetValue(threadId, out var ordinal))
+            return ordinal;
+        ordinal = _nextThreadOrdinal++;
+        _threadOrdinals[threadId] = ordinal;
+        return ordinal;
+    }
+
+    // Вкладка потока: буква, оттенок язычка и ThreadId в тултипе. Число строк
+    // приходит из строк трассы — оно же у дерева и у плоского списка.
+    private void DecorateFlatTab(TraceFlatThread thread) =>
+        DecorateTab(thread.ThreadId, (label, tint, tip) =>
+        {
+            thread.TabLabel = label;
+            thread.TabTint = tint;
+            thread.TabTooltip = tip;
+        });
+
+    private void DecorateTreeTab(TraceThreadLogViewModel thread) =>
+        DecorateTab(thread.ThreadId, (label, tint, tip) =>
+        {
+            thread.TabLabel = label;
+            thread.TabTint = tint;
+            thread.TabTooltip = tip;
+        });
+
+    private void DecorateTab(uint threadId, Action<string, Brush, string> apply)
+    {
+        var ordinal = OrdinalForThread(threadId);
+        apply(TraceThreadTabStyle.LetterFor(ordinal),
+            TraceThreadTabStyle.TintFor(ordinal),
+            F("Trace_ThreadHeaderFormat", threadId));
+    }
+
     private TraceFlatThread FlatThreadFor(uint threadId)
     {
         if (_flatThreadById.TryGetValue(threadId, out var existing))
@@ -533,6 +600,7 @@ public sealed partial class MainWindow
             Header = F("Trace_ThreadHeaderFormat", threadId),
             CanClose = !_customCapturing,
         };
+        DecorateFlatTab(thread);
         _flatThreadById[threadId] = thread;
         _flatThreads.Add(thread);
         BindFlatTabs();
@@ -543,6 +611,9 @@ public sealed partial class MainWindow
     {
         var thread = FlatThreadFor(threadId);
         thread.Rows.Add(row);
+        // «N lines» на вкладке: строк ровно столько, сколько записей потока
+        // (подпись обновляется с троттлингом, точное число ставит конец сбора).
+        thread.NoteLineCount(thread.Rows.Count);
         if (row.ApiText.Length > thread.MaxApiChars)
             thread.MaxApiChars = row.ApiText.Length;
         thread.ContentWidth = FlatThreadContentWidth(thread);
@@ -604,6 +675,9 @@ public sealed partial class MainWindow
     {
         _threadTraces.Clear();
         _threadTraceById.Clear();
+        // Буквы вкладок принадлежат трассе: новая трасса начинается с A.
+        _threadOrdinals.Clear();
+        _nextThreadOrdinal = 0;
         _traceTotal = 0;
         _traceVersion++;
     }
@@ -729,6 +803,8 @@ public sealed partial class MainWindow
             if ((i + 1) % FlatRebuildChunk == 0)
                 await Task.Yield();
         }
+        // Строки построены: подписи вкладок получают точное число строк.
+        RefreshFlatLineCounts();
         _flatBuiltVersion = _traceVersion;
         // Строки построены — состояние вида пересчитывается здесь же. Видимость
         // области, пустая подсказка и карточка вызова зависят от их наличия, а

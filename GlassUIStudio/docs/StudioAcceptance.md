@@ -228,7 +228,25 @@ with the reason. Attach the studio log for every `fail`.
     filter, no trace search, the title back to no-project and the footer to the
     ready line. A capture in flight is cancelled, and opening a project
     afterwards works as the first time.
-55. Save a project and open another one. Expected: a green card confirms each
+55. Minimize the target window of an open project whose live tree is shown.
+    Expected: every marker of the tree turns amber (not red), the rows stay fully
+    readable and selectable, and the element card of a node says `Geometry:
+    snapshot · window minimized` while its sizes are the stored ones. Restore the
+    target: within a second the markers return to green/grey, the card says
+    `Geometry: live` again.
+56. Open a project while its target window is minimized, then click nodes with
+    and without stored traces. Expected: nothing in the tree is dimmed or
+    disabled; every node selects, the card reports the snapshot and the trace
+    list shows the stored trace or the empty-state hint. Restoring the window
+    binds the live tree without pressing «Restore».
+57. Open the chevron menu of a node. Expected: the menu is as wide as its
+    content (no empty band on the right) and the badge, the chevron and the eye
+    of the node row stand close together.
+58. Capture a trace with more than one thread. Expected: tabs read `A`, `B`, `C`
+    with the line count in a small caption at the right bottom corner, each tab
+    tongue tinted differently, the text readable in both themes, and the tooltip
+    of a tab naming its thread id. With a single thread no tint is applied.
+59. Save a project and open another one. Expected: a green card confirms each
     action at the middle column's width, and its bar (if it has one) is below the
     ribbon. When a state notice appears in the same moment (the target window is
     missing or minimized), that notice is announced by its card and gets its bar

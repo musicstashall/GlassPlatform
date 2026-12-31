@@ -410,6 +410,9 @@ public sealed partial class MainWindow : Window
         var root = _treeRoot;
         if (root is null)
             return;
+        // Свёрнутое окно цели: узлы на экране отсутствуют, но окно живо —
+        // маркеры жёлтые. Возврат окна снимает наложение.
+        ApplyTargetWindowMarkers(root);
         if (availability == CapturedProcessAvailability.Exited ||
             !NativeMethods.IsWindow(root.Hwnd))
         {
@@ -774,6 +777,48 @@ public sealed partial class MainWindow : Window
         var exact = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var prefixes = new List<string>();
         ApplyGlyphs(root, exact, prefixes);
+        // Состояние окна цели — поверх посчитанных маркеров: свёрнутое окно
+        // жёлтое, а не красное (оно не исчезло), и это единственное, что
+        // говорит о доступности цели: строки дерева не гаснут.
+        ApplyTargetWindowMarkers(root);
+    }
+
+    // Состояние окна цели: на экране, свёрнуто, отсутствует. От него зависят
+    // только маркеры дерева — дерево, трассы и карточки остаются рабочими.
+    private enum TargetWindowState { Live, Minimized, Absent }
+
+    // Для живого дерева корень уже известен (перечисление окон не нужно),
+    // для снимка цель ищется по exe проекта.
+    private TargetWindowState CurrentTargetWindowState()
+    {
+        var root = _treeRoot;
+        if (root is not null && root.Hwnd != IntPtr.Zero)
+            return NativeMethods.IsIconic(root.Hwnd)
+                ? TargetWindowState.Minimized : TargetWindowState.Live;
+        var exe = _draftViewExe;
+        if (exe.Length == 0)
+            return TargetWindowState.Absent;
+        var target = FindLiveTargetRoot(exe);
+        if (target == IntPtr.Zero)
+            return TargetWindowState.Absent;
+        return NativeMethods.IsIconic(target)
+            ? TargetWindowState.Minimized : TargetWindowState.Live;
+    }
+
+    private void ApplyTargetWindowMarkers(WindowNode? root)
+    {
+        if (root is null)
+            return;
+        SetTargetMinimized(root, CurrentTargetWindowState() == TargetWindowState.Minimized);
+    }
+
+    // Только свойства модели: ни одного вызова Win32 на узел, поэтому
+    // обновление состояния окна дешёвое и не трогает дерево.
+    private static void SetTargetMinimized(WindowNode node, bool minimized)
+    {
+        node.TargetMinimized = minimized;
+        foreach (var child in node.Children)
+            SetTargetMinimized(child, minimized);
     }
 
     private void ApplyGlyphs(WindowNode node, HashSet<string> patchExact, List<string> patchPrefixes,
@@ -1360,21 +1405,23 @@ public sealed partial class MainWindow : Window
         WindowElement info;
         if (!NativeMethods.IsWindow(node.Hwnd))
         {
-            if (!HasStoredDraftTraces(node))
+            // Снимок проекта окна не требует: выбирается любой узел, даже без
+            // сохранённой трассы — карточка говорит, что она показывает снимок,
+            // а список остаётся пустым. Подсветка зонда не ставится, сбор на
+            // таком узле запрещён флагом _selectedOffline.
+            var snapshotTree = IsShowingSnapshotTree();
+            if (!snapshotTree && !HasStoredDraftTraces(node))
             {
                 StatusText.Text = T("Status_SnapshotHwndGone");
                 StudioLog.Info($"clicked destroyed snapshot hwnd=0x{node.Hwnd.ToInt64():X} class={node.ClassName}");
                 return;
             }
-            // Этап 4: офлайн-узел (HWND мёртв, трассы в черновике остались) —
-            // выбор через заглушку без подсветки зонда; сбор на нём запрещён
-            // флагом _selectedOffline, а загрузка сохранённой трассы — как обычно.
             // Этап 5b: id — из модели (у снимка проекта Hwnd нулевой у всех,
             // привязка трасс — MapId карты окон).
             info = DraftElementForNode(node);
             _selectedOffline = true;
-            StatusText.Text = T("Status_OfflineNodeTrace");
-            StudioLog.Info($"offline node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName}");
+            StatusText.Text = T(snapshotTree ? "Status_SnapshotNode" : "Status_OfflineNodeTrace");
+            StudioLog.Info($"offline node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName} snapshot={snapshotTree}");
             SelectNodeForEditing(info, node, highlight: false);
             // Этап 3: выбор узла подменяет вид сохранённой трассой (узел, режим).
             // Комбобокс режима следует за сохранённой трассой узла.

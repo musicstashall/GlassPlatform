@@ -38,6 +38,9 @@ PROBE = read("GlassUIStudio/MainWindow.Probe.cs")
 MAIN_XAML_CS = read("GlassUIStudio/MainWindow.xaml.cs")
 XAML = read("GlassUIStudio/MainWindow.xaml")
 TRACE_CUSTOM = read("GlassUIStudio/MainWindow.TraceCustom.cs")
+TAB_STYLE = read("GlassUIStudio/Services/TraceThreadTabStyle.cs")
+FLAT_THREAD = read("GlassUIStudio/Services/TraceFlatThread.cs")
+TAB_HOST_XAML = read("GlassUIStudio/ThreadTabHost.xaml")
 
 checks = 0
 
@@ -258,8 +261,9 @@ check(BIND.index("BindProjectDraftView();") < BIND.index("AssignLiveMapIds(tree)
       "the overlay is rebound before the ids are resolved against it")
 check(BIND.count("BindProjectDraftView();") == 1 and "overlay={_draftViewIsOverlay}" in BIND,
       "an already correct overlay is kept, and the bind reports it in the log")
-check(PROJECT_MODE.count("ResetTraceListsForProject();") == 3,
-      "the trace lists follow the project at open, on «Find window» and on «Restore»")
+check(PROJECT_MODE.count("ResetTraceListsForProject();") == 4,
+      "the trace lists follow the project at open, on «Find window», on «Restore» "
+      "and when the window comes back while a project is open")
 FIND = PROJECT_MODE.split("private async void FindProjectWindow()")[1] \
     .split("private void RefreshProjectNotices()")[0]
 check("if (!bound)" in FIND and FIND.index("if (!bound)") < FIND.index("ResetTraceListsForProject();"),
@@ -311,5 +315,67 @@ check("_flatThreads.Contains(selected)" in SELECTED_FLAT,
 RESET_LISTS = PROJECT_MODE.split("private void ResetTraceListsForProject()", 1)[1].split("\n    }", 1)[0]
 check("_customLostRecords = 0;" in RESET_LISTS and "if (!_customCapturing)" in RESET_LISTS,
       "a project open resets the lost-record count of the ended session, but never mid-recording")
+
+# Tabs carry the thread's letter and its line count, never the ThreadId: the id
+# means nothing for building patches and lives in the tooltip instead. With
+# several threads every tab tongue is tinted; with one there is nothing to tell
+# apart.
+def tab_letter(ordinal: int) -> str:
+    """Mirror of TraceThreadTabStyle.LetterFor."""
+    n = ordinal + 1
+    letters = ""
+    while n > 0:
+        n -= 1
+        letters = chr(ord("A") + n % 26) + letters
+        n //= 26
+    return letters
+
+
+assert [tab_letter(i) for i in (0, 1, 25, 26, 27)] == ["A", "B", "Z", "AA", "AB"]
+check("public static string LetterFor(int ordinal)" in TAB_STYLE,
+      "the tab letter must come from one place")
+check("Color.FromArgb(0x38," in TAB_STYLE,
+      "a tab tint keeps a 22% alpha so the text stays readable in both themes")
+check('StudioResources.Format("Trace_TabLinesFormat"' in TAB_STYLE,
+      "the line count caption must be localized")
+check("TraceThreadTabStyle.LinesText(_lineCount)" in FLAT_THREAD,
+      "the flat tab must show the number of its rows")
+TINTS = TRACE_CUSTOM[TRACE_CUSTOM.index("private void RefreshThreadTabTints()"):
+                     TRACE_CUSTOM.index("// Выбор вкладки потока")]
+check("_flatThreads.Count > 1" in TINTS and "TraceThreads.Count > 1" in TINTS,
+      "a single thread is not tinted")
+check("TraceThreadTabStyle.Transparent" in TINTS,
+      "the tint is cleared when only one thread is left")
+check("thread.NoteLineCount(thread.Rows.Count);" in TRACE_CUSTOM,
+      "a live capture keeps the tab count in step with its rows")
+check("thread.FlushLineCount(thread.Rows.Count);" in TRACE_CUSTOM,
+      "the caption is exact once the recording is read out")
+check("private const int LineCountThrottleMs = 150;" in FLAT_THREAD,
+      "the caption is throttled while rows stream in")
+check("thread.LineCount = _threadTraceById.TryGetValue(thread.ThreadId, out var trace)" in
+      read("GlassUIStudio/MainWindow.TraceLog.cs"),
+      "the tree tab counts the thread's records, as the flat list does")
+check("DecorateTreeTab(thread);" in read("GlassUIStudio/MainWindow.TraceLog.cs"),
+      "the tree tabs take the same letter and tint as the flat ones")
+for name, source in (("TraceFlatTabHeaderTemplate", XAML), ("TraceThreadTabHeaderTemplate", TAB_HOST_XAML)):
+    check(f'x:Key="{name}"' in source, f"{name} must exist")
+    header = source[source.index(f'x:Key="{name}"'):]
+    header = header[:header.index("</DataTemplate>")]
+    check("TabLabel" in header and "LineCountText" in header,
+          f"{name} shows the letter and the line count")
+    check('FontSize="10"' in header and 'HorizontalAlignment="Right"' in header,
+          f"{name} puts the count in a small caption at the right edge")
+    check('Margin="0,0,6,0"' in header,
+          f"{name} keeps an indent between the caption and the close button")
+check('Header="{x:Bind Header, Mode=OneWay}"' not in XAML and
+      'Header="{x:Bind Header, Mode=OneWay}"' not in TAB_HOST_XAML,
+      "the ThreadId header string is no longer displayed on a tab")
+check(XAML.count('ToolTipService.ToolTip="{x:Bind TabTooltip, Mode=OneWay}"') == 1 and
+      TAB_HOST_XAML.count('ToolTipService.ToolTip="{x:Bind TabTooltip, Mode=OneWay}"') == 1,
+      "both tab strips name the thread id in a tooltip")
+for language in ("en-US", "ru-RU"):
+    check('name="Trace_TabLinesFormat"' in
+          read(f"GlassUIStudio/Strings/{language}/Resources.resw"),
+          f"{language} is missing Trace_TabLinesFormat")
 
 print(f"studio_trace_sync_mock: {checks} checks passed")

@@ -415,6 +415,49 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
 {
     private string _header = "";
     public uint ThreadId { get; set; }
+
+    // Вкладка дерева повторяет вкладку плоского списка: буква потока и число
+    // строк трассы вместо ThreadId; он же — в тултипе.
+    private string _tabLabel = "";
+    public string TabLabel
+    {
+        get => _tabLabel;
+        set { if (_tabLabel != value) { _tabLabel = value; OnPropertyChanged(); } }
+    }
+
+    private int _lineCount;
+    public int LineCount
+    {
+        get => _lineCount;
+        set
+        {
+            if (_lineCount == value)
+                return;
+            _lineCount = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(LineCountText));
+        }
+    }
+
+    public string LineCountText => TraceThreadTabStyle.LinesText(_lineCount);
+
+    // Смена языка: подпись вкладки перечитывает ресурс.
+    public void RefreshTabCaption() => OnPropertyChanged(nameof(LineCountText));
+
+    private Brush _tabTint = TraceThreadTabStyle.Transparent;
+    public Brush TabTint
+    {
+        get => _tabTint;
+        set { if (!ReferenceEquals(_tabTint, value)) { _tabTint = value; OnPropertyChanged(); } }
+    }
+
+    private string _tabTooltip = "";
+    public string TabTooltip
+    {
+        get => _tabTooltip;
+        set { if (_tabTooltip != value) { _tabTooltip = value; OnPropertyChanged(); } }
+    }
+
     public string Header
     {
         get => _header;

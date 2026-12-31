@@ -79,6 +79,7 @@
   <data name="Trace_CondState" xml:space="preserve"><value>State:</value></data>
   <data name="Trace_RoleText" xml:space="preserve"><value>Текст</value></data>
   <data name="Trace_RoleBackground" xml:space="preserve"><value>Фон</value></data>
+  <data name="Trace_TabLinesFormat" xml:space="preserve"><value>{0} стр.</value></data>
   <data name="Trace_ThreadHeaderFormat" xml:space="preserve"><value>Поток {0}</value></data>
   <data name="Trace_LogUnmatchedCloser" xml:space="preserve"><value>сессия открыта вне снимка</value></data>
   <data name="Trace_LogUnclosedSession" xml:space="preserve"><value>сессия не закрыта в снимке</value></data>
@@ -197,6 +198,7 @@
   <data name="Trace_ViewRebuilding" xml:space="preserve"><value>Перестройка вида…</value></data>
   <data name="Trace_NodeDeleteTrace" xml:space="preserve"><value>Удалить эту трассу</value></data>
   <data name="Trace_NodeDeleteAll" xml:space="preserve"><value>Удалить все трассы этого узла</value></data>
+  <data name="Status_SnapshotNode" xml:space="preserve"><value>Снимок проекта: карточка и трассы — из сохранённого состояния окна.</value></data>
   <data name="Status_OfflineNodeTrace" xml:space="preserve"><value>Окно закрыто — показана сохранённая трасса.</value></data>
   <data name="Project_MinimizedTargetBody" xml:space="preserve"><value>Окно цели {1} проекта «{0}» свёрнуто; анализ невозможен. Разверните окно, либо кликните «Восстановить», чтобы развернуть и подключить окно к анализу.</value></data>
   <data name="Project_RestoreWindowAction" xml:space="preserve"><value>Восстановить</value></data>

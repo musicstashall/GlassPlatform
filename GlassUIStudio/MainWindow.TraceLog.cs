@@ -1484,7 +1484,15 @@ public sealed partial class MainWindow : Window
     {
         ClearTraceThreads();
         foreach (var thread in projection)
+        {
+            // Вкладка дерева — как вкладка плоского списка: буква, оттенок и
+            // число строк трассы (записей потока), а не ThreadId.
+            DecorateTreeTab(thread);
+            thread.LineCount = _threadTraceById.TryGetValue(thread.ThreadId, out var trace)
+                ? trace.Entries.Count
+                : thread.Rows.Count;
             TraceThreads.Add(thread);
+        }
         UpdateTraceUiState();
         if (TraceThreads.Count > 0)
             TraceThreadTabView.SelectedIndex = 0;
@@ -1497,6 +1505,8 @@ public sealed partial class MainWindow : Window
         foreach (var thread in TraceThreads)
             TraceVisibleRows.Rebuild(thread);
         UpdateTraceUiState();
+        // Язычки вкладок — по числу потоков, как в плоском списке.
+        RefreshThreadTabTints();
     }
 
     private static string TraceAnomalyText(TraceLogNode node) =>
@@ -1509,9 +1519,18 @@ public sealed partial class MainWindow : Window
         foreach (var thread in TraceThreads)
         {
             thread.Header = F("Trace_ThreadHeaderFormat", thread.ThreadId);
+            thread.TabTooltip = thread.Header;
+            thread.RefreshTabCaption();
             foreach (var row in thread.Rows)
                 row.AnomalyText = TraceAnomalyText(row.Node);
             UpdateTraceContentWidth(thread);
+        }
+        // Плоский вид: тултип с ThreadId и подпись числа строк — на языке
+        // интерфейса, как у дерева.
+        foreach (var thread in _flatThreads)
+        {
+            thread.TabTooltip = F("Trace_ThreadHeaderFormat", thread.ThreadId);
+            thread.RefreshTabCaption();
         }
     }
 

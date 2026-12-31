@@ -77,6 +77,22 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!-- Вкладка потока дерева — как у плоского списка: буква и число строк
+             трассы вместо ThreadId (он остался в тултипе). -->
+        <DataTemplate x:Key="TraceThreadTabHeaderTemplate" x:DataType="services:TraceThreadLogViewModel">
+            <Border Background="{x:Bind TabTint, Mode=OneWay}" CornerRadius="4,4,0,0" Padding="8,3,8,3">
+                <Grid MinWidth="56">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="{x:Bind TabLabel, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" />
+                    <TextBlock Grid.Row="1" Text="{x:Bind LineCountText, Mode=OneWay}" FontSize="10"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               HorizontalAlignment="Right" Margin="0,0,6,0" />
+                </Grid>
+            </Border>
+        </DataTemplate>
         <DataTemplate x:Key="TraceThreadContentTemplate" x:DataType="services:TraceThreadLogViewModel">
 <Grid>
                                             <Grid.RowDefinitions>
@@ -306,7 +322,10 @@
                  TabCloseRequested="TabStrip_TabCloseRequested">
             <TabView.TabItemTemplate>
                 <DataTemplate x:DataType="services:TraceThreadLogViewModel">
-                    <TabViewItem Header="{x:Bind Header, Mode=OneWay}"
+                    <TabViewItem Header="{x:Bind}"
+                                 HeaderTemplate="{StaticResource TraceThreadTabHeaderTemplate}"
+                                 AutomationProperties.Name="{x:Bind Header, Mode=OneWay}"
+                                 ToolTipService.ToolTip="{x:Bind TabTooltip, Mode=OneWay}"
                                  IsClosable="{x:Bind CanClose, Mode=OneWay}"
                                  Tag="{x:Bind}">
                         <Grid />
