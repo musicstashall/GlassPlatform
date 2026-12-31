@@ -1066,12 +1066,12 @@
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="CallParamNameHeader" Text="Parameter" Grid.Column="0" Margin="8,0"
                                                    Style="{StaticResource HintStyle}" FontWeight="SemiBold"
-                                                   VerticalAlignment="Center" />
+                                                   TextWrapping="NoWrap" VerticalAlignment="Center" />
                                         <Border Grid.Column="1" Width="1"
                                                 Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                                         <TextBlock x:Name="CallParamValueHeader" Text="Value" Grid.Column="2" Margin="8,0"
                                                    Style="{StaticResource HintStyle}" FontWeight="SemiBold"
-                                                   VerticalAlignment="Center" />
+                                                   TextWrapping="NoWrap" VerticalAlignment="Center" />
                                         <!-- Режим столбца значений: аргументы до вызова оригинала
                                              (формат трассы v6) вместо значений после вызова. -->
                                         <ToggleButton x:Name="CallParamBeforeToggle" Grid.Column="3" Margin="8,2"

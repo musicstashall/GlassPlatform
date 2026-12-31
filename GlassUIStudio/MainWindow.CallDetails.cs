@@ -60,9 +60,8 @@ public sealed partial class MainWindow : Window
     private void CallParamBeforeToggle_Click(object sender, RoutedEventArgs e)
     {
         _callParamShowBefore = CallParamBeforeToggle.IsChecked == true;
-        // Подпись столбца говорит, что именно в нём: значения после вызова или
-        // аргументы до него.
-        CallParamValueHeader.Text = _callParamShowBefore ? "Value before" : "Value";
+        // Подпись столбца не меняется: режим показывает сама кнопка, а длинная
+        // подпись в узкой шапке переносилась на вторую строку.
         if (_callParamEntry is not { } entry)
             return;
         _callParamRoots = BuildCallParamRows(entry, _callParamObjectMap, _callParamShowBefore);
@@ -1245,6 +1244,9 @@ public sealed partial class MainWindow : Window
             return $"{name} (0x{unchecked((uint)entry.Part):X})";
 
         var parts = new List<string>();
+        // Текстовые theme-API кладут текст в строку раньше общего хвоста:
+        // иначе он добавился бы вторым, уже после part/state.
+        var textAddedAbove = false;
         switch (name)
         {
             case "BeginPaint" or "EndPaint" or "GetDC" or "GetDCEx" or
@@ -1298,6 +1300,25 @@ public sealed partial class MainWindow : Window
                 if (entry.Color != 0 || entry.HasPre0)
                     parts.Add($"0x{(entry.Color != 0 ? entry.Color : unchecked((uint)entry.Pre0)):X}");
                 break;
+            case "DrawThemeBackground" or "DrawThemeBackgroundEx":
+                // Тема: часть/состояние позиционные и показываются всегда, включая
+                // 0 (свойство уровня класса), в порядке сигнатуры — до ректы.
+                if (entry.Hdc != 0)
+                    parts.Add(FormatTraceHandle(entry.Hdc));
+                parts.Add(entry.Part.ToString(CultureInfo.InvariantCulture));
+                parts.Add(entry.State.ToString(CultureInfo.InvariantCulture));
+                break;
+            case "DrawThemeText" or "DrawThemeTextEx":
+                if (entry.Hdc != 0)
+                    parts.Add(FormatTraceHandle(entry.Hdc));
+                if (!string.IsNullOrEmpty(entry.Text))
+                {
+                    parts.Add($"\"{EscapeTraceText(entry.Text)}\"");
+                    textAddedAbove = true;
+                }
+                parts.Add(entry.Part.ToString(CultureInfo.InvariantCulture));
+                parts.Add(entry.State.ToString(CultureInfo.InvariantCulture));
+                break;
             case "CreateRectRgn" or "OffsetRgn" or "CreateSolidBrush" or
                  "GetSysColor" or "GetSysColorBrush" or "GetStockObject" or
                  "GdiFlush" or "GetObjectW" or
@@ -1309,7 +1330,7 @@ public sealed partial class MainWindow : Window
                     parts.Add(FormatTraceHandle(entry.Hwnd));
                 break;
         }
-        if (!string.IsNullOrEmpty(entry.Text))
+        if (!textAddedAbove && !string.IsNullOrEmpty(entry.Text))
             parts.Add($"\"{EscapeTraceText(entry.Text)}\"");
         // Список показывает переменные вызова: указатель на RECT вместо
         // развёрнутых координат (значения — в развороте карточки); у FillRect
@@ -1337,8 +1358,12 @@ public sealed partial class MainWindow : Window
             parts.Add($"0x{entry.Color:X}");
         // GetThemeColor/BeginPaint кладут в Part/State свои позиционные
         // аргументы и уже добавили их выше: второй раз они не выводятся.
+        // Theme-API кладут part/state в строку выше (позиционно, даже при 0), и
+        // BeginPaint пакует в State свои флаги — второй раз они не выводятся.
         if ((entry.Part != 0 || entry.State != 0) &&
-            name is not ("BitBlt" or "PatBlt" or "StretchBlt" or "BeginPaint" or "GetThemeColor"))
+            name is not ("BitBlt" or "PatBlt" or "StretchBlt" or "BeginPaint" or "GetThemeColor" or
+                         "DrawThemeBackground" or "DrawThemeBackgroundEx" or
+                         "DrawThemeText" or "DrawThemeTextEx"))
         {
             // Индексы с именованными значениями показываем именем, как API Monitor.
             var partText = name switch
@@ -1358,16 +1383,159 @@ public sealed partial class MainWindow : Window
     // «Параметры API», в диалоге «Выбранный вызов» (патч-конструктор
     // открывается из верхнего списка трассы, а не из снимка трассы).
 
-    // HRESULT-коды, которые GetThemeColor реально возвращает: без них значение
-    // pColor нельзя прочитать (записан ли цвет вообще).
-    private static string? ThemeHResultName(long value) => unchecked((int)value) switch
+    // ── Имена констант для кода возврата ────────────────────────────────────
+    // Win32 возвращает не «число», а перечисление: BOOL, HRESULT, тип региона,
+    // OBJ_*, TA_*, DCB_*. Имя показывается только для известных значений —
+    // неизвестное остаётся числом, догадок карточка не делает.
+    private static string? ReturnConstantName(string apiName, long value) => apiName switch
     {
-        0 => "S_OK",
-        unchecked((int)0x80070490) => "E_PROP_ID_UNSUPPORTED",
-        unchecked((int)0x80070057) => "E_INVALIDARG",
-        unchecked((int)0x80070006) => "E_HANDLE",
+        // uxtheme, DWM и buffered paint возвращают HRESULT.
+        "DrawThemeBackground" or "DrawThemeBackgroundEx" or
+        "DrawThemeText" or "DrawThemeTextEx" or "GetThemeColor" or
+        "SetSystemVisualStyle" or "GdiDrawStream" or "PaintBackground" or
+        "EndBufferedPaint" or "BufferedPaintClear" or "BufferedPaintSetAlpha" or
+        "DwmExtendFrameIntoClientArea" or "DwmEnableBlurBehindWindow" or
+        "DwmSetWindowAttribute" => HResultName(value),
+        // Отсечение/смещение региона: 0 ERROR, 1 NULLREGION, 2 SIMPLEREGION,
+        // 3 COMPLEXREGION.
+        "SelectClipRgn" or "ExtSelectClipRgn" or "IntersectClipRect" or
+        "ExcludeClipRect" or "OffsetRgn" or "CreateRectRgn" => RegionTypeName(value),
+        // GetClipRgn отвечает не типом региона, а фактом выбора клипа.
+        "GetClipRgn" => value switch
+        {
+            1 => "clip region selected",
+            0 => "no clip region",
+            -1 => "ERROR",
+            _ => null
+        },
+        "GetObjectType" => ObjectTypeName(value),
+        "SetBkMode" => BkModeName(unchecked((int)value)),
+        "GetLayout" => unchecked((uint)value) switch
+        {
+            0 => "LTR",
+            1 => "RTL",
+            0xFFFFFFFFu => "GDI_ERROR",
+            _ => null
+        },
+        "SetTextAlign" => TextAlignName(value),
+        "GetBoundsRect" or "SetBoundsRect" => BoundsFlagsName(value),
+        "SelectObject" => unchecked((uint)value) == 0xFFFFFFFFu ? "HGDI_ERROR" : null,
+        "ReleaseDC" => value switch { 1 => "released", 0 => "not released", _ => null },
+        "GetRandomRgn" => value switch { 1 => "TRUE", -1 => "ERROR", _ => null },
+        "SetBkColor" or "SetTextColor" or "SetDCBrushColor" =>
+            unchecked((uint)value) == 0xFFFFFFFFu ? "CLR_INVALID" : null,
+        // GetObjectW отвечает числом байт, а 0 у него — отказ.
+        "GetObjectW" => value == 0 ? "ERROR" : null,
+        // BOOL-API: FALSE/TRUE, а нестандартное непустое значение тоже TRUE.
+        "EndPaint" or "DeleteDC" or "ExtTextOutW" or "ExtTextOutA" or
+        "TextOutW" or "TextOutA" or "FillRect" or "Rectangle" or "PatBlt" or
+        "BitBlt" or "StretchBlt" or "AlphaBlend" or "TransparentBlt" or
+        "DrawFrameControl" or "DrawEdge" or "DrawIconEx" or "GradientFill" or
+        "DrawTextWithGlow" or "SetWindowCompositionAttribute" or "AnimateWindow" or
+        "DeleteObject" or "GetTextMetricsW" or "MoveToEx" or "GdiFlush" =>
+            BoolsName(value),
         _ => null
     };
+
+    // HRESULT-коды, которые зонд видит у своих API.
+    private static string? HResultName(long value) => unchecked((int)value) switch
+    {
+        0 => "S_OK",
+        1 => "S_FALSE",
+        unchecked((int)0x80004001) => "E_NOTIMPL",
+        unchecked((int)0x80004005) => "E_FAIL",
+        unchecked((int)0x80070005) => "E_ACCESSDENIED",
+        unchecked((int)0x80070006) => "E_HANDLE",
+        unchecked((int)0x80070057) => "E_INVALIDARG",
+        unchecked((int)0x8007000E) => "E_OUTOFMEMORY",
+        unchecked((int)0x80070490) => "E_PROP_ID_UNSUPPORTED",
+        _ => null
+    };
+
+    private static string? RegionTypeName(long value) => value switch
+    {
+        0 => "ERROR",
+        1 => "NULLREGION",
+        2 => "SIMPLEREGION",
+        3 => "COMPLEXREGION",
+        _ => null
+    };
+
+    private static string? ObjectTypeName(long value) => value switch
+    {
+        1 => "OBJ_PEN",
+        2 => "OBJ_BRUSH",
+        3 => "OBJ_DC",
+        4 => "OBJ_METADC",
+        5 => "OBJ_PAL",
+        6 => "OBJ_FONT",
+        7 => "OBJ_BITMAP",
+        8 => "OBJ_REGION",
+        9 => "OBJ_METAFILE",
+        10 => "OBJ_MEMDC",
+        11 => "OBJ_EXTPEN",
+        12 => "OBJ_ENHMETADC",
+        13 => "OBJ_ENHMETAFILE",
+        14 => "OBJ_COLORSPACE",
+        _ => null
+    };
+
+    private static string? BoolsName(long value)
+    {
+        if (value == 0)
+            return "FALSE";
+        if (value == 1)
+            return "TRUE";
+        // BOOL не обещает ровно 1: -1 тоже TRUE, поэтому имя не врёт о числе.
+        return value == -1 ? "TRUE (-1)" : "TRUE (non-zero)";
+    }
+
+    // Предыдущее выравнивание текста: TA_* — битовое поле, поэтому имя
+    // собирается из групп (горизонталь, вертикаль, UPDATECP, RTLREADING).
+    private static string? TextAlignName(long value)
+    {
+        var bits = unchecked((uint)value);
+        if (bits == 0xFFFFFFFFu)
+            return "GDI_ERROR";
+        var flags = new List<string>();
+        switch (bits & 0x6u)
+        {
+            case 0: flags.Add("TA_LEFT"); break;
+            case 2: flags.Add("TA_RIGHT"); break;
+            case 6: flags.Add("TA_CENTER"); break;
+            default: return null;
+        }
+        switch (bits & 0x18u)
+        {
+            case 0: flags.Add("TA_TOP"); break;
+            case 8: flags.Add("TA_BOTTOM"); break;
+            case 0x18: flags.Add("TA_BASELINE"); break;
+            default: return null;
+        }
+        if ((bits & 0x1u) != 0)
+            flags.Add("TA_UPDATECP");
+        if ((bits & 0x100u) != 0)
+            flags.Add("TA_RTLREADING");
+        if ((bits & ~0x1FFu) != 0)
+            return null;
+        return string.Join(" | ", flags);
+    }
+
+    // Состояние накопленного прямоугольника DCB_*; 0 — вызов не удался.
+    private static string? BoundsFlagsName(long value)
+    {
+        var bits = unchecked((uint)value);
+        if (bits == 0)
+            return "ERROR";
+        var flags = new List<string>();
+        if ((bits & 0x1u) != 0) flags.Add("DCB_RESET");
+        if ((bits & 0x2u) != 0) flags.Add("DCB_ACCUMULATE");
+        if ((bits & 0x4u) != 0) flags.Add("DCB_ENABLE");
+        if ((bits & 0x8u) != 0) flags.Add("DCB_DISABLE");
+        if ((bits & ~0xFu) != 0)
+            flags.Add($"0x{bits & ~0xFu:X}");
+        return string.Join(" | ", flags);
+    }
 
     private static string? ColorIndexName(int index) => index switch
     {
@@ -2305,11 +2473,14 @@ public sealed partial class MainWindow : Window
                 Dec("state", entry.State);
                 break;
         }
-        var returnRow = new CallParamRow { Name = "return", Value = FormatTraceHandle(entry.ReturnValue) };
-        // GetThemeColor: HRESULT объясняет пустой pColor — 0 там означает
-        // «вызов ничего не записал», а не чёрный цвет.
-        if (name == "GetThemeColor" && ThemeHResultName(entry.ReturnValue) is { } status)
-            returnRow.Children.Add(new() { Name = "status", Value = status });
+        // Код возврата с именованной константой (HRESULT, BOOL, тип региона,
+        // OBJ_*, TA_*, DCB_*): имя показывается рядом с числом — как в API
+        // Monitor и как у GetThemeColor, где без HRESULT значение pColor не
+        // прочитать.
+        var returnText = FormatTraceHandle(entry.ReturnValue);
+        if (ReturnConstantName(name, entry.ReturnValue) is { } returnName)
+            returnText = $"{returnText} ({returnName})";
+        var returnRow = new CallParamRow { Name = "return", Value = returnText };
         // У создающих вызовов без отдельной строки объекта разворот строки
         // return показывает тип созданного объекта; поля создания уже
         // показаны своими строками выше.

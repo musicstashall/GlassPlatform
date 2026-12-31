@@ -249,7 +249,11 @@ skipped, matching the log line — except explicit COLORREF arguments
 which are always shown, black `0x0` included, and the theme part/state rows of
 `DrawThemeBackground(Ex)`, `DrawThemeText(Ex)` and `GetThemeColor`, which are
 positional: `0` is an ordinary value there (a property at the class level), so
-the row stays and the card of a theme call is never empty. The final `return` row is
+the row stays and the card of a theme call is never empty. The log line follows
+the same rule for those five APIs: `DrawThemeBackground(Ex)` and
+`DrawThemeText(Ex)` print `part, state` in signature order (after the HDC and,
+for the text call, after the quoted text, before the rectangle), and
+`GetThemeColor` prints them as part of its argument list. The final `return` row is
 the return value, not a parameter. Blit APIs (`BitBlt`, `PatBlt`,
 `StretchBlt`, `AlphaBlend`, `TransparentBlt`, `StretchDIBits`) take scalar
 destination coordinates rather than a `RECT`, so the card shows
@@ -265,22 +269,37 @@ file); the slots, the per-API table and the remaining stages are specified in
 [ApiTraceParamsPlan.md](ApiTraceParamsPlan.md).
 
 A `Before` toggle in the card header swaps the whole value column to the
-arguments as they arrived: the suffixes read `now …`, the header reads
-`Value before`, and rows are rebuilt from the selected call — the trace, the
-object map and the selection are untouched, and the mode survives picking another
-row. The toggle only changes rows that have a captured before-value; every other
-row shows the same value in both modes.
+arguments as they arrived and flips the suffixes to `now …`. The `Value` caption
+stays as it is — the button already says which side is shown, and a longer caption
+wrapped the header onto a second line in a narrow card. Rows are rebuilt from the
+selected call, so the trace, the object map and the selection are untouched, and
+the mode survives picking another row. The toggle only changes rows that have a
+captured before-value; every other row shows the same value in both modes.
 
 **Was it written at all?** The ring's `Color`, `Rect` and `pre` slots do not say
 whether the call touched them, so the card asks the call's **HRESULT**: for
 `GetThemeColor` a value is shown as a colour (with the swatch) only when the call
 succeeded, because a failed lookup leaves the caller's buffer untouched and `0x0`
 there is stale bytes, not black. Such a row reads `0x0` + `not written`, without a
-swatch, and the `return` row gains a `status` child naming the code
-(`E_PROP_ID_UNSUPPORTED` for `0x80070490`, `S_OK`, `E_INVALIDARG`, `E_HANDLE`).
+swatch, and the `return` value carries the constant name next to the number
+(`0x80070490 (E_PROP_ID_UNSUPPORTED)`).
 The table's own captions — `Parameter`, `Value`, `Before`, `was`, `now`,
 `not written` — stay English like the parameter names they sit next to, so
 switching the studio language never translates one half of the table.
+
+**Return values are named when they are constants.** `return` prints the number
+and, when the code is a known enumeration, its name: HRESULTs of uxtheme, DWM and
+buffered paint (`S_OK`, `E_PROP_ID_UNSUPPORTED`, `E_INVALIDARG`, `E_HANDLE`,
+`E_NOTIMPL`, `E_FAIL`, `E_ACCESSDENIED`, `E_OUTOFMEMORY`, `S_FALSE`), `BOOL`
+APIs (`FALSE`, `TRUE`, and `TRUE (-1)` / `TRUE (non-zero)` because BOOL never
+promises exactly 1), region
+ops (`ERROR`, `NULLREGION`, `SIMPLEREGION`, `COMPLEXREGION`, also returned by
+`CreateRectRgn`), `GetClipRgn` (region selected / no clip region / `ERROR`),
+`GetObjectType` (`OBJ_*`), `GetObjectW` (0 bytes = `ERROR`), `SetBkMode`
+(`TRANSPARENT`, `OPAQUE`), `GetLayout` (`LTR`, `RTL`, `GDI_ERROR`), `SetTextAlign`
+(composed `TA_*` flags), `GetBoundsRect`/`SetBoundsRect` (composed `DCB_*`),
+`SelectObject` (`HGDI_ERROR`), the colour setters (`CLR_INVALID`), `ReleaseDC`,
+and `GetRandomRgn`. An unknown value gets no name: the card never guesses.
 
 The element table carries bottom padding inside its horizontal scroll area
 so the auto-appearing horizontal scrollbar never covers the last row.

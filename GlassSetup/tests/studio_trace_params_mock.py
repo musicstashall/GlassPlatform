@@ -249,11 +249,18 @@ check('RectWithHistory("lpRect");' in bounds, "GetBoundsRect shows its before-va
 paint = slice_between(DETAILS, 'case "BeginPaint":', 'case "EndPaint":')
 check('RectWithHistory("rcPaint");' in paint, "BeginPaint shows its before-value")
 
-check("private static string? ThemeHResultName(long value)" in DETAILS and
-      '"E_PROP_ID_UNSUPPORTED"' in DETAILS,
-      "a failed theme lookup is named, not just printed as a number")
-check('returnRow.Children.Add(new() { Name = "status"' in DETAILS,
-      "the status is attached to the return row")
+check("private static string? ReturnConstantName(string apiName, long value)" in DETAILS,
+      "return codes are named through one table")
+for token in ('"S_OK"', '"E_PROP_ID_UNSUPPORTED"', '"TRUE"', '"OBJ_BITMAP"',
+              '"SIMPLEREGION"', '"TA_LEFT"', '"DCB_RESET"', '"HGDI_ERROR"',
+              '"CLR_INVALID"', '"GDI_ERROR"'):
+    check(token in DETAILS, f"the return table names {token}")
+check("if (ReturnConstantName(name, entry.ReturnValue) is { } returnName)" in DETAILS,
+      "the name is attached to the return row")
+check('return value == -1 ? "TRUE (-1)" : "TRUE (non-zero)";' in DETAILS,
+      "a BOOL that is not 0 or 1 is named without lying about the number")
+check('returnText = $"{returnText} ({returnName})";' in DETAILS,
+      "the constant name sits next to the number")
 
 # Toggle: one value column, switched by one button.
 check('x:Name="CallParamBeforeToggle"' in XAML and 'Content="Before"' in XAML,
@@ -263,8 +270,26 @@ check("private void CallParamBeforeToggle_Click" in DETAILS,
 check("bool showBefore = false" in DETAILS, "the builder takes the column mode")
 check('_callParamRoots = BuildCallParamRows(entry, _callParamObjectMap, _callParamShowBefore);'
       in DETAILS, "the toggle rebuilds from the stored entry, not from the trace")
-check('CallParamValueHeader.Text = _callParamShowBefore ? "Value before" : "Value";'
-      in DETAILS, "the column header says which side it shows")
+check("CallParamValueHeader.Text =" not in DETAILS,
+      "the column caption stays Value: the toggle says which side it shows")
+check(XAML.count('TextWrapping="NoWrap"') >= 2,
+      "a parameter-table caption cannot wrap the header into two lines")
+
+# Theme APIs: part/state are positional in the log line too, and in signature
+# order (before the rect the shared tail appends).
+check('case "DrawThemeBackground" or "DrawThemeBackgroundEx":' in DETAILS,
+      "DrawThemeBackground lays out its own arguments")
+check('case "DrawThemeText" or "DrawThemeTextEx":' in DETAILS,
+      "DrawThemeText lays out its own arguments")
+check("textAddedAbove" in DETAILS,
+      "theme text is not appended twice")
+check('name is not ("BitBlt" or "PatBlt" or "StretchBlt" or "BeginPaint" or "GetThemeColor" or'
+      in DETAILS,
+      "the shared tail skips the APIs that lay out their own arguments")
+theme_case = slice_between(DETAILS, 'case "DrawThemeText" or "DrawThemeTextEx":', "break;")
+check('parts.Add(entry.Part.ToString(CultureInfo.InvariantCulture));' in theme_case and
+      'parts.Add(entry.State.ToString(CultureInfo.InvariantCulture));' in theme_case,
+      "a theme draw shows part/state even at zero")
 check('Name = "pColor"' in card and "color swatch" not in XAML,
       "the swatch stays a per-row element")
 check("<TextBlock Grid.Column=\"1\" Text=\"{x:Bind WasText, Mode=OneWay}\"" in XAML,
@@ -321,8 +346,8 @@ check("648-byte copy per entry" in PIPELINE and "648 bytes" in PIPELINE,
 check("was 0x" in UI_DOC and "Before" in UI_DOC and "ApiTraceParamsPlan.md" in UI_DOC,
       "StudioUi.md documents the card and links the plan")
 check("HRESULT" in UI_DOC, "StudioUi.md says when a value was really written")
-check("67." in ACCEPTANCE and "68." in ACCEPTANCE and "69." in ACCEPTANCE,
-      "StudioAcceptance.md carries the trace-parameter items")
+for item in ("67.", "68.", "69.", "70.", "71."):
+    check(item in ACCEPTANCE, f"StudioAcceptance.md carries trace-parameter item {item}")
 check("ApiTraceParamsPlan.md" in README, "the studio README links the plan")
 
 # Documentation is English only: no Cyrillic in the new document.

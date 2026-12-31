@@ -224,10 +224,11 @@ Shipped shape, keeping the current table:
 - A row whose before-value exists **and differs** gets a dimmed suffix, e.g.
   `0x00FFFFFF` + `was 0x0`. Identical values stay clean.
 - The card header (after `Parameter | Value`) carries a `Before` toggle that
-  swaps the whole value column to the arguments as they arrived, flips the suffix
-  to `now …`, and retitles the column to `Value before`. The mode survives
-  selecting another call and never touches the trace: rows are rebuilt from the
-  selected entry.
+  swaps the whole value column to the arguments as they arrived and flips the
+  suffix to `now …`. The `Value` caption does not change: the button already says
+  which side is shown, and a longer caption wrapped the header onto a second line.
+  The mode survives selecting another call and never touches the trace: rows are
+  rebuilt from the selected entry.
 - A declared parameter that is zero is shown as `0` instead of being dropped
   (§1.1). That is the actual fix for the reported symptom and it applies to the
   pinned list only; the rest of the catalog keeps the compact rule.
@@ -239,7 +240,15 @@ Shipped shape, keeping the current table:
   is on screen, not in a header file.
 - The **log line** stays one line and shows the post-call values, in signature
   order and with zeros kept: `GetThemeColor (5, 1, 3803, 0xFFFFFF)`. A lookup that
-  wrote nothing falls back to the value that was already in the buffer.
+  wrote nothing falls back to the value that was already in the buffer. The theme
+  draws follow the same rule for their `part/state` pair: `DrawThemeBackground`
+  and `DrawThemeText` lay out their own arguments instead of leaving the pair to
+  the shared tail, so a class-level call keeps them at `0`.
+- **Return values are named** when the code is a known enumeration, next to the
+  number: HRESULT, `BOOL` (`FALSE`, `TRUE`, `TRUE (-1)`, `TRUE (non-zero)`), region
+  ops (including `CreateRectRgn`), `GetObjectType`'s `OBJ_*`, `GetObjectW`'s 0,
+  `SetBkMode`, `GetLayout`, `SetTextAlign`'s `TA_*`, `DCB_*`, `HGDI_ERROR`,
+  `CLR_INVALID`. Unknown values keep their number — the card does not guess.
 
 `GetThemeColor` once Stage C adds the property name:
 
@@ -249,7 +258,7 @@ iPartId     5
 iStateId    1
 iPropId     TMT_TEXTCOLOR (3803)
 pColor      0x00FFFFFF  was 0x000000
-return      0x00000000  S_OK
+return      0x0 (S_OK)
 ```
 
 ## 7. Stages

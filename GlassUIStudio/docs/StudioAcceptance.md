@@ -314,8 +314,8 @@ with the reason. Attach the studio log for every `fail`.
     hex), `pColor` and `return`. A colour the call wrote has a colour swatch and,
     when it overwrote something, a dimmed `was 0x…` suffix. A lookup that failed
     (`return 0x80070490`) shows the buffer bytes with `not written`, **no**
-    swatch — `0x0` is not reported as black — and the `return` row expands to
-    `status: E_PROP_ID_UNSUPPORTED`.
+    swatch — `0x0` is not reported as black — and its `return` value reads
+    `0x80070490 (E_PROP_ID_UNSUPPORTED)`.
 68. **Before/after around the call.** With the same trace, pick a `GetBoundsRect`
     row and a `BeginPaint` row. Expected: `lpRect` / `rcPaint` show the value the
     call left, with a `was (l, t), (r, b)` suffix when the caller's buffer held a
@@ -323,10 +323,22 @@ with the reason. Attach the studio log for every `fail`.
     still there, and a trace saved by an older studio (a v1 `.trace` file) still
     opens, without the suffix.
 69. **Before/after column.** Press the `Before` toggle in the API Parameters
-    header. Expected: the header reads `Value before`, the `pColor` and
-    `lpRect`/`rcPaint` rows show what the call received and their suffix flips to
-    `now 0x…`, every other row keeps its value, and pressing it again restores the
-    post-call column. Selecting another call keeps the chosen mode.
+    header. Expected: the `pColor` and `lpRect`/`rcPaint` rows show what the call
+    received and their suffix flips to `now 0x…`, every other row keeps its value,
+    and pressing it again restores the post-call column. The `Value` caption does
+    not change and the header keeps its single-line height at any card width.
+    Selecting another call keeps the chosen mode.
+70. **Theme APIs keep part/state.** Capture a trace from a themed window and look
+    at `DrawThemeBackground`, `DrawThemeText` and `GetThemeColor`. Expected: the
+    `iPartId` and `iStateId` rows are present even when both are `0` (a property at
+    the class level), and the log line shows `part, state` for the same calls —
+    `DrawThemeBackground (hdc, 0, 0, …)` — instead of dropping them.
+71. **Named return values.** Inspect the `return` row of a few calls. Expected:
+    the constant name sits next to the number where the code is a known
+    enumeration — `0x0 (S_OK)` for a theme draw, `0x1 (TRUE)` for `FillRect`,
+    `0x2 (SIMPLEREGION)` for `SelectClipRgn`, `0x7 (OBJ_BITMAP)` for `GetObjectType`,
+    `0x1 (TRANSPARENT)` for `SetBkMode` — and an unexpected value keeps its number
+    alone.
 
 ## 8. What this pass does not cover
 
