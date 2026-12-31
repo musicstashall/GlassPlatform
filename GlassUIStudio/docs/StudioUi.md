@@ -260,14 +260,14 @@ and `GetThemeColor` starts its argument list with the theme handle. The final
 prints the handle (`0x…`) like any other handle and its expansion carries
 `class` — `Button`, `Explorer::TreeView`, `DarkMode::Menu`. An `HTHEME` carries
 no class that another process could read, so the probe resolves it while the call
-is happening, through uxtheme's `GetThemeClass` export (`#74`, the same
-undocumented family as the `#65`/`#126` entries the probe already resolves) and
-stores it in the record's own slot: the class survives the live view, the saved
-`.trace` and a later `Before` rebuild. If the export is missing on an older
-build, the expansion reads `class —` — the card shows the gap rather than
-deriving a class from the window class or from the part numbers, which would be a
-guess. Facts that give the class wrong are never merged in: the row keeps the
-handle the call actually received. Blit APIs (`BitBlt`, `PatBlt`,
+is happening — `Shared::ThemeHelper::GetThemeClass`, the shared helper every theme
+interception in GlassCore already calls (uxtheme ordinal `#74`), guarded with SEH
+the way the rest of `GlassCore` guards it — and writes it straight into the trace
+record: the class survives the live view, the saved `.trace` and a later `Before`
+rebuild. A handle the helper rejects leaves the expansion at `class —`: the card
+shows the gap rather than deriving a class from the window class or from the part
+numbers, which would be a guess. The row always keeps the handle the call actually
+received. Blit APIs (`BitBlt`, `PatBlt`,
 `StretchBlt`, `AlphaBlend`, `TransparentBlt`, `StretchDIBits`) take scalar
 destination coordinates rather than a `RECT`, so the card shows
 `x/y/width/height` scalars (no rect expansion) plus the named `rop`

@@ -11,6 +11,7 @@
 #include <type_traits>
 
 #include <DebugLog.h>
+#include <Helpers/ThemeHelper.h>
 
 // ApiProbe (этап 5, D7): зонд в GlassCore. Detours на API бывшей галереи
 // DebugDetourHooks и дополнительных GDI-вызовов + собственные
@@ -642,13 +643,6 @@ namespace GlassCore::ApiProbe
         using GdiDrawStream_fn = BOOL(WINAPI*)(HDC, ULONG, void*);
         GdiDrawStream_fn g_origGdiDrawStream = nullptr;
         decltype(&::GetThemeColor) g_origGetThemeColor = ::GetThemeColor;
-        // Класс темы берётся из самого HTHEME: uxtheme отдаёт его
-        // недокументированным экспортом #74 GetThemeClass(HTHEME, LPWSTR, int) —
-        // рядом с #65/#126, которые зонд уже резолвит. Детур OpenThemeData дал бы
-        // класс только хэндлам, открытым после включения трассы, а окно к этому
-        // моменту обычно уже нарисовано и темы открыты.
-        using GetThemeClass_t = HRESULT(WINAPI*)(HTHEME, LPWSTR, int);
-        GetThemeClass_t g_getThemeClass = nullptr;
 
         // Хэндл темы и её класс вместе: хэндл уходит в objectHandle (студия
         // показывает его строкой hTheme), класс — в собственный слот записи,
@@ -659,30 +653,48 @@ namespace GlassCore::ApiProbe
             wchar_t className[32] = {};
         };
 
+        // Класс темы читает общий Shared::ThemeHelper::GetThemeClass (uxtheme,
+        // ординал 74) — тот же вызов, что и во всех перехватах Theme-API в
+        // GlassCore. SEH вынесен в отдельную функцию по той же причине, что и в
+        // ListBoxHooks: на чужом или уже закрытом хэндле вызов падает в AV, а
+        // зонд не имеет права уронить подопытный процесс (__try нельзя в
+        // функции с C++-объектами).
+        bool TryThemeClassSafe(HTHEME theme, wchar_t* buffer, int capacity, HRESULT* result) noexcept
+        {
+            __try
+            {
+                *result = Shared::ThemeHelper::GetThemeClass(theme, buffer, capacity);
+                return true;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                return false;
+            }
+        }
+
         ThemeRef ThemeOf(HTHEME theme) noexcept
         {
             ThemeRef themeRef;
             themeRef.handle = reinterpret_cast<UINT64>(theme);
             // Вне записи класс не нужен: детур не трогает uxtheme зря, а вызов
             // идёт по каждой отрисовке кнопки.
-            if (!theme || !g_getThemeClass || !RecordingNow())
+            if (!theme || !RecordingNow())
                 return themeRef;
             wchar_t resolved[64] = {};
-            if (FAILED(g_getThemeClass(theme, resolved, static_cast<int>(_countof(resolved)))))
+            HRESULT classNameResult = E_FAIL;
+            if (!TryThemeClassSafe(theme, resolved, static_cast<int>(_countof(resolved)),
+                                   &classNameResult) ||
+                FAILED(classNameResult))
                 return themeRef;
-            // Класс темы — печатаемое имя. Мусор в буфере означал бы, что
-            // экспорт под этим номером делает что-то другое: тогда класса нет,
-            // а не «есть какой-то».
+            // Слот записи короче буфера: имя обрезается, как и текст вызова
+            // (text[256] у длинного DrawText).
             const DWORD capacity = static_cast<DWORD>(_countof(themeRef.className));
             DWORD copied = 0;
             while (copied + 1 < capacity && resolved[copied] != L'\0')
             {
-                if (resolved[copied] < 0x20 || resolved[copied] > 0x7E)
-                    return themeRef;
+                themeRef.className[copied] = resolved[copied];
                 ++copied;
             }
-            for (DWORD index = 0; index < copied; ++index)
-                themeRef.className[index] = resolved[index];
             themeRef.className[copied] = L'\0';
             return themeRef;
         }
@@ -1773,8 +1785,6 @@ namespace GlassCore::ApiProbe
                     GetProcAddress(uxtheme, MAKEINTRESOURCEA(126)));
                 g_origSetSystemVisualStyle = reinterpret_cast<SetSystemVisualStyle_t>(
                     GetProcAddress(uxtheme, MAKEINTRESOURCEA(65)));
-                g_getThemeClass = reinterpret_cast<GetThemeClass_t>(
-                    GetProcAddress(uxtheme, MAKEINTRESOURCEA(74)));
             }
             HMODULE dui = GetModuleHandleW(L"dui70.dll");
             if (dui)

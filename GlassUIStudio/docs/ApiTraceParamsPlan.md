@@ -207,23 +207,27 @@ Shipped as designed:
 `HTHEME` is a process-local pointer into uxtheme's theme data; nothing about it
 can be read from the studio's process, and no documented API maps a handle back
 to its class. uxtheme does export `GetThemeClass(HTHEME, LPWSTR, int)` as ordinal
-`#74` — the same undocumented family as `#65` (`SetSystemVisualStyle`) and `#126`
-(`DrawTextWithGlow`) that the probe already resolves — and it returns the class
-uxtheme actually resolved, so a class list like `OkButton;Button` reports
-`Button`.
+`#74`, and Glass already calls it everywhere through
+`Shared::ThemeHelper::GetThemeClass` (`GlassShared/src/ThemeHelper.cpp`) — every
+theme interception in `GlassCore/src/Hooks` resolves the class of the handle it
+was given that way, so `OkButton;Button` reports the `Button` uxtheme actually
+resolved. The probe uses that same helper; it does not resolve the ordinal a
+second time.
 
 - The probe resolves the class in the five theme detours and stores it in the
-  record, so it needs no second channel: the class travels with the call into the
-  live view, the saved trace and the `Before` rebuild.
+  record, so it needs no second channel: the class is written into the trace at
+  capture time and travels with the call into the live view, the saved trace and
+  the `Before` rebuild.
 - The handle itself goes into the existing `objectHandle` slot (it was unused by
   theme calls), so only the 64-byte class buffer is new: entry 648 → 712 bytes,
   session version 7, shared section 16384 × 712 = 11.7 MB (+1 MB).
 - `.trace` body version 3: one more string index per record (144 → 148 bytes).
   A v2 file loads with the class empty, a v1 file as before.
-- The export is undocumented, so the probe treats it defensively: it is resolved
-  once at install, called only with a non-null handle and only while the trace is
-  recording, and an answer that is not a printable name is dropped — the row then
-  reads `class —` rather than whatever the ordinal happened to return.
+- The call is guarded the way the rest of `GlassCore` guards it: an
+  `__try`/`__except` wrapper (`ListBoxHooks` gained it after a real access
+  violation), a non-null handle, and only while the trace is recording. A handle
+  the helper rejects leaves the slot empty and the row reads `class —`; the probe
+  never takes the target process down for a diagnostic string.
 - Hooking `OpenThemeData` instead was rejected: it only sees handles opened
   *after* the probe starts, and a target window has almost always been painted
   with its themes already open, so the row would read `class —` in the common

@@ -321,15 +321,17 @@ check("entry.themeClass[0] = L'\\0';" in PROBE,
       "the probe clears the slot for a call without a theme")
 check("entry.themeClass[0] = L'\\0';" in PAINT_TRACE,
       "the second producer cannot inherit somebody else's class")
-check("using GetThemeClass_t = HRESULT(WINAPI*)(HTHEME, LPWSTR, int);" in PROBE and
-      "MAKEINTRESOURCEA(74)" in PROBE,
-      "the class comes from uxtheme's GetThemeClass export, resolved by ordinal")
+check("#include <Helpers/ThemeHelper.h>" in PROBE and
+      "Shared::ThemeHelper::GetThemeClass(theme, buffer, capacity)" in PROBE,
+      "the class comes from the shared ThemeHelper::GetThemeClass every theme hook uses")
+check("MAKEINTRESOURCEA(74)" not in PROBE,
+      "the probe does not resolve the undocumented ordinal a second time")
+check("__try" in PROBE and "__except (EXCEPTION_EXECUTE_HANDLER)" in PROBE,
+      "the call is SEH-guarded: a dead handle must not take the target down")
 check(PROBE.count("const ThemeRef theme = ThemeOf(hTheme);") == 5,
       "every theme detour resolves the class of the handle it was given")
-check("!g_getThemeClass || !RecordingNow()" in PROBE,
+check("if (!theme || !RecordingNow())" in PROBE,
       "the class is read only while the trace records: the detour stays cheap")
-check("if (resolved[copied] < 0x20 || resolved[copied] > 0x7E)" in PROBE,
-      "a non-printable answer means the ordinal is not GetThemeClass: no class, no garbage")
 check(PROBE.count("theme.handle, Prefetched{}, theme.className)") == 4,
       "the four theme draws pass the handle and the class to the ring write")
 check("theme.handle, pre, theme.className);" in PROBE,
