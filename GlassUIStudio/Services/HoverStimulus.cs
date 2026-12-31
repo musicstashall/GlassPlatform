@@ -126,7 +126,7 @@ internal static class HoverStimulus
             if (attempts >= StimulusPlan.MaxCandidates)
                 break;
             attempts++;
-            if (!TryPost(target.Hwnd, candidate, out hit))
+            if (!TryPost(target.Hwnd, candidate.X, candidate.Y, out hit))
                 continue;
             if (WaitForRecords(readRecords, baseline, AttemptBudgetMs, ct))
             {
@@ -150,7 +150,7 @@ internal static class HoverStimulus
             {
                 ct.ThrowIfCancellationRequested();
                 attempts++;
-                if (!TryPost(target.Hwnd, candidate, out hit))
+                if (!TryPost(target.Hwnd, candidate.X, candidate.Y, out hit))
                     continue;
                 if (WaitForRecords(readRecords, baseline, AttemptBudgetMs, ct))
                 {
@@ -167,7 +167,7 @@ internal static class HoverStimulus
         if (hit != IntPtr.Zero && used.Nudge is { } nudge)
         {
             Thread.Sleep(FollowUpDelayMs);
-            if (TryPost(target.Hwnd, nudge, out _))
+            if (TryPost(target.Hwnd, nudge.X, nudge.Y, out _))
                 kind += "+nudge";
         }
 
@@ -179,9 +179,9 @@ internal static class HoverStimulus
             used.X, used.Y, Math.Max(0, records), sweep);
     }
 
-    private static bool TryPost(IntPtr hwnd, StimulusCandidate candidate, out IntPtr hit)
+    private static bool TryPost(IntPtr hwnd, int x, int y, out IntPtr hit)
     {
-        var resolved = TraceStimulus.ResolvePoint(hwnd, candidate.X, candidate.Y);
+        var resolved = TraceStimulus.ResolvePoint(hwnd, x, y);
         hit = resolved.Hit;
         if (hit == IntPtr.Zero)
             return false;

@@ -293,6 +293,15 @@ check("public static bool WantsGeometry(StimulusClass type)" in PLAN and
       "StimulusClass.Unknown => true" in PLAN,
       "only item-based types pay for the accessibility call")
 check("public const int MaxCandidates = 5;" in PLAN, "the ladder is bounded")
+check("public readonly record struct StimulusNudge(int X, int Y);" in PLAN and
+      "public StimulusNudge? Nudge { get; init; }" in PLAN and
+      "StimulusCandidate? Nudge" not in PLAN,
+      "the nudge is its own record: a struct cannot hold itself, not even through Nullable (CS0523)")
+check("private static bool TryPost(IntPtr hwnd, int x, int y, out IntPtr hit)" in HOVER,
+      "the nudge is posted as coordinates, not as a ladder candidate")
+for source in (PROBE, TRACE_RUN):
+    check("StimulusTarget? hoverTarget = stimulus == TraceStimulusMode.Hover" in source,
+          "the stimulus target is declared with its nullable type, not left to var")
 check("public sealed record StimulusTarget(" in PLAN and
       "public static StimulusTarget Read(IntPtr hwnd)" in PLAN,
       "the target is read once, before the capture")

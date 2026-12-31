@@ -1142,7 +1142,11 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
             IntPtr hoverHit = IntPtr.Zero;
             TraceStimulus.ScrollState? scrollSave = null;
-            var hoverTarget = stimulus == TraceStimulusMode.Hover ? StimulusTarget.Read(hwnd) : null;
+            // Тип задан явно: условное выражение с null не должно зависеть
+            // от вывода типа.
+            StimulusTarget? hoverTarget = stimulus == TraceStimulusMode.Hover
+                ? StimulusTarget.Read(hwnd)
+                : null;
             if (stimulus == TraceStimulusMode.Hover)
             {
                 // Уход (S3) — до settle: fade-out уходит в тишину, а не в трассу.

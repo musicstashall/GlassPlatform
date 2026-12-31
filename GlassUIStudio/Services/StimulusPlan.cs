@@ -77,12 +77,16 @@ public sealed record StimulusFacts(
     public static readonly StimulusFacts Empty = new();
 }
 
-// Одна точка плана. Nudge — второй сдвиг внутри той же цели («проезд»
-// курсора), который был у кнопок и остаётся только у них: у пунктов он
-// уводил бы на соседний пункт.
+// Второй сдвиг внутри той же цели («проезд» курсора) — был у кнопок и
+// остаётся только у них: у пунктов он уводил бы на соседний пункт. Отдельная
+// структура, а не поле того же типа: struct не может содержать сам себя даже
+// через Nullable (CS0523, цикл в макете).
+public readonly record struct StimulusNudge(int X, int Y);
+
+// Одна точка плана.
 public readonly record struct StimulusCandidate(int X, int Y, string Kind)
 {
-    public StimulusCandidate? Nudge { get; init; }
+    public StimulusNudge? Nudge { get; init; }
 }
 
 // Планировщик стимула: чистые функции «класс + стиль -> тип» и
@@ -155,8 +159,8 @@ public static class StimulusPlan
                 // пикселей, но не за край клиентской области.
                 points.Add(new StimulusCandidate(cx, cy, "centre")
                 {
-                    Nudge = new StimulusCandidate(
-                        Math.Min(width - 2, cx + 8), Math.Min(height - 2, cy + 6), "nudge"),
+                    Nudge = new StimulusNudge(
+                        Math.Min(width - 2, cx + 8), Math.Min(height - 2, cy + 6)),
                 });
                 break;
             }
