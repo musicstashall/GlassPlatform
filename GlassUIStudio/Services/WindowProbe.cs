@@ -117,6 +117,8 @@ public sealed class WindowNode : INotifyPropertyChanged
     // принадлежит исследуемому процессу — жёлтый маркер, а не красный
     // («окно исчезло»). Накладывается поверх посчитанного вида, поэтому
     // возврат окна восстанавливает прежний маркер без пересчёта дерева.
+    // Скрытые приложением узлы наложения не получают: они были серыми и до
+    // сворачивания, и сворачивание тут ни при чём (см. VisibilityBrush).
     private bool _targetMinimized;
     public bool TargetMinimized
     {
@@ -136,10 +138,19 @@ public sealed class WindowNode : INotifyPropertyChanged
     public static readonly Brush MinimizedMarkerBrush =
         new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xE8, 0xA3, 0x3D));
 
-    public Brush VisibilityBrush => _targetMinimized ? MinimizedMarkerBrush : _visibilityKind switch
+    // Серый маркер окна, скрытого самим приложением (или скрытым предком).
+    // Состояние цели к нему не примешивается: скрытый узел остаётся серым и у
+    // свёрнутого окна — жёлтый говорит только про «живо, но не на экране».
+    public static readonly Brush HiddenMarkerBrush =
+        new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9C, 0x9C, 0x9C));
+
+    public Brush VisibilityBrush =>
+        _targetMinimized && _visibilityKind != "hidden"
+            ? MinimizedMarkerBrush
+            : _visibilityKind switch
     {
         "visible" => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x10, 0x7C, 0x10)),
-        "hidden" => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9C, 0x9C, 0x9C)),
+        "hidden" => HiddenMarkerBrush,
         "missing" => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xE0, 0x00, 0x00)),
         _ => new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
     };

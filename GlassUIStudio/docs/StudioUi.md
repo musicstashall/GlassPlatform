@@ -57,7 +57,10 @@ window's actual visibility in the target process, not the moment of capture:
   the nodes exist and belong to the target, they are simply not on screen, so
   "the window is gone" would be a lie. The marker is an overlay on top of the
   computed per-node state (`WindowNode.TargetMinimized`), so restoring the
-  window brings the previous marker back without rebuilding the tree.
+  window brings the previous marker back without rebuilding the tree. The
+  overlay does not cover a node the application hid itself: such a node keeps
+  its grey `hidden` marker, because it was hidden before the window was
+  minimized and the window state is not what its marker reports.
 
 Rows never dim and never go disabled because of the window state: a snapshot
 tree of a project — target closed or minimized — stays fully readable and every

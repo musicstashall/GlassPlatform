@@ -9,8 +9,10 @@ checks.
 Contract:
 - the markers of the window tree speak about the target window and nothing else:
   a minimized target turns them amber (it exists, it is just not on screen), a
-  destroyed window keeps the red `missing` marker, and no row is ever dimmed or
-  disabled because of the window state;
+  node the application hid stays grey (it was hidden before the window was
+  minimized, so the window state is not its story), a destroyed window keeps the
+  red `missing` marker, and no row is ever dimmed or disabled because of the
+  window state;
 - the element card says where its geometry comes from — `live` or a stored
   snapshot (window minimized / closed) — so stored sizes are never presented as
   the current ones;
@@ -49,23 +51,33 @@ def check(condition: bool, message: str) -> None:
 
 # --- 1. Marker precedence --------------------------------------------------
 def marker(target: str, node: str) -> str:
-    """Mirror of WindowNode.VisibilityBrush: the target overlay wins."""
-    if target == "minimized":
+    """Mirror of WindowNode.VisibilityBrush: the target overlay wins, except
+    over a node the application hid itself."""
+    if target == "minimized" and node != "hidden":
         return "amber"
     return {"visible": "green", "hidden": "grey", "missing": "red"}[node]
 
 
-assert marker("minimized", "visible") == "amber"
-assert marker("minimized", "missing") == "amber"
-assert marker("live", "visible") == "green"
-assert marker("absent", "missing") == "red"
-assert marker("absent", "hidden") == "grey"
+check(marker("minimized", "visible") == "amber",
+      "a minimized target turns the shown nodes amber")
+check(marker("minimized", "missing") == "amber",
+      "a minimized target keeps a vanished node amber, not red")
+check(marker("minimized", "hidden") == "grey",
+      "a hidden node stays grey when the target is minimized")
+check(marker("live", "visible") == "green", "a shown node is green")
+check(marker("absent", "missing") == "red", "a closed target is red")
+check(marker("absent", "hidden") == "grey", "a hidden node stays grey with the target closed")
 
 check("public static readonly Brush MinimizedMarkerBrush" in PROBE,
       "a minimized target needs its own marker brush")
 check("0xE8, 0xA3, 0x3D" in PROBE, "the minimized marker is amber")
-check("public Brush VisibilityBrush => _targetMinimized ? MinimizedMarkerBrush : _visibilityKind switch" in PROBE,
-      "the minimized overlay must win over the computed node state")
+check("public static readonly Brush HiddenMarkerBrush" in PROBE,
+      "the hidden marker needs its own grey brush")
+check("0x9C, 0x9C, 0x9C" in PROBE, "the hidden marker is grey")
+check('_targetMinimized && _visibilityKind != "hidden"' in PROBE,
+      "the minimized overlay must not repaint a node the application hid")
+check('"hidden" => HiddenMarkerBrush,' in PROBE,
+      "the hidden state keeps the grey brush under the overlay")
 check("_targetMinimized || _visibilityKind != \"visible\"" in PROBE,
       "a minimized target shows the closed eye")
 check("NodeOpacity" not in PROBE and "IsOffline" not in PROBE,

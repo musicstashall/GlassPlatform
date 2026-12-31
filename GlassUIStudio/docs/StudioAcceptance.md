@@ -230,7 +230,9 @@ with the reason. Attach the studio log for every `fail`.
     ready line. A capture in flight is cancelled, and opening a project
     afterwards works as the first time.
 55. Minimize the target window of an open project whose live tree is shown.
-    Expected: every marker of the tree turns amber (not red), the rows stay fully
+    Expected: every marker of the tree turns amber (not red) except the rows the
+    target itself hides — those stay grey, since they were hidden before the
+    window was minimized; the rows stay fully
     readable and selectable, and the element card of a node says `Geometry:
     snapshot · window minimized` while its sizes are the stored ones. Restore the
     target: within a second the markers return to green/grey, the card says
