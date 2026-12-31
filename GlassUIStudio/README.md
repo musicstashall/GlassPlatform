@@ -109,7 +109,10 @@ archive, the workspace directories and the registry entries are specified in
 [ProjectFormat.md](docs/ProjectFormat.md); the manual checklist for one pass on
 Windows is [StudioAcceptance.md](docs/StudioAcceptance.md). Several windows of one
 target process are designed as window groups in
-[WindowGroupsPlan.md](docs/WindowGroupsPlan.md) (a plan: not implemented yet).
+[WindowGroupsPlan.md](docs/WindowGroupsPlan.md) (stages A and B are implemented;
+C-E are still a plan). Before/after parameter values in the API trace are
+designed in [ApiTraceParamsPlan.md](docs/ApiTraceParamsPlan.md) (a plan: not
+implemented yet).
 
 ## Native patch engine
 

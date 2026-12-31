@@ -1297,7 +1297,10 @@ public sealed partial class MainWindow : Window
         else if (entry.Color != 0 || name is "SetBkColor" or "SetTextColor" or "SetDCBrushColor")
             // COLORREF — в hex-представлении, как принято.
             parts.Add($"0x{entry.Color:X}");
-        if ((entry.Part != 0 || entry.State != 0) && name is not ("BitBlt" or "PatBlt" or "StretchBlt" or "BeginPaint"))
+        // GetThemeColor: part/state — позиционные аргументы, строка вызова
+        // показывает их и при 0 (иначе вызов темы остаётся без параметров).
+        if ((entry.Part != 0 || entry.State != 0 || name == "GetThemeColor") &&
+            name is not ("BitBlt" or "PatBlt" or "StretchBlt" or "BeginPaint"))
         {
             // Индексы с именованными значениями показываем именем, как API Monitor.
             var partText = name switch
@@ -1467,6 +1470,12 @@ public sealed partial class MainWindow : Window
         {
             if (value != 0)
                 rows.Add(new() { Name = paramName, Value = value.ToString(CultureInfo.InvariantCulture) });
+        }
+        void DecAll(string paramName, long value)
+        {
+            // Позиционный аргумент: 0 — допустимое значение (например часть 0
+            // у свойства уровня класса), поэтому строка не скрывается.
+            rows.Add(new() { Name = paramName, Value = value.ToString(CultureInfo.InvariantCulture) });
         }
         void HexColor(string paramName, long value, bool force = false)
         {
@@ -1815,16 +1824,18 @@ public sealed partial class MainWindow : Window
             case "DrawThemeBackground":
             case "DrawThemeBackgroundEx":
                 Handle("hdc", entry.Hdc);
-                Dec("iPartId", entry.Part);
-                Dec("iStateId", entry.State);
+                // Часть/состояние — позиционные аргументы: 0 — обычное
+                // значение (отрисовка свойства уровня класса), строка остаётся.
+                DecAll("iPartId", entry.Part);
+                DecAll("iStateId", entry.State);
                 Rect("prc");
                 break;
             case "DrawThemeText":
             case "DrawThemeTextEx":
                 Handle("hdc", entry.Hdc);
                 Text();
-                Dec("iPartId", entry.Part);
-                Dec("iStateId", entry.State);
+                DecAll("iPartId", entry.Part);
+                DecAll("iStateId", entry.State);
                 Rect("prcText");
                 break;
             case "DrawTextW":
@@ -2112,8 +2123,13 @@ public sealed partial class MainWindow : Window
                 break;
             }
             case "GetThemeColor":
-                Dec("iPartId", entry.Part);
-                Dec("iStateId", entry.State);
+                // iPartId/iStateId — позиционные аргументы: строка остаётся и
+                // при 0, иначе карточка вызова темы пуста. Цвет — только при
+                // успехе (у неуспешного вызова буфер вызывающего не тронут).
+                // iPropId и значение pColor до вызова кольцо не хранит:
+                // docs/ApiTraceParamsPlan.md, этап B.
+                DecAll("iPartId", entry.Part);
+                DecAll("iStateId", entry.State);
                 HexColor("color", entry.Color);
                 break;
             case "CreateRectRgn":

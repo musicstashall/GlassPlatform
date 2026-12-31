@@ -1,0 +1,305 @@
+# API trace parameters: what the call received and what it wrote back
+
+Status: **plan, partly implemented.** Stage A is studio-only and landed with
+this document in its cheapest form: the theme part/state rows and the
+`GetThemeColor` log line no longer drop zero-valued arguments, so the card of a
+theme call is not empty. Its `TraceParamSpec` table and stages B–D, which need
+the ring layout and the `.trace` record to grow, are still to do. The checklist
+stays a plan, not an acceptance matrix: items move into
+[StudioAcceptance.md](StudioAcceptance.md) with the stage that lands them.
+
+Related: [TraceAnalysisPipeline.md](TraceAnalysisPipeline.md) (ring, snapshot,
+projection), [StudioUi.md](StudioUi.md) (API call card),
+[ProjectFormat.md](ProjectFormat.md) (§3 trace file body),
+[hooks-and-paint.md](../../GlassCore/docs/hooks-and-paint.md) (native producers).
+
+## 1. Symptom: `GetThemeColor` shows no parameters
+
+Reported: the call appears in the trace, but the API Parameters card is empty
+apart from `return`.
+
+The hook is fine. `Probe_GetThemeColor` (`GlassCore/src/Hooks/ApiProbe.cpp:1117`)
+is attached (`:1720`) and does record the call; three separate things then hide
+its parameters:
+
+1. **The card skips zero-valued slots.** `Dec`/`HexColor`
+   (`GlassUIStudio/MainWindow.CallDetails.cs:1469`, `:1480`) add a row only for a
+   non-zero value (COLORREF arguments opt out with `force`). `GetThemeColor` is
+   interpreted at `:2125` as `iPartId = Part`, `iStateId = State`,
+   `color = Color`. A very common call is `GetThemeColor(hTheme, 0, 0, TMT_…, &c)`
+   — part `0`, state `0`, and `Color` stays `0` whenever the call fails
+   (`E_PROP_ID_UNSUPPORTED` is normal) or the colour is black. All three rows are
+   suppressed, so only `return` is left. The same rule empties other APIs on
+   zero-valued arguments, but theme calls hit it almost every time.
+2. **The log line has a no-argument branch for this API.**
+   `FormatTraceLogApi` (`:1264`–`:1271`) lists `GetThemeColor` in the case that
+   adds no arguments, so the row text is the bare name unless part/state or the
+   colour happen to be non-zero.
+3. **Two of the five real arguments have no ring slot at all.** `iPropId` (which
+   property was asked for — the number that makes the answer meaningful) and the
+   value `pColor` pointed at **before** the call are not recorded; `hTheme` is a
+   process-scoped handle and handles never enter the archive
+   ([WindowGroupsPlan.md](WindowGroupsPlan.md) §1), so it is not recorded either.
+   Even a perfect formatter cannot show these three today.
+
+So item 1 of the request is a formatter bug (§1.1) plus a storage gap (§1.3),
+not a hook bug. The formatter half is fixed: theme part/state rows are positional
+now (`DecAll`, `MainWindow.CallDetails.cs:1474`) and `GetThemeColor` renders them in
+its log line even at `0`. The storage half is what the rest of this plan
+addresses — the card is complete only once `iPropId` and the incoming `pColor`
+have somewhere to live.
+
+## 2. What "before" and "after" mean in this trace
+
+The native producers record **post-order**: one ring entry per call, written
+after the original returns (`ApiProbe.cpp:374`, `Record`). That is why the ring
+carries return values and completed session pairs, and it is the reason an
+out-parameter is visible at all.
+
+Two different things are being asked for, and they need different answers:
+
+- **Arguments the call received** (input parameters, plus the buffer contents
+  the caller passed). These exist *before* the call. Today some are in the ring
+  by accident of slot reuse (a theme API's part/state, a RECT for `FillRect`),
+  and several are missing entirely (`iPropId`, `TEXTMETRICW` contents,
+  `GetObjectW`'s buffer).
+- **What the call wrote back** (out-parameters and the return value). These exist
+  only *after* the call. The return value is already recorded; the out-buffer is
+  not, except where a producer copies it (a `RECT` for `GetBoundsRect`, part of a
+  `PAINTSTRUCT` for `BeginPaint`).
+
+"Before and after", as in API Monitor, is therefore: capture the caller's buffer
+**at hook entry**, keep it in a stack local, and write it into the same ring entry
+**after** the original returns, next to the values the call already provides. One
+call still makes one ring entry; nothing is recorded twice.
+
+## 3. Capturing before the call without costing anything
+
+The pattern already exists in this codebase: `DeferredRecordForDc`
+(`GlassCore/src/Hooks/PaintTrace.cpp:437`) captures details at hook entry into
+stack members and emits the ring entry from its destructor after the original
+returns. `CopyTraceTextW` is the same idea for a text buffer that the API may
+modify (`DT_MODIFYSTRING`).
+
+For `ApiProbe` the shape is:
+
+```cpp
+Prefetched pre;                       // 24 bytes on the stack, no allocation
+if (pColor) { pre.pre0 = *pColor; pre.flags |= 1; }   // one aligned load
+HRESULT result = g_origGetThemeColor(hTheme, iPartId, iStateId, iPropId, pColor);
+Record(... part, state, postColor, ..., pre);          // unchanged ring write
+```
+
+Cost per recorded call:
+
+| Step | Today | With pre-capture |
+|---|---|---|
+| Stack locals | — | 16–24 B, no allocation, no lock |
+| Memory reads | `*pColor` etc. after the call | the same reads, moved before the call, plus 1–2 reads of a caller buffer |
+| Ring writes | ~15 stores + `InterlockedExchangeAdd` | the same, plus 3–5 stores of the new tail |
+| Extra ring entries | — | none |
+| Extra syscalls | `GetWindowThreadProcessId`, `GetModuleHandleExW`, `GetTickCount64` per call | the same |
+
+The added work is a handful of loads/stores against a post-path that already
+takes hundreds of nanoseconds, so it stays below a percent of the record. Calls
+outside the pinned list (§4) pay only for zeroing the new tail — three stores
+that can be folded into the existing entry initialisation.
+
+Fault safety. The pre-read touches only pointers the API contract declares
+writable (`_Out_` / `_Inout_`): if such a pointer were invalid, the original call
+would fault on its own write, so the pre-read adds no new fault class. Rules:
+
+- null-check first, skip the read and leave the "valid" flag clear;
+- never dereference handles — `HTHEME`, `HRGN`, `HFONT` are recorded as handles;
+- copy at most 16 bytes (two slots), i.e. a `COLORREF`, an `HDC`, or a `RECT`;
+  for larger structures copy only the documented leading fields (`TEXTMETRICW`
+  → `tmHeight`) and let the card name them as such;
+- no `__try/__except`: it would force the detour into MSVC's SEH-restricted
+  form for a case the API itself cannot survive either.
+
+## 4. Which APIs: a fixed list, not all of them
+
+The probe attaches 74 detours (`AttachOne`, `ApiProbe.cpp:1683`–`1760`). Eight of
+them have a parameter the studio either cannot interpret or cannot see at all,
+and five of those write into a caller buffer, so they are the only ones with a
+**before** value worth capturing. Recording before/after for every API
+would mean describing the full parameter grammar of 74 Win32 functions (types,
+sizes, in/out, optionality) — a marshalling layer, per-call cost for data nobody
+displays, and a much larger fault surface.
+
+**Decision: a hard-coded list, declared once in one table.** Stage A moves the
+description of these APIs into `GlassUIStudio/Services/TraceParamSpec.cs`:
+
+```csharp
+new("GetThemeColor", argc: 5,
+    Param("hTheme",  Kind.Handle, From.None),      // recorded as a handle, or omitted
+    Param("iPartId", Kind.Dec,    From.Part),
+    Param("iStateId",Kind.Dec,    From.State),
+    Param("iPropId", Kind.ThemeProp, From.Arg0),
+    Param("pColor",  Kind.ColorRef,  From.Pre0 | From.Color, written: true))
+```
+
+Both consumers read it: `FormatTraceLogApi` (one log line) and
+`BuildCallParamRows` (the card). The existing switch stays as the fallback for
+the APIs outside the table, so this is additive and cannot drift for the APIs we touch.
+
+The pinned list and the slots each one needs:
+
+| API | Missing today | Before value | Slots |
+|---|---|---|---|
+| `GetThemeColor` | `iPropId`, colour passed in | `*pColor` at entry | `arg0` (iPropId), `pre0` |
+| `GetBoundsRect` | nothing wrong, but only the written RECT | caller's `RECT` (previous bounds) | `pre0`+`pre1` |
+| `BeginPaint` | `PAINTSTRUCT` mostly dropped | `lpPaint` at entry | `pre0` (rcPaint pair) |
+| `GetObjectW` | buffer contents (type-specific) | first 8 bytes of `pv` | `pre0` |
+| `GetTextMetricsW` | the whole `TEXTMETRICW` is dropped (`LPTEXTMETRICW` unused, `ApiProbe.cpp:1418`) | `tmHeight` | `pre0` |
+| `GetClipRgn`, `GetRandomRgn` | only the region handle | region *contents* are not readable | none — keep the handle |
+| `GetDeviceCaps`, `SelectObject` | index / old object | return value only | none |
+
+`GetClipRgn`/`GetRandomRgn`/`GetDeviceCaps`/`SelectObject` stay in the table (so
+their card is complete) but take no before/after slot — they prove the rule that
+the list is about *interpretation*, not about writing more memory.
+
+An opt-in per API is possible later (Stage D) without touching the format: the
+API tree already has a checkbox per API and `CheckedApiFilterIds` already ships
+that filter to the probe, so "capture before values for this API" can reuse it.
+
+## 5. Storage: 24 more bytes per entry
+
+`GlassPatchSessionTraceEntry` (`GlassShared/include/GlassPatchSession.h:150`) is
+624 bytes, fully used. The before-values need a small fixed tail:
+
+| Offset | Field | Meaning |
+|---|---|---|
+| 624 | `UINT64 pre0` | before-call copy #0, packing per API (colour, four ints of a RECT packed two per slot, …) |
+| 632 | `UINT64 pre1` | before-call copy #1 |
+| 640 | `LONG arg0` | one argument the record has no room for today (currently `GetThemeColor`'s `iPropId`) |
+| 644 | `DWORD preFlags` | bit0 `pre0` valid, bit1 `pre1` valid, bit2 `arg0` valid |
+| — | **648** | new entry size |
+
+Consequences:
+
+- `kGlassPatchSessionVersion` 5 → 6, `PatchSessionClient.Version` 5 → 6,
+  `TraceEntrySize` 624 → 648, `TraceDbgOffset`/`SectionSize` follow the constant.
+  The studio and the probe ship together, and both already refuse a mismatched
+  version, so an old core with a new studio simply reports the version error it
+  reports today.
+- Shared section: 16384 × 648 = 10.6 MB instead of 10.2 MB (+384 KB). The ring is
+  a hand-over buffer, not storage, so capacity stays 16384.
+- Live reader: it copies contiguous runs, so the copy grows by 3.8% — no
+  per-entry overhead, no new poll.
+- Saved traces: `.trace` body record 120 → 144 bytes (Version 1 → 2). The reader
+  accepts both (`RecordSize` becomes version-dependent); a v1 file opens with no
+  before column, and saved v1 files stay valid. A 300 000-entry custom trace
+  grows by about 7 MB.
+
+Rejected alternatives:
+
+- **A side ring of "param events"** keyed by record sequence — no per-entry
+  growth, but it needs a second allocation, a second wrap rule and a join in the
+  studio and in the file. Not worth 384 KB.
+- **Two ring entries per call** (a "before" entry and an "after" entry) — doubles
+  ring traffic and breaks the post-order numbering that the tree depends on.
+- **Flipping the meaning of the existing slots** (arguments before, out-values in
+  new fields) — that would rewrite the interpretation of all 74 APIs and every
+  saved trace for no extra information.
+
+## 6. UI: one value column, plus a before/after switch
+
+Two permanent columns (`Before | After`) are rejected: the card is
+`140 | 1 | *` wide (`MainWindow.xaml:1060`), most rows are identical in both
+columns, and the table already has a horizontal scrollbar for long values.
+Doubling it would cost width everywhere to serve four rows per call.
+
+Proposed shape, keeping the current table:
+
+- The **Value** column keeps the post-call value — that is what the card shows
+  today and what a user reads off a draw call.
+- A row whose before-value exists **and differs** gets a short mono suffix, e.g.
+  `0x00FFFFFF` + `was 0x000000` in `HintStyle`, plus an accent on the name so a
+  written parameter is visible while scanning. Identical values stay clean.
+- The card header (next to `Parameter | Value`) gets a two-state
+  `Before | After` toggle that swaps the whole value column, for a one-click
+  comparison of one call. New resource keys in both `.resw` files.
+- The **log line** stays one line and shows the post-call values:
+  `GetThemeColor (iPartId 5, iStateId 1, TMT_TEXTCOLOR (3803), 0x00FFFFFF)`.
+- A declared parameter that is zero is shown as `0` instead of being dropped
+  (§1.1). That is the actual fix for the reported symptom and it applies to the
+  pinned list only; the rest of the catalog keeps the compact rule.
+
+`GetThemeColor` after Stage C:
+
+```
+hTheme      —                      (process-scoped handle, not stored)
+iPartId     5
+iStateId    1
+iPropId     TMT_TEXTCOLOR (3803)
+pColor      0x00FFFFFF  was 0x000000
+return      0x00000000  S_OK
+```
+
+## 7. Stages
+
+- **Stage A — studio only, no format change.** Declared parameters are no longer
+  zero-suppressed (shipped: `DecAll` for the theme part/state rows, and
+  `GetThemeColor` keeps them in its log line); the card then shows the three
+  parameters the ring does have. Still to do in this stage: `TraceParamSpec` for
+  the pinned list, so the log line and the card read one table instead of two
+  switches, and the `TMT_*`/part names stay keyed to the slot mapping. No native
+  change, no version bump.
+- **Stage B — ring and file.** Entry 648 bytes, version 6, `.trace` v2 (writer
+  v2, reader v1+v2), pre-capture in the five native detours (§4), studio decode,
+  `was …` suffix in the card.
+- **Stage C — names.** `TMT_*` names for `iPropId` (a small table of the ids
+  GlassCore already references: `TMT_FILLCOLOR`, `TMT_TEXTCOLOR`,
+  `TMT_BORDERCOLOR`, `TMT_COMPOSITED`, `TMT_CONTENTMARGINS`, …), the
+  `Before | After` toggle, and named part/state for the theme APIs.
+- **Stage D — optional, per API.** A "record arguments" checkbox on an API tree
+  node reusing `CheckedApiFilterIds`, for an API that is not on the fixed list.
+
+## 8. Open decisions
+
+1. **Fixed list vs every API.** Recommended: the fixed list in §4, with the
+   opt-in of Stage D later. Every API would need a parameter grammar and would
+   pay per-call cost for values nobody displays.
+2. **Two columns vs one column plus a toggle.** Recommended: one column plus the
+   `Before | After` toggle and the `was …` suffix (§6).
+3. **`arg0` slot for `iPropId`.** Recommended: yes — without it `GetThemeColor`
+   cannot be interpreted at all. The alternative is to keep showing the raw
+   property number from a spare slot of another field, which only moves the
+   problem.
+4. **`hTheme`.** Recommended: keep it out of the trace (as today) and show the
+   row as "not recorded" — a theme handle is meaningless outside the process that
+   produced it, and the archive rules already keep handles out.
+5. **What to do when the API fails without writing** (`pColor` untouched,
+   `SUCCEEDED` false): recommended — show the before value as the value and mark
+   the row as unchanged, instead of an empty colour row.
+
+## 9. Verification
+
+Portable, no .NET toolchain:
+
+- `GlassSetup/tests/studio_trace_params_mock.py` (shipped with Stage A, 59
+  checks): the card and log-line models for a `(0, 0, failed)` theme call, the
+  source pins that keep them positional, the entry layout (offset of every field
+  against `DecodeTraceEntry`'s reads, 624 bytes with its padding) and the plan's
+  own arithmetic (624 + 24 = 648). Stage B grows it with the decode of the tail,
+  the `.trace` v2 round-trip and a v1 file still loading; Stage C with the
+  `TraceParamSpec` table covering every API in §4.
+- Pin updates in the existing mocks: `glass_patch_contract.py:414`
+  (`TraceEntrySize = 624`), `studio_projects_contract.py:224`
+  (`RecordSize = 120`), the comment in `studio_notices_mock.py:545`.
+- Doc pins: `ProjectFormat.md` §3 record size, `TraceAnalysisPipeline.md` ring
+  layout, `StudioUi.md` API call card, English only
+  (`contributing/check_documentation.py`).
+- Windows checklist (Stage B): open a themed target, pick a `GetThemeColor` row,
+  expect five parameter rows plus `return`; pick a `GetBoundsRect` row and flip
+  `Before | After`.
+
+## 10. Not in scope
+
+- Recording whole structures (`TEXTMETRICW`, `LOGFONTW`, `PAINTSTRUCT`) — only the
+  documented leading fields fit in two slots.
+- Reading memory the API does not write (caller strings, region contents, theme
+  handles).
+- Any change to session pairing, post-order numbering or tree building.
+- The patch constructor and the platform-side painters.

@@ -246,12 +246,22 @@ entry fields `FormatTraceLogApi` interprets; parameters the ring does not
 record (texts, theme handles, source DCs) get no row. Zero-valued slots are
 skipped, matching the log line — except explicit COLORREF arguments
 (`SetBkColor`, `SetTextColor`, `SetDCBrushColor`, `CreateSolidBrush`),
-which are always shown, black `0x0` included. The final `return` row is
+which are always shown, black `0x0` included, and the theme part/state rows of
+`DrawThemeBackground(Ex)`, `DrawThemeText(Ex)` and `GetThemeColor`, which are
+positional: `0` is an ordinary value there (a property at the class level), so
+the row stays and the card of a theme call is never empty. The final `return` row is
 the return value, not a parameter. Blit APIs (`BitBlt`, `PatBlt`,
 `StretchBlt`, `AlphaBlend`, `TransparentBlt`, `StretchDIBits`) take scalar
 destination coordinates rather than a `RECT`, so the card shows
 `x/y/width/height` scalars (no rect expansion) plus the named `rop`
 (both producers store it in the `Part` slot).
+
+One known consequence is left: parameters the ring has no slot for never appear
+at all, and none of the values a call writes into a caller buffer are shown as
+they were *before* the call. For `GetThemeColor` that hides `iPropId` and the
+incoming `pColor`. Before/after values, the slot changes they need and the
+per-API parameter table are specified in
+[ApiTraceParamsPlan.md](ApiTraceParamsPlan.md) (a plan: not implemented yet).
 
 The element table carries bottom padding inside its horizontal scroll area
 so the auto-appearing horizontal scrollbar never covers the last row.
