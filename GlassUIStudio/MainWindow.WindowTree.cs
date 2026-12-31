@@ -1462,6 +1462,25 @@ public sealed partial class MainWindow : Window
         node ??= WindowTreeView.SelectedNode?.Content as WindowNode;
         if (node is null)
             return;
+        // Узел становится выбранным (строка, карточка, подсветка окна, путь):
+        // null — выбор отклонён (мёртвый HWND без снимка и без трасс).
+        if (SelectNodeInTree(node) is not { } info)
+            return;
+        // Этап 3: выбор узла подменяет вид сохранённой трассой (узел, режим).
+        // Комбобокс режима следует за сохранённой трассой узла.
+        SyncStimulusModeToStoredTrace(node, info);
+        LoadStoredTraceForNode(info, node);
+    }
+
+    // Узел как выбранный элемент вида: строка выбрана в дереве, узел несёт
+    // рамку выбранного и прокручен в вид, карточка, путь и (у живой цели)
+    // подсветка окна — по этому узлу. Один путь и для клика по строке, и для
+    // пункта меню узла (выбор сохранённой трассы из шеврона): без него
+    // комбобокс и загруженная трасса относились бы к узлу, который в дереве не
+    // выделен и которого не видно. Возвращает элемент для карточки; null —
+    // выбор отклонён.
+    private WindowElement? SelectNodeInTree(WindowNode node)
+    {
         WindowElement info;
         if (!NativeMethods.IsWindow(node.Hwnd))
         {
@@ -1474,7 +1493,7 @@ public sealed partial class MainWindow : Window
             {
                 StatusText.Text = T("Status_SnapshotHwndGone");
                 StudioLog.Info($"clicked destroyed snapshot hwnd=0x{node.Hwnd.ToInt64():X} class={node.ClassName}");
-                return;
+                return null;
             }
             // Этап 5b: id — из модели (у снимка проекта Hwnd нулевой у всех,
             // привязка трасс — MapId карты окон).
@@ -1483,10 +1502,6 @@ public sealed partial class MainWindow : Window
             StatusText.Text = T(snapshotTree ? "Status_SnapshotNode" : "Status_OfflineNodeTrace");
             StudioLog.Info($"offline node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName} snapshot={snapshotTree}");
             SelectNodeForEditing(info, node, highlight: false);
-            // Этап 3: выбор узла подменяет вид сохранённой трассой (узел, режим).
-            // Комбобокс режима следует за сохранённой трассой узла.
-            SyncStimulusModeToStoredTrace(node, info);
-            LoadStoredTraceForNode(info, node);
         }
         else
         {
@@ -1496,18 +1511,56 @@ public sealed partial class MainWindow : Window
             info = DraftElementForNode(node);
             StudioLog.Info($"tree node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName} style=0x{info.Style:X8}");
             SelectNodeForEditing(info, node, highlight: true);
-            // Этап 3: выбор узла подменяет вид сохранённой трассой (узел, режим).
-            // Комбобокс режима следует за сохранённой трассой узла.
-            SyncStimulusModeToStoredTrace(node, info);
-            LoadStoredTraceForNode(info, node);
         }
-        if (_treeRoot is not null)
+        SelectTreeNodeRow(node);
+        return info;
+    }
+
+    // Строка дерева для узла модели: выбор, рамка выбранного и центровка.
+    // Реестр _treeNodes ключуется HWND, а у офлайн-снимка проекта HWND нулевой
+    // у всех узлов, поэтому там строка ищется по ссылке на модель.
+    private void SelectTreeNodeRow(WindowNode node)
+    {
+        if (_treeRoot is null)
+            return;
+        // Цветная рамка узла и центровка, как после захвата.
+        SetTreeHighlight(_treeRoot, node, WindowNode.SelectedHighlightBrush);
+        if (FindTreeNodeFor(node) is not { } treeNode)
+            return;
+        try
         {
-            // Цветная рамка узла и центровка, как после захвата.
-            SetTreeHighlight(_treeRoot, node, WindowNode.SelectedHighlightBrush);
-            if (_treeNodes.TryGetValue(node.Hwnd, out var selectedTreeNode))
-                CenterTreeNodeOnScreen(selectedTreeNode);
+            WindowTreeView.SelectedNode = treeNode;
         }
+        catch
+        {
+            // runtime TreeView versions differ; highlighting does not depend on selection
+        }
+        CenterTreeNodeOnScreen(treeNode);
+    }
+
+    private TreeViewNode? FindTreeNodeFor(WindowNode node)
+    {
+        if (node.Hwnd != IntPtr.Zero && _treeNodes.TryGetValue(node.Hwnd, out var byHwnd) &&
+            ReferenceEquals(byHwnd.Content, node))
+            return byHwnd;
+        foreach (var root in WindowTreeView.RootNodes)
+        {
+            if (FindTreeNodeFor(root, node) is { } found)
+                return found;
+        }
+        return null;
+    }
+
+    private static TreeViewNode? FindTreeNodeFor(TreeViewNode parent, WindowNode node)
+    {
+        if (ReferenceEquals(parent.Content, node))
+            return parent;
+        foreach (var child in parent.Children)
+        {
+            if (FindTreeNodeFor(child, node) is { } found)
+                return found;
+        }
+        return null;
     }
 
     private void SelectNodeForEditing(WindowElement info, WindowNode? node, bool highlight = true)

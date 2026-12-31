@@ -872,7 +872,12 @@ follows whichever the user changes last.
 - **Picking a trace row** in the node menu (chevron on the tree row) moves the
   combo to that row's mode and then loads it. The menu path and the node path
   share one guarded setter, so a programmatic combo change never loads the view
-  twice; one load per user action, with the usual generation guard.
+  twice; one load per user action, with the usual generation guard. The row of
+  that node becomes the selected row on the way — the menu is a second way of
+  choosing the element, so it goes through the same selection step as a click on
+  the row: the selected frame, the scroll into view, the element card, the path
+  and (for a live target) the window highlight all belong to the node whose
+  trace was just picked, not to whatever was selected before.
 - **Changing the combo by hand** shows the stored trace of that (node, mode) for
   the selected node, including the empty list when the node has no trace for
   that mode. Switching mode therefore never leaves a trace of the previous mode

@@ -89,6 +89,11 @@ with the reason. Attach the studio log for every `fail`.
 26. Select a node with stored traces. Expected: its traces are listed and the
     trace-type combobox switches to the type of the shown trace.
 27. Select a different trace type on that node. Expected: the combobox follows.
+    Then open the chevron menu of another node that has several stored traces and
+    pick one. Expected: the combobox moves to that trace's type, that trace loads,
+    and the node itself becomes the selected row — selected frame, scrolled into
+    view, its card, path and window highlight — instead of the node that was
+    selected before.
 28. Select a node without traces. Expected: the list is empty and the combobox
     keeps a valid default instead of an empty string.
 

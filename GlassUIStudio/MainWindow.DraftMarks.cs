@@ -291,8 +291,14 @@ public sealed partial class MainWindow
                 onPick: () =>
                 {
                     flyout?.Hide();
+                    // Пункт меню — тот же выбор элемента, что клик по строке:
+                    // узел становится выбранным в дереве (рамка, прокрутка,
+                    // карточка, путь), иначе комбобокс и загруженная трасса
+                    // относились бы к узлу, которого в дереве не видно.
+                    if (SelectNodeInTree(node) is not { } info)
+                        return;
                     SelectStimulusMode(mode);
-                    LoadStoredTraceForNode(DraftElementForNode(node), node);
+                    LoadStoredTraceForNode(info, node);
                 },
                 onDelete: isDraft
                     ? () =>

@@ -105,15 +105,32 @@ check("private void SelectStimulusMode(int mode)" in DRAFT_LOAD,
 check("_syncingStimulusMode = true;" in DRAFT_LOAD and "_syncingStimulusMode = false;" in DRAFT_LOAD,
       "the guarded setter must toggle the sync flag in try/finally")
 
-# Both tree-click branches must sync the combo before loading the trace.
-sync_before_load = WINDOW_TREE.count(
-    "SyncStimulusModeToStoredTrace(node, info);\n            LoadStoredTraceForNode(info, node);")
-check(sync_before_load == 2, f"both ItemInvoked branches must sync then load, found {sync_before_load}")
+# The click and the node menu share one selection step: the node row is chosen
+# (frame, scroll, card, path, highlight) and only then does the trace load.
+check(WINDOW_TREE.count(
+          "SyncStimulusModeToStoredTrace(node, info);\n        LoadStoredTraceForNode(info, node);") == 1,
+      "a tree click must sync the combo and load the trace once, through the shared step")
+check("private WindowElement? SelectNodeInTree(WindowNode node)" in WINDOW_TREE,
+      "the node selection step must exist")
+check(WINDOW_TREE.count("SelectNodeForEditing(info, node, highlight: true);") == 1 and
+      WINDOW_TREE.count("SelectNodeForEditing(info, node, highlight: false);") == 1,
+      "both node kinds (live, offline) still select an element, each on one path")
+check("        SelectTreeNodeRow(node);\n        return info;" in WINDOW_TREE,
+      "an accepted node selection must select its tree row")
+check("WindowTreeView.SelectedNode = treeNode;" in WINDOW_TREE and
+      "CenterTreeNodeOnScreen(treeNode);" in WINDOW_TREE,
+      "selecting the row must also scroll it into view")
+check("private static TreeViewNode? FindTreeNodeFor(TreeViewNode parent, WindowNode node)" in WINDOW_TREE,
+      "the row must be findable by model reference: offline snapshot nodes share HWND zero")
+check("ReferenceEquals(byHwnd.Content, node)" in WINDOW_TREE,
+      "a stale HWND entry must not pass for the node's row")
 
-# The node menu row sets the combo through the guarded setter (one load only).
-check("SelectStimulusMode(mode);\n                    LoadStoredTraceForNode(DraftElementForNode(node), node);"
-      in DRAFT_MARKS,
-      "node menu row must use SelectStimulusMode before loading")
+# The node menu row selects the node, sets the combo through the guarded setter
+# and loads the picked trace (one load only).
+check("if (SelectNodeInTree(node) is not { } info)\n                        return;\n"
+      "                    SelectStimulusMode(mode);\n"
+      "                    LoadStoredTraceForNode(info, node);" in DRAFT_MARKS,
+      "node menu row must select the node, use SelectStimulusMode and load its trace")
 check("TraceStimulusCombo.SelectedIndex = mode;" not in DRAFT_MARKS,
       "node menu row must not set SelectedIndex directly")
 
