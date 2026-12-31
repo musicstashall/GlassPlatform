@@ -1142,8 +1142,11 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
             IntPtr hoverHit = IntPtr.Zero;
             TraceStimulus.ScrollState? scrollSave = null;
+            var hoverTarget = stimulus == TraceStimulusMode.Hover ? StimulusTarget.Read(hwnd) : null;
             if (stimulus == TraceStimulusMode.Hover)
             {
+                // Уход (S3) — до settle: fade-out уходит в тишину, а не в трассу.
+                HoverStimulus.Prepare(hoverTarget!);
                 // Settle перед стимулом: анимация, уже идущая в цели
                 // (fade-out после RestoreHover при LockAt, физический
                 // ховер пользователя), должна завершиться до сброса
@@ -1161,11 +1164,30 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             switch (stimulus)
             {
                 case TraceStimulusMode.Hover:
-                    hoverHit = TraceStimulus.SendHover(hwnd);
-                    Thread.Sleep(150);
-                    TraceStimulus.MoveHoverWithin(hwnd, hoverHit);
-                    StudioLog.Info($"probe stage=stimulus-hover pid={pid} hit=0x{hoverHit.ToInt64():X}");
+                {
+                    // План по типу элемента: кнопка — центр, дерево — строка,
+                    // список — пункт под заголовком, заголовок — пункт между
+                    // разделителями (TraceStimulusPlan.md). Лестница проверяет,
+                    // что точка дала записи, sweep — последний шаг.
+                    var hover = HoverStimulus.Run(hoverTarget!, () => session!.TraceCountRaw, ct);
+                    hoverHit = hover.Hit;
+                    StudioLog.Info($"probe stage=stimulus-hover pid={pid} class={hoverTarget!.ClassName} " +
+                                   $"type={hover.Class} strategy={hover.Kind} attempts={hover.Attempts} " +
+                                   $"point=({hover.X},{hover.Y}) recs={hover.Records} sweep={(hover.Sweep ? 1 : 0)}" +
+                                   (hover.Note.Length > 0 ? $" note={hover.Note}" : "") +
+                                   $" hit=0x{hoverHit.ToInt64():X}");
+                    // Стимула не было (композиция или пустой прямоугольник):
+                    // откат на перерисовку, как в Default, — иначе трасса
+                    // осталась бы пустой без объяснения.
+                    if (hover.Kind == "none")
+                    {
+                        WindowProbe.Repaint(hwnd);
+                        var hoverRoot = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
+                        if (hoverRoot != IntPtr.Zero && hoverRoot != hwnd)
+                            WindowProbe.Repaint(hoverRoot);
+                    }
                     break;
+                }
                 case TraceStimulusMode.Select:
                     hoverHit = TraceStimulus.SendSelect(hwnd);
                     StudioLog.Info($"probe stage=stimulus-select pid={pid} hit=0x{hoverHit.ToInt64():X}");

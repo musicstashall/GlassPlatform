@@ -369,6 +369,40 @@ with the reason. Attach the studio log for every `fail`.
     list and in the table. Switch the studio theme: the colours change with the
     window theme (the light pair is deeper) and no row loses its colour or its
     expansion — the scheme lives in `Services/ParamPalette.cs`.
+75. **Hover on a button is unchanged.** Trace a push button, a check box and an
+    edit field with Hover. Expected: the log line reads
+    `type=Button strategy=centre+nudge`, the trace holds the hot transition (and
+    the fade for themed buttons), and the control is back to normal afterwards —
+    `note=` is empty.
+76. **Hover on a tree view enters a row.** Trace a tree view (Explorer's tree, a
+    dialog tree) with Hover. Expected: `type=TreeView strategy=tree-row` (or
+    `item-rect` when the accessibility tree answered), the trace holds the row
+    hot paint, the horizontal empty area of the control is never used as a point,
+    and a tree without `TVS_TRACKSELECT` logs `note=no-track-select` before its
+    first attempt.
+77. **Hover on a list view enters an item, not the header.** Trace a report
+    `ListView` with Hover. Expected: `type=ListView strategy=list-row` or
+    `item-rect`, no point inside the header's child window, and an icon-view list
+    gets a `list-slot` point instead of a row.
+78. **Hover on a header stays between dividers.** Trace a `SysHeader32` (the
+    report list's header, or a standalone one). Expected:
+    `type=Header strategy=header-item`, the hot item changes, and the cursor is
+    never parked on a divider (no `type=Header` trace whose only point is within
+    4 px of one). A header without `HDS_HOTTRACK` logs `note=no-hot-track` and
+    reports `no-records` if nothing paints.
+79. **An element painted by composition says so.** Trace a WinUI/UWP element
+    (`DirectUIHWND`, `Microsoft.UI.Content.*`) with Hover. Expected: no mouse
+    message is posted at all, the log reads `type=CompositionOnly
+    note=no-gdi-paint`, the card explains the empty trace, and the collection
+    falls back to the plain repaint instead of waiting for a ring that never
+    fills. An unknown class instead shows `type=Unknown` with the number of
+    attempts and finishes with `sweep=1` when the sweep had to run.
+
+## 7a. Stimulus checklist source
+
+Items 75-79 follow [TraceStimulusPlan.md](TraceStimulusPlan.md): the hover
+stimulus picks its points from the type of the element, and every expectation
+below names the log line that proves which strategy ran.
 
 ## 8. What this pass does not cover
 

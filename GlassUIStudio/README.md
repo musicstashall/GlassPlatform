@@ -114,7 +114,9 @@ C-E are still a plan). Before/after parameter values in the API trace are
 designed in [ApiTraceParamsPlan.md](docs/ApiTraceParamsPlan.md) (stages A and B
 are implemented; C and D are still a plan). Hover stimulation per control type
 (button, tree view, list view, header) is designed in
-[TraceStimulusPlan.md](docs/TraceStimulusPlan.md) and is still a plan.
+[TraceStimulusPlan.md](docs/TraceStimulusPlan.md): the class table with
+pointer-free item queries and the accessibility item rectangle are implemented,
+the probe-side item rects (option B) and the manual strategy override are not.
 
 ## Native patch engine
 

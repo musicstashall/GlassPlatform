@@ -1,9 +1,21 @@
 # Trace stimulus: hover by control type
 
-Status: **plan, not implemented.** This document asks for a decision on how a
-hover stimulus finds the element it should hover: the current single-point
-stimulus is right for a button and wrong for an item-based control. Nothing here
-is built yet; the options in §4 and §5 are the ones to approve.
+Status: **implemented for options A + C, shapes S3 + S4, sweep (S5) as the last
+rung.** Approved decisions: the class table with pointer-free item queries is the
+router and the default geometry (option A), an accessibility hit-test refines the
+first point and is the only extra call for item-based types (option C), the leave
+happens before the settle and every attempt is verified against the ring (S3 +
+S4), and the sweep closes the ladder (S5). Deferred: item rects from the probe
+(option B, needs session v8 and a native build) and the manual strategy override
+(decision 5). Option D stays rejected.
+
+Shipped in `Services/StimulusPlan.cs` (classifier, point planner, sweep,
+refinement), `Services/HoverStimulus.cs` (the one hover implementation: prepare,
+ladder, nudge, verdict), `Services/StimulusGeometry.cs` (the MSAA item rectangle
+with a timeout) and `TraceStimulus.ResolvePoint`/`PostMove`/`LeavePoint`. Both
+capture paths call `HoverStimulus`, and `SendHover`/`MoveHoverWithin` are gone.
+`studio_stimulus_mock.py` mirrors the planner; nothing here was compiled or run
+on Windows yet (§9 of the mock's docstring lists what the mock cannot prove).
 
 Related: [StudioUi.md](StudioUi.md) ("Trace stimulus modes", the hover animation
 windows), [ApiTraceParamsPlan.md](ApiTraceParamsPlan.md) (the same "plan first"
@@ -281,30 +293,38 @@ ladder function, two callers, a `Func<int> readCount` and an
 ## 6. Recommended design (for approval)
 
 ```
-TraceStimulusTarget        hwnd, className, style, exStyle, rect, pid     (new record)
+StimulusTarget             hwnd, className, style, exStyle, client rect, read once
 StimulusClass              enum: Button, TreeView, ListView, Header, Toolbar, Tab,
                                  ScrollBar, TextInput, CompositionOnly, Unknown
-StimulusPlan.Classify(...) pure: class + style (+ child-window facts) -> StimulusClass
-StimulusPlan.Points(...)   pure: class + rect + probed facts -> ordered candidate points
-HoverStimulus.Run(...)     one implementation: settle -> S3/S4 ladder -> restore
+StimulusPlan.Classify(...) pure: class + style -> StimulusClass
+StimulusPlan.Points(...)   pure: class + rect + probed facts -> ordered candidates
+StimulusPlan.Refine(...)   pure: prepend the accessibility item rectangle
+HoverStimulus.Prepare(...) S3: leave, called by the path before its settle
+HoverStimulus.Run(...)     S4: ladder, nudge, sweep, verdict
 ```
+
+The restore after the capture is unchanged (`TraceStimulus.RestoreHover`), and
+`HoverStimulus.Run` returns the window it left its pointer on, so the existing
+restore call keeps working.
 
 `HoverStimulus.Run` replaces the two hand-written sequences, keeps the existing
 constants (`HoverSettleQuietMs` 250, `HoverSettleTimeoutMs` 1500,
 `HoverMinimumMs` 1200, `HoverQuietMs` 450) and logs per attempt:
 
 ```
-probe stage=stimulus-hover pid=1234 class=SysListView32 type=listview strategy=item-row
-      attempt=1 point=(48,86) recs=14
-probe stage=stimulus-hover-restore hit=0x000A0B2C hot=0
+probe stage=stimulus-hover pid=1234 class=SysListView32 type=ListView
+      strategy=item-rect attempts=1 point=(48,86) recs=14 sweep=0 hit=0x000A0B2C
 ```
 
 or, when nothing paints:
 
 ```
-probe stage=stimulus-hover pid=1234 class=DirectUIHWND type=composition
-      attempts=0 recs=0 reason=no-gdi-paint
+probe stage=stimulus-hover pid=1234 class=DirectUIHWND type=CompositionOnly
+      strategy=none attempts=0 point=(0,0) recs=0 sweep=0 note=no-gdi-paint hit=0x0
 ```
+
+and after a failed ladder the same line carries `sweep=1` (the sweep ran) or
+`note=no-records` (nothing painted at all).
 
 Per-type plans (the "own logic" for each type; all coordinates are client
 coordinates, all insets are DPI-scaled):
@@ -369,7 +389,7 @@ window class" becomes a known *control type* and gets the right strategy.
 
 ## 7. Geometry source: the recommendation
 
-**A + C, with E as the last rung and B deferred.**
+**A + C, with E as the last rung and B deferred — this is what was implemented.**
 
 - **A** is the router and the default geometry: it is needed anyway (the class
   table, the per-type candidate lists, the scrollbar/header insets), it is
@@ -410,9 +430,11 @@ that may answer "unknown").
 
 ## 9. Telemetry, UI and documentation
 
-- Log: one line per attempt (§6) with class, type, strategy, point, records; one
-  line per verdict (`hit`, `no-records`, `no-gdi-paint`, `no-track-select`).
-  These lines join the expected order in StudioUi.md §"Trace log order".
+- Log: one line per capture (not per attempt — the attempt counter is in it)
+  with class, type, winning strategy, attempts, point, records, the sweep mark and
+  the verdict note (`no-records`, `no-gdi-paint`, `no-track-select`,
+  `no-hot-track`). The line joins the expected order in StudioUi.md
+  §"Trace log order".
 - Card: when hover produced no records, the trace card says which type it tried
   and why it stopped, instead of the generic empty-trace text (new `.resw` key in
   both languages; the hint is English-only like the rest of the parameter table

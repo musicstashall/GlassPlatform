@@ -416,11 +416,8 @@ switch between the UI thread (`trace requested/branch`,
 
 Trace stimulus modes (card combo):
 `Default` repaints the target; `Hover` posts synthetic `WM_MOUSEMOVE`
-into the element (one point chosen from the element's class — a button gets the
-centre, a tree view a row, a list view an item below its header, a header an item
-between two dividers; designed in
-[TraceStimulusPlan.md](TraceStimulusPlan.md) and today still the single centre
-move); `Select` (for text input fields — on other controls
+into the element with the points the element's class asks for (see *Hover by
+control type* below and [TraceStimulusPlan.md](TraceStimulusPlan.md)); `Select` (for text input fields — on other controls
 the caller takes responsibility) first posts a quick click that
 collapses any existing selection, then a fast synthetic down/drag/up a
 few pixels wide inside the field to place the caret and select about
@@ -467,6 +464,44 @@ still pass through (swallowing them there froze the target cursor). If
 invoke the low-level hook within 1 ms and drops it: the probe card is
 then replaced by an explanation with an Allow button that sets the
 value to 1000.
+
+Hover by control type. A hover stimulus is only useful if it enters the part
+that actually goes hot, and that part is the whole control only for a button:
+
+| Target | Points, in the order they are tried |
+| --- | --- |
+| `Button`, `Edit`, `ComboBox`, `Static`, RichEdit | centre, then one nudge inside the same control (this is the original stimulus) |
+| `SysTreeView32` | three text rows (first visible row, then the next two), the expand glyph, the centre |
+| `SysListView32` (report) | first row below the header, second row, centre — the header is never a point of the list |
+| `SysListView32` (icon/small icon/list) | first grid slot, the slot below it, centre |
+| `SysHeader32` | item centres (widest first, at least 4 px off a divider), a caption-height point, centre |
+| `ToolbarWindow32`, `SysTabControl32`, `ScrollBar` | control points inside the strip or thumb |
+| `DirectUIHWND`, `Microsoft.UI.Content.*`, `Windows.UI.Composition.*` | none: the element is painted by composition, not GDI |
+| anything else | centre, two offsets, a row grid — then the sweep |
+
+The classifier reads the window class and the style bits that decide whether a
+hot item paints at all (`TVS_TRACKSELECT`, `LVS_EX_TRACKSELECT`, `HDS_HOTTRACK`,
+`TBSTYLE_FLAT`); a missing style is named in the log (`note=no-track-select`)
+before the first attempt, because then no point in the control will produce a
+paint. Sizes come from pointer-free queries (`LVM_GETITEMSPACING`,
+`LVM_GETHEADER` for the header height, `TVM_GETITEMHEIGHT`, `TVM_GETINDENT`,
+`HDM_GETITEMCOUNT`, `TB_GETITEMCOUNT`, `TCM_GETITEMCOUNT`) plus the scrollbar
+width; an accessibility hit-test (`accHitTest`/`accLocation`, 400 ms budget)
+replaces the first guess with the item's real rectangle when the target answers.
+An unknown class or a target without an accessible tree keeps the guesses, and
+the ladder covers the misses.
+
+The stimulus then leaves the element (move-out + `WM_MOUSELEAVE`) **before** the
+settle and the ring reset, so the resulting fade-out is settled away instead of
+opening the trace with an opener whose closer came earlier. After the reset each
+candidate is posted once and given 350 ms; the first candidate that grows the ring
+wins, and the ladder stops. Only if all five candidates fail does the sweep run —
+a vertical pass in two columns with a sixth-of-the-height step, marked `sweep=1` in
+the log because the trace then holds more than one hover transition. A button or
+an edit field is never swept: its whole surface is one hot region, so a centre
+that painted nothing means the control does not paint on hover at all, and the
+capture does not spend 1.8 s proving it. A trace with no records at all says so
+(`note=no-records`) instead of looking like a bug.
 
 Hover animations and the collection window. Themed controls since
 Windows Vista transition between states (normal/hot/pressed/focus)
@@ -532,7 +567,12 @@ Probe path, foreground (all before `trace result`):
    then `installed (probe detours + sessions)` (target process).
 6. `probe stage=attach ... elapsedMs=`.
 7. `probe stage=stimulus-hover-settle ...` (Hover only, before the
-   stimulus), then `probe stage=stimulus-hover hit=...`,
+   stimulus), then `probe stage=stimulus-hover class=... type=... strategy=...
+   attempts=... point=(x,y) recs=... sweep=0 hit=...` (the type and strategy
+   name the plan that ran, `recs` is how many records the winning point made,
+   `sweep=1` means the ladder failed and the sweep had to run, and `note=...`
+   names a missing track-select/hot-track style, `no-records` or
+   `no-gdi-paint`),
    `probe stage=stimulus-select hit=...` or
    `probe stage=stimulus-scroll saved=...` — Hover/Select/Scroll modes only;
    Default mode repaints instead and logs nothing here.
