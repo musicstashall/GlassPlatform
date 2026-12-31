@@ -280,11 +280,24 @@ Shipped shape, keeping the current table:
   draws follow the same rule for their `part/state` pair: `DrawThemeBackground`
   and `DrawThemeText` lay out their own arguments instead of leaving the pair to
   the shared tail, so a class-level call keeps them at `0`.
-- **Return values are named** when the code is a known enumeration, next to the
-  number: HRESULT, `BOOL` (`FALSE`, `TRUE`, `TRUE (-1)`, `TRUE (non-zero)`), region
-  ops (including `CreateRectRgn`), `GetObjectType`'s `OBJ_*`, `GetObjectW`'s 0,
-  `SetBkMode`, `GetLayout`, `SetTextAlign`'s `TA_*`, `DCB_*`, `HGDI_ERROR`,
-  `CLR_INVALID`. Unknown values keep their number — the card does not guess.
+- **Numbers in the list and the table, names on the expansion.** Every parameter
+  row and every log-line argument is the value the call received — a number, a
+  handle or colour as `0x…` — with text the only exception. A value with a known
+  constant meaning carries its name one level down, as the row's expansion:
+  `return` → `HRESULT S_OK` / `BOOL TRUE`, `rop` → `rop SRCCOPY`, `nIndex` →
+  `index COLOR_SCROLLBAR`, `mode` → `mode TRANSPARENT`, `iStyle` → `style PS_SOLID`,
+  `iPropId` → `hex 0xEDB`, `fnObject` → `index WHITE_BRUSH` + `type OBJ_BRUSH`.
+  Constants covered: HRESULT, `BOOL`, region ops (including `CreateRectRgn`),
+  `GetObjectType`'s `OBJ_*`, `GetObjectW`'s 0, `SetBkMode`, `GetLayout`,
+  `SetTextAlign`'s `TA_*`, `DCB_*`, `HGDI_ERROR`, `CLR_INVALID`, pen/brush/hatch
+  styles, font charsets, `GetSysColor`/`GetStockObject` indices. `NAME (number)`
+  survives nowhere, and an unknown value expands into nothing — the card does not
+  guess.
+- **A colour value expands into a filled rectangle.** `crColor`, `color` and
+  `pColor` rows add one child whose value is empty and whose colour is the
+  COLORREF: the table draws it as a filled `Border` wide enough to read the
+  colour. The patch follows the `not written` rule above, so a failed lookup gets
+  no patch, not a black one.
 
 `GetThemeColor` once Stage C adds the property name:
 
@@ -292,10 +305,13 @@ Shipped shape, keeping the current table:
 hTheme      —                      (process-scoped handle, not stored)
 iPartId     5
 iStateId    1
-iPropId     TMT_TEXTCOLOR (3803)
+iPropId     3803
 pColor      0x00FFFFFF  was 0x000000
-return      0x0 (S_OK)
+return      0x0
 ```
+
+with the expansions `hex 0xEDB` under `iPropId`, a filled colour rectangle under
+`pColor`, and `HRESULT S_OK` under `return`.
 
 ## 7. Stages
 

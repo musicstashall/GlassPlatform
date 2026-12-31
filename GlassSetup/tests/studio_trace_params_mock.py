@@ -17,6 +17,8 @@ Contract:
 - whether an out-parameter was written at all is decided by the call's HRESULT,
   not by the value it left behind: a zeroed buffer after a failed theme lookup is
   not "black", and it gets no colour swatch;
+- the trace list and the parameter table carry numbers only; a constant name and
+  the filled colour patch live one level down, on the row's expansion;
 - the card keeps one value column; a `was ...` / `now ...` suffix marks the other
   side of the call, and a `Before` toggle swaps the column to the arguments as
   they arrived;
@@ -69,18 +71,18 @@ def slice_between(text: str, start: str, end: str) -> str:
 # --- 1. Card model: what the call wrote, and whether it wrote at all ---------
 def pcolor_row(hresult: int, color: int, before: int | None,
                show_before: bool = False) -> tuple[str, bool, str]:
-    """Mirror of the pColor row: (value, has swatch, hint).
+    """Mirror of the pColor row: (value, has colour patch, hint).
 
-    The HRESULT decides whether the call wrote the out-parameter; a zero value
-    means "black" only when the call succeeded. A value that was never written is
-    shown as the caller's buffer content, without a swatch, because it is not a
-    colour the call produced.
+    The value is always a number: the filled rectangle is a child row of it. The
+    HRESULT decides whether the call wrote the out-parameter; a zero value means
+    "black" only when the call succeeded, so an unwritten buffer gets no patch —
+    it is not a colour the call produced.
     """
     wrote = hresult >= 0
     after = color if wrote else None
     if show_before and before is not None:
         hint = f"now 0x{after:X}" if after is not None and after != before else ""
-        return (f"0x{before:X}", True, hint)
+        return (f"0x{before:X}", wrote, hint)
     if after is not None:
         hint = f"was 0x{before:X}" if before is not None and before != after else ""
         return (f"0x{after:X}", True, hint)
@@ -107,6 +109,8 @@ check(pcolor_row(OK, 0x123456, 0x123456) == ("0x123456", True, ""),
       "an unchanged value has no suffix")
 check(pcolor_row(OK, 0, 0x123456, show_before=True) == ("0x123456", True, "now 0x0"),
       "Before mode swaps the column and says what the call left")
+check(pcolor_row(FAILED, 0, 0x123456, show_before=True) == ("0x123456", False, ""),
+      "an unwritten buffer gets no colour patch in either mode")
 
 
 def theme_headers(prop: int | None) -> list[str]:
@@ -235,9 +239,11 @@ check("unchecked((int)entry.ReturnValue) >= 0" in card,
       "the HRESULT decides whether the call wrote pColor")
 check('pColorRow.WasText = "not written";' in card,
       "an unwritten out-parameter says so instead of faking a colour")
-check("pColorRow.ColorRef = written;" in card and
-      "pColorRow.ColorRef = passed;" in card,
-      "only a real colour value gets a swatch")
+check("AddColorSwatch(pColorRow, written);" in card and
+      "if (wrote)\n                            AddColorSwatch(pColorRow, passed);" in card,
+      "only a real colour value gets a colour patch, and it is a child row")
+check("pColorRow.ColorRef" not in card,
+      "the pColor value itself stays a number in the table")
 check('Dec("iPartId", entry.Part);' not in DETAILS,
       "no theme card drops a zero part/state any more")
 for api in ("DrawThemeBackground", "DrawThemeText"):
@@ -256,18 +262,68 @@ check('RectWithHistory("lpRect");' in bounds, "GetBoundsRect shows its before-va
 paint = slice_between(DETAILS, 'case "BeginPaint":', 'case "EndPaint":')
 check('RectWithHistory("rcPaint");' in paint, "BeginPaint shows its before-value")
 
-check("private static string? ReturnConstantName(string apiName, long value)" in DETAILS,
-      "return codes are named through one table")
+check("private static (string Kind, string Name)? ReturnConstant(string apiName, long value)"
+      in DETAILS, "return codes are named through one table")
 for token in ('"S_OK"', '"E_PROP_ID_UNSUPPORTED"', '"TRUE"', '"OBJ_BITMAP"',
               '"SIMPLEREGION"', '"TA_LEFT"', '"DCB_RESET"', '"HGDI_ERROR"',
               '"CLR_INVALID"', '"GDI_ERROR"'):
     check(token in DETAILS, f"the return table names {token}")
-check("if (ReturnConstantName(name, entry.ReturnValue) is { } returnName)" in DETAILS,
+check("if (ReturnConstant(name, entry.ReturnValue) is { } returnConstant)" in DETAILS,
       "the name is attached to the return row")
-check('return value == -1 ? "TRUE (-1)" : "TRUE (non-zero)";' in DETAILS,
-      "a BOOL that is not 0 or 1 is named without lying about the number")
-check('returnText = $"{returnText} ({returnName})";' in DETAILS,
-      "the constant name sits next to the number")
+check('BoolsName(long value) => value == 0 ? "FALSE" : "TRUE";' in DETAILS,
+      "a BOOL is named TRUE/FALSE and leaves every number to the table")
+check('returnRow.Children.Add(new() { Name = returnConstant.Kind, Value = returnConstant.Name });'
+      in DETAILS, "the constant name and its kind are a child row of return")
+check("var returnText = FormatTraceHandle(entry.ReturnValue);" not in DETAILS,
+      "the return value is not decorated with the name in the table")
+
+# --- 4b. Numbers in the list and the table, names on the expansion ----------
+log_body = slice_between(DETAILS, "private static string FormatTraceLogApi", "private static (string Kind")
+for helper in ("RopName(", "ColorIndexName(", "StockObjectName(", "BkModeName(",
+               "ReturnConstant("):
+    check(helper not in log_body, f"the trace list shows the raw number, not {helper})")
+check('parts.Add($"0x{unchecked((uint)entry.Part):X}");' in log_body,
+      "the rop argument is a number in the list")
+
+check("static void AddConstant(CallParamRow row, string kind, string? name)" in DETAILS,
+      "a constant name is added as a child row, never inline")
+check('static void AddColorSwatch(CallParamRow row, uint color)' in DETAILS and
+      'row.Children.Add(new() { Name = "color", Value = "", ColorRef = color });' in DETAILS,
+      "the filled patch is a child row of the numeric value")
+hex_color = slice_between(DETAILS, "void HexColor(string paramName, long value, bool force = false)", "void BlitScalars")
+check("ColorRef =" not in hex_color and "AddColorSwatch(row," in hex_color,
+      "a colour parameter keeps its number and puts the patch one level down")
+rop_row = slice_between(DETAILS, "void RopRow(string paramName, long rop)", "uint? StockBrushColorOf")
+check('Value = $"0x{unchecked((uint)rop):X}"' in rop_row and
+      'AddConstant(row, "rop", RopName(unchecked((uint)rop)));' in rop_row,
+      "the rop row is a number that expands into its name")
+bool_row = slice_between(DETAILS, "void BoolRow(string paramName, bool value)", "static void AddColorSwatch")
+check('Value = value ? "1" : "0"' in bool_row and
+      'new() { Name = "BOOL", Value = value ? "TRUE" : "FALSE" }' in bool_row,
+      "a BOOL parameter is 1/0 in the table and TRUE/FALSE on its expansion")
+
+# The card switch, not the object breakdown that repeats some of these names.
+card_switch = slice_between(DETAILS, "        switch (name)", "        var returnRow")
+card_switch = card_switch[card_switch.rindex("switch (name)"):]  # the card, not the log line
+for api in ("SetBkMode", "CreatePen", "GetSysColor", "GetSysColorBrush", "GetStockObject"):
+    block_api = slice_between(card_switch, f'case "{api}":', "break;")
+    check("AddConstant(" in block_api, f"{api} names its constant on the expansion")
+    check("entry.Part})" not in block_api and "entry.State})" not in block_api,
+          f"{api} keeps its argument a number")
+theme_card = slice_between(card_switch, 'case "GetThemeColor":', 'case "CreateRectRgn"')
+check('Value = entry.Arg0.ToString(CultureInfo.InvariantCulture)' in theme_card and
+      'Name = "hex"' in theme_card,
+      "iPropId is one number in the table; its hex is a child row")
+check(" (0x" not in theme_card, "no value carries a second base in parentheses")
+
+# No name (number) hybrid anywhere: the number is the row, the name is a child.
+for leftover in ("OBJ_BRUSH (2)", "OBJ_PEN (1)", "OBJ_FONT (6)", "OBJ_BITMAP (7)",
+                 "OBJ_REGION (8)", "OBJ_MEMDC (11)", "OBJ_PAL (5)", "BS_SOLID (0)",
+                 "BS_NULL (1)", "PS_NULL (5)", "PS_SOLID (0)"):
+    check(leftover not in DETAILS, f"no inline name with a number: {leftover}")
+check("SRCCOPY (1" not in DETAILS and "TRANSPARENT (1)" not in DETAILS and
+      "COLOR_SCROLLBAR (15)" not in DETAILS,
+      "log and table rows are not decorated with a name in parentheses")
 
 # Toggle: one value column, switched by one button.
 check('x:Name="CallParamBeforeToggle"' in XAML and 'Content="Before"' in XAML,
@@ -299,6 +355,8 @@ check('parts.Add(entry.Part.ToString(CultureInfo.InvariantCulture));' in theme_c
       "a theme draw shows part/state even at zero")
 check('Name = "pColor"' in card and "color swatch" not in XAML,
       "the swatch stays a per-row element")
+check('Width="28" Height="14"' in XAML and 'Width="14" Height="14"' not in XAML,
+      "the colour patch is a rectangle, wide enough to read the colour")
 check("<TextBlock Grid.Column=\"1\" Text=\"{x:Bind WasText, Mode=OneWay}\"" in XAML,
       "the card template renders the other side")
 check("Trace_CallParamWasFormat" not in RESW_RU and

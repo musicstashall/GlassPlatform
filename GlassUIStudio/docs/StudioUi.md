@@ -289,30 +289,43 @@ selected call, so the trace, the object map and the selection are untouched, and
 the mode survives picking another row. The toggle only changes rows that have a
 captured before-value; every other row shows the same value in both modes.
 
-**Was it written at all?** The ring's `Color`, `Rect` and `pre` slots do not say
-whether the call touched them, so the card asks the call's **HRESULT**: for
-`GetThemeColor` a value is shown as a colour (with the swatch) only when the call
-succeeded, because a failed lookup leaves the caller's buffer untouched and `0x0`
-there is stale bytes, not black. Such a row reads `0x0` + `not written`, without a
-swatch, and the `return` value carries the constant name next to the number
-(`0x80070490 (E_PROP_ID_UNSUPPORTED)`).
-The table's own captions — `Parameter`, `Value`, `Before`, `was`, `now`,
-`not written` — stay English like the parameter names they sit next to, so
-switching the studio language never translates one half of the table.
+**Numbers in the table, names on the expansion.** Every parameter row of the card
+and every argument in the trace list carries the value the call received: a
+number, a handle as `0x…`, a colour as `0xRRGGBB` — the one exception is text,
+which is shown as quoted text. Where a value has a known constant meaning, the
+name appears one level down, as the row's expansion, next to the kind of constant
+it is: `return` expands into `HRESULT E_PROP_ID_UNSUPPORTED` or `BOOL TRUE`, a
+`rop` row into `rop SRCCOPY`, `nIndex` into `index COLOR_SCROLLBAR`, `mode` into
+`mode TRANSPARENT`, `iStyle` into `style PS_SOLID`, `iPropId` into `hex 0xEDB`,
+`fnObject` into `index WHITE_BRUSH` and `type OBJ_BRUSH`. Nothing is written as
+`NAME (number)` and nothing is missing: the number is the row itself. An unknown
+value expands into nothing — the card never guesses a name.
 
-**Return values are named when they are constants.** `return` prints the number
-and, when the code is a known enumeration, its name: HRESULTs of uxtheme, DWM and
-buffered paint (`S_OK`, `E_PROP_ID_UNSUPPORTED`, `E_INVALIDARG`, `E_HANDLE`,
-`E_NOTIMPL`, `E_FAIL`, `E_ACCESSDENIED`, `E_OUTOFMEMORY`, `S_FALSE`), `BOOL`
-APIs (`FALSE`, `TRUE`, and `TRUE (-1)` / `TRUE (non-zero)` because BOOL never
-promises exactly 1), region
+The named constants are: HRESULTs of uxtheme, DWM and buffered paint (`S_OK`,
+`E_PROP_ID_UNSUPPORTED`, `E_INVALIDARG`, `E_HANDLE`, `E_NOTIMPL`, `E_FAIL`,
+`E_ACCESSDENIED`, `E_OUTOFMEMORY`, `S_FALSE`), `BOOL` APIs (`FALSE`, `TRUE` — BOOL
+promises nothing beyond zero/non-zero, and the number stays in the table), region
 ops (`ERROR`, `NULLREGION`, `SIMPLEREGION`, `COMPLEXREGION`, also returned by
 `CreateRectRgn`), `GetClipRgn` (region selected / no clip region / `ERROR`),
 `GetObjectType` (`OBJ_*`), `GetObjectW` (0 bytes = `ERROR`), `SetBkMode`
 (`TRANSPARENT`, `OPAQUE`), `GetLayout` (`LTR`, `RTL`, `GDI_ERROR`), `SetTextAlign`
 (composed `TA_*` flags), `GetBoundsRect`/`SetBoundsRect` (composed `DCB_*`),
 `SelectObject` (`HGDI_ERROR`), the colour setters (`CLR_INVALID`), `ReleaseDC`,
-and `GetRandomRgn`. An unknown value gets no name: the card never guesses.
+`GetRandomRgn`, the `rop` of the blits, the `nIndex` of `GetSysColor`/
+`GetSysColorBrush`, the `fnObject` of `GetStockObject`, the pen style, the brush
+style, the hatch and the font charset. `fErase`/`fIncUpdate` of `BeginPaint` are
+`1`/`0` with `BOOL TRUE`/`FALSE` on the expansion.
+
+**Colour values.** A colour parameter (`crColor`, `color`, `pColor`) is a number
+in the table and expands into a rectangle filled with that colour. The patch is
+never drawn next to a value the call did not produce: the HRESULT decides, because
+a failed `GetThemeColor` leaves the caller's buffer untouched, and `0x0` there is
+stale bytes, not black. Such a row reads `0x0` + `not written` and expands into
+nothing, in the normal column and in the `Before` column alike.
+
+The table's own captions — `Parameter`, `Value`, `Before`, `was`, `now`,
+`not written` — stay English like the parameter names they sit next to, so
+switching the studio language never translates one half of the table.
 
 The element table carries bottom padding inside its horizontal scroll area
 so the auto-appearing horizontal scrollbar never covers the last row.
@@ -574,12 +587,13 @@ The trace list shows call variables — RECT pointers and brush handles
 rather than dereferenced contents (scalar-coordinate APIs keep inline
 numbers); dereferenced values live in the card expansion. COLORREF arguments
 print in hex (`0xE9070F`). Named indices
-follow API Monitor: the list shows the name
-(`COLOR_WINDOWTEXT`, `NULL_PEN`, `OPAQUE`), the card shows the name with
-the numeric index in parentheses (`COLOR_WINDOWTEXT (8)`). Color
-parameters (`crColor`, `color`) carry a small bordered swatch next to the
-hex value — on the right of the value, including black `0x0` for explicit
-COLORREF arguments. Rect parameters expand in the card (collapsed parent
+print as numbers in both the list and the table (`8`, `4`, `1`), and the
+name (`COLOR_WINDOWTEXT`, `NULL_PEN`, `OPAQUE`) appears on the row's
+expansion; no value is ever rendered as `NAME (number)`. Color parameters
+(`crColor`, `color`, `pColor`) are a hex number in the table and expand into
+a small filled rectangle of that colour — including black `0x0` for an
+explicit COLORREF argument, but only when the call actually wrote the
+value. Rect parameters expand in the card (collapsed parent
 shows the RECT pointer, or the numeric tuple for scalar coordinates;
 expanded shows `left/top/right/bottom/width/height`). Object parameters expand through
 the thread's handle map: the object's full handle (or the truncated

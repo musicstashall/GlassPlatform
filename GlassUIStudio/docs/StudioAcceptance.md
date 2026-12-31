@@ -333,12 +333,13 @@ with the reason. Attach the studio log for every `fail`.
     `iPartId` and `iStateId` rows are present even when both are `0` (a property at
     the class level), and the log line shows `part, state` for the same calls —
     `DrawThemeBackground (hTheme, hdc, 0, 0, …)` — instead of dropping them.
-71. **Named return values.** Inspect the `return` row of a few calls. Expected:
-    the constant name sits next to the number where the code is a known
-    enumeration — `0x0 (S_OK)` for a theme draw, `0x1 (TRUE)` for `FillRect`,
-    `0x2 (SIMPLEREGION)` for `SelectClipRgn`, `0x7 (OBJ_BITMAP)` for `GetObjectType`,
-    `0x1 (TRANSPARENT)` for `SetBkMode` — and an unexpected value keeps its number
-    alone.
+71. **Names live on the expansion, numbers in the table.** Inspect the `return`
+    row of a few calls. Expected: the row itself is the plain number (`0x0`,
+    `0x1`, `0x2`, `0x7`), and expanding it shows the kind of constant and its name
+    where the code is a known enumeration — `HRESULT S_OK` for a theme draw,
+    `BOOL TRUE` for `FillRect`, `region type SIMPLEREGION` for `SelectClipRgn`,
+    `OBJ_BITMAP` for `GetObjectType`, `BkMode TRANSPARENT` for `SetBkMode`. No row
+    anywhere reads `NAME (number)`, and an unexpected value expands into nothing.
 72. **The theme handle and its class.** Capture a trace from a themed window and
     open a `GetThemeColor` call, then a `DrawThemeBackground` call. Expected: the
     first row is `hTheme` with the handle the call received, and expanding it
@@ -347,6 +348,18 @@ with the reason. Attach the studio log for every `fail`.
     handle. Save the trace, reopen it, select the same call: the class is
     still there. A call whose handle the probe could not resolve reads
     `class —`, never a class derived from the window or from the part numbers.
+73. **Every parameter is a number, and the colour has a patch.** Open
+    `GetSysColor`, `GetStockObject`, `SetBkMode`, `CreatePen` and `GetThemeColor`
+    calls. Expected: each argument in the table and in the trace list is a number
+    (a handle or a colour as `0x…`) — `nIndex 15`, `fnObject 0`, `mode 1`,
+    `iStyle 0`, `iPropId 2379` — while the names appear one level down:
+    `index COLOR_SCROLLBAR`, `index WHITE_BRUSH` + `type OBJ_BRUSH`,
+    `mode TRANSPARENT`, `style PS_SOLID` + `type OBJ_PEN` + `width` +
+    `color` + a rectangle filled with that colour, and
+    `hex 0xEDB` for `iPropId`. Text parameters stay text (`lpString "Hello"`).
+    The colour patch is a filled rectangle wide enough to read the colour, never a
+    patch without a colour the call actually produced: `GetThemeColor` on an
+    unsupported property shows `0x0` + `not written` and no patch.
 
 ## 8. What this pass does not cover
 
