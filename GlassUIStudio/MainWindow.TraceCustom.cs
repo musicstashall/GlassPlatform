@@ -514,8 +514,15 @@ public sealed partial class MainWindow
         return thread is not null && _flatViews.TryGetValue(thread, out var view) ? view : null;
     }
 
-    private TraceFlatThread? SelectedFlatThread() =>
-        TraceFlatTabView?.SelectedItem as TraceFlatThread ?? _flatThreads.FirstOrDefault();
+    // Выбранный поток — только из текущего набора: после очистки в SelectedItem
+    // может остаться закрытый поток, и тогда выбор — первый существующий.
+    private TraceFlatThread? SelectedFlatThread()
+    {
+        var selected = TraceFlatTabView?.SelectedItem as TraceFlatThread;
+        return selected is not null && _flatThreads.Contains(selected)
+            ? selected
+            : _flatThreads.FirstOrDefault();
+    }
 
     private TraceFlatThread FlatThreadFor(uint threadId)
     {

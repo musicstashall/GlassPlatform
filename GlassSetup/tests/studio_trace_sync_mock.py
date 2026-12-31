@@ -305,6 +305,9 @@ check("TraceFlatTabView.SelectedItem = _flatThreads[0];" in BIND_FLAT,
 CLEAR_FLAT = TRACE_CUSTOM.split("private void ClearFlatThreads()", 1)[1].split("\n    }", 1)[0]
 check("TraceFlatTabView.SelectedItem = null;" in CLEAR_FLAT,
       "clearing the flat threads must drop the tab selection that pointed at them")
+SELECTED_FLAT = TRACE_CUSTOM.split("private TraceFlatThread? SelectedFlatThread()", 1)[1].split("\n\n", 1)[0]
+check("_flatThreads.Contains(selected)" in SELECTED_FLAT,
+      "the selected flat thread must come from the current set, not from a removed tab")
 RESET_LISTS = PROJECT_MODE.split("private void ResetTraceListsForProject()", 1)[1].split("\n    }", 1)[0]
 check("_customLostRecords = 0;" in RESET_LISTS and "if (!_customCapturing)" in RESET_LISTS,
       "a project open resets the lost-record count of the ended session, but never mid-recording")
