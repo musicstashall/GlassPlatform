@@ -78,18 +78,20 @@
             </Setter>
         </Style>
         <!-- Вкладка потока дерева — как у плоского списка: буква и число строк
-             трассы вместо ThreadId (он остался в тултипе). -->
+             трассы вместо ThreadId (он остался в тултипе). Счётчик стоит в той же
+             строке у правого края; правый отступ — промежуток до кнопки закрытия. -->
         <DataTemplate x:Key="TraceThreadTabHeaderTemplate" x:DataType="services:TraceThreadLogViewModel">
-            <Border Background="{x:Bind TabTint, Mode=OneWay}" CornerRadius="4,4,0,0" Padding="8,3,8,3">
-                <Grid MinWidth="56">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <TextBlock Text="{x:Bind TabLabel, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" />
-                    <TextBlock Grid.Row="1" Text="{x:Bind LineCountText, Mode=OneWay}" FontSize="10"
+            <Border Background="{x:Bind TabTint, Mode=OneWay}" CornerRadius="4,4,0,0" Padding="8,3,12,3">
+                <Grid MinWidth="48" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{x:Bind TabLabel, Mode=OneWay}" FontSize="12" FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind LineCountText, Mode=OneWay}" FontSize="10"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               HorizontalAlignment="Right" Margin="0,0,6,0" />
+                               HorizontalAlignment="Right" VerticalAlignment="Center" />
                 </Grid>
             </Border>
         </DataTemplate>

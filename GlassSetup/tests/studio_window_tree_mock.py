@@ -80,6 +80,27 @@ check("NativeMethods.IsIconic(root.Hwnd)" in WINDOW_CHECKS,
       "a live tree reads the state of its own root")
 check("FindLiveTargetRoot(exe)" in WINDOW_CHECKS,
       "a snapshot tree resolves the target by the project exe")
+check("NativeMethods.IsWindow(root.Hwnd)" in WINDOW_CHECKS,
+      "a dead root window can no longer pass for a live target")
+
+
+def target_state(window_exists: bool, iconic: bool) -> str:
+    """Mirror of CurrentTargetWindowState for a live tree."""
+    if not window_exists:
+        return "absent"
+    return "minimized" if iconic else "live"
+
+
+assert target_state(True, False) == "live"
+assert target_state(True, True) == "minimized"
+# Закрытое окно не бывает «свёрнутым»: исчезнувший HWND — это отсутствие цели.
+assert target_state(False, True) == "absent"
+
+SNAPSHOT = PROJECT_MODE[PROJECT_MODE.index("private bool IsShowingSnapshotTree() =>"):]
+SNAPSHOT = SNAPSHOT[:SNAPSHOT.index(";\n")]
+check("!NativeMethods.IsWindow(_treeRoot.Hwnd)" in SNAPSHOT,
+      "a tree left over from a closed window counts as a snapshot again")
+
 check("SetTargetMinimized(node, minimized)" in WINDOW_CHECKS or
       "SetTargetMinimized(root, CurrentTargetWindowState()" in WINDOW_CHECKS,
       "the state is applied to the whole tree")
@@ -144,6 +165,16 @@ check("if (_customCapturing || _traceAnalysisRunning)" in MONITOR,
       "a capture or an analysis is never rebuilt under itself")
 check("ResetTraceListsForProject();" in MONITOR,
       "the returned live tree resets the project's trace lists, as a late bind does")
+check("ApplyProjectTreeAvailability(state);" in MONITOR,
+      "the tick reports the state to the tree itself, not only to the notices")
+AVAIL = PROJECT_MODE[PROJECT_MODE.index("private void ApplyProjectTreeAvailability(TargetWindowState state)"):
+                     PROJECT_MODE.index("// Живой бинд по возвращении окна")]
+check("WindowProbe.MarkWindowTreeUnavailable(root);" in AVAIL,
+      "a closed target marks every row missing")
+check("WindowProbe.RefreshWindowTreeAvailability(root);" in AVAIL,
+      "the returning target restores the real markers")
+check("if (_projectTreeUnavailable)" in AVAIL,
+      "the transition is handled once, not on every tick")
 OPEN = PROJECT_MODE[PROJECT_MODE.index("private async Task OpenProjectFileAsync"):
                     PROJECT_MODE.index("private bool IsShowingSnapshotTree")]
 check("StartProjectTargetMonitoring();" in OPEN,

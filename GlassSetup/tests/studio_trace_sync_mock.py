@@ -393,8 +393,12 @@ for name, source in (("TraceFlatTabHeaderTemplate", XAML), ("TraceThreadTabHeade
           f"{name} shows the letter and the line count")
     check('FontSize="10"' in header and 'HorizontalAlignment="Right"' in header,
           f"{name} puts the count in a small caption at the right edge")
-    check('Margin="0,0,6,0"' in header,
-          f"{name} keeps an indent between the caption and the close button")
+    check("RowDefinition" not in header,
+          f"{name} keeps the count on the letter's line, not in a second row")
+    check('Grid.Column="1"' in header and 'ColumnSpacing="8"' in header,
+          f"{name} gives the count its own column right after the letter")
+    check('Padding="8,3,12,3"' in header,
+          f"{name} keeps the gap to the close button as a right padding of the header")
 check('Header="{x:Bind Header, Mode=OneWay}"' not in XAML and
       'Header="{x:Bind Header, Mode=OneWay}"' not in TAB_HOST_XAML,
       "the ThreadId header string is no longer displayed on a tab")

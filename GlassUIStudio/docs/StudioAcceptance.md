@@ -243,9 +243,11 @@ with the reason. Attach the studio log for every `fail`.
     content (no empty band on the right) and the badge, the chevron and the eye
     of the node row stand close together.
 58. Capture a trace with more than one thread. Expected: tabs read `A`, `B`, `C`
-    with the line count in a small caption at the right bottom corner, each tab
-    tongue tinted differently, the text readable in both themes, and the tooltip
-    of a tab naming its thread id. With a single thread no tint is applied.
+    with the line count in a small caption on the letter's own line at the tab's
+    right edge — one row, never wrapped under the letter — with the gap to the
+    close button kept as the header's right padding. Each tab tongue is tinted
+    differently, the text stays readable in both themes, and the tooltip of a tab
+    names its thread id. With a single thread no tint is applied.
 59. Save a project and open another one. Expected: a green card confirms each
     action at the middle column's width, and its bar (if it has one) is below the
     ribbon. When a state notice appears in the same moment (the target window is
@@ -254,16 +256,27 @@ with the reason. Attach the studio log for every `fail`.
     card is shown first and the next card takes over after three seconds, not
     instantly. Saving followed by the automatic reopen
     must confirm once («project saved»), not twice.
-60. Open a project whose target window is not running, so the yellow «Find window»
-    notice appears, and wait until it has moved from the card into the regular
-    place. Start the target process. Expected: within a second the notice is gone
+60. Open a project whose target window is not running. Expected: the green
+    «project opened» card is announced first and holds its three seconds; the
+    yellow «Find window» notice is the next card and only then moves into the
+    regular place — the yellow card never leaves the mirror before its own three
+    seconds are up, and the strip never holds the yellow bar while the green card
+    is still arriving. Then wait until the yellow notice has moved from the card
+    into the regular place. Start the target process. Expected: within a second the notice is gone
     from the window completely — the bar leaves the strip, the card (when the
     window is found while the card is still the only place holding the notice)
     flies away, and no bar of that notice appears afterwards. Then restore the
     normal case: with the yellow card still on screen and no bar yet, start the
     process and confirm the card goes away instead of being pinned as a stale bar.
     The live tree binds in both cases and the log names it.
-61. Open a project, then pick a node that has a stored trace. Expected: the tree
+61. Open a project with its live tree bound, then close the target window.
+    Expected: within a second the state of the target is reported — the yellow
+    «Find window» notice is announced, every marker of the tree turns red
+    (`missing`), and the tree stays readable and selectable, its stored traces
+    included. Start the target again: the live tree binds by itself, the notice
+    goes away and the markers are real again. The one-second loop keeps running
+    the whole time; it is never restarted by hand.
+62. Open a project, then pick a node that has a stored trace. Expected: the tree
     view shows the trace at once; switching to the flat list and back shows it as
     well. The same must hold when the flat list was the view that was built first:
     both views read the same projection, so no view can be empty while the other

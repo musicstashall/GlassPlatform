@@ -420,6 +420,25 @@ check("if (string.Equals(_mirrorKey, key, StringComparison.Ordinal))" in NOTICES
       "an update reaches the card that shows the notice and restarts its time")
 check("if (announce)" in PROJECT_MODE and "ShowNotice(\"project-opened\"" in PROJECT_MODE,
       "the opened notice is optional: a save announces itself")
+
+# The queue runs in arrival order, so the event («project opened») is announced
+# before the state of its target («window missing»): otherwise the yellow card
+# left the mirror before its three seconds were up, because the green one was
+# already waiting behind it.
+ORDERED = PROJECT_MODE[PROJECT_MODE.index("private async Task OpenProjectFileAsync"):
+                       PROJECT_MODE.index("private void RefreshProjectNotices")]
+check(ORDERED.index('ShowNotice("project-opened"') < ORDERED.index("StartProjectTargetMonitoring();"),
+      "the opened notice is queued before the target-state notice of the same open")
+check(ORDERED.index("StartProjectTargetMonitoring();") < ORDERED.index("ApplyProjectTargetNotices();"),
+      "the target state is reconciled after the monitor has read it")
+QUEUE_NEW = NOTICES[NOTICES.index("private void QueueNoticeMirror(string key)"):
+                    NOTICES.index("private void ShowNextMirrorNotice()")]
+check("AdvanceMirror" not in QUEUE_NEW,
+      "a newly arrived notice waits for the card's three seconds instead of replacing it")
+DWELL = NOTICES[NOTICES.index("private void ScheduleMirrorAdvance()"):
+                NOTICES.index("// ── Активность пользователя")]
+check("NoticeMirrorDwellMs - (Environment.TickCount64 - _mirrorShownAtMs)" in DWELL,
+      "the remaining dwell is measured from the moment the card appeared")
 check("OpenProjectFile(path, announce: false);" in MAIN_CS,
       "a save must not announce the same thing twice")
 check("public void OpenProjectFile(string filePath, bool announce = true)" in PROJECT_MODE,

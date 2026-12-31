@@ -74,8 +74,17 @@ other with 2–3 px between them, so the counter no longer floats away from the
 chevron that belongs to it.
 
 While a project is open, one timer per second re-reads the target state and
-applies it to the markers. The same tick returns the studio to the live tree as
-soon as the target window is on screen again (a second bind entry point is
+applies it to the markers. The loop never stops: the state of the window is the
+one thing it reports, on every tick, so a target that is closed and started again
+is never missed. Existence is part of the state — a destroyed HWND keeps its
+handle in the tree model (and `IsIconic` says nothing about a dead window), so
+the state of a live tree is `IsWindow` first and only then `IsIconic`: a closed
+target becomes *missing*, not *minimized*. The rows of a tree left over from a
+closed window are marked `missing` (red) on that transition, `RefreshWindowTreeAvailability`
+brings the real markers back when the window returns, and the tree stays fully
+usable in between — rows never dim and never go disabled. Such a tree counts as a
+snapshot again, which is what lets the same tick return the studio to the live
+tree as soon as the target window is on screen again (a second bind entry point is
 guarded, so a click on «Find window» and the timer never build the tree at
 once): markers turn green or grey again, and the element cards go back to live
 geometry.
@@ -646,8 +655,11 @@ follows whichever the user changes last.
 - **Trace tabs carry the thread's letter, not its id**: `A`, `B`, `C`… (the
   ordinal of the thread in the session — both the tree and the flat view take it
   from the same place, so one thread reads the same in both) and, in a caption
-  at the right bottom corner with an indent from the close button, how many
-  lines the thread's trace holds («12 456 lines»). The thread id is not needed
+  on the letter's own line at the tab's right edge, how many lines the thread's
+  trace holds («12 456 lines»). The caption sits in a second column that
+  stretches to the right edge, and the gap to the close button is the header's
+  own right padding: the count never wraps onto a second line under the letter
+  and never sticks to the X. The thread id is not needed
   for building patches, so it moved to the tab tooltip. With more than one
   thread every tab tongue is tinted with its own colour from a fixed palette,
   shifted per session so the assignment looks random: the alpha (22%) keeps the
@@ -897,6 +909,13 @@ Three categories, three colours:
 | Critical | red | analysis blocked or data lost: bitness mismatch, trace ring overflow (the body names how many records the ring wrapped past the reader) |
 | Caution | yellow | needs attention, usually with an action: target window minimized, record limit reached, project window missing |
 | Success | green | informational: project opened, project saved |
+
+Notices are announced in the order they arrive, so the order a screen shows is
+the order the studio raised them — an event is queued before the state it leaves
+behind. Opening a project announces the green «project opened» card first and the
+yellow «start the process» notice of its target second; when both were raised in
+the same turn in the other order, the yellow card was replaced before its three
+seconds were up and slid into the strip while the green one was still arriving.
 
 A notice is shown in one place at a time, never in both at once: the card
 announces it, and the bar appears only when the card is gone — closed by the

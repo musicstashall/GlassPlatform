@@ -788,11 +788,13 @@ public sealed partial class MainWindow : Window
     private enum TargetWindowState { Live, Minimized, Absent }
 
     // Для живого дерева корень уже известен (перечисление окон не нужно),
-    // для снимка цель ищется по exe проекта.
+    // для снимка цель ищется по exe проекта. Существование окна проверяется
+    // всегда: у закрытого окна HWND остаётся в модели, IsIconic на нём молчит,
+    // и без IsWindow студия считала бы закрытую цель живой.
     private TargetWindowState CurrentTargetWindowState()
     {
         var root = _treeRoot;
-        if (root is not null && root.Hwnd != IntPtr.Zero)
+        if (root is not null && root.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(root.Hwnd))
             return NativeMethods.IsIconic(root.Hwnd)
                 ? TargetWindowState.Minimized : TargetWindowState.Live;
         var exe = _draftViewExe;

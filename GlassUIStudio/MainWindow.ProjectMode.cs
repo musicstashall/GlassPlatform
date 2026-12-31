@@ -125,6 +125,7 @@ public sealed partial class MainWindow
             _minimizedNoticeDismissed = false;
             _projectTargetFound = false;
             _projectTargetMinimized = false;
+            _projectTreeUnavailable = false;
             // Новая сессия — чистый лист: всё, что успело накопиться за прошлый
             // сеанс (полосы, очередь зеркала, карточка), снимается до того, как
             // проект покажет своё. Крестик не имитируем, поэтому условие, которое
@@ -187,15 +188,19 @@ public sealed partial class MainWindow
             }
             else
                 StudioLog.Info($"project opened: {projectName} ({traceCount} traces), target absent — offline snapshot shown.");
+            // Зелёное общее уведомление: проект открыт. Кнопки действия нет,
+            // поэтому в штатном месте оно не закрепляется — только зеркало.
+            // Объявляется первым: очередь зеркала идёт в порядке показа, и
+            // событие («проект открыт») стоит перед состоянием («окно цели не
+            // найдено»). Иначе жёлтая карточка успевала выехать раньше зелёной и
+            // уезжала в штатное место, не додержав свои три секунды.
+            if (announce)
+                ShowNotice("project-opened", StudioNoticeSeverity.Success,
+                    title: "", message: F("Project_OpenedFormat", projectName, traceCount));
             // Отсюда и до закрытия проекта состояние окна цели ведётся
             // таймером: маркеры и возврат к живому дереву.
             StartProjectTargetMonitoring();
             StatusText.Text = F("Project_OpenedFormat", projectName, traceCount);
-            // Зелёное общее уведомление: проект открыт. Кнопки действия нет,
-            // поэтому в штатном месте оно не закрепляется — только зеркало.
-            if (announce)
-                ShowNotice("project-opened", StudioNoticeSeverity.Success,
-                    title: "", message: F("Project_OpenedFormat", projectName, traceCount));
             // Окно цели не найдено — жёлтое уведомление с кнопкой «Найти окно»:
             // анализ возобновится, как только пользователь запустит процесс.
             // Решает это состояние, посчитанное автопоиском (StartProjectTargetMonitoring
@@ -371,7 +376,13 @@ public sealed partial class MainWindow
             ShowMinimizedTargetNotice();
     }
 
-    private bool IsShowingSnapshotTree() => _treeRoot is null || _treeRoot.Hwnd == IntPtr.Zero;
+    // Снимок: за строками нет живого окна — его не было вовсе (проект открыт без
+    // цели) или оно закрылось, а HWND в модели остался. Такой «мёртвый» корень
+    // считается снимком в том числе для автопоиска: новое окно цели привяжется
+    // тем же путём, что и при открытии проекта.
+    private bool IsShowingSnapshotTree() =>
+        _treeRoot is null || _treeRoot.Hwnd == IntPtr.Zero ||
+        !NativeMethods.IsWindow(_treeRoot.Hwnd);
 
     // Списки трасс принадлежат проекту: и при открытии, и когда живое дерево
     // привязывается позже (кнопки «Найти окно» и «Восстановить»).
@@ -511,6 +522,8 @@ public sealed partial class MainWindow
         _treeRoot = tree;
         AssignLiveMapIds(tree);
         ComputeNodeGlyphs(tree);
+        // Новое дерево собрано с живого окна: пометка «окна нет» снята вместе с ним.
+        _projectTreeUnavailable = false;
         ApplyTree(tree, info.Hwnd, WindowNode.SelectedHighlightBrush);
         QueueDraftMarksRefresh();
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
@@ -608,6 +621,9 @@ public sealed partial class MainWindow
         // Флаги «окно есть/нет» и уведомления цели ведёт этот тик — больше никто.
         UpdateProjectTargetState(state);
         SetTargetMinimized(_treeRoot, state == TargetWindowState.Minimized);
+        // Окно закрылось или вернулось: маркеры говорят об этом сразу, не
+        // дожидаясь, пока автопоиск пересоберёт живое дерево.
+        ApplyProjectTreeAvailability(state);
         // Снимок — не приговор: окно цели снова на экране, значит студия
         // снова показывает живое дерево, и карточки возвращаются к живой
         // геометрии. Свёрнутое или закрытое окно бинд не проходит, а идущая
@@ -617,6 +633,32 @@ public sealed partial class MainWindow
         if (_customCapturing || _traceAnalysisRunning)
             return;
         _ = BindProjectLiveTreeAsync(manifest);
+    }
+
+    // Дерево, оставшееся от закрытого окна, не должно выглядеть живым: узлы
+    // получают красный маркер missing, а когда окно вернулось — снова настоящие.
+    // Строки при этом остаются рабочими: выбор, трассы и карточки доступны.
+    // Работаем только на переходах: пока окно на месте, перечисление HWND не
+    // повторяется каждый тик.
+    private bool _projectTreeUnavailable;
+
+    private void ApplyProjectTreeAvailability(TargetWindowState state)
+    {
+        var root = _treeRoot;
+        if (root is null || root.Hwnd == IntPtr.Zero)
+            return;
+        if (state == TargetWindowState.Absent)
+        {
+            if (_projectTreeUnavailable)
+                return;
+            _projectTreeUnavailable = true;
+            WindowProbe.MarkWindowTreeUnavailable(root);
+            return;
+        }
+        if (!_projectTreeUnavailable)
+            return;
+        _projectTreeUnavailable = false;
+        WindowProbe.RefreshWindowTreeAvailability(root);
     }
 
     // Живой бинд по возвращении окна идёт тем же путём, что «Найти окно» и
@@ -659,6 +701,7 @@ public sealed partial class MainWindow
         // Состояния цели у закрытого проекта нет: флаги автопоиска — исходные.
         _projectTargetFound = false;
         _projectTargetMinimized = false;
+        _projectTreeUnavailable = false;
         // Окно — как после запуска студии: уведомления сняты, списки трасс
         // пусты, дерево и выбранный элемент убраны, поиск закрыт, фильтр снят.
         ClearAllNotices();
