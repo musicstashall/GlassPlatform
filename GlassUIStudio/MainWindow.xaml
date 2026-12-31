@@ -152,24 +152,38 @@
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
             </Style>
+        <!-- Язычок вкладки: собственный отступ TabViewItem убран, иначе подкраска
+             до краёв язычка не достаёт и висит прямоугольником в середине.
+             Заголовок растянут на всю вкладку, закрытие остаётся поверх. -->
+        <Style x:Key="TraceTabItemStyle" TargetType="TabViewItem">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,0,2,0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        </Style>
         <!-- Вкладка потока: буква и число строк трассы вместо ThreadId (он к
-             патчам отношения не имеет). Счётчик — мелким шрифтом в той же
-             строке, у правого края вкладки: правый отступ задаёт промежуток до
-             кнопки закрытия, поэтому подпись не уезжает во вторую строку и не
-             липнет к крестику. Язычок подкрашен своим оттенком потока, альфа
-             оставляет текст читаемым в обеих темах. -->
+             патчам отношения не имеет). Счётчик — мелким шрифтом справа от
+             буквы, а не у правого края вкладки: он относится к потоку, а не к
+             закрытию и читается вместе с буквой. Язычок подкрашен светлым
+             оттенком потока (альфа 16%) и закрашивается целиком: правым
+             отрицательным отступом подкраска уходит под крестик закрытия, а
+             текст остаётся в границах заголовка (правый padding). -->
         <DataTemplate x:Key="TraceFlatTabHeaderTemplate" x:DataType="services:TraceFlatThread">
-            <Border Background="{x:Bind TabTint, Mode=OneWay}" CornerRadius="4,4,0,0" Padding="8,3,12,3">
-                <Grid MinWidth="48" ColumnSpacing="8">
+            <Border Background="{x:Bind TabTint, Mode=OneWay}" CornerRadius="6,6,0,0"
+                    Padding="10,3,34,3" Margin="0,0,-34,0" MinWidth="40" MinHeight="28"
+                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                <Grid ColumnSpacing="6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="{x:Bind TabLabel, Mode=OneWay}" FontSize="12" FontWeight="SemiBold"
                                VerticalAlignment="Center" />
                     <TextBlock Grid.Column="1" Text="{x:Bind LineCountText, Mode=OneWay}" FontSize="10"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               HorizontalAlignment="Right" VerticalAlignment="Center" />
+                               VerticalAlignment="Center" />
                 </Grid>
             </Border>
         </DataTemplate>
@@ -735,7 +749,8 @@
                                     <DataTemplate x:DataType="services:TraceFlatThread">
                                         <!-- Content задаётся явно: без него ContentTemplate не применялся,
                                              и список потока не создавался ни во время сбора, ни после. -->
-                                        <TabViewItem Header="{x:Bind}"
+                                        <TabViewItem Style="{StaticResource TraceTabItemStyle}"
+                                                     Header="{x:Bind}"
                                                      HeaderTemplate="{StaticResource TraceFlatTabHeaderTemplate}"
                                                      AutomationProperties.Name="{x:Bind Header, Mode=OneWay}"
                                                      ToolTipService.ToolTip="{x:Bind TabTooltip, Mode=OneWay}"

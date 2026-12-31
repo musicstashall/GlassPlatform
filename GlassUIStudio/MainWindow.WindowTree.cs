@@ -407,6 +407,24 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // Лес групп: маркеры считаются по каждой группе отдельно (свёрнутая
+        // цель — жёлтая, закрытое окно — красное, остальные живут), поэтому
+        // единого прохода по корню здесь нет.
+        if (_windowGroups.Count > 0)
+        {
+            if (availability == CapturedProcessAvailability.Exited)
+            {
+                // Процесс цели завершился: все окна закрыты, модели остаются.
+                foreach (var group in _windowGroups)
+                {
+                    group.LastState = TargetWindowState.Absent;
+                    WindowProbe.MarkWindowTreeUnavailable(group.Root);
+                }
+                return;
+            }
+            RefreshAllGroupMarkers();
+            return;
+        }
         var root = _treeRoot;
         if (root is null)
             return;
@@ -430,6 +448,13 @@ public sealed partial class MainWindow : Window
     private void ClearCapturedTarget()
     {
         StopCaptureAvailabilityMonitoring();
+        // Группы не выбрасываются: окна закрылись, а их модели и трассы
+        // остаются в проекте (монитор и уведомления считают их закрытыми).
+        foreach (var group in _windowGroups)
+        {
+            group.Hwnd = IntPtr.Zero;
+            group.LastState = TargetWindowState.Absent;
+        }
         _treeRoot = null;
         _selectedNode = null;
         _selected = null;
@@ -501,7 +526,11 @@ public sealed partial class MainWindow : Window
     {
         foreach (var child in node.Children)
         {
-            if (!NativeMethods.IsWindowVisible(child.Hwnd) || SubtreeHasHidden(child))
+            // Контейнер леса и закрытые группы окнами не являются: иначе
+            // IsWindowVisible(0) считал бы их скрытыми и ветка схлопывалась бы.
+            if (child.Hwnd != IntPtr.Zero && !NativeMethods.IsWindowVisible(child.Hwnd))
+                return true;
+            if (SubtreeHasHidden(child))
                 return true;
         }
         return false;
@@ -793,6 +822,25 @@ public sealed partial class MainWindow : Window
     // и без IsWindow студия считала бы закрытую цель живой.
     private TargetWindowState CurrentTargetWindowState()
     {
+        // Лес групп: цель жива, пока на экране хотя бы одно её окно. Все
+        // захваченные окна свёрнуты — свёрнуто и состояние цели; ни одного
+        // живого нет — окна нет (снимок остаётся рабочим).
+        if (_windowGroups.Count > 0)
+        {
+            var anyMinimized = false;
+            foreach (var group in _windowGroups)
+            {
+                switch (GroupStateOf(group))
+                {
+                    case TargetWindowState.Live:
+                        return TargetWindowState.Live;
+                    case TargetWindowState.Minimized:
+                        anyMinimized = true;
+                        break;
+                }
+            }
+            return anyMinimized ? TargetWindowState.Minimized : TargetWindowState.Absent;
+        }
         var root = _treeRoot;
         if (root is not null && root.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(root.Hwnd))
             return NativeMethods.IsIconic(root.Hwnd)
@@ -811,6 +859,13 @@ public sealed partial class MainWindow : Window
     {
         if (root is null)
             return;
+        // Лес групп: у каждой группы своё окно и свой маркер, общий флаг
+        // «свёрнуто» врал бы (одно окно на экране, другое свернули).
+        if (_windowGroups.Count > 0)
+        {
+            RefreshAllGroupMarkers();
+            return;
+        }
         SetTargetMinimized(root, CurrentTargetWindowState() == TargetWindowState.Minimized);
     }
 

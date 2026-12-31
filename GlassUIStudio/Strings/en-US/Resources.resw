@@ -206,6 +206,8 @@
   <data name="Project_TargetMissingTitle" xml:space="preserve"><value>Project window not found</value></data>
   <data name="Project_TargetMissingBody" xml:space="preserve"><value>Window {0} of project “{1}” was not found. Start the process to resume the analysis, then click “Find window”.</value></data>
   <data name="Project_TargetMissingStatus" xml:space="preserve"><value>Target window {0} was not found: start the process and search again.</value></data>
+  <data name="Project_ClosedGroupsTitle" xml:space="preserve"><value>Some target windows are closed</value></data>
+  <data name="Project_ClosedGroupsBody" xml:space="preserve"><value>{0} of {1} target windows of {2} are closed. Their nodes and saved traces stay in the project: a window that comes back revives its own group in place.</value></data>
   <data name="Project_TargetConnectedFormat" xml:space="preserve"><value>Target window {0} was found and connected to the analysis.</value></data>
   <data name="Project_NoProject" xml:space="preserve"><value>No project is open.</value></data>
   <data name="Probe_MinimizedLock" xml:space="preserve"><value>Capture refused: the target window is minimized.</value></data>

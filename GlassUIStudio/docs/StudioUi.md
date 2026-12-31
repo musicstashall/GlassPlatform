@@ -134,6 +134,29 @@ garbage widths and collapsed the path to a single letter plus `…`; if a
 measurement ever comes back non-finite, the full path is shown instead of
 truncating blindly.
 
+## Window groups in the tree
+
+One top-level window of the target is one **node group**. Capture is additive: a
+lock adds the window it hit and the other independent root windows of the same
+process next to the groups that are already there, instead of replacing the
+shown tree, and the groups stay in the project. With a single group the tree
+looks exactly as before — that group's root *is* the root; with several, the
+groups hang under one container row naming the target, and the container is not
+a window (`WindowNode.IsGroupContainer`): it carries no marker of its own, so
+`IsWindowVisible(0)` is never consulted for it and the branch does not collapse
+as if it were hidden.
+
+A window is recognised by its **model** — root class, title and the shape of the
+hierarchy — not by its handle, so reopening the same window updates its own
+group and a different folder, document or dialog becomes a new group. A stored
+window without a live counterpart is a *closed* group: its rows and its stored
+traces stay reachable, the group's markers are red, and the window coming back
+revives it in place. The one-second loop watches every group: each keeps its own
+markers (`missing`/amber/live) and the notices stay aggregate — one yellow bar
+reporting how many of how many target windows are closed, not one bar per
+window. The model itself is described in
+[WindowGroupsPlan.md](WindowGroupsPlan.md).
+
 ## Striped trees
 
 Both trees on the left use the same alternating-row fill as the trace list
@@ -662,17 +685,23 @@ follows whichever the user changes last.
   a stretched row.
 - **Trace tabs carry the thread's letter, not its id**: `A`, `B`, `C`… (the
   ordinal of the thread in the session — both the tree and the flat view take it
-  from the same place, so one thread reads the same in both) and, in a caption
-  on the letter's own line at the tab's right edge, how many lines the thread's
-  trace holds («12 456 lines»). The caption sits in a second column that
-  stretches to the right edge, and the gap to the close button is the header's
-  own right padding: the count never wraps onto a second line under the letter
-  and never sticks to the X. The thread id is not needed
+  from the same place, so one thread reads the same in both) and, in a small
+  caption on the letter's own line **right after the letter**, how many lines the
+  thread's trace holds («12 456 lines»). The caption belongs to the thread, not
+  to the close button: it sits in a narrow column that hugs the letter instead of
+  being pushed to the tab's right edge, so the count never wraps onto a second
+  line, never sticks to the X and never ends up on the far side of the tab from
+  the letter it describes. The thread id is not needed
   for building patches, so it moved to the tab tooltip. With more than one
   thread every tab tongue is tinted with its own colour from a fixed palette,
-  shifted per session so the assignment looks random: the alpha (22%) keeps the
-  text readable in both themes, and a single thread carries no tint at all —
-  there is nothing to tell apart. While rows stream in, the caption is refreshed
+  shifted per session so the assignment looks random: the alpha is a light 16%
+  (`0x28`), which stays readable in both themes, and a single thread carries no
+  tint at all — there is nothing to tell apart. The tint fills the **whole
+  tongue**: the tab container style drops the `TabViewItem` padding and stretches
+  the header, and the header's negative right margin carries the colour under the
+  close button, with the text kept inside the header by its right padding. A tint
+  that only covered the header's own box used to leave a coloured rectangle
+  floating in the middle of the tab. While rows stream in, the caption is refreshed
   at most every 150 ms (one binding update per row would compete with the list
   itself) and is set exactly once the recording is read out. The tints themselves
   are **not** part of the shared tab-style helper: the tree projection is built on

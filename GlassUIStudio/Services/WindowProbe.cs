@@ -52,6 +52,11 @@ public sealed class WindowNode : INotifyPropertyChanged
     public WindowNode? Parent { get; set; }
     public List<WindowNode> Children { get; } = [];
 
+    // Контейнер групп: не окно, а общая вершина нескольких захваченных
+    // корневых окон (и закрытых групп из карты). У него нет HWND, маркеры
+    // окна на нём не рисуются, а дети обновляются как обычно.
+    public bool IsGroupContainer { get; init; }
+
     // Id карты окон (формат v2): привязка трасс узла. Назначается при захвате
     // (ResolveIds против рабочей карты) и при построении офлайн-модели из
     // tree.json; у ховер-деревьев и несопоставленного — пусто (меток нет).
@@ -599,6 +604,50 @@ public static class WindowProbe
         return node ?? new WindowNode { Hwnd = root, ClassName = ClassNameOf(root) };
     }
 
+    // Независимые корневые окна захваченного процесса: каждое живёт в дереве
+    // своей группой. Окна с владельцем (попапы, диалоги, меню) корнями не
+    // считаются — они ветвь своего владельца и попадают в его группу. Порядок:
+    // текущий захваченный корень, затем остальные в z-порядке (как перечисляет
+    // система), чтобы порядок групп в дереве был стабильным.
+    public static List<WindowElement> EnumerateTargetWindows(uint processId, IntPtr primary)
+    {
+        var found = new List<WindowElement>();
+        if (processId == 0)
+            return found;
+        NativeMethods.EnumWindows((hwnd, _) =>
+        {
+            if (IsOwnWindow(hwnd))
+                return true;
+            NativeMethods.GetWindowThreadProcessId(hwnd, out var pid);
+            if (pid != processId)
+                return true;
+            // Окно с владельцем — не отдельная цель, а часть чужой группы.
+            if (NativeMethods.GetWindow(hwnd, NativeMethods.GW_OWNER) != IntPtr.Zero)
+                return true;
+            if (!NativeMethods.IsWindowVisible(hwnd))
+                return true;
+            var style = (uint)NativeMethods.GetWindowLong32(hwnd, NativeMethods.GWL_STYLE);
+            if ((style & NativeMethods.WS_CHILD) != 0)
+                return true;
+            var rect = WindowRect(hwnd);
+            // Свёрнутая цель и служебные окна нулевого размера группами не
+            // становятся: геометрия у них мусорная, дерево строить не из чего.
+            if (rect.Right - rect.Left <= 0 || rect.Bottom - rect.Top <= 0)
+                return true;
+            found.Add(Describe(hwnd));
+            return true;
+        }, IntPtr.Zero);
+        // Основной корень впереди, остальные — в порядке перечисления:
+        // сортировка не нужна и не должна быть нестабильной.
+        var primaryElement = found.FirstOrDefault(e => e.Hwnd == primary);
+        if (primaryElement is not null)
+        {
+            found.Remove(primaryElement);
+            found.Insert(0, primaryElement);
+        }
+        return found;
+    }
+
     private static WindowNode? BuildNode(IntPtr hwnd, WindowNode? parent, IntPtr selectedHwnd,
         HashSet<IntPtr> added, Dictionary<IntPtr, List<IntPtr>>? ownedPopups, int depth)
     {
@@ -682,6 +731,16 @@ public static class WindowProbe
 
     private static void RefreshWindowTreeAvailabilityCore(WindowNode node, bool ancestorUnavailable, bool ancestorShown)
     {
+        // Контейнер групп окном не является: своего маркера у него нет, а дети
+        // наследуют состояние предка как обычно (в том числе после закрытия
+        // одной группы — остальные группы остаются живыми).
+        if (node.IsGroupContainer)
+        {
+            node.VisibilityKind = "visible";
+            foreach (var child in node.Children)
+                RefreshWindowTreeAvailabilityCore(child, ancestorUnavailable, ancestorShown);
+            return;
+        }
         var exists = !ancestorUnavailable && NativeMethods.IsWindow(node.Hwnd);
         var shown = false;
         if (!exists)
@@ -701,7 +760,10 @@ public static class WindowProbe
     {
         if (root is null)
             return;
-        root.VisibilityKind = "missing";
+        // Контейнер леса — не окно: своего маркера у него нет, дети получают
+        // красный как обычно.
+        if (!root.IsGroupContainer)
+            root.VisibilityKind = "missing";
         foreach (var child in root.Children)
             MarkWindowTreeUnavailable(child);
     }

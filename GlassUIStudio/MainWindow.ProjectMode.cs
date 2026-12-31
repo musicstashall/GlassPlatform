@@ -61,6 +61,9 @@ public sealed partial class MainWindow
     // when a fresh capture exists, else from the unpacked baseline.
     private void BindProjectDraftView()
     {
+        // Новый проект — новый лес: группы прошлого проекта здесь не живут
+        // (свои окна придут из карты и живого окна этого проекта).
+        ClearWindowGroups();
         var ws = _workspace;
         var manifest = _projectManifest;
         if (ws is null || manifest is null)
@@ -126,6 +129,7 @@ public sealed partial class MainWindow
             _projectTargetFound = false;
             _projectTargetMinimized = false;
             _projectTreeUnavailable = false;
+            _closedGroupsNoticeShown = -1;
             // Новая сессия — чистый лист: всё, что успело накопиться за прошлый
             // сеанс (полосы, очередь зеркала, карточка), снимается до того, как
             // проект покажет своё. Крестик не имитируем, поэтому условие, которое
@@ -157,21 +161,20 @@ public sealed partial class MainWindow
             // is found (stored traces graft through the map); otherwise
             // fall back to the offline snapshot as before.
             var liveBound = await TryBindLiveProjectTargetAsync(bundle.Manifest);
-            var offlineRoot = !liveBound && _draftViewMap is not null
-                ? BuildOfflineModelFromMap(
-                    _draftViewMap, bundle.Manifest.TargetExe)
-                : null;
-            if (offlineRoot is not null)
+            // Без живого окна сохранённые корневые записи карты показываются
+            // закрытыми группами — теми же окнами цели, что были захвачены, с
+            // доступными трассами. Это не один синтетический контейнер: монитор
+            // и уведомления работают по группам, и вернувшееся окно обновляет
+            // свою группу на месте.
+            if (!liveBound)
             {
                 StopCaptureAvailabilityMonitoring();
                 _capturedElement = null;
                 _selected = null;
                 _selectedNode = null;
                 _selectedOffline = false;
-                _treeRoot = offlineRoot;
-                ComputeNodeGlyphs(offlineRoot);
-                ApplyTree(offlineRoot, IntPtr.Zero, WindowNode.NoHighlightBrush);
-                QueueDraftMarksRefresh();
+                // BindOfflineForest показывает лес и сам ставит метки трасс.
+                BindOfflineForest();
             }
             // Списки трасс принадлежат открытому проекту: всё, что в них осталось
             // от прошлого сеанса или другого опыта, закрывается здесь же.
@@ -219,6 +222,9 @@ public sealed partial class MainWindow
     // Ключи уведомлений проекта: одно и то же состояние не плодит полосы.
     private const string MinimizedNoticeKey = "project-minimized";
     private const string TargetMissingNoticeKey = "project-target-missing";
+    // Сводное уведомление по группам окон: одно на состояние, а не по одному
+    // на закрытое окно (окон может быть много, полоса одна).
+    private const string ClosedGroupsNoticeKey = "project-groups-closed";
 
     // ── Состояние окна цели ────────────────────────────────────────────────
     //
@@ -229,6 +235,11 @@ public sealed partial class MainWindow
     // заново и уведомление об отсутствии окна переживало находку.
     private bool _projectTargetFound;
     private bool _projectTargetMinimized;
+    // Группы окон цели: сколько закрыто из скольких — из этого считается
+    // сводное уведомление.
+    private int _projectClosedGroups;
+    private int _projectTotalGroups;
+    private int _closedGroupsNoticeShown = -1;
 
     // Единственное место, где решается судьба уведомлений цели. Окно нашлось —
     // «Найти окно» уничтожается совсем: и полоса в штатном месте, и карточка,
@@ -250,6 +261,37 @@ public sealed partial class MainWindow
         }
         else
             HideMinimizedTargetNotice();
+        // Часть окон цели закрыта, часть на экране: одно сводное уведомление на
+        // состояние. Переобъявляется только при смене счёта, иначе карточка
+        // зеркала начинала бы свой срок заново каждую секунду.
+        if (_projectTargetFound && _projectTotalGroups > 1 && _projectClosedGroups > 0)
+        {
+            if (_closedGroupsNoticeShown != _projectClosedGroups)
+            {
+                _closedGroupsNoticeShown = _projectClosedGroups;
+                ShowClosedGroupsNotice();
+            }
+        }
+        else if (_closedGroupsNoticeShown != -1)
+        {
+            _closedGroupsNoticeShown = -1;
+            HideNotice(ClosedGroupsNoticeKey);
+        }
+    }
+
+    // Жёлтое уведомление «часть окон цели закрыта»: узлы и трассы закрытых
+    // окон остаются в проекте, а вернувшееся окно оживляет свою группу на
+    // месте. Кнопки действия нет: искать нечего — окна закрыты сами.
+    private void ShowClosedGroupsNotice()
+    {
+        var manifest = _projectManifest;
+        if (manifest is null)
+            return;
+        ShowNotice(ClosedGroupsNoticeKey, StudioNoticeSeverity.Caution,
+            T("Project_ClosedGroupsTitle"),
+            F("Project_ClosedGroupsBody",
+                _projectClosedGroups, _projectTotalGroups, manifest.TargetExe),
+            condition: () => _projectClosedGroups > 0);
     }
 
     // Флаги состояния и уведомления — одним проходом, чтобы они не разъезжались.
@@ -257,6 +299,9 @@ public sealed partial class MainWindow
     {
         _projectTargetFound = state != TargetWindowState.Absent;
         _projectTargetMinimized = state == TargetWindowState.Minimized;
+        // Счёт закрытых групп считается в том же проходе: уведомления цели не
+        // должны разъезжаться с состоянием окна.
+        (_projectClosedGroups, _projectTotalGroups) = CountClosedWindowGroups();
         ApplyProjectTargetNotices();
     }
 
@@ -381,8 +426,11 @@ public sealed partial class MainWindow
     // считается снимком в том числе для автопоиска: новое окно цели привяжется
     // тем же путём, что и при открытии проекта.
     private bool IsShowingSnapshotTree() =>
-        _treeRoot is null || _treeRoot.Hwnd == IntPtr.Zero ||
-        !NativeMethods.IsWindow(_treeRoot.Hwnd);
+        _treeRoot is null ||
+        (_windowGroups.Count > 0
+            // Лес — снимок, только когда ни одно его окно не живо.
+            ? !HasLiveGroupWindow()
+            : _treeRoot.Hwnd == IntPtr.Zero || !NativeMethods.IsWindow(_treeRoot.Hwnd));
 
     // Списки трасс принадлежат проекту: и при открытии, и когда живое дерево
     // привязывается позже (кнопки «Найти окно» и «Восстановить»).
@@ -431,10 +479,12 @@ public sealed partial class MainWindow
             return selected;
         foreach (var treeNode in WindowTreeView.RootNodes)
         {
+            // Лес групп: корень может быть контейнером — тогда берётся первое
+            // окно первой группы, у контейнера трасс не бывает.
             if (treeNode.Content is WindowNode node)
-                return node;
+                return FirstWindowNode(node) ?? node;
         }
-        return _treeRoot;
+        return _treeRoot is null ? null : FirstWindowNode(_treeRoot) ?? _treeRoot;
     }
 
     // Live rebind on open: the lock path without capture side effects.
@@ -519,12 +569,15 @@ public sealed partial class MainWindow
             StudioLog.Warn("project live bind: draft view is not the project overlay; rebinding it.");
             BindProjectDraftView();
         }
-        _treeRoot = tree;
-        AssignLiveMapIds(tree);
-        ComputeNodeGlyphs(tree);
+        // Привязка идёт тем же путём, что захват: окно становится группой леса,
+        // прочие независимые окна цели собираются рядом, а закрытые записи карты
+        // (в том числе других окон) остаются группами со своими трассами.
+        ClearWindowGroups();
+        AdoptCapturedWindow(tree, rootOwner);
+        await CaptureSiblingWindowsAsync(info.ProcessId, rootOwner);
         // Новое дерево собрано с живого окна: пометка «окна нет» снята вместе с ним.
         _projectTreeUnavailable = false;
-        ApplyTree(tree, info.Hwnd, WindowNode.SelectedHighlightBrush);
+        PresentWindowForest(info.Hwnd);
         QueueDraftMarksRefresh();
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
         StartCaptureAvailabilityMonitoring(info);
@@ -620,7 +673,10 @@ public sealed partial class MainWindow
         var state = CurrentTargetWindowState();
         // Флаги «окно есть/нет» и уведомления цели ведёт этот тик — больше никто.
         UpdateProjectTargetState(state);
-        SetTargetMinimized(_treeRoot, state == TargetWindowState.Minimized);
+        // Лес групп: маркеры ставит каждая группа по своему окну, общего флага
+        // «свёрнуто» нет (одно окно на экране, другое свернули).
+        if (_windowGroups.Count == 0)
+            SetTargetMinimized(_treeRoot, state == TargetWindowState.Minimized);
         // Окно закрылось или вернулось: маркеры говорят об этом сразу, не
         // дожидаясь, пока автопоиск пересоберёт живое дерево.
         ApplyProjectTreeAvailability(state);
@@ -644,6 +700,15 @@ public sealed partial class MainWindow
 
     private void ApplyProjectTreeAvailability(TargetWindowState state)
     {
+        // Лес групп: у каждой группы своё окно, поэтому и маркеры у неё свои.
+        // Закрытие одного окна не гасит остальные, а его собственные трассы
+        // остаются доступны.
+        if (_windowGroups.Count > 0)
+        {
+            _projectTreeUnavailable = state == TargetWindowState.Absent;
+            RefreshAllGroupMarkers();
+            return;
+        }
         var root = _treeRoot;
         if (root is null || root.Hwnd == IntPtr.Zero)
             return;
@@ -692,6 +757,7 @@ public sealed partial class MainWindow
         _draftViewDir = null;
         _draftViewIndex = null;
         _draftViewMap = null;
+        ClearWindowGroups();
         _stashedAimTreeRoot = null;
         _hoverRootHwnd = IntPtr.Zero;
         _draftViewExe = "";
@@ -702,6 +768,11 @@ public sealed partial class MainWindow
         _projectTargetFound = false;
         _projectTargetMinimized = false;
         _projectTreeUnavailable = false;
+        // Счёт групп закрытого проекта не переживает: сводное уведомление
+        // объявится заново, только когда его снова будет о чём сказать.
+        _projectClosedGroups = 0;
+        _projectTotalGroups = 0;
+        _closedGroupsNoticeShown = -1;
         // Окно — как после запуска студии: уведомления сняты, списки трасс
         // пусты, дерево и выбранный элемент убраны, поиск закрыт, фильтр снят.
         ClearAllNotices();

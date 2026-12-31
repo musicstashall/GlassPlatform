@@ -26,6 +26,11 @@ public sealed partial class MainWindow
 
     private void ResetDraftViewDir(WindowElement info)
     {
+        // Другая цель — другой лес: захваченные группы прошлого процесса в
+        // новом жить не могут (та же цель, наоборот, копит окна).
+        if (!string.Equals(_draftViewExe, info.ExeName, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(_draftViewArch, info.ProcessArch, StringComparison.OrdinalIgnoreCase))
+            ClearWindowGroups();
         _draftViewExe = info.ExeName;
         _draftViewArch = info.ProcessArch;
         _draftViewPid = info.ProcessId;

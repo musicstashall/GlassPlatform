@@ -206,6 +206,8 @@
   <data name="Project_TargetMissingTitle" xml:space="preserve"><value>Окно проекта не найдено</value></data>
   <data name="Project_TargetMissingBody" xml:space="preserve"><value>Окно {0} проекта «{1}» не найдено. Запустите процесс, чтобы возобновить анализ, и нажмите «Найти окно».</value></data>
   <data name="Project_TargetMissingStatus" xml:space="preserve"><value>Окно цели {0} не найдено: запустите процесс и повторите поиск.</value></data>
+  <data name="Project_ClosedGroupsTitle" xml:space="preserve"><value>Часть окон цели закрыта</value></data>
+  <data name="Project_ClosedGroupsBody" xml:space="preserve"><value>Закрыто {0} из {1} окон цели {2}. Их узлы и сохранённые трассы остаются в проекте: вернувшееся окно оживит свою группу на месте.</value></data>
   <data name="Project_TargetConnectedFormat" xml:space="preserve"><value>Окно цели {0} найдено и подключено к анализу.</value></data>
   <data name="Project_NoProject" xml:space="preserve"><value>Проект не открыт.</value></data>
   <data name="Probe_MinimizedLock" xml:space="preserve"><value>Захват отклонён: окно цели свёрнуто.</value></data>

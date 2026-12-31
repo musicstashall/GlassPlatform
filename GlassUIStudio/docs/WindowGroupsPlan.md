@@ -1,10 +1,12 @@
 # Window groups: several windows of one process in a project
 
-Status: **design proposal, not implemented.** No code changes accompany this
-document; it fixes the vocabulary, the identity rules and the delivery stages so
-that the work can be cut into reviewable changes. The checklist at the end is a
-plan, not an acceptance matrix: items move into
-[StudioAcceptance.md](StudioAcceptance.md) when their stage lands.
+Status: **stages A and B implemented** (capture is additive, the forest, the
+per-group monitor and the aggregate notice are in the studio); stages C–E are
+still a design. §4.2 keeps the stored-key vocabulary for stage D, while the
+shipped matcher recognises a window by its **model** and needs no new stored
+field — see §5.1. The checklist at the end stays a plan, not an acceptance
+matrix: items move into [StudioAcceptance.md](StudioAcceptance.md) when their
+stage lands.
 
 Related: [ProjectFormat.md](ProjectFormat.md) (archive and window map),
 [StudioUi.md](StudioUi.md) (tree, markers, notices),
@@ -143,6 +145,20 @@ ordinal, class and the preferred flag usually still match; if nothing matches, t
 group stays closed and the user can bind it by hand instead of losing data
 silently.
 
+**What shipped in stage A instead of the stored key.** The in-memory group
+identity is a *model signature*: normalised root class, trimmed title and the
+shape of the hierarchy (normalised class and `controlId` of every node, in walk
+order, hashed). Reopening the same window reproduces the model, so its group is
+updated in place; a different folder, document or dialog produces a different
+model and therefore a new group. Pairing a live window with a stored map root is
+one-to-one: the class is the hard filter, the title is the signal (exact → 2,
+trimmed/case-insensitive → 1, different → 0), and a claimed entry is never handed
+out twice. Consequence, which is the actual defect fix: two `CabinetWClass`
+windows can no longer share one stored root, an extra window of the same class gets
+fresh `wNNNN` ids, and a stored root with no live counterpart stays dead (it
+becomes a closed group). No new field is written, so the format stays v2 and
+`windowKey`/`windowOrdinal` remain stage D work.
+
 ### 4.3 In-memory model and the tree
 
 ```
@@ -154,12 +170,19 @@ MainWindow
 ```
 
 - `TargetWindowGroup`: `Hwnd` (zero for a closed group), `Key`, `Root`
-  (`WindowNode` live or offline), `State`, `IsActive`.
+  (`WindowNode` live or offline), `State`, `IsActive`. Shipped as
+  `MainWindow.CapturedWindowGroup` (`Hwnd`, `Root`, `Signature`, `ClassName`,
+  `Title`, `MapId`, `LastState`) in `MainWindow.WindowGroups.cs`; the group list
+  order is the capture order and therefore the tree order.
 - `_treeRoot` becomes the forest root: with exactly one group it *is* that
   group's root (today's look, no new level); with several it is a synthetic
   container node naming the target (`exe · pid`), whose children are the group
-  roots. `BuildOfflineModelFromMap` already builds exactly this container for
-  several stored roots, so the offline path and the live path converge.
+  roots. The container is a `WindowNode` with `IsGroupContainer = true` and no
+  handle: it carries no marker of its own, and the availability walk skips it
+  instead of calling `IsWindowVisible(0)`. The offline path builds the same
+  container from the closed groups, so a project without a live window shows the
+  windows it was captured with (`BindOfflineForest`) rather than one synthetic
+  node per snapshot.
 - Group rows use the existing markers; a closed group is a container row with the
   red `missing` marker and its stored subtree under it, fully selectable.
 
@@ -238,7 +261,8 @@ Migration and compatibility:
 - No handle, no z-order and no creation time enters the archive.
 - Matching is deterministic and testable without Windows: groups are ordered by
   `EnumWindows` order at capture and by `windowKey` in storage.
-- At most 32 groups per project; a group keeps the existing per-tree limit
+- At most 32 groups per project (`MainWindow.MaxWindowGroups`, enforced while
+  the sibling windows are captured); a group keeps the existing per-tree limit
   (`WindowProbe.MaxNodes` = 2000 nodes); a group with no stored traces and no
   stored nodes is not persisted.
 - One project stays bound to one executable; several *processes* of the same exe
@@ -251,7 +275,15 @@ Migration and compatibility:
 Each stage is a separate reviewable change; later stages depend on the earlier
 ones but nothing is thrown away.
 
-### Stage A — group identity and matching (no format, no UI change)
+### Stage A — group identity and matching (no format, no UI change) — **implemented**
+
+Shipped as: `WindowMap.ResolveGroupIds` (one-to-one pairing over several live
+roots, `BestStoredRoot` + `TitleScore`), `WindowMap.ResolveIds` as its
+single-root delegate, the model signature and the group list in
+`MainWindow.WindowGroups.cs`, `WindowProbe.EnumerateTargetWindows`, and
+`GlassSetup/tests/studio_window_groups_mock.py` (pairing model + source pins).
+`AssignLiveMapIds` is gone: the id hand-out is `ResolveForestIds`, shared by the
+tree presentation and `BuildMapSnapshot`.
 
 - `WindowIdentity`: `WindowGroupKeyFor`, title normalisation, ordinal assignment.
 - `WindowGroupMatcher` (pure): live windows × stored groups → assignment, new,
@@ -266,7 +298,17 @@ ones but nothing is thrown away.
 - Exit: with two folder windows, opening the project on the second one leaves the
   first group's ids and traces intact — the second gets fresh ids.
 
-### Stage B — the forest in the studio
+### Stage B — the forest in the studio — **implemented**
+
+Shipped as: `AdoptCapturedWindow` / `PresentWindowForest` / `BuildForestRoot` /
+`BindOfflineForest`, sibling capture in the lock path and in the project live
+bind, per-group markers (`RefreshGroupMarkers` on transitions only), the
+aggregate notice (`project-groups-closed`, `Project_ClosedGroupsTitle/Body` in
+both `.resw`) and group-aware `CurrentTargetWindowState` /
+`ApplyProjectTreeAvailability` / `IsShowingSnapshotTree`. A window that appears
+while other groups are live is added by the next capture of it (or by the
+project's auto-bind when every group is closed); an enumeration-driven adoption
+on every tick is left to stage C together with the selector.
 
 - `TargetWindowGroup`/`TargetForest`, enumeration per tick, container node when
   `Groups.Count > 1`, per-group state and markers, aggregate notice
@@ -327,9 +369,10 @@ ones but nothing is thrown away.
 ## 7. Verification
 
 - Portable models for the matcher, the group states and the reconcile rules, in
-  `GlassSetup/tests/studio_window_groups_mock.py` (Stage A) and extensions to
-  `studio_window_tree_mock.py` (Stage B) and `studio_notices_mock.py` (aggregate
-  notices).
+  `GlassSetup/tests/studio_window_groups_mock.py` (Stages A and B: the pairing
+  model, the Explorer case, the group list, the forest container, the per-group
+  monitor, the aggregate notice and its resources) and extensions to
+  `studio_window_tree_mock.py` and `studio_notices_mock.py`.
 - Contract pins in `studio_projects_contract.py` when the format reaches v3
   (Stage D): version constants, `windowKey` on roots, no handles in the snapshot,
   the `ProjectFormat.md` tokens.

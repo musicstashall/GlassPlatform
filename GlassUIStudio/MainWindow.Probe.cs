@@ -295,16 +295,19 @@ public sealed partial class MainWindow : Window
             return;
         if (root is not null)
         {
-            _treeRoot = root;
-            // Этап 5b: привязка живого дерева к карте окон (переиспользование
-            // id сохраняет историю трасс) + подсадка мёртвых записей карты
-            // офлайн-узлами — до ApplyTree, иначе их не будет на экране.
-            AssignLiveMapIds(root);
-            ComputeNodeGlyphs(root);
-            ApplyTree(root, selected, WindowNode.SelectedHighlightBrush);
-            // Этап 4: полное дерево после захвата — расставить метки трасс
-            // черновика (бейджи, шевроны, офлайн-признаки).
-            QueueDraftMarksRefresh();
+            // Захват аддитивный: окно становится группой леса. Совпавшая
+            // модель (переоткрыли то же окно) обновляет свою группу на месте,
+            // другая модель добавляет группу рядом — прошлое дерево не
+            // заменяется. Остальные независимые корни того же процесса
+            // собираются сразу, чтобы монитор следил за всеми окнами цели.
+            AdoptCapturedWindow(root, rootOwner);
+            await CaptureSiblingWindowsAsync(info.ProcessId, rootOwner, captureRequest);
+            if (captureRequest != _captureRequestSerial || !ReferenceEquals(_capturedElement, info))
+                return;
+            // Id карты по группам (переиспользование id сохраняет историю
+            // трасс), закрытые записи — офлайн-группами, метки трасс черновика
+            // и только потом показ леса: экран не видит полусобранного дерева.
+            PresentWindowForest(selected);
         }
         _captureAvailabilityReady = true;
         RefreshCapturedTargetAvailability();

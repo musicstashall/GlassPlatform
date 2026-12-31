@@ -74,7 +74,8 @@ with the reason. Attach the studio log for every `fail`.
     handles differ. Expected: traces stay attached to the same nodes (ids come from
     the map, not from handles).
 23. Open a second window of the same class in the target, recapture. Expected: the
-    new window gets a new id, the old window keeps its traces.
+    new window gets a new id and its own node group, the old window keeps its ids
+    and traces.
 24. Save a project twice in a row. Expected: the second save leaves a valid
     archive (open it again) and no `*.write.*` files remain next to it.
 25. Truncate a `.glassproj` copy and open it. Expected: a readable error naming the
@@ -281,6 +282,29 @@ with the reason. Attach the studio log for every `fail`.
     well. The same must hold when the flat list was the view that was built first:
     both views read the same projection, so no view can be empty while the other
     has rows.
+
+63. **Additive capture.** With a project open on a target that has several
+    independent top-level windows (two Explorer folders are enough), lock the
+    first, then the second one. Expected: the tree gains a second node group
+    instead of replacing the first; both groups stay selectable and the first
+    one's traces still open; re-locking the first window updates its own group
+    instead of adding a third one. Locking a window of a different target starts a
+    fresh forest.
+64. **Per-group monitor.** With two groups captured, close one window. Expected:
+    within a second that group's markers turn red, the other group stays green,
+    and one yellow notice reports how many of how many target windows are closed;
+    the closed group's stored traces still open. Reopen the window: the group
+    revives in place and the notice goes away. Close both: the existing «Find
+    window» notice replaces the aggregate one.
+65. **Groups survive the project.** Save a project with two groups, close the
+    studio and the target, reopen the file. Expected: one group per stored
+    top-level window, both shown at once, their traces reachable offline.
+66. **Tab tongue and caption.** With three or more threads in one trace, look at
+    the tabs. Expected: the tint covers the entire tab tongue — down to its edges
+    and under the close button — and reads as a light tint, not a saturated block;
+    the line-count caption stands immediately to the right of the tab letter, not
+    at the tab's right edge, not on a second line and not next to the X. With one
+    thread there is no tint at all.
 
 ## 8. What this pass does not cover
 
