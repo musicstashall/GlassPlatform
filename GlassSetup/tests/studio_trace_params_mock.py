@@ -11,14 +11,17 @@ Contract:
 - an argument the call writes into a caller buffer is captured at hook entry and
   carried in the same ring entry (a 24-byte tail, 624 -> 648), never in a second
   entry: one call is one record;
+- the theme handle is a parameter too: its record carries the class the probe read
+  from the handle itself (uxtheme's `GetThemeClass`), so the `hTheme` row expands
+  into `class Button` and the class survives a saved trace;
 - whether an out-parameter was written at all is decided by the call's HRESULT,
   not by the value it left behind: a zeroed buffer after a failed theme lookup is
   not "black", and it gets no colour swatch;
 - the card keeps one value column; a `was ...` / `now ...` suffix marks the other
   side of the call, and a `Before` toggle swaps the column to the arguments as
   they arrived;
-- the saved trace body is version 2 (144-byte records) and a version 1 file
-  (120-byte records) still opens.
+- the saved trace body is version 3 (148-byte records with the theme class) and a
+  version 2 (144-byte) and version 1 (120-byte) file still open.
 """
 from __future__ import annotations
 
@@ -46,6 +49,7 @@ PROJECT_FORMAT = read("GlassUIStudio/docs/ProjectFormat.md")
 PIPELINE = read("GlassUIStudio/docs/TraceAnalysisPipeline.md")
 UI_DOC = read("GlassUIStudio/docs/StudioUi.md")
 ACCEPTANCE = read("GlassUIStudio/docs/StudioAcceptance.md")
+PAINT_TRACE = read("GlassCore/src/Hooks/PaintTrace.cpp")
 README = read("GlassUIStudio/README.md")
 
 checks = 0
@@ -178,6 +182,7 @@ fields = [
     ("hdc", 8), ("returnValue", 8), ("text[256]", 512), ("textLength", 4),
     ("rectPointer", 8), ("objectHandle", 8),
     ("pre0", 8), ("pre1", 8), ("arg0", 4), ("preFlags", 4),
+    ("themeClass[32]", 64),
 ]
 offsets: dict[str, int] = {}
 offset = 0
@@ -187,7 +192,7 @@ for name, size in fields:
     offsets[name] = offset
     offset += size
 entry_size = (offset + 7) // 8 * 8
-check(entry_size == 648, "the entry is 648 bytes with its tail and padding")
+check(entry_size == 712, "the entry is 712 bytes with its tails and padding")
 for name, expected in (("apiId", 0), ("threadId", 4), ("hwnd", 8), ("tick64", 16),
                        ("rectLeft", 24), ("color", 40), ("themePart", 44),
                        ("themeState", 48), ("callerModuleBase", 56),
@@ -195,21 +200,23 @@ for name, expected in (("apiId", 0), ("threadId", 4), ("hwnd", 8), ("tick64", 16
                        ("returnValue", 80), ("text[256]", 88),
                        ("textLength", 600), ("rectPointer", 608),
                        ("objectHandle", 616), ("pre0", 624), ("pre1", 632),
-                       ("arg0", 640), ("preFlags", 644)):
+                       ("arg0", 640), ("preFlags", 644),
+                       ("themeClass[32]", 648)):
     check(offsets[name] == expected, f"{name} sits where the studio reads it")
 
-check("TraceEntrySize = 648" in SESSION, "the studio mirrors the entry size")
-check("Version = 6" in SESSION, "the studio mirrors the session version")
-check("kGlassPatchSessionVersion = 6" in SHARED, "the native session version is 6")
+check("TraceEntrySize = 712" in SESSION, "the studio mirrors the entry size")
+check("Version = 7" in SESSION, "the studio mirrors the session version")
+check("kGlassPatchSessionVersion = 7" in SHARED, "the native session version is 7")
 check("kGlassPatchSessionTraceCapacity = 16384" in SHARED, "the ring stays 16384")
 for read_offset in ("entryOffset + 624", "entryOffset + 632", "entryOffset + 640",
-                    "entryOffset + 644"):
+                    "entryOffset + 644", "entryOffset + 648"):
     check(read_offset in SESSION, f"the decoder reads the tail at {read_offset}")
 
 
 # --- 5. Studio model and card wiring ----------------------------------------
-check("ulong Pre0 = 0, ulong Pre1 = 0, int Arg0 = 0, uint PreFlags = 0)" in CLIENT,
-      "the raw entry carries the tail")
+check("ulong Pre0 = 0, ulong Pre1 = 0, int Arg0 = 0, uint PreFlags = 0," in CLIENT and
+      'string ThemeClass = "")' in CLIENT,
+      "the raw entry carries the tail and the theme class")
 check("public bool HasPre0 => (PreFlags & 1u) != 0;" in CLIENT and
       "public bool HasArg0 => (PreFlags & 4u) != 0;" in CLIENT,
       "the flags are decoded into named predicates")
@@ -299,31 +306,145 @@ check("Trace_CallParamWasFormat" not in RESW_RU and
       "the table stays English like its parameter names (no half-localized table)")
 
 
-# --- 6. Saved trace body: v2 with v1 still readable -------------------------
-check("public const int Version = 2;" in TRACE_DOC, "the body is version 2")
+# --- 5b. The theme handle and its class -------------------------------------
+check("void ThemeHandle(string paramName)" in DETAILS,
+      "the card has a row builder for the theme handle")
+check('Name = "class"' in DETAILS, "the row expands into the theme class")
+check('Value = string.IsNullOrEmpty(entry.ThemeClass) ? "—" : entry.ThemeClass' in DETAILS,
+      "a record without a class says so instead of inventing one")
+check(DETAILS.count('ThemeHandle("hTheme");') == 3,
+      "every theme case of the card shows the theme handle "
+      "(the two draw pairs share a body, GetThemeColor has its own)")
+check("wchar_t themeClass[32] = {};" in SHARED,
+      "the ring entry carries the class next to the handle")
+check("entry.themeClass[0] = L'\\0';" in PROBE,
+      "the probe clears the slot for a call without a theme")
+check("entry.themeClass[0] = L'\\0';" in PAINT_TRACE,
+      "the second producer cannot inherit somebody else's class")
+check("using GetThemeClass_t = HRESULT(WINAPI*)(HTHEME, LPWSTR, int);" in PROBE and
+      "MAKEINTRESOURCEA(74)" in PROBE,
+      "the class comes from uxtheme's GetThemeClass export, resolved by ordinal")
+check(PROBE.count("const ThemeRef theme = ThemeOf(hTheme);") == 5,
+      "every theme detour resolves the class of the handle it was given")
+check("!g_getThemeClass || !RecordingNow()" in PROBE,
+      "the class is read only while the trace records: the detour stays cheap")
+check("if (resolved[copied] < 0x20 || resolved[copied] > 0x7E)" in PROBE,
+      "a non-printable answer means the ordinal is not GetThemeClass: no class, no garbage")
+check(PROBE.count("theme.handle, Prefetched{}, theme.className)") == 4,
+      "the four theme draws pass the handle and the class to the ring write")
+check("theme.handle, pre, theme.className);" in PROBE,
+      "GetThemeColor passes the handle and the class to the ring write")
+
+theme_log = slice_between(DETAILS, 'case "DrawThemeBackground" or "DrawThemeBackgroundEx":',
+                          'break;')
+check(theme_log.index("entry.ObjectHandle") < theme_log.index("entry.Hdc"),
+      "the log line starts a theme draw with the theme handle")
+theme_color_log = slice_between(DETAILS, 'case "GetThemeColor":', 'break;')
+check("entry.ObjectHandle" in theme_color_log and
+      theme_color_log.index("entry.ObjectHandle") < theme_color_log.index("entry.Part"),
+      "GetThemeColor starts its argument list with the theme handle")
+
+
+# --- 5c. No switch may repeat a case label (CS0152 means no build) -----------
+def duplicate_case_labels(source: str) -> list[str]:
+    """Labels repeated inside one switch block, found without a C# compiler."""
+    masked = list(source)
+    index, length = 0, len(source)
+    while index < length:
+        char = source[index]
+        if char == "/" and index + 1 < length and source[index + 1] in "/*":
+            while index < length and source[index] != "\n":
+                masked[index] = " "
+                index += 1
+        elif char == '"':
+            masked[index] = " "
+            index += 1
+            while index < length:
+                if source[index] == "\\":
+                    masked[index] = " "
+                    if index + 1 < length:
+                        masked[index + 1] = " "
+                    index += 2
+                    continue
+                if source[index] in '"\n':
+                    break
+                masked[index] = " "
+                index += 1
+            if index < length and source[index] == '"':
+                masked[index] = " "
+                index += 1
+        else:
+            index += 1
+    flat = "".join(masked)
+    found: list[str] = []
+    for opening in re.finditer(r"\bswitch\s*\(", flat):
+        depth, started, end = 0, False, None
+        for position in range(opening.end(), len(flat)):
+            if flat[position] == "{":
+                depth += 1
+                started = True
+            elif flat[position] == "}":
+                depth -= 1
+                if started and depth == 0:
+                    end = position
+                    break
+        if end is None:
+            continue
+        body = source[opening.start():end]
+        seen: set[str] = set()
+        for match in re.finditer(r'\bcase\s+((?:"(?:[^"\\]|\\.)*"|\s|or)*?)\s*:', body):
+            for label in re.findall(r'"(?:[^"\\]|\\.)*"', match.group(1)):
+                if label in seen:
+                    found.append(label)
+                seen.add(label)
+    return found
+
+
+for source_name in ("GlassUIStudio/MainWindow.CallDetails.cs",
+                    "GlassUIStudio/MainWindow.ApiTree.cs",
+                    "GlassUIStudio/MainWindow.Probe.cs",
+                    "GlassUIStudio/Services/Project/TraceDocument.cs"):
+    repeated = duplicate_case_labels(read(source_name))
+    check(not repeated, f"{source_name} has no duplicate case label: {repeated}")
+
+
+# --- 6. Saved trace body: v3, with v2 and v1 still readable -----------------
+check("public const int Version = 3;" in TRACE_DOC, "the body is version 3")
 check("public const int LegacyVersion = 1;" in TRACE_DOC, "version 1 stays readable")
-check("private const int RecordSize = 144;" in TRACE_DOC, "records are 144 bytes")
+check("public const int BeforeThemeVersion = 2;" in TRACE_DOC, "version 2 stays readable")
+check("private const int RecordSize = 148;" in TRACE_DOC,
+      "records are 148 bytes: the theme class adds a fourth string index")
 check("private const int LegacyRecordSize = 120;" in TRACE_DOC,
       "a v1 record is still 120 bytes")
-check("if (header.Version != Version && (forSave || header.Version != LegacyVersion))"
-      in TRACE_DOC, "saving requires v2, loading accepts v1")
+check("private const int BeforeThemeRecordSize = 144;" in TRACE_DOC,
+      "a v2 record is still 144 bytes")
+check("if (header.Version != Version &&\n" in TRACE_DOC and
+      "(forSave || (header.Version != LegacyVersion && header.Version != BeforeThemeVersion)))"
+      in TRACE_DOC, "saving requires v3, loading accepts v1 and v2")
 check("header.Version = Version;" in TRACE_DOC,
-      "a loaded v1 header is rewritten as v2")
-check("var recordSize = header!.Version == LegacyVersion ? LegacyRecordSize : RecordSize;"
-      in TRACE_DOC, "the body size follows the header version")
-check("entries.Add(ReadRecord(reader, table, recordSize == RecordSize));" in TRACE_DOC,
-      "the reader skips the tail for a v1 body")
+      "a loaded older header is rewritten as the current version")
+check("var recordSize = header!.Version switch" in TRACE_DOC and
+      "BeforeThemeVersion => BeforeThemeRecordSize," in TRACE_DOC,
+      "the body size follows the header version")
+check("entries.Add(ReadRecord(reader, table, recordSize));" in TRACE_DOC,
+      "the reader sizes the tail from the version")
+check("var hasThemeClass = recordSize == RecordSize;" in TRACE_DOC,
+      "only the current body has the class index")
 for field in ("w.Write(e.Pre0);", "w.Write(e.Pre1);", "w.Write(e.Arg0);",
               "w.Write(e.PreFlags);"):
     check(field in TRACE_DOC, f"the writer emits {field}")
-check("pre0, pre1, arg0, preFlags);" in TRACE_DOC, "the reader returns the tail")
+check("pre0, pre1, arg0, preFlags," in TRACE_DOC, "the reader returns the tail")
+check('hasThemeClass ? table[themeClass] : "");' in TRACE_DOC,
+      "the reader returns the theme class, or nothing for an older body")
+check("indexes[i * 4 + 3] = IndexOf(entries[i].ThemeClass ?? \"\");" in TRACE_DOC,
+      "the writer deduplicates the theme class in the same string table")
 
 
 # --- 7. Plan and documents stay in step -------------------------------------
-check("Status: **stages A to C implemented; D is a plan.**" in PLAN,
+check("**stages A to C and the theme handle implemented; D is a plan.**" in PLAN,
       "the plan states what shipped")
-for token in ("624", "632", "640", "644", "**648**", "120 → 144",
-              "16384 × 648 = 10.6 MB"):
+for token in ("624", "632", "640", "644", "648", "**712**",
+              "120 → 144", "144 → 148", "16384 × 712 = 11.7 MB"):
     check(token in PLAN, f"the plan keeps its arithmetic: {token}")
 check("**Decision: a hard-coded list, declared once in one table.**" in PLAN,
       "the plan decides for a fixed API list")
@@ -334,19 +455,19 @@ check("`Before | After` toggle" in PLAN or "`Before` toggle" in PLAN,
 for api in ("GetThemeColor", "GetBoundsRect", "BeginPaint", "GetObjectW",
             "GetTextMetricsW", "GetClipRgn"):
     check(f"`{api}`" in PLAN, f"the pinned list names {api}")
-for stage in ("**Stage A", "**Stage B", "**Stage C", "**Stage D"):
+for stage in ("**Stage A", "**Stage B", "**Stage C", "**Stage C2", "**Stage D"):
     check(stage in PLAN, f"the plan stages the work: {stage}")
 check("74 detours" in PLAN, "the plan counts the detours it does not describe")
 check("not written" in PLAN or "untouched" in PLAN,
       "the plan documents what an unwritten out-parameter means")
-check("144-byte" in PROJECT_FORMAT and "version: 2" in PROJECT_FORMAT,
-      "ProjectFormat.md documents the v2 body")
-check("648-byte copy per entry" in PIPELINE and "648 bytes" in PIPELINE,
+check("148-byte" in PROJECT_FORMAT and "version: 3" in PROJECT_FORMAT,
+      "ProjectFormat.md documents the v3 body")
+check("712-byte copy per entry" in PIPELINE and "712 bytes" in PIPELINE,
       "TraceAnalysisPipeline.md documents the entry size")
 check("was 0x" in UI_DOC and "Before" in UI_DOC and "ApiTraceParamsPlan.md" in UI_DOC,
       "StudioUi.md documents the card and links the plan")
 check("HRESULT" in UI_DOC, "StudioUi.md says when a value was really written")
-for item in ("67.", "68.", "69.", "70.", "71."):
+for item in ("67.", "68.", "69.", "70.", "71.", "72."):
     check(item in ACCEPTANCE, f"StudioAcceptance.md carries trace-parameter item {item}")
 check("ApiTraceParamsPlan.md" in README, "the studio README links the plan")
 

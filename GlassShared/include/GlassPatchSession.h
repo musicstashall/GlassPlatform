@@ -13,7 +13,7 @@
 // heartbeat студии обязателен не реже 1 раза в секунду при открытой сессии.
 namespace GlassShared
 {
-    inline constexpr DWORD kGlassPatchSessionVersion = 6; // v6: запись 648 байт — хвост «до вызова» (pre0/pre1/arg0/preFlags); кольцо 16384
+    inline constexpr DWORD kGlassPatchSessionVersion = 7; // v7: запись 712 байт — хвост «до вызова» (pre0/pre1/arg0/preFlags) и класс темы; кольцо 16384
     inline constexpr DWORD kGlassPatchSessionJsonBufferBytes = 16384;
     // Root-window repaints can produce several thousand records in the short
     // trace window. Provide headroom for the observed 7272-record capture so
@@ -144,7 +144,7 @@ namespace GlassShared
         GlassPatchTraceCreateFontW,
     };
 
-    // Одна запись трассы (v6, этап B): 648 байт при любой разрядности.
+    // Одна запись трассы (v7): 712 байт при любой разрядности.
     // Хвост (pre0/pre1/arg0/preFlags) хранит значения аргументов, снятые ДО
     // вызова оригинала: указатели, которые API заполняет, кольцо иначе видит
     // только после записи. Флаги говорят, какие слоты действительно сняты.
@@ -182,6 +182,10 @@ namespace GlassShared
         UINT64 pre1 = 0; // значение «до вызова» #1
         LONG arg0 = 0; // аргумент, которому не хватало слота (iPropId у GetThemeColor)
         DWORD preFlags = 0; // bit0: pre0 снят; bit1: pre1 снят; bit2: arg0 снят
+        wchar_t themeClass[32] = {}; // класс темы (v7) из GetThemeClass: HTHEME
+                                      // чужого процесса не читается, поэтому
+                                      // класс снимает зонд в момент вызова;
+                                      // L'\0' — вызов без темы или класс неизвестен
     };
 
     // Индексы диагностических счётчиков записи трассы (хвост секции, этап 1):

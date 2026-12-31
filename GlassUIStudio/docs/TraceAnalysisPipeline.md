@@ -99,10 +99,10 @@ copy up to 100 iterations with 1 ms sleeps and returns only when the cursors
 are equal and unchanged before/after the copy. If no stable snapshot is obtained,
 it throws `InvalidOperationException` rather than analyzing a partial entry.
 
-The shared ring holds 16384 entries of 648 bytes (the native and managed
+The shared ring holds 16384 entries of 712 bytes (the native and managed
 constants must stay in sync; `GlassPatchSessionTraceEntry` gained a 24-byte
-"before the call" tail in session version 6 — see
-[ApiTraceParamsPlan.md](ApiTraceParamsPlan.md)). A root-window repaint can emit more than the former 4096 entries; a
+"before the call" tail in session version 6 and the 64-byte theme class in
+version 7 — see [ApiTraceParamsPlan.md](ApiTraceParamsPlan.md)). A root-window repaint can emit more than the former 4096 entries; a
 7272-record capture overwrote its opening `BeginPaint`, leaving an unmatched
 `EndPaint` and no sessions. The larger ring preserves that opener. If `Total`
 still exceeds the capacity, the snapshot is necessarily
@@ -125,7 +125,7 @@ The reader keeps up or the ring wraps. Native recording never waits for a reader
 an entry that is overwritten before it was copied is gone. The reader therefore
 copies the needed range in at most two contiguous `Marshal.Copy` calls (the slots
 are contiguous, so a range is one run up to the end of the ring plus one run from
-its start) instead of a 648-byte copy per entry, and polls every 15 ms when
+its start) instead of a 712-byte copy per entry, and polls every 15 ms when
 there is nothing to read while pumping without a pause when it has fallen behind.
 
 If the reader is still more than 16384 entries behind, the oldest records have

@@ -395,7 +395,8 @@ namespace GlassCore::ApiProbe
                     HDC hdc = nullptr, UINT64 returnValue = 0,
                     const wchar_t* text = nullptr, DWORD textLength = 0,
                     UINT64 rectPointer = 0, UINT64 objectHandle = 0,
-                    const Prefetched& pre = Prefetched{}) noexcept
+                    const Prefetched& pre = Prefetched{},
+                    const wchar_t* themeClass = nullptr) noexcept
         {
             if (g_inRecord)
             {
@@ -489,6 +490,20 @@ namespace GlassCore::ApiProbe
             entry.pre1 = pre.pre1;
             entry.arg0 = pre.arg0;
             entry.preFlags = pre.flags;
+            // Класс темы: у вызовов без темы слот пуст, иначе запись,
+            // переиспользованная кольцом, показала бы чужой класс.
+            entry.themeClass[0] = L'\0';
+            if (themeClass && themeClass[0] != L'\0')
+            {
+                const DWORD themeCap = static_cast<DWORD>(_countof(entry.themeClass));
+                DWORD themeCopied = 0;
+                while (themeCopied + 1 < themeCap && themeClass[themeCopied] != L'\0')
+                {
+                    entry.themeClass[themeCopied] = themeClass[themeCopied];
+                    ++themeCopied;
+                }
+                entry.themeClass[themeCopied] = L'\0';
+            }
             entry.text[0] = L'\0';
             entry.textLength = 0;
             if (text && textLength > 0)
@@ -528,7 +543,8 @@ namespace GlassCore::ApiProbe
                          LONG themePart = 0, LONG themeState = 0, UINT64 returnValue = 0,
                          const wchar_t* text = nullptr, DWORD textLength = 0,
                          UINT64 rectPointer = 0, UINT64 objectHandle = 0,
-                         const Prefetched& pre = Prefetched{}) noexcept
+                         const Prefetched& pre = Prefetched{},
+                         const wchar_t* themeClass = nullptr) noexcept
         {
             if (!RecordingNow())
                 return;
@@ -538,7 +554,7 @@ namespace GlassCore::ApiProbe
             // оригинала молча терялись из кольца.
             if (hwnd)
                 Record(apiId, hwnd, rect, color, themePart, themeState, returnAddress, hdc,
-                       returnValue, text, textLength, rectPointer, objectHandle, pre);
+                       returnValue, text, textLength, rectPointer, objectHandle, pre, themeClass);
             else
                 DbgInc(kGlassPatchTraceDbgNoDcOwner);
         }
@@ -626,6 +642,50 @@ namespace GlassCore::ApiProbe
         using GdiDrawStream_fn = BOOL(WINAPI*)(HDC, ULONG, void*);
         GdiDrawStream_fn g_origGdiDrawStream = nullptr;
         decltype(&::GetThemeColor) g_origGetThemeColor = ::GetThemeColor;
+        // Класс темы берётся из самого HTHEME: uxtheme отдаёт его
+        // недокументированным экспортом #74 GetThemeClass(HTHEME, LPWSTR, int) —
+        // рядом с #65/#126, которые зонд уже резолвит. Детур OpenThemeData дал бы
+        // класс только хэндлам, открытым после включения трассы, а окно к этому
+        // моменту обычно уже нарисовано и темы открыты.
+        using GetThemeClass_t = HRESULT(WINAPI*)(HTHEME, LPWSTR, int);
+        GetThemeClass_t g_getThemeClass = nullptr;
+
+        // Хэндл темы и её класс вместе: хэндл уходит в objectHandle (студия
+        // показывает его строкой hTheme), класс — в собственный слот записи,
+        // потому что HTHEME чужого процесса не читается.
+        struct ThemeRef
+        {
+            UINT64 handle = 0;
+            wchar_t className[32] = {};
+        };
+
+        ThemeRef ThemeOf(HTHEME theme) noexcept
+        {
+            ThemeRef themeRef;
+            themeRef.handle = reinterpret_cast<UINT64>(theme);
+            // Вне записи класс не нужен: детур не трогает uxtheme зря, а вызов
+            // идёт по каждой отрисовке кнопки.
+            if (!theme || !g_getThemeClass || !RecordingNow())
+                return themeRef;
+            wchar_t resolved[64] = {};
+            if (FAILED(g_getThemeClass(theme, resolved, static_cast<int>(_countof(resolved)))))
+                return themeRef;
+            // Класс темы — печатаемое имя. Мусор в буфере означал бы, что
+            // экспорт под этим номером делает что-то другое: тогда класса нет,
+            // а не «есть какой-то».
+            const DWORD capacity = static_cast<DWORD>(_countof(themeRef.className));
+            DWORD copied = 0;
+            while (copied + 1 < capacity && resolved[copied] != L'\0')
+            {
+                if (resolved[copied] < 0x20 || resolved[copied] > 0x7E)
+                    return themeRef;
+                ++copied;
+            }
+            for (DWORD index = 0; index < copied; ++index)
+                themeRef.className[index] = resolved[index];
+            themeRef.className[copied] = L'\0';
+            return themeRef;
+        }
 
         // Objects / regions / DC state. These are probe-only pass-through
         // detours: they never change object selection or DC state themselves.
@@ -784,9 +844,10 @@ namespace GlassCore::ApiProbe
                                                  const RECT* prcClip)
         {
             DetourGuard _detourGuard;
+            const ThemeRef theme = ThemeOf(hTheme);
             auto result = g_origDrawThemeBackground(hTheme, hdc, iPartId, iStateId, prc, prcClip);
-            RecordForDc(GlassPatchTraceDrawThemeBackground, hdc, _ReturnAddress(), prc, 0, iPartId, iStateId, ReturnValueOf(result), nullptr, 0, reinterpret_cast<UINT64>(prc));
-                        return result;
+            RecordForDc(GlassPatchTraceDrawThemeBackground, hdc, _ReturnAddress(), prc, 0, iPartId, iStateId, ReturnValueOf(result), nullptr, 0, reinterpret_cast<UINT64>(prc), theme.handle, Prefetched{}, theme.className);
+            return result;
         }
 
         HRESULT WINAPI Probe_DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
@@ -794,9 +855,10 @@ namespace GlassCore::ApiProbe
                                                    const DTBGOPTS* pdtbo)
         {
             DetourGuard _detourGuard;
+            const ThemeRef theme = ThemeOf(hTheme);
             auto result = g_origDrawThemeBackgroundEx(hTheme, hdc, iPartId, iStateId, prc, pdtbo);
-            RecordForDc(GlassPatchTraceDrawThemeBackgroundEx, hdc, _ReturnAddress(), prc, 0, iPartId, iStateId, ReturnValueOf(result), nullptr, 0, reinterpret_cast<UINT64>(prc));
-                        return result;
+            RecordForDc(GlassPatchTraceDrawThemeBackgroundEx, hdc, _ReturnAddress(), prc, 0, iPartId, iStateId, ReturnValueOf(result), nullptr, 0, reinterpret_cast<UINT64>(prc), theme.handle, Prefetched{}, theme.className);
+            return result;
         }
 
         HRESULT WINAPI Probe_DrawThemeText(HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
@@ -806,10 +868,11 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             wchar_t traceText[256] = {};
             const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), pszText, cchText) : 0;
+            const ThemeRef theme = ThemeOf(hTheme);
             auto result = g_origDrawThemeText(hTheme, hdc, iPartId, iStateId, pszText, cchText,
                                        iTextFlags, iTextFlagsEx, prcText);
-            RecordForDc(GlassPatchTraceDrawThemeText, hdc, _ReturnAddress(), prcText, 0, iPartId, iStateId, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength, reinterpret_cast<UINT64>(prcText));
-                        return result;
+            RecordForDc(GlassPatchTraceDrawThemeText, hdc, _ReturnAddress(), prcText, 0, iPartId, iStateId, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength, reinterpret_cast<UINT64>(prcText), theme.handle, Prefetched{}, theme.className);
+            return result;
         }
 
         HRESULT WINAPI Probe_DrawThemeTextEx(HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
@@ -820,10 +883,11 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             wchar_t traceText[256] = {};
             const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), pszText, cchText) : 0;
+            const ThemeRef theme = ThemeOf(hTheme);
             auto result = g_origDrawThemeTextEx(hTheme, hdc, iPartId, iStateId, pszText, cchText,
                                          iTextFlags, prcText, pdtto);
-            RecordForDc(GlassPatchTraceDrawThemeTextEx, hdc, _ReturnAddress(), prcText, 0, iPartId, iStateId, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength, reinterpret_cast<UINT64>(prcText));
-                        return result;
+            RecordForDc(GlassPatchTraceDrawThemeTextEx, hdc, _ReturnAddress(), prcText, 0, iPartId, iStateId, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength, reinterpret_cast<UINT64>(prcText), theme.handle, Prefetched{}, theme.className);
+            return result;
         }
 
         int WINAPI Probe_DrawTextW(HDC hdc, LPCWSTR lpchText, int nCount, LPRECT lprc, UINT uFormat)
@@ -1166,6 +1230,7 @@ namespace GlassCore::ApiProbe
             }
             pre.arg0 = iPropId;
             pre.flags |= 4u;
+            const ThemeRef theme = ThemeOf(hTheme);
             HRESULT result = g_origGetThemeColor(hTheme, iPartId, iStateId, iPropId, pColor);
             // Без DC в сигнатуре: под внешней сессией (BeginPaint/GetDC),
             // цвет — только при успехе; part/state — partId/stateId.
@@ -1173,7 +1238,7 @@ namespace GlassCore::ApiProbe
                 Record(GlassPatchTraceGetThemeColor, host, nullptr,
                        SUCCEEDED(result) && pColor ? *pColor : 0, iPartId, iStateId,
                        _ReturnAddress(), BaseSessionDc(), ReturnValueOf(result),
-                       nullptr, 0, 0, 0, pre);
+                       nullptr, 0, 0, theme.handle, pre, theme.className);
             return result;
         }
 
@@ -1708,6 +1773,8 @@ namespace GlassCore::ApiProbe
                     GetProcAddress(uxtheme, MAKEINTRESOURCEA(126)));
                 g_origSetSystemVisualStyle = reinterpret_cast<SetSystemVisualStyle_t>(
                     GetProcAddress(uxtheme, MAKEINTRESOURCEA(65)));
+                g_getThemeClass = reinterpret_cast<GetThemeClass_t>(
+                    GetProcAddress(uxtheme, MAKEINTRESOURCEA(74)));
             }
             HMODULE dui = GetModuleHandleW(L"dui70.dll");
             if (dui)

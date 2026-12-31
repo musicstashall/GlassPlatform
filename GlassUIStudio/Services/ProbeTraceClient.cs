@@ -54,10 +54,14 @@ public sealed record TraceRawEntry(
     int CallDepth = 0, bool HasCallDepth = false, uint ThreadId = 0,
     string Text = "", uint TextLength = 0,
     ulong RectPointer = 0, ulong ObjectHandle = 0,
-    // Хвост «до вызова» (формат v6): значения аргументов, снятые детуром до
+    // Хвост «до вызова» (формат v6, 648-байтовая запись): значения аргументов, снятые детуром до
     // вызова оригинала. PreFlags говорит, какие слоты действительно сняты:
     // bit0 — Pre0, bit1 — Pre1, bit2 — Arg0.
-    ulong Pre0 = 0, ulong Pre1 = 0, int Arg0 = 0, uint PreFlags = 0)
+    ulong Pre0 = 0, ulong Pre1 = 0, int Arg0 = 0, uint PreFlags = 0,
+    // Класс темы (формат v7): снят зондом из самого HTHEME через экспорт
+    // uxtheme #74, потому что хэндл чужого процесса не читается. Пусто —
+    // вызов без темы либо класс не разрешён.
+    string ThemeClass = "")
 {
     public bool HasPre0 => (PreFlags & 1u) != 0;
     public bool HasPre1 => (PreFlags & 2u) != 0;

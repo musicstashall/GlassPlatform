@@ -1263,8 +1263,6 @@ public sealed partial class MainWindow : Window
                     parts.Add(FormatTraceHandle(entry.Hdc));
                 break;
             case "CreateCompatibleDC" or "DeleteDC" or
-                 "DrawThemeBackground" or "DrawThemeBackgroundEx" or
-                 "DrawThemeText" or "DrawThemeTextEx" or
                  "DrawTextW" or "DrawTextA" or "DrawTextExW" or "DrawTextExA" or
                  "ExtTextOutW" or "ExtTextOutA" or "TextOutW" or "TextOutA" or
                  "TabbedTextOutW" or "TabbedTextOutA" or
@@ -1282,17 +1280,17 @@ public sealed partial class MainWindow : Window
                  "MoveToEx" or "SetTextAlign" or "GetDeviceCaps" or
                  "BeginBufferedPaint":
                 // CreateCompatibleDC stores the returned memory DC here (the
-                // source-DC argument is not recorded); the theme text/background
-                // APIs store their second argument, the HDC, after the theme
-                // handle, which the ring entry does not carry.
+                // source-DC argument is not recorded).
                 if (entry.Hdc != 0)
                     parts.Add(FormatTraceHandle(entry.Hdc));
                 break;
             case "GetThemeColor":
                 // Аргументы позиционные и показываются всегда, включая 0:
-                // iPartId, iStateId, iPropId (слот arg0, формат v6) и pColor —
-                // цвет после вызова, а если вызов его не записал, то значение
-                // «до» (оно и есть то, что в буфере вызывающего).
+                // hTheme (класс — в развороте карточки), iPartId, iStateId,
+                // iPropId (слот arg0, формат v6) и pColor — цвет после вызова,
+                // а если вызов его не записал, то значение «до».
+                if (entry.ObjectHandle != 0)
+                    parts.Add(FormatTraceHandle(unchecked((long)entry.ObjectHandle)));
                 parts.Add(entry.Part.ToString(CultureInfo.InvariantCulture));
                 parts.Add(entry.State.ToString(CultureInfo.InvariantCulture));
                 if (entry.HasArg0)
@@ -1302,13 +1300,18 @@ public sealed partial class MainWindow : Window
                 break;
             case "DrawThemeBackground" or "DrawThemeBackgroundEx":
                 // Тема: часть/состояние позиционные и показываются всегда, включая
-                // 0 (свойство уровня класса), в порядке сигнатуры — до ректы.
+                // 0 (свойство уровня класса), в порядке сигнатуры — после хэндла
+                // темы и hdc, до ректы.
+                if (entry.ObjectHandle != 0)
+                    parts.Add(FormatTraceHandle(unchecked((long)entry.ObjectHandle)));
                 if (entry.Hdc != 0)
                     parts.Add(FormatTraceHandle(entry.Hdc));
                 parts.Add(entry.Part.ToString(CultureInfo.InvariantCulture));
                 parts.Add(entry.State.ToString(CultureInfo.InvariantCulture));
                 break;
             case "DrawThemeText" or "DrawThemeTextEx":
+                if (entry.ObjectHandle != 0)
+                    parts.Add(FormatTraceHandle(unchecked((long)entry.ObjectHandle)));
                 if (entry.Hdc != 0)
                     parts.Add(FormatTraceHandle(entry.Hdc));
                 if (!string.IsNullOrEmpty(entry.Text))
@@ -1757,6 +1760,25 @@ public sealed partial class MainWindow : Window
             if (value != 0)
                 rows.Add(new() { Name = paramName, Value = FormatTraceHandle(value) });
         }
+        // Хэндл темы: разворачивается в класс темы (Button, Explorer::TreeView).
+        // Класс снимает зонд в момент вызова через экспорт uxtheme GetThemeClass:
+        // HTHEME чужого процесса не читается, поэтому без зонда его не узнать.
+        void ThemeHandle(string paramName)
+        {
+            if (entry.ObjectHandle == 0)
+                return;
+            var row = new CallParamRow
+            {
+                Name = paramName,
+                Value = FormatTraceHandle(unchecked((long)entry.ObjectHandle))
+            };
+            row.Children.Add(new()
+            {
+                Name = "class",
+                Value = string.IsNullOrEmpty(entry.ThemeClass) ? "—" : entry.ThemeClass
+            });
+            rows.Add(row);
+        }
         // Родитель — хэндл/указатель переменной вызывающего (или числовой
         // кортеж для скалярных координат); разворот показывает составляющие и
         // производные ширину/высоту.
@@ -2092,6 +2114,7 @@ public sealed partial class MainWindow : Window
                 break;
             case "DrawThemeBackground":
             case "DrawThemeBackgroundEx":
+                ThemeHandle("hTheme");
                 Handle("hdc", entry.Hdc);
                 // Часть/состояние — позиционные аргументы: 0 — обычное
                 // значение (отрисовка свойства уровня класса), строка остаётся.
@@ -2101,6 +2124,7 @@ public sealed partial class MainWindow : Window
                 break;
             case "DrawThemeText":
             case "DrawThemeTextEx":
+                ThemeHandle("hTheme");
                 Handle("hdc", entry.Hdc);
                 Text();
                 DecAll("iPartId", entry.Part);
@@ -2404,6 +2428,7 @@ public sealed partial class MainWindow : Window
                 // иначе карточка вызова темы пуста; iPropId приходит в слоте
                 // arg0 (формат v6). pColor показывает то, что вызов записал,
                 // а если не записал — содержимое буфера вызывающего (см. ниже).
+                ThemeHandle("hTheme");
                 DecAll("iPartId", entry.Part);
                 DecAll("iStateId", entry.State);
                 if (entry.HasArg0)

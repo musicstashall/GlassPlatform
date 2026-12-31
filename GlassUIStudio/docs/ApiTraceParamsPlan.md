@@ -1,14 +1,16 @@
 # API trace parameters: what the call received and what it wrote back
 
-Status: **stages A to C implemented; D is a plan.** Shipped: positional theme
-arguments (the card of a theme call is not empty any more), the 24-byte "before
-the call" tail in the ring (session version 6, 648 bytes), the `.trace` body
-version 2 (144 bytes, v1 still readable), pre-capture in three native detours,
-`iPropId` in the new `arg0` slot, the `was …` / `now …` suffix, the `Before`
-toggle in the card header, and the HRESULT rule that decides whether an
-out-parameter was written at all. Still to do: the `TraceParamSpec` table that
-joins the log line and the card into one description, `TMT_*` names, named
-part/state, and the per-API opt-in. The checklist stays a plan, not an acceptance
+Status: **stages A to C and the theme handle implemented; D is a plan.**
+Shipped: positional theme arguments (the card of a theme call is not empty any
+more), the 24-byte "before the call" tail in the ring (session version 6, 648
+bytes), the `.trace` body version 2 (144 bytes, v1 still readable), pre-capture
+in three native detours, `iPropId` in the new `arg0` slot, the `was …` / `now …`
+suffix, the `Before` toggle in the card header, the HRESULT rule that decides
+whether an out-parameter was written at all, named return constants, and the
+`hTheme` row with the theme class (session version 7, 712 bytes; `.trace` body
+version 3, 148 bytes, both older bodies still read). Still to do: the
+`TraceParamSpec` table that joins the log line and the card into one
+description, `TMT_*` names, named part/state, and the per-API opt-in. The checklist stays a plan, not an acceptance
 matrix: items move into [StudioAcceptance.md](StudioAcceptance.md) with the stage
 that lands them.
 
@@ -181,7 +183,8 @@ that filter to the probe, so "capture before values for this API" can reuse it.
 | 632 | `UINT64 pre1` | before-call copy #1 |
 | 640 | `LONG arg0` | one argument the record has no room for today (currently `GetThemeColor`'s `iPropId`) |
 | 644 | `DWORD preFlags` | bit0 `pre0` valid, bit1 `pre1` valid, bit2 `arg0` valid |
-| — | **648** | new entry size |
+| 648 | `wchar_t themeClass[32]` | class of the call's `hTheme`, captured by the probe (v7) |
+| — | **712** | current entry size |
 
 Shipped as designed:
 
@@ -198,6 +201,35 @@ Shipped as designed:
   accepts both (`RecordSize` becomes version-dependent); a v1 file opens with no
   before column, and saved v1 files stay valid. A 300 000-entry custom trace
   grows by about 7 MB.
+
+### 5a. The theme class (v7)
+
+`HTHEME` is a process-local pointer into uxtheme's theme data; nothing about it
+can be read from the studio's process, and no documented API maps a handle back
+to its class. uxtheme does export `GetThemeClass(HTHEME, LPWSTR, int)` as ordinal
+`#74` — the same undocumented family as `#65` (`SetSystemVisualStyle`) and `#126`
+(`DrawTextWithGlow`) that the probe already resolves — and it returns the class
+uxtheme actually resolved, so a class list like `OkButton;Button` reports
+`Button`.
+
+- The probe resolves the class in the five theme detours and stores it in the
+  record, so it needs no second channel: the class travels with the call into the
+  live view, the saved trace and the `Before` rebuild.
+- The handle itself goes into the existing `objectHandle` slot (it was unused by
+  theme calls), so only the 64-byte class buffer is new: entry 648 → 712 bytes,
+  session version 7, shared section 16384 × 712 = 11.7 MB (+1 MB).
+- `.trace` body version 3: one more string index per record (144 → 148 bytes).
+  A v2 file loads with the class empty, a v1 file as before.
+- The export is undocumented, so the probe treats it defensively: it is resolved
+  once at install, called only with a non-null handle and only while the trace is
+  recording, and an answer that is not a printable name is dropped — the row then
+  reads `class —` rather than whatever the ordinal happened to return.
+- Hooking `OpenThemeData` instead was rejected: it only sees handles opened
+  *after* the probe starts, and a target window has almost always been painted
+  with its themes already open, so the row would read `class —` in the common
+  case. Reading uxtheme's internal theme structure was rejected as undocumented
+  memory layout. Deriving the class from the window class or from the part
+  numbers was rejected as a guess the card must not make.
 
 Rejected alternatives:
 
@@ -282,6 +314,9 @@ return      0x0 (S_OK)
   `TMT_CONTENTMARGINS`, …), named part/state for the theme APIs, and the
   post-value slots that `GetObjectW` / `GetTextMetricsW` need before they can have
   a before-value at all.
+- **Stage C2 — the theme handle (shipped).** `hTheme` row with its `class`
+  expansion in the card and in the log line, resolved by the probe through
+  uxtheme's `#74`; entry 712 bytes, session version 7, `.trace` body version 3.
 - **Stage D — optional, per API.** A "record arguments" checkbox on an API tree
   node reusing `CheckedApiFilterIds`, for an API that is not on the fixed list.
 
@@ -296,9 +331,12 @@ return      0x0 (S_OK)
    cannot be interpreted at all. The alternative is to keep showing the raw
    property number from a spare slot of another field, which only moves the
    problem.
-4. **`hTheme`.** Recommended: keep it out of the trace (as today) and show the
-   row as "not recorded" — a theme handle is meaningless outside the process that
-   produced it, and the archive rules already keep handles out.
+4. **`hTheme`.** Settled: the card shows the row with the handle and the class
+   (§5a). The earlier recommendation — no row at all, because a theme handle is
+   meaningless outside its process — left the most important argument of a theme
+   call invisible; the class is what makes the handle readable, so the probe
+   resolves it at the call site and the record carries it. When the export is
+   missing the row still appears and the expansion reads `class —`.
 5. **What to do when the API fails without writing** (`pColor` untouched,
    `SUCCEEDED` false). Settled: show the buffer bytes with a `not written` marker
    and no swatch, and name the HRESULT on the `return` row — a zero value there is

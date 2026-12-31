@@ -332,13 +332,21 @@ with the reason. Attach the studio log for every `fail`.
     at `DrawThemeBackground`, `DrawThemeText` and `GetThemeColor`. Expected: the
     `iPartId` and `iStateId` rows are present even when both are `0` (a property at
     the class level), and the log line shows `part, state` for the same calls —
-    `DrawThemeBackground (hdc, 0, 0, …)` — instead of dropping them.
+    `DrawThemeBackground (hTheme, hdc, 0, 0, …)` — instead of dropping them.
 71. **Named return values.** Inspect the `return` row of a few calls. Expected:
     the constant name sits next to the number where the code is a known
     enumeration — `0x0 (S_OK)` for a theme draw, `0x1 (TRUE)` for `FillRect`,
     `0x2 (SIMPLEREGION)` for `SelectClipRgn`, `0x7 (OBJ_BITMAP)` for `GetObjectType`,
     `0x1 (TRANSPARENT)` for `SetBkMode` — and an unexpected value keeps its number
     alone.
+72. **The theme handle and its class.** Capture a trace from a themed window and
+    open a `GetThemeColor` call, then a `DrawThemeBackground` call. Expected: the
+    first row is `hTheme` with the handle the call received, and expanding it
+    shows `class Button` (or whichever class the target uses — `Explorer::TreeView`,
+    `DarkMode::Menu`, …). The log line starts its argument list with the same
+    handle. Save the trace, reopen it, select the same call: the class is
+    still there. A call whose handle the probe could not resolve reads
+    `class —`, never a class derived from the window or from the part numbers.
 
 ## 8. What this pass does not cover
 

@@ -243,7 +243,7 @@ the API (e.g. `DrawTextW` shows `hdc`, `lprc`, `format` — the `Part` slot
 holds `uFormat` for this API, `fuOptions` for `ExtTextOut`, `rop` for
 `BitBlt`, `nIndex` for `GetSysColor`, and so on). Values come from the same
 entry fields `FormatTraceLogApi` interprets; parameters the ring does not
-record (texts, theme handles, source DCs) get no row. Zero-valued slots are
+record (texts, source DCs) get no row. Zero-valued slots are
 skipped, matching the log line — except explicit COLORREF arguments
 (`SetBkColor`, `SetTextColor`, `SetDCBrushColor`, `CreateSolidBrush`),
 which are always shown, black `0x0` included, and the theme part/state rows of
@@ -251,10 +251,23 @@ which are always shown, black `0x0` included, and the theme part/state rows of
 positional: `0` is an ordinary value there (a property at the class level), so
 the row stays and the card of a theme call is never empty. The log line follows
 the same rule for those five APIs: `DrawThemeBackground(Ex)` and
-`DrawThemeText(Ex)` print `part, state` in signature order (after the HDC and,
-for the text call, after the quoted text, before the rectangle), and
-`GetThemeColor` prints them as part of its argument list. The final `return` row is
-the return value, not a parameter. Blit APIs (`BitBlt`, `PatBlt`,
+`DrawThemeText(Ex)` print the theme handle, the HDC and `part, state` in signature
+order (for the text call the quoted text follows the HDC, before the rectangle),
+and `GetThemeColor` starts its argument list with the theme handle. The final
+`return` row is the return value, not a parameter.
+
+**The theme handle is a row, and it expands into the theme class.** `hTheme`
+prints the handle (`0x…`) like any other handle and its expansion carries
+`class` — `Button`, `Explorer::TreeView`, `DarkMode::Menu`. An `HTHEME` carries
+no class that another process could read, so the probe resolves it while the call
+is happening, through uxtheme's `GetThemeClass` export (`#74`, the same
+undocumented family as the `#65`/`#126` entries the probe already resolves) and
+stores it in the record's own slot: the class survives the live view, the saved
+`.trace` and a later `Before` rebuild. If the export is missing on an older
+build, the expansion reads `class —` — the card shows the gap rather than
+deriving a class from the window class or from the part numbers, which would be a
+guess. Facts that give the class wrong are never merged in: the row keeps the
+handle the call actually received. Blit APIs (`BitBlt`, `PatBlt`,
 `StretchBlt`, `AlphaBlend`, `TransparentBlt`, `StretchDIBits`) take scalar
 destination coordinates rather than a `RECT`, so the card shows
 `x/y/width/height` scalars (no rect expansion) plus the named `rop`

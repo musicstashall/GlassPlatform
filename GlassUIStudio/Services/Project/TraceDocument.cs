@@ -36,18 +36,21 @@ public sealed class TraceDocumentHeader
 }
 
 // Файл .trace: magic + длина JSON-заголовка + заголовок (UTF-8) + тело.
-// Тело: таблица строк (Api/Caller/Text с дедупликацией), затем записи
-// фиксированного размера (144 байта, little-endian; v1 — 120). JSON на 300 тыс. записей
+// Тело: таблица строк (Api/Caller/Text/ThemeClass с дедупликацией), затем записи
+// фиксированного размера (148 байт, little-endian; v2 — 144, v1 — 120). JSON на 300 тыс. записей
 // Custom-трассы весил бы ~120 МБ; бинарное тело — в 4–5 раз меньше и читается
 // без построения промежуточного DOM. Экспорт в JSON остаётся через
 // TraceJsonExporter по явной команде пользователя.
 public static class TraceDocument
 {
     public const string FormatName = "GlassStudio.Trace";
-    // v2: запись тела 144 байта — хвост «до вызова» (pre0/pre1/arg0/preFlags).
-    // v1 (120 байт) читается и открывается без колонки «до»; пишется всегда v2.
-    public const int Version = 2;
+    // v3: запись тела 148 байт — к трём строковым индексам добавился класс темы
+    // (четвёртый индекс в таблицу строк); v2 (144 байта) — хвост «до вызова», но
+    // без класса; v1 (120 байт) — без хвоста вовсе. Обе старые версии читаются,
+    // пишется всегда текущая.
+    public const int Version = 3;
     public const int LegacyVersion = 1;
+    public const int BeforeThemeVersion = 2;
 
     private const uint Magic = 0x31545347; // "GST1", little-endian
     private const int MaxHeaderBytes = 1024 * 1024;
@@ -57,7 +60,8 @@ public static class TraceDocument
     private const long MaxStringTableBytes = 256L * 1024 * 1024;
 
     // Порядок полей записи; RecordSize сверяется тестом сборки ниже.
-    private const int RecordSize = 144;
+    private const int RecordSize = 148;
+    private const int BeforeThemeRecordSize = 144;
     private const int LegacyRecordSize = 120;
 
     public static bool TrySave(Stream outStream, TraceDocumentHeader header, IReadOnlyList<TraceRawEntry> entries, out string error)
@@ -94,12 +98,13 @@ public static class TraceDocument
                 }
                 return i;
             }
-            var indexes = new int[entries.Count * 3];
+            var indexes = new int[entries.Count * 4];
             for (var i = 0; i < entries.Count; i++)
             {
-                indexes[i * 3] = IndexOf(entries[i].Api ?? "");
-                indexes[i * 3 + 1] = IndexOf(entries[i].Caller ?? "");
-                indexes[i * 3 + 2] = IndexOf(entries[i].Text ?? "");
+                indexes[i * 4] = IndexOf(entries[i].Api ?? "");
+                indexes[i * 4 + 1] = IndexOf(entries[i].Caller ?? "");
+                indexes[i * 4 + 2] = IndexOf(entries[i].Text ?? "");
+                indexes[i * 4 + 3] = IndexOf(entries[i].ThemeClass ?? "");
             }
             if (table.Count > MaxStringCount)
             {
@@ -135,7 +140,8 @@ public static class TraceDocument
             }
             writer.Write(entries.Count);
             for (var i = 0; i < entries.Count; i++)
-                WriteRecord(writer, entries[i], indexes[i * 3], indexes[i * 3 + 1], indexes[i * 3 + 2]);
+                WriteRecord(writer, entries[i], indexes[i * 4], indexes[i * 4 + 1],
+                            indexes[i * 4 + 2], indexes[i * 4 + 3]);
             writer.Flush();
             return true;
         }
@@ -232,9 +238,15 @@ public static class TraceDocument
                 header = null;
                 return false;
             }
-            // v1 писал 120-байтовые записи без хвоста «до вызова»: размер
-            // разбирается по версии заголовка, старые файлы остаются читаемыми.
-            var recordSize = header!.Version == LegacyVersion ? LegacyRecordSize : RecordSize;
+            // Размер записи разбирается по версии заголовка: v1 (120 байт) не
+            // знает хвоста «до вызова», v2 (144) — класса темы; старые файлы
+            // остаются читаемыми.
+            var recordSize = header!.Version switch
+            {
+                LegacyVersion => LegacyRecordSize,
+                BeforeThemeVersion => BeforeThemeRecordSize,
+                _ => RecordSize,
+            };
             // Хвоста после записей быть не должно: файл пишется только нами.
             var rest = inStream.CanSeek ? inStream.Length - inStream.Position : -1;
             if (rest >= 0 && rest != (long)entryCount * recordSize)
@@ -245,7 +257,7 @@ public static class TraceDocument
             }
             entries = new List<TraceRawEntry>(Math.Min(entryCount, 65536));
             for (var i = 0; i < entryCount; i++)
-                entries.Add(ReadRecord(reader, table, recordSize == RecordSize));
+                entries.Add(ReadRecord(reader, table, recordSize));
             return true;
         }
         catch (EndOfStreamException)
@@ -304,9 +316,10 @@ public static class TraceDocument
             error = "format must be \"" + FormatName + "\"";
             return false;
         }
-        // Сохраняем только текущую версию, читаем обе: v1 не знает хвоста
-        // «до вызова», но остаётся открываемым.
-        if (header.Version != Version && (forSave || header.Version != LegacyVersion))
+        // Сохраняем только текущую версию, читаем все: v1 не знает хвоста «до
+        // вызова», v2 — класса темы, но оба остаются открываемыми.
+        if (header.Version != Version &&
+            (forSave || (header.Version != LegacyVersion && header.Version != BeforeThemeVersion)))
         {
             error = $"unsupported trace version: {header.Version}";
             return false;
@@ -329,11 +342,13 @@ public static class TraceDocument
         return true;
     }
 
-    private static void WriteRecord(BinaryWriter w, TraceRawEntry e, int api, int caller, int text)
+    private static void WriteRecord(BinaryWriter w, TraceRawEntry e, int api, int caller, int text,
+        int themeClass)
     {
         w.Write(api);
         w.Write(caller);
         w.Write(text);
+        w.Write(themeClass);
         w.Write(e.Left);
         w.Write(e.Top);
         w.Write(e.Right);
@@ -364,14 +379,19 @@ public static class TraceDocument
         w.Write(e.PreFlags);
     }
 
-    // Порядок чтения — строго зеркало WriteRecord: сначала три табличных
-    // индекса, затем числа в том же порядке. ReadBoolean — один байт.
-    private static TraceRawEntry ReadRecord(BinaryReader r, string[] table, bool hasPreTail)
+    // Порядок чтения — строго зеркало WriteRecord: сначала табличные индексы,
+    // затем числа в том же порядке. ReadBoolean — один байт. recordSize
+    // выбирает хвост: v1 обрывается после objectHandle, v2 знает «до вызова».
+    private static TraceRawEntry ReadRecord(BinaryReader r, string[] table, int recordSize)
     {
+        var hasPreTail = recordSize != LegacyRecordSize;
+        var hasThemeClass = recordSize == RecordSize;
         var api = r.ReadInt32();
         var caller = r.ReadInt32();
         var text = r.ReadInt32();
-        if ((uint)api >= (uint)table.Length || (uint)caller >= (uint)table.Length || (uint)text >= (uint)table.Length)
+        var themeClass = hasThemeClass ? r.ReadInt32() : 0;
+        if ((uint)api >= (uint)table.Length || (uint)caller >= (uint)table.Length || (uint)text >= (uint)table.Length ||
+            (hasThemeClass && (uint)themeClass >= (uint)table.Length))
             throw new InvalidDataException("string index out of range");
         var left = r.ReadInt32();
         var top = r.ReadInt32();
@@ -418,6 +438,7 @@ public static class TraceDocument
             depth, hasDepth, tid,
             table[text], textLen,
             rectPtr, objHandle,
-            pre0, pre1, arg0, preFlags);
+            pre0, pre1, arg0, preFlags,
+            hasThemeClass ? table[themeClass] : "");
     }
 }
