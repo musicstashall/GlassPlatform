@@ -293,6 +293,11 @@ Shipped shape, keeping the current table:
   styles, font charsets, `GetSysColor`/`GetStockObject` indices. `NAME (number)`
   survives nowhere, and an unknown value expands into nothing — the card does not
   guess.
+- **The colours of the values come from one scheme** (`Services/ParamPalette.cs`):
+  a text value — including the theme class on the `hTheme` expansion — is
+  saturated orange in the list and in the table, a constant name is burgundy, and
+  a number keeps the ordinary secondary text colour. Rows declare a role and
+  never a colour, so the palette is the single file to edit when the scheme grows.
 - **A colour value expands into a filled rectangle.** `crColor`, `color` and
   `pColor` rows add one child whose value is empty and whose colour is the
   COLORREF: the table draws it as a filled `Border` wide enough to read the

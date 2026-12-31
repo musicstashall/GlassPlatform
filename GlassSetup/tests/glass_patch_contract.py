@@ -775,8 +775,8 @@ assert "IsTraceLogFocused" in main_cs and "GetFocusedElement" in main_cs
 _xaml_lines = main_xaml.splitlines()
 _log_title_line = next(i for i, l in enumerate(_xaml_lines) if 'x:Name="LogTitleText"' in l)
 assert any("TraceSearchHintText" in l for l in _xaml_lines[_log_title_line:_log_title_line + 8]), "Ctrl+F hint must sit in the snapshot card title row"
-assert "TraceApiTextBrush" in (root / "GlassUIStudio/App.xaml").read_text(encoding="utf-8")
-assert "{ThemeResource TraceApiTextBrush}" in tab_host_xaml
+assert "ParamPalette" in (root / "GlassUIStudio/Services/ParamPalette.cs").read_text(encoding="utf-8")
+assert "{x:Bind TextBodyBrush}" in tab_host_xaml
 assert "TraceSearchHintText" in main_xaml and "Trace_SearchHotHint" in main_cs
 assert "CollectLogDragGrids" in main_cs and "_logColumnDragQueued" not in main_cs
 assert main_cs.count('ElementTitleText.Text = T("Element_Title")') >= 2

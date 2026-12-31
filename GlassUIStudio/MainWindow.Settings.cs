@@ -31,6 +31,7 @@ public sealed partial class MainWindow : Window
         {
             RootGrid.RequestedTheme = theme;
             ApplyBusyOverlayFills();
+            ParamPalette.ApplyTheme(RootGrid.ActualTheme == ElementTheme.Dark);
             SyncThemeHeaderToggle(theme switch
             {
                 ElementTheme.Light => 1,
@@ -43,6 +44,9 @@ public sealed partial class MainWindow : Window
         RootGrid.ActualThemeChanged += (_, _) =>
         {
             ApplyBusyOverlayFills();
+            // Смена темы ОС в режиме «Системная»: цвета значений меняются на
+            // месте, пересобирать строки не нужно.
+            ParamPalette.ApplyTheme(RootGrid.ActualTheme == ElementTheme.Dark);
             // В режиме «Системная» переключение темы ОС — тоже повод переставить
             // флажки в шапке: они показывают действующую тему, а не режим.
             SyncThemeHeaderToggle(StudioTheme.Load());

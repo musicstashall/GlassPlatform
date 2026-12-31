@@ -129,6 +129,16 @@ public sealed class CallParamRow : INotifyPropertyChanged
         get => _value;
         set { if (_value != value) { _value = value; OnPropertyChanged(); } }
     }
+
+    // Роль значения в цветовой схеме параметров (ParamPalette): число, текст
+    // или имя константы. Строка цвет не выбирает — только заявляет роль, а
+    // цвет приходит из единственной схемы.
+    public ParamValueRole ValueRole { get; set; }
+
+    // Кисть значения по роли. x:Bind берёт её один раз при создании контейнера;
+    // смена темы меняет Color самой кисти, поэтому строка перекрашивается без
+    // пересборки.
+    public SolidColorBrush ValueBrush => ParamPalette.Brush(ValueRole);
     // Чередование фона таблицы «Параметры API» по видимому порядку строк.
     public bool IsAltRow
     {
@@ -238,6 +248,9 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public string ApiPrefix { get; set; } = "";
     public string ApiTextBody { get; set; } = "";
     public string ApiSuffix { get; set; } = "";
+    // Цвет текстового значения в строке трассы: та же роль Text, что и в
+    // таблице параметров, — список и карточка красятся одной схемой.
+    public SolidColorBrush TextBodyBrush => ParamPalette.Brush(ParamValueRole.Text);
     // Ширина заливок строки: ширина всего содержимого потока
     // (thread.ContentWidth, уже с запасом под вертикальную полосу),
     // чтобы фон доходил до правого края списка на любой прокрутке.

@@ -589,12 +589,19 @@ public sealed partial class MainWindow : Window
     // ── Localization / theme / hotkeys (окно настроек) ───────────────────────
     private void ApplyStudioTheme(int mode)
     {
-        RootGrid.RequestedTheme = mode switch
+        var theme = mode switch
         {
             1 => ElementTheme.Light,
             2 => ElementTheme.Dark,
             _ => ElementTheme.Default,
         };
+        RootGrid.RequestedTheme = theme;
+        // Цветовая схема значений: кисти создаются здесь (UI-поток) и дальше
+        // только читаются — строки трассы собираются на фоновом потоке.
+        // «Системная» тема — это тема приложения, а не ElementTheme.Default.
+        ParamPalette.ApplyTheme(theme == ElementTheme.Default
+            ? Application.Current?.RequestedTheme == ApplicationTheme.Dark
+            : theme == ElementTheme.Dark);
     }
 
     // Текст назначенной комбинации для статусных строк футера:

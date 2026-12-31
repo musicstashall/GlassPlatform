@@ -327,6 +327,25 @@ The table's own captions — `Parameter`, `Value`, `Before`, `was`, `now`,
 `not written` — stay English like the parameter names they sit next to, so
 switching the studio language never translates one half of the table.
 
+**Colours of the values.** One scheme paints both the trace list and the
+parameter table, and it lives in `Services/ParamPalette.cs` — the file to edit
+when the colours change:
+
+| Role | What is shown | Light | Dark |
+| --- | --- | --- | --- |
+| `Number` | numbers, handles, `0x…` colours | `#9E000000` | `#C5FFFFFF` |
+| `Text` | a text value: the quoted string, the font face, the theme class | `#C2410C` | `#FF9E57` |
+| `Constant` | a constant name on the expansion: `S_OK`, `PS_SOLID`, `COLOR_SCROLLBAR` | `#8C1D40` | `#E08AA0` |
+
+A row never picks a colour itself: it declares its role (`CallParamRow.ValueRole`)
+and takes the brush from the scheme, so the list and the table cannot drift
+apart, and a new role is one entry in the enum plus one pair of colours. The
+brushes are created once on the UI thread and only change their colour when the
+theme changes, so switching the studio theme repaints the existing rows instead
+of rebuilding them — including the rows the trace list built on a worker thread.
+The theme comes from the window, not from the application: the studio can
+override the system theme, and the values follow the override.
+
 The element table carries bottom padding inside its horizontal scroll area
 so the auto-appearing horizontal scrollbar never covers the last row.
 
@@ -578,10 +597,11 @@ which appear as glyph-index values in `ExtTextOut` text — are replaced
 with spaces so a row never breaks mid-text), ellipsized at the right
 column edge when it does not
 fit — long texts do not stretch the column. The quoted text itself is
-rendered in orange, following API Monitor's presentation. The **API Parameters**
-card always shows the full captured text in its `text` row (with a `…` suffix when the
-255-character capture truncated it), and the card itself scrolls
-horizontally.
+rendered in orange, following API Monitor's presentation (see *Colours of the
+values* below; the table uses the same colour for the same kind of value). The
+**API Parameters** card always shows the full captured text in its `text` row
+(with a `…` suffix when the 255-character capture truncated it), and the card
+itself scrolls horizontally.
 
 The trace list shows call variables — RECT pointers and brush handles
 rather than dereferenced contents (scalar-coordinate APIs keep inline

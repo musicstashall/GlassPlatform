@@ -360,6 +360,15 @@ with the reason. Attach the studio log for every `fail`.
     The colour patch is a filled rectangle wide enough to read the colour, never a
     patch without a colour the call actually produced: `GetThemeColor` on an
     unsupported property shows `0x0` + `not written` and no patch.
+74. **Colours of the values.** Look at a trace with text (`ExtTextOutW`), a theme
+    class (`hTheme` expansion) and a named constant (`return`, `style`,
+    `nIndex`). Expected: the quoted text in the list, the `text`/`faceName` rows
+    and `class Button` are saturated orange; the constant names (`S_OK`,
+    `PS_SOLID`, `COLOR_SCROLLBAR`, `OBJ_PEN`) are burgundy; numbers, handles and
+    `0x…` colours stay ordinary text. The same role has the same colour in the
+    list and in the table. Switch the studio theme: the colours change with the
+    window theme (the light pair is deeper) and no row loses its colour or its
+    expansion — the scheme lives in `Services/ParamPalette.cs`.
 
 ## 8. What this pass does not cover
 

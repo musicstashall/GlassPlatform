@@ -19,6 +19,9 @@ Contract:
   not "black", and it gets no colour swatch;
 - the trace list and the parameter table carry numbers only; a constant name and
   the filled colour patch live one level down, on the row's expansion;
+- the colours of those values come from one scheme (a text value is orange, a
+  constant name is burgundy, a number is ordinary text) that both the list and the
+  table read, in either theme;
 - the card keeps one value column; a `was ...` / `now ...` suffix marks the other
   side of the call, and a `Before` toggle swaps the column to the arguments as
   they arrived;
@@ -272,7 +275,7 @@ check("if (ReturnConstant(name, entry.ReturnValue) is { } returnConstant)" in DE
       "the name is attached to the return row")
 check('BoolsName(long value) => value == 0 ? "FALSE" : "TRUE";' in DETAILS,
       "a BOOL is named TRUE/FALSE and leaves every number to the table")
-check('returnRow.Children.Add(new() { Name = returnConstant.Kind, Value = returnConstant.Name });'
+check('returnRow.Children.Add(ConstantRow(returnConstant.Kind, returnConstant.Name));'
       in DETAILS, "the constant name and its kind are a child row of return")
 check("var returnText = FormatTraceHandle(entry.ReturnValue);" not in DETAILS,
       "the return value is not decorated with the name in the table")
@@ -299,7 +302,7 @@ check('Value = $"0x{unchecked((uint)rop):X}"' in rop_row and
       "the rop row is a number that expands into its name")
 bool_row = slice_between(DETAILS, "void BoolRow(string paramName, bool value)", "static void AddColorSwatch")
 check('Value = value ? "1" : "0"' in bool_row and
-      'new() { Name = "BOOL", Value = value ? "TRUE" : "FALSE" }' in bool_row,
+      'ConstantRow("BOOL", value ? "TRUE" : "FALSE")' in bool_row,
       "a BOOL parameter is 1/0 in the table and TRUE/FALSE on its expansion")
 
 # The card switch, not the object breakdown that repeats some of these names.
@@ -364,11 +367,111 @@ check("Trace_CallParamWasFormat" not in RESW_RU and
       "the table stays English like its parameter names (no half-localized table)")
 
 
+# --- 5a. Colour scheme of the values ----------------------------------------
+PALETTE = read("GlassUIStudio/Services/ParamPalette.cs")
+TAB_HOST = read("GlassUIStudio/ThreadTabHost.xaml")
+APP_XAML = read("GlassUIStudio/App.xaml")
+
+
+def palette_pair(field: str) -> tuple[int, int]:
+    """Parse `new(Color.FromArgb(...), Color.FromArgb(...))` of one role."""
+    match = re.search(
+        rf"{field} =\s*new\(Color\.FromArgb\(([^)]+)\), Color\.FromArgb\(([^)]+)\)\);",
+        PALETTE)
+    assert match, f"the palette declares {field}"
+    def argb(arguments: str) -> int:
+        parts = [int(part.strip(), 16 if part.strip().startswith("0x") else 10)
+                 for part in arguments.split(",")]
+        assert len(parts) == 4, arguments
+        return (parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]
+    return argb(match.group(1)), argb(match.group(2))
+
+
+check([line.strip() for line in PALETTE.splitlines()
+       if line.strip() in ("Number,", "Text,", "Constant,")] == ["Number,", "Text,", "Constant,"],
+      "the scheme names its roles: number, text, constant name")
+check("public enum ParamValueRole" in PALETTE and "public readonly record struct ParamValueColors"
+      in PALETTE, "the palette is a role table, not a set of loose brushes")
+check(palette_pair("TextColors") == (0xFFC2410C, 0xFFFF9E57),
+      "a text value is the saturated orange the trace list already uses")
+check(palette_pair("ConstantColors") == (0xFF8C1D40, 0xFFE08AA0),
+      "a constant name is burgundy, distinct from the orange text")
+check(palette_pair("NumberColors")[0] == 0x9E000000 and palette_pair("NumberColors")[1] == 0xC5FFFFFF,
+      "a number keeps the secondary text colour it had before")
+for role, colours in (("Number", "NumberColors"), ("Text", "TextColors"),
+                      ("Constant", "ConstantColors")):
+    check(f"[ParamValueRole.{role}] = {colours}," in PALETTE,
+          f"the scheme maps the {role} role to its colours")
+check("public static ParamValueColors ColorsOf(ParamValueRole role)" in PALETTE,
+      "the scheme can be read back, ready for a settings editor")
+check("public static SolidColorBrush Brush(ParamValueRole role)" in PALETTE and
+      "public static void ApplyTheme(bool dark)" in PALETTE,
+      "one role gives one brush, and the theme swaps the colour")
+check("brush.Color = color;" in PALETTE,
+      "a theme change repaints the same brush instead of rebuilding rows")
+
+# The row only declares its role; both the list and the table read the scheme.
+check("public ParamValueRole ValueRole { get; set; }" in CLIENT and
+      "public SolidColorBrush ValueBrush => ParamPalette.Brush(ValueRole);" in CLIENT,
+      "a table row takes its colour from the palette by role")
+check("public SolidColorBrush TextBodyBrush => ParamPalette.Brush(ParamValueRole.Text);" in CLIENT,
+      "the trace list paints its text with the same orange")
+check('Foreground="{x:Bind ValueBrush}"' in XAML,
+      "the card template paints the value with the role brush")
+check(TAB_HOST.count('Foreground="{x:Bind TextBodyBrush}"') == 2 and
+      "TraceApiTextBrush" not in TAB_HOST and "TraceApiTextBrush" not in APP_XAML,
+      "the list and the table read one scheme, not a theme-dictionary brush")
+
+# Roles of the rows the card builds.
+check("private static CallParamRow ConstantRow(string name, string value)" in DETAILS and
+      "ValueRole = ParamValueRole.Constant" in DETAILS,
+      "a constant name row is built by one helper")
+check("private static CallParamRow TextRow(string name, string value)" in DETAILS and
+      "ValueRole = ParamValueRole.Text" in DETAILS,
+      "a text value row is built by one helper")
+check("private static CallParamRow NamedRow(string name, string? constant, long number)" in DETAILS,
+      "an unnamed constant stays a number of the ordinary colour")
+check(DETAILS.count("ValueRole = ParamValueRole.") == 3,
+      "roles are set in the three row helpers only")
+check('row.Children.Add(ConstantRow(kind, name!));' in DETAILS,
+      "every constant added to an expansion is burgundy")
+check('row.Children.Add(new() { Name = "type"' not in DETAILS,
+      "no object-type row escapes the scheme")
+check('TextRow("class"' in DETAILS and 'TextRow("text"' in DETAILS and
+      'TextRow("faceName"' in DETAILS, "the theme class and every text value are orange")
+check('row.Children.Add(new() { Name = "faceName"' not in DETAILS,
+      "no font face row escapes the scheme")
+
+# The theme follows the window, not the application: the studio can override it.
+for source in ("GlassUIStudio/MainWindow.xaml.cs", "GlassUIStudio/MainWindow.Settings.cs"):
+    check("ParamPalette.ApplyTheme" in read(source), f"{source} reapplies the scheme on a theme change")
+check("RootGrid.ActualThemeChanged" in read("GlassUIStudio/MainWindow.Settings.cs") and
+      "ParamPalette.ApplyTheme(RootGrid.ActualTheme == ElementTheme.Dark);"
+      in read("GlassUIStudio/MainWindow.Settings.cs"),
+      "the system theme switch repaints the values too")
+
+# What the roles mean, as a model: the numbers the reader sees.
+SCHEME = {"text": palette_pair("TextColors"), "constant": palette_pair("ConstantColors")}
+
+
+def colour_of(kind: str, dark: bool) -> int:
+    light, dark_colour = SCHEME[kind]
+    return dark_colour if dark else light
+
+
+check(colour_of("text", False) == 0xFFC2410C and colour_of("text", True) == 0xFFFF9E57,
+      "the text value is orange in both themes")
+check(colour_of("constant", False) == 0xFF8C1D40 and colour_of("constant", True) == 0xFFE08AA0,
+      "the constant name is burgundy in both themes")
+check(colour_of("text", False) != colour_of("constant", False),
+      "text and constant name are never the same colour")
+
+
 # --- 5b. The theme handle and its class -------------------------------------
 check("void ThemeHandle(string paramName)" in DETAILS,
       "the card has a row builder for the theme handle")
-check('Name = "class"' in DETAILS, "the row expands into the theme class")
-check('Value = string.IsNullOrEmpty(entry.ThemeClass) ? "—" : entry.ThemeClass' in DETAILS,
+check('TextRow("class"' in DETAILS, "the row expands into the theme class")
+check('string.IsNullOrEmpty(entry.ThemeClass) ? "—" : entry.ThemeClass' in DETAILS,
       "a record without a class says so instead of inventing one")
 check(DETAILS.count('ThemeHandle("hTheme");') == 3,
       "every theme case of the card shows the theme handle "
@@ -527,8 +630,10 @@ check("712-byte copy per entry" in PIPELINE and "712 bytes" in PIPELINE,
 check("was 0x" in UI_DOC and "Before" in UI_DOC and "ApiTraceParamsPlan.md" in UI_DOC,
       "StudioUi.md documents the card and links the plan")
 check("HRESULT" in UI_DOC, "StudioUi.md says when a value was really written")
-for item in ("67.", "68.", "69.", "70.", "71.", "72."):
+for item in ("67.", "68.", "69.", "70.", "71.", "72.", "73.", "74."):
     check(item in ACCEPTANCE, f"StudioAcceptance.md carries trace-parameter item {item}")
+check("Colours of the values" in UI_DOC and "ParamPalette.cs" in UI_DOC,
+      "StudioUi.md documents the colour scheme and the file that owns it")
 check("ApiTraceParamsPlan.md" in README, "the studio README links the plan")
 
 # Documentation is English only: no Cyrillic in the new document.

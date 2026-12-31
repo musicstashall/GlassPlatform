@@ -1137,7 +1137,11 @@
                                                             Click="CallParamExpand_Click" Tag="{x:Bind}">
                                                             <TextBlock Text="{x:Bind ExpanderGlyph, Mode=OneWay}" FontSize="18" />
                                                         </Button>
+                                                        <!-- Цвет значения — по роли из ParamPalette: число обычным
+                                                             текстом, текстовое значение оранжевым, имя константы
+                                                             бардовым. -->
                                                         <TextBlock Grid.Column="0" Text="{x:Bind Value}" Style="{StaticResource MonoStyle}"
+                                                            Foreground="{x:Bind ValueBrush}"
                                                             Margin="{x:Bind ValueTextMargin, Mode=OneWay}"
                                                             VerticalAlignment="Center" IsTextSelectionEnabled="True" />
                                                         <!-- «Было»: значение аргумента до вызова оригинала
