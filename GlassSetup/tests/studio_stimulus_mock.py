@@ -311,6 +311,11 @@ check("public static void Prepare(StimulusTarget target)" in HOVER,
       "the leave (S3) is a separate step")
 check("public const int AttemptBudgetMs = 350;" in HOVER and
       "Experiment" not in HOVER, "the attempt budget is a named constant")
+check(HOVER.count("var note = ") == 1 and "var reason = facts.Note" in HOVER,
+      "the empty-plan reason does not shadow the verdict note (CS0136)")
+check("foreach (var candidate in points)" in HOVER and
+      "foreach (var sweepPoint in StimulusPlan.Sweep(" in HOVER,
+      "the sweep loop declares its own variable name, apart from the ladder (CS0136)")
 check(HOVER.index("StimulusPlan.Sweep(") > HOVER.index("foreach (var candidate in points)"),
       "the sweep runs after the ladder")
 check("var baseline = readRecords();" in HOVER and

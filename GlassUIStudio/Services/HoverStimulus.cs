@@ -95,8 +95,10 @@ internal static class HoverStimulus
         {
             // Композиция не рисует GDI: движения бессмысленны, и сбор должен
             // откатиться на перерисовку без стимула, а не ждать пустого кольца.
-            var note = facts.Note.Length > 0 ? facts.Note : "no-gdi-paint";
-            return new Outcome(type, "none", note, IntPtr.Zero, 0, 0, 0, 0, false);
+            // Имя не note: в конце метода своя note, и вложенная переменная с
+            // тем же именем — CS0136.
+            var reason = facts.Note.Length > 0 ? facts.Note : "no-gdi-paint";
+            return new Outcome(type, "none", reason, IntPtr.Zero, 0, 0, 0, 0, false);
         }
 
         // Вариант C: точный прямоугольник пункта из дерева доступности, если он
@@ -146,16 +148,16 @@ internal static class HoverStimulus
             // Трасса после sweep содержит несколько переходов, поэтому строка
             // лога помечает его sweep=1.
             sweep = true;
-            foreach (var candidate in StimulusPlan.Sweep(target.Width, target.Height))
+            foreach (var sweepPoint in StimulusPlan.Sweep(target.Width, target.Height))
             {
                 ct.ThrowIfCancellationRequested();
                 attempts++;
-                if (!TryPost(target.Hwnd, candidate.X, candidate.Y, out hit))
+                if (!TryPost(target.Hwnd, sweepPoint.X, sweepPoint.Y, out hit))
                     continue;
                 if (WaitForRecords(readRecords, baseline, AttemptBudgetMs, ct))
                 {
-                    used = candidate;
-                    kind = candidate.Kind;
+                    used = sweepPoint;
+                    kind = sweepPoint.Kind;
                     break;
                 }
                 hit = IntPtr.Zero;
