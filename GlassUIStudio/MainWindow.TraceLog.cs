@@ -1363,7 +1363,20 @@ public sealed partial class MainWindow : Window
             var entries = traces[i].Entries;
             tasks[i] = Task.Run(() =>
             {
-                parts[index] = BuildTraceLogProjection(entries, options);
+                // Сломанный поток не уносит с собой всю проекцию: остальные
+                // трассы показываются, а виновник назван в логе. Пустой список
+                // вместо исключения — иначе Task.WhenAll гасит и дерево, и
+                // плоский вид разом (так и выглядел разрыв на пуле потоков).
+                try
+                {
+                    parts[index] = BuildTraceLogProjection(entries, options);
+                }
+                catch (Exception ex)
+                {
+                    StudioLog.Warn(
+                        $"trace projection failed thread={traces[index].ThreadId}: {ex.Message}");
+                    parts[index] = [];
+                }
                 var now = Interlocked.Add(ref done, entries.Count);
                 progress?.Report(0.75 * now / total);
             });

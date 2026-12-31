@@ -654,7 +654,15 @@ follows whichever the user changes last.
   text readable in both themes, and a single thread carries no tint at all —
   there is nothing to tell apart. While rows stream in, the caption is refreshed
   at most every 150 ms (one binding update per row would compete with the list
-  itself) and is set exactly once the recording is read out.
+  itself) and is set exactly once the recording is read out. The tints themselves
+  are **not** part of the shared tab-style helper: the tree projection is built on
+  a thread-pool thread, and a `SolidColorBrush` created there fails with
+  `RPC_E_WRONG_THREAD` — which used to break the helper's static constructor for
+  the whole process, so a project opened with the tree view showed no traces at
+  all and switching the view could not repair it. The helper now holds only
+  numbers and strings (letters, the palette, the caption text), and the window
+  creates and caches the brushes on its own thread (`TabTintBrush`); a tab without
+  a tint simply carries no brush instead of a transparent one.
 - **Picking a trace row** in the node menu (chevron on the tree row) moves the
   combo to that row's mode and then loads it. The menu path and the node path
   share one guarded setter, so a programmatic combo change never loads the view
@@ -938,6 +946,23 @@ notices without an action button follow the GlassSettings rule
 through the mirror, and the X or the activity simply removes them. A save does not
 announce itself twice: the green "project saved" card is followed by an open that
 stays silent.
+
+The state of the project's target window is **one** value, owned by the
+one-second auto-find (`RefreshProjectTargetWindowState` sets `_projectTargetFound`
+and `_projectTargetMinimized` and reconciles the notices from them,
+`ApplyProjectTargetNotices`). No notice decides that state on its own any more.
+Two consequences matter on screen. First, finding the window destroys the
+"start the process" notice completely — the bar in the regular place, the entry in
+the queue, or the card when the card is all that exists — instead of leaving it
+hanging until the next state change. Second, every notice may carry a condition
+(`StudioNotice.Condition`), checked at the two moments a notice occupies a place:
+when the card of a queued notice is about to appear, and when the card retires
+into the regular place. A notice whose condition is gone is dropped there instead
+of being shown, so a card that was already on screen when the window was found
+never turns into a stale bar; a missing or minimized target can therefore never be
+announced after the fact. The reconciled state is also recomputed on a language
+switch and when the target is rejected under the cursor, so both paths show the
+same notices as the tick.
 
 A notice that needs the user's decision carries one action button, placed to the
 left of the X with its own gap. The current actions are **Restore** (restore the

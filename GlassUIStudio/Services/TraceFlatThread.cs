@@ -76,8 +76,10 @@ public sealed class TraceFlatThread : INotifyPropertyChanged
     // перечитать, не дожидаясь новой строки трассы.
     public void RefreshTabCaption() => Raise(nameof(LineCountText));
 
-    private Brush _tabTint = TraceThreadTabStyle.Transparent;
-    public Brush TabTint
+    // Язычок не подкрашен, пока поток один: кисть выдаёт окно со своего
+    // потока (TraceThreadTabStyle объектов XAML не создаёт).
+    private Brush? _tabTint;
+    public Brush? TabTint
     {
         get => _tabTint;
         set

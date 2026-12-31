@@ -68,6 +68,13 @@ internal sealed class StudioNotice
 
     /// <summary>Полоса в штатном месте (null — у уведомления её нет).</summary>
     public InfoBar? Bar;
+
+    /// <summary>
+    /// Условие уведомления: false — состояние, о котором оно рассказывает, ушло.
+    /// Проверяется там, где уведомление занимает своё место (полоса после
+    /// объявления, карточка из очереди): устаревшее уведомление не показывается.
+    /// </summary>
+    public Func<bool>? Condition;
 }
 
 public sealed partial class MainWindow
@@ -130,7 +137,7 @@ public sealed partial class MainWindow
     /// </summary>
     private void ShowNotice(string key, StudioNoticeSeverity severity, string title,
         string message, string actionText = "", Action? action = null,
-        Action? onDismissed = null)
+        Action? onDismissed = null, Func<bool>? condition = null)
     {
         if (NoticeMirrorCard is null || NoticeStripHost is null || NoticeStripPanel is null)
             return;
@@ -143,6 +150,7 @@ public sealed partial class MainWindow
             ActionText = actionText,
             Action = action,
             OnDismissed = onDismissed,
+            Condition = condition,
         };
         if (_notices.TryGetValue(key, out var previous))
         {
@@ -252,6 +260,13 @@ public sealed partial class MainWindow
             _mirrorQueue.RemoveAt(0);
             if (!_notices.TryGetValue(key, out var notice) || notice.Dismissed)
                 continue;
+            // Условие отпало, пока уведомление ждало очереди: объявлять нечего.
+            if (notice.Condition is { } condition && !condition())
+            {
+                RemoveNoticeBar(notice);
+                _notices.Remove(key);
+                continue;
+            }
             _mirrorKey = key;
             _mirrorShownAtMs = Environment.TickCount64;
             ShowNoticeMirrorCard(notice);
@@ -548,6 +563,9 @@ public sealed partial class MainWindow
     // объявление, и одно и то же уведомление не показывается в двух местах
     // одновременно. Пока карточка на экране или ждёт своей очереди, полосы нет;
     // снятое уведомление полосы не получает; зелёное без действия — тоже.
+    // Переход зеркала в штатное место — последняя проверка условия: пока карточка
+    // висела, состояние могло уйти (окно цели нашлось), и тогда уведомление
+    // снимается целиком, а не встаёт устаревшей полосой.
     private void PinNoticeIfAnnounced(StudioNotice notice)
     {
         if (notice.Bar is not null || notice.Dismissed || IsMirrorOnlyNotice(notice))
@@ -556,6 +574,11 @@ public sealed partial class MainWindow
             string.Equals(_mirrorClosingKey, notice.Key, StringComparison.Ordinal) ||
             _mirrorQueue.Contains(notice.Key))
             return;
+        if (notice.Condition is { } condition && !condition())
+        {
+            HideNotice(notice.Key);
+            return;
+        }
         PinNotice(notice);
     }
 

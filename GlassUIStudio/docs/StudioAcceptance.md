@@ -254,6 +254,20 @@ with the reason. Attach the studio log for every `fail`.
     card is shown first and the next card takes over after three seconds, not
     instantly. Saving followed by the automatic reopen
     must confirm once («project saved»), not twice.
+60. Open a project whose target window is not running, so the yellow «Find window»
+    notice appears, and wait until it has moved from the card into the regular
+    place. Start the target process. Expected: within a second the notice is gone
+    from the window completely — the bar leaves the strip, the card (when the
+    window is found while the card is still the only place holding the notice)
+    flies away, and no bar of that notice appears afterwards. Then restore the
+    normal case: with the yellow card still on screen and no bar yet, start the
+    process and confirm the card goes away instead of being pinned as a stale bar.
+    The live tree binds in both cases and the log names it.
+61. Open a project, then pick a node that has a stored trace. Expected: the tree
+    view shows the trace at once; switching to the flat list and back shows it as
+    well. The same must hold when the flat list was the view that was built first:
+    both views read the same projection, so no view can be empty while the other
+    has rows.
 
 ## 8. What this pass does not cover
 

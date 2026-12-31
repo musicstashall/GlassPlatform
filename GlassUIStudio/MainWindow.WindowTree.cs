@@ -814,8 +814,11 @@ public sealed partial class MainWindow : Window
 
     // Только свойства модели: ни одного вызова Win32 на узел, поэтому
     // обновление состояния окна дешёвое и не трогает дерево.
-    private static void SetTargetMinimized(WindowNode node, bool minimized)
+    private static void SetTargetMinimized(WindowNode? node, bool minimized)
     {
+        // Дерева может не быть (проект только открывается) — маркеров тогда тоже нет.
+        if (node is null)
+            return;
         node.TargetMinimized = minimized;
         foreach (var child in node.Children)
             SetTargetMinimized(child, minimized);

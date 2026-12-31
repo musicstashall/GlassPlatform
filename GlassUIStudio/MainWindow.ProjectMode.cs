@@ -123,6 +123,8 @@ public sealed partial class MainWindow
             StudioRecentProjects.Remember(filePath);
             _projectManifest = bundle.Manifest;
             _minimizedNoticeDismissed = false;
+            _projectTargetFound = false;
+            _projectTargetMinimized = false;
             // Новая сессия — чистый лист: всё, что успело накопиться за прошлый
             // сеанс (полосы, очередь зеркала, карточка), снимается до того, как
             // проект покажет своё. Крестик не имитируем, поэтому условие, которое
@@ -196,10 +198,9 @@ public sealed partial class MainWindow
                     title: "", message: F("Project_OpenedFormat", projectName, traceCount));
             // Окно цели не найдено — жёлтое уведомление с кнопкой «Найти окно»:
             // анализ возобновится, как только пользователь запустит процесс.
-            if (liveBound || TargetProcessRunning(bundle.Manifest.TargetExe))
-                HideNotice(TargetMissingNoticeKey);
-            else
-                ShowProjectTargetMissingNotice();
+            // Решает это состояние, посчитанное автопоиском (StartProjectTargetMonitoring
+            // выше), а не отдельная проверка процесса здесь.
+            ApplyProjectTargetNotices();
         }
         catch (Exception ex)
         {
@@ -213,6 +214,46 @@ public sealed partial class MainWindow
     // Ключи уведомлений проекта: одно и то же состояние не плодит полосы.
     private const string MinimizedNoticeKey = "project-minimized";
     private const string TargetMissingNoticeKey = "project-target-missing";
+
+    // ── Состояние окна цели ────────────────────────────────────────────────
+    //
+    // Одно состояние на весь проект: окно цели найдено или нет, и свёрнуто ли
+    // оно. Ставит его автопоиск (RefreshProjectTargetWindowState, раз в секунду),
+    // а уведомления цели лишь подстраиваются под флаги в ApplyProjectTargetNotices.
+    // Отдельных проверок «есть ли окно» больше нет: раньше каждый показ решал это
+    // заново и уведомление об отсутствии окна переживало находку.
+    private bool _projectTargetFound;
+    private bool _projectTargetMinimized;
+
+    // Единственное место, где решается судьба уведомлений цели. Окно нашлось —
+    // «Найти окно» уничтожается совсем: и полоса в штатном месте, и карточка,
+    // если на тот момент существует только она. Состояние на месте — уведомление
+    // не переобъявляется, иначе карточка заново отсчитывала бы свой срок каждую
+    // секунду и висела бы вечно.
+    private void ApplyProjectTargetNotices()
+    {
+        if (_projectManifest is null)
+            return;
+        if (_projectTargetFound)
+            HideProjectTargetMissingNotice();
+        else if (!_notices.ContainsKey(TargetMissingNoticeKey))
+            ShowProjectTargetMissingNotice();
+        if (_projectTargetFound && _projectTargetMinimized)
+        {
+            if (!_notices.ContainsKey(MinimizedNoticeKey))
+                ShowMinimizedTargetNotice();
+        }
+        else
+            HideMinimizedTargetNotice();
+    }
+
+    // Флаги состояния и уведомления — одним проходом, чтобы они не разъезжались.
+    private void UpdateProjectTargetState(TargetWindowState state)
+    {
+        _projectTargetFound = state != TargetWindowState.Absent;
+        _projectTargetMinimized = state == TargetWindowState.Minimized;
+        ApplyProjectTargetNotices();
+    }
 
     // Жёлтое уведомление, пока окно цели проекта свёрнуто: дерево — снимок,
     // анализ невозможен. Кнопка «Восстановить» разворачивает окно и сразу
@@ -228,7 +269,8 @@ public sealed partial class MainWindow
                 ProjectDisplayName(), manifest.TargetExe),
             actionText: T("Project_RestoreWindowAction"),
             action: RestoreProjectTargetWindow,
-            onDismissed: () => _minimizedNoticeDismissed = true);
+            onDismissed: () => _minimizedNoticeDismissed = true,
+            condition: () => _projectTargetMinimized);
     }
 
     private void HideMinimizedTargetNotice()
@@ -248,7 +290,10 @@ public sealed partial class MainWindow
         var root = FindLiveTargetRoot(manifest.TargetExe);
         if (root == IntPtr.Zero)
         {
-            ShowProjectTargetMissingNotice();
+            // Окно не нашлось — состояние (и его уведомление) ставится одним
+            // проходом, как у автопоиска: устаревший флаг «окно есть» иначе
+            // погасил бы только что показанное уведомление.
+            UpdateProjectTargetState(TargetWindowState.Absent);
             return;
         }
         if (NativeMethods.IsIconic(root))
@@ -269,8 +314,13 @@ public sealed partial class MainWindow
             T("Project_TargetMissingTitle"),
             F("Project_TargetMissingBody", manifest.TargetExe, ProjectDisplayName()),
             actionText: T("Project_FindWindowAction"),
-            action: FindProjectWindow);
+            action: FindProjectWindow,
+            // Окно нашлось — уведомление не возвращается ни полосой, ни карточкой:
+            // условием владеет автопоиск, а не каждый показ заново.
+            condition: () => !_projectTargetFound);
     }
+
+    private void HideProjectTargetMissingNotice() => HideNotice(TargetMissingNoticeKey);
 
     // «Найти окно» (уведомление и меню корневого узла дерева): ищем окно цели
     // среди окон верхнего уровня, разворачиваем свёрнутое и подключаем живое
@@ -287,7 +337,7 @@ public sealed partial class MainWindow
         if (root == IntPtr.Zero)
         {
             StatusText.Text = F("Project_TargetMissingStatus", manifest.TargetExe);
-            ShowProjectTargetMissingNotice();
+            UpdateProjectTargetState(TargetWindowState.Absent);
             return;
         }
         if (NativeMethods.IsIconic(root))
@@ -295,7 +345,8 @@ public sealed partial class MainWindow
         var bound = await TryBindLiveProjectTargetAsync(manifest);
         if (!bound)
             return;
-        HideNotice(TargetMissingNoticeKey);
+        // Окно нашлось: флаг и уведомления — там же, где их ведёт автопоиск.
+        UpdateProjectTargetState(TargetWindowState.Live);
         // Дерево сменилось на живое: списки трасс снова принадлежат проекту и
         // показывают трассу узла с выделением по умолчанию — ровно как при
         // открытии проекта, когда окно нашлось сразу. Дальше клики по узлам
@@ -305,15 +356,18 @@ public sealed partial class MainWindow
     }
 
     // Смена языка: живые уведомления проекта пересобираются из T()/F().
+    // Состояние пересчитывается тем же путём, что и у автопоиска, поэтому
+    // устаревшее уведомление здесь появиться не может.
     private void RefreshProjectNotices()
     {
-        var manifest = _projectManifest;
-        if (manifest is null)
+        if (_projectManifest is null)
             return;
-        var root = FindLiveTargetRoot(manifest.TargetExe);
-        if (root == IntPtr.Zero)
+        UpdateProjectTargetState(CurrentTargetWindowState());
+        // Стоящие уведомления перечитывают текст: тот же ключ обновляет полосу и
+        // карточку на месте.
+        if (!_projectTargetFound)
             ShowProjectTargetMissingNotice();
-        else if (NativeMethods.IsIconic(root))
+        else if (_projectTargetMinimized)
             ShowMinimizedTargetNotice();
     }
 
@@ -401,13 +455,17 @@ public sealed partial class MainWindow
         var root = FindLiveTargetRoot(manifest.TargetExe);
         if (root == IntPtr.Zero)
             return false;
-        if (NativeMethods.IsIconic(root))
+        // Окно нашлось — это и есть состояние проекта: уведомление об отсутствии
+        // окна (полоса или карточка) снимается сразу, не дожидаясь конца привязки.
+        var minimized = NativeMethods.IsIconic(root);
+        UpdateProjectTargetState(minimized
+            ? TargetWindowState.Minimized
+            : TargetWindowState.Live);
+        if (minimized)
         {
             StudioLog.Info("project live bind declined: target is minimized.");
-            ShowMinimizedTargetNotice();
             return false;
         }
-        HideMinimizedTargetNotice();
         WindowElement info;
         try
         {
@@ -547,11 +605,9 @@ public sealed partial class MainWindow
         if (manifest is null)
             return;
         var state = CurrentTargetWindowState();
+        // Флаги «окно есть/нет» и уведомления цели ведёт этот тик — больше никто.
+        UpdateProjectTargetState(state);
         SetTargetMinimized(_treeRoot, state == TargetWindowState.Minimized);
-        if (state == TargetWindowState.Minimized)
-            ShowMinimizedTargetNotice();
-        else
-            HideMinimizedTargetNotice();
         // Снимок — не приговор: окно цели снова на экране, значит студия
         // снова показывает живое дерево, и карточки возвращаются к живой
         // геометрии. Свёрнутое или закрытое окно бинд не проходит, а идущая
@@ -570,6 +626,8 @@ public sealed partial class MainWindow
         if (!await TryBindLiveProjectTargetAsync(manifest))
             return;
         StudioLog.Info("project target window is back; live tree bound.");
+        // Уведомления цели уже сняты биндом (UpdateProjectTargetState): окно
+        // найдено, значит «Найти окно» и «Восстановить» больше не о чем.
         ResetTraceListsForProject();
     }
 
@@ -598,6 +656,9 @@ public sealed partial class MainWindow
         _draftViewArch = "";
         _draftViewPid = 0;
         _minimizedNoticeDismissed = false;
+        // Состояния цели у закрытого проекта нет: флаги автопоиска — исходные.
+        _projectTargetFound = false;
+        _projectTargetMinimized = false;
         // Окно — как после запуска студии: уведомления сняты, списки трасс
         // пусты, дерево и выбранный элемент убраны, поиск закрыт, фильтр снят.
         ClearAllNotices();
@@ -701,10 +762,8 @@ public sealed partial class MainWindow
         var manifest = _projectManifest;
         if (manifest is null || !IsShowingSnapshotTree())
             return;
-        var miniRoot = FindLiveTargetRoot(manifest.TargetExe);
-        if (miniRoot != IntPtr.Zero && NativeMethods.IsIconic(miniRoot))
-            ShowMinimizedTargetNotice();
-        else
-            HideMinimizedTargetNotice();
+        // Состояние цели считает тот же автопоиск, а уведомления подстраиваются
+        // под его флаг: свёрнутая цель — жёлтое уведомление, и только оно.
+        UpdateProjectTargetState(CurrentTargetWindowState());
     }
 }

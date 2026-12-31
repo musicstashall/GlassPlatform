@@ -132,8 +132,10 @@ check("private DispatcherTimer? _projectTargetTimer;" in MONITOR,
       "the target state is polled while a project is open")
 check("RefreshProjectTargetWindowState();" in MONITOR,
       "starting the monitor applies the state at once")
-check("ShowMinimizedTargetNotice();" in MONITOR and "HideMinimizedTargetNotice();" in MONITOR,
-      "the minimized notice follows the same state")
+check("UpdateProjectTargetState(state);" in MONITOR,
+      "the tick owns the target-window flags; no notice decides them on its own")
+check("ShowMinimizedTargetNotice();" not in MONITOR and "HideMinimizedTargetNotice();" not in MONITOR,
+      "the tick reconciles the notices instead of showing or hiding one by itself")
 check("state != TargetWindowState.Live || !IsShowingSnapshotTree()" in MONITOR,
       "only a snapshot is replaced by a live bind")
 check("TryBindLiveProjectTargetAsync(manifest)" in MONITOR,
@@ -154,7 +156,83 @@ BIND = PROJECT_MODE[PROJECT_MODE.index("private async Task<bool> TryBindLiveProj
 check("if (_projectLiveBindRunning)" in BIND and "finally" in BIND,
       "the second bind entrance is guarded and always released")
 
-# --- 5. Node menu width and the packed right edge -------------------------
+# --- 5. One target state; no notice outlives it ---------------------------
+
+
+def reconcile(found: bool, minimized: bool, notices: set[str]) -> set[str]:
+    """Mirror of ApplyProjectTargetNotices: what exists after one pass."""
+    if found:
+        notices.discard("target-missing")
+    elif "target-missing" not in notices:
+        # Already announced: showing it again would restart the card's dwell.
+        notices.add("target-missing")
+    if found and minimized:
+        if "minimized" not in notices:
+            notices.add("minimized")
+    else:
+        notices.discard("minimized")
+    return notices
+
+
+assert reconcile(False, False, set()) == {"target-missing"}
+assert reconcile(True, False, {"target-missing"}) == set()
+assert reconcile(True, True, {"target-missing"}) == {"minimized"}
+assert reconcile(False, False, {"target-missing", "minimized"}) == {"target-missing"}
+assert reconcile(True, True, {"target-missing", "minimized"}) == {"minimized"}
+
+
+def pins(condition: bool | None) -> bool:
+    """Mirror of PinNoticeIfAnnounced: a notice with a gone condition is dropped."""
+    return condition is None or condition
+
+
+assert pins(None) and pins(True) and not pins(False)
+
+STATE = PROJECT_MODE[PROJECT_MODE.index("private bool _projectTargetFound;"):
+                     PROJECT_MODE.index("private void HideProjectTargetMissingNotice()")]
+check("private bool _projectTargetFound;" in STATE,
+      "the target window is one boolean state: found or not")
+check("private bool _projectTargetMinimized;" in STATE,
+      "the state also says whether the found window is minimized")
+check("_projectTargetFound = state != TargetWindowState.Absent;" in STATE and
+      "_projectTargetMinimized = state == TargetWindowState.Minimized;" in STATE,
+      "the auto-find is the only writer of the state")
+check("HideProjectTargetMissingNotice();" in STATE and
+      "private void HideProjectTargetMissingNotice() => HideNotice(TargetMissingNoticeKey);" in PROJECT_MODE,
+      "finding the window destroys the missing-target notice completely")
+check("else if (!_notices.ContainsKey(TargetMissingNoticeKey))" in STATE,
+      "a standing notice is not re-announced every second")
+check("condition: () => !_projectTargetFound" in STATE,
+      "the missing-target notice dies with its condition")
+check("condition: () => _projectTargetMinimized" in STATE,
+      "the minimized-target notice dies with its condition")
+check("UpdateProjectTargetState(CurrentTargetWindowState());" in PROJECT_MODE,
+      "a language switch and the rejected-target path reconcile the same state")
+check("UpdateProjectTargetState(TargetWindowState.Absent);" in PROJECT_MODE,
+      "a failed search states that the window is gone before it announces it")
+
+NOTICES = read("GlassUIStudio/MainWindow.Notices.cs")
+check("public Func<bool>? Condition;" in NOTICES,
+      "a notice carries the condition it was raised for")
+check("Condition = condition," in NOTICES,
+      "ShowNotice accepts that condition")
+PIN = NOTICES[NOTICES.index("private void PinNoticeIfAnnounced(StudioNotice notice)"):
+              NOTICES.index("private void PinNotice(StudioNotice notice)")]
+check("if (notice.Condition is { } condition && !condition())" in PIN and
+      "HideNotice(notice.Key);" in PIN,
+      "a card retiring into the regular place re-checks whether the window is already found")
+NEXT = NOTICES[NOTICES.index("private void ShowNextMirrorNotice()"):
+               NOTICES.index("private void AdvanceMirror(bool instant = false)")]
+check("if (notice.Condition is { } condition && !condition())" in NEXT and
+      "_notices.Remove(key);" in NEXT,
+      "a queued notice whose condition is gone never becomes a card")
+check("UpdateProjectTargetState(NativeMethods.IsIconic(root)" not in PROJECT_MODE and
+      "UpdateProjectTargetState(minimized" in PROJECT_MODE,
+      "the live bind sets the state the moment the window is found")
+check("_projectTargetFound = false;" in CLOSE,
+      "a closed project has no target state")
+
+# --- 6. Node menu width and the packed right edge -------------------------
 FLYOUT = DRAFT_MARKS[DRAFT_MARKS.index("private void OpenNodeTraceFlyout"):
                      DRAFT_MARKS.index("private Grid MakeFlyoutMenuRow")]
 check("MinWidth = 300" not in FLYOUT,
@@ -171,7 +249,7 @@ check('Padding="3,2"' in ACTIONS and 'MinWidth="0"' in ACTIONS,
 check(ACTIONS.count('Margin="0,0,2,0"') == 2,
       "the counter and the unsaved dot leave only a hair between them and the chevron")
 
-# --- 6. Localization and docs --------------------------------------------
+# --- 7. Localization and docs --------------------------------------------
 for language in ("en-US", "ru-RU"):
     resw = read(f"GlassUIStudio/Strings/{language}/Resources.resw")
     check('name="Status_SnapshotNode"' in resw, f"{language} is missing Status_SnapshotNode")

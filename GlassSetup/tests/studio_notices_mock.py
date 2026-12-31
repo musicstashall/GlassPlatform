@@ -377,7 +377,10 @@ check("bar.ActionButton = action;" in NOTICES,
       "the pinned bar must carry the same action")
 check("Margin = new Thickness(0, 0, 8, 0)," in NOTICES,
       "the pinned action button keeps its distance from the X")
-check("notice.Action?.Invoke();" in NOTICES and "HideNotice(notice.Key);" not in NOTICES,
+# Уведомление снимает состояние (окно нашлось, условие ушло), а не нажатие кнопки.
+ACTION_INVOKE = NOTICES[NOTICES.index("private void InvokeNoticeAction(StudioNotice notice)"):
+                        NOTICES.index("// ── Категория → цвет")]
+check("notice.Action?.Invoke();" in ACTION_INVOKE and "HideNotice" not in ACTION_INVOKE,
       "running the action must not close the notice: the action may be needed again")
 mirror_click = NOTICES.split("private void NoticeMirrorAction_Click")[1].split("// ── Штатное место")[0]
 check("InvokeNoticeAction(notice);" in mirror_click and "AdvanceMirror();" in mirror_click and
@@ -425,6 +428,32 @@ check("ShowNotice(TraceOverflowNoticeKey, StudioNoticeSeverity.Critical" in TRAC
       "a ring overflow is a red notice")
 check("ShowNotice(TraceLimitNoticeKey, StudioNoticeSeverity.Caution" in TRACE_CUSTOM,
       "the record limit is a yellow notice")
+
+# A notice may carry the condition it was raised for. The two moments a notice
+# takes its place re-check that condition, so a notice about a state that has
+# already gone never appears: not as a card from the queue, not as a bar when a
+# retiring card would pin it.
+check("public Func<bool>? Condition;" in NOTICES,
+      "the notice model must remember its condition")
+check("Func<bool>? condition = null" in NOTICES and "Condition = condition," in NOTICES,
+      "ShowNotice must accept the condition from its caller")
+PIN = NOTICES[NOTICES.index("private void PinNoticeIfAnnounced(StudioNotice notice)"):
+              NOTICES.index("private void PinNotice(StudioNotice notice)")]
+check("if (notice.Condition is { } condition && !condition())" in PIN,
+      "the bar is refused once the condition is gone")
+check("HideNotice(notice.Key);" in PIN,
+      "a notice whose condition is gone is removed, not left for another try")
+QUEUE = NOTICES[NOTICES.index("private void ShowNextMirrorNotice()"):
+                NOTICES.index("private void AdvanceMirror(bool instant = false)")]
+check("if (notice.Condition is { } condition && !condition())" in QUEUE and
+      "_notices.Remove(key);" in QUEUE,
+      "the queue drops a notice whose condition is gone before announcing it")
+check("if (_projectTargetFound)\n            HideProjectTargetMissingNotice();" in PROJECT_MODE and
+      "private void HideProjectTargetMissingNotice() => HideNotice(TargetMissingNoticeKey);" in PROJECT_MODE,
+      "finding the target window destroys the missing-window notice")
+check("condition: () => !_projectTargetFound" in PROJECT_MODE and
+      "condition: () => _projectTargetMinimized" in PROJECT_MODE,
+      "both project notices are tied to the state the auto-find owns")
 
 # --- 6. Find window: notice action and the root menu --------------------------
 check("private async void FindProjectWindow()" in PROJECT_MODE,

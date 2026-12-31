@@ -444,8 +444,11 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
     // Смена языка: подпись вкладки перечитывает ресурс.
     public void RefreshTabCaption() => OnPropertyChanged(nameof(LineCountText));
 
-    private Brush _tabTint = TraceThreadTabStyle.Transparent;
-    public Brush TabTint
+    // Язычок не подкрашен, пока поток один: кисть выдаёт окно со своего
+    // потока (TraceThreadTabStyle объектов XAML не создаёт). Модель строится
+    // и на потоке пула, поэтому здесь не может быть кистей по умолчанию.
+    private Brush? _tabTint;
+    public Brush? TabTint
     {
         get => _tabTint;
         set { if (!ReferenceEquals(_tabTint, value)) { _tabTint = value; OnPropertyChanged(); } }

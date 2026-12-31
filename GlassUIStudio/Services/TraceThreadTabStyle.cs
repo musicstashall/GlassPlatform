@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Linq;
-using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 
 namespace GlassUIStudio.Services;
@@ -13,6 +11,13 @@ namespace GlassUIStudio.Services;
 // Оттенок берётся из палитры со сдвигом на сеанс: язычки соседних потоков
 // различимы, а альфа 0x38 (22%) оставляет текст читаемым и в светлой, и в
 // тёмной теме — под язычком фон вкладки темы, поверх него текст темы.
+//
+// Здесь только числа и строки — ни одного объекта XAML. Проекция дерева
+// строится на потоке пула (BuildTreeFromTracesAsync), и её модели читают этот
+// класс из своих полей: SolidColorBrush, созданный в статическом конструкторе,
+// падал бы там с RPC_E_WRONG_THREAD, ломал статический конструктор на весь
+// процесс — и трассы не показывались ни в дереве, ни в плоском списке.
+// Кисти оттенков создаёт окно, на своём потоке (TabTintBrush).
 public static class TraceThreadTabStyle
 {
     private static readonly Color[] Palette =
@@ -27,17 +32,18 @@ public static class TraceThreadTabStyle
         Color.FromArgb(0x38, 0x84, 0xCC, 0x16), // салатовый
     ];
 
-    // Кисти палитры создаются один раз: оттенок вкладки — один и тот же
-    // объект, поэтому повторное присваивание не дёргает привязку зря.
-    private static readonly Brush[] PaletteBrushes =
-        [.. Palette.Select(color => (Brush)new SolidColorBrush(color))];
-
     // Сдвиг на сеанс: палитра одна, но какой поток какой цвет получает —
     // решает запуск, а не порядок построения вида.
     private static readonly int Salt = Random.Shared.Next();
 
-    public static Brush Transparent { get; } =
-        new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
+    public static int PaletteSize => Palette.Length;
+
+    // Место оттенка в палитре: по нему окно держит готовые кисти.
+    public static int TintIndexFor(int ordinal) =>
+        ordinal < 0 ? 0 : (ordinal + Salt) % Palette.Length;
+
+    public static Color TintColorAt(int index) =>
+        Palette[index < 0 ? 0 : index % Palette.Length];
 
     // 0 -> A, 25 -> Z, 26 -> AA: буква не кончается на 26-м потоке.
     public static string LetterFor(int ordinal)
@@ -53,14 +59,6 @@ public static class TraceThreadTabStyle
             n /= 26;
         }
         return letters;
-    }
-
-    public static Brush TintFor(int ordinal)
-    {
-        if (ordinal < 0)
-            return Transparent;
-        var index = (ordinal + Salt) % PaletteBrushes.Length;
-        return PaletteBrushes[index];
     }
 
     // «12 456 lines» / «12 456 стр.» — мелким шрифтом у правого нижнего края

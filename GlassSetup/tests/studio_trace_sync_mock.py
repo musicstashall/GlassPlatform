@@ -344,8 +344,36 @@ TINTS = TRACE_CUSTOM[TRACE_CUSTOM.index("private void RefreshThreadTabTints()"):
                      TRACE_CUSTOM.index("// Выбор вкладки потока")]
 check("_flatThreads.Count > 1" in TINTS and "TraceThreads.Count > 1" in TINTS,
       "a single thread is not tinted")
-check("TraceThreadTabStyle.Transparent" in TINTS,
+check(": null;" in TINTS and "TabTintBrush(" in TINTS,
       "the tint is cleared when only one thread is left")
+
+# Регрессия: проекция дерева строится на потоке пула, поэтому подпись вкладки
+# не может создавать объекты XAML — иначе статический конструктор падает на
+# RPC_E_WRONG_THREAD, и трассы не показываются ни в одном виде.
+check("new SolidColorBrush" not in TAB_STYLE and "static readonly Brush" not in TAB_STYLE and
+      "public static Brush" not in TAB_STYLE,
+      "the tab style must not create XAML brushes: the tree projection runs off the UI thread")
+check("private static readonly Color[] Palette" in TAB_STYLE and
+      "public static int TintIndexFor(int ordinal)" in TAB_STYLE and
+      "public static Color TintColorAt(int index)" in TAB_STYLE,
+      "the tab style hands out palette indices and colours only")
+check("TraceThreadTabStyle.Transparent" not in FLAT_THREAD and
+      "TraceThreadTabStyle.Transparent" not in read("GlassUIStudio/Services/ProbeTraceClient.cs"),
+      "the view models must not touch the tab style from a field initializer")
+check("private Brush TabTintBrush(int ordinal)" in TRACE_CUSTOM and
+      "new SolidColorBrush(TraceThreadTabStyle.TintColorAt(index))" in TRACE_CUSTOM,
+      "the window creates the tint brushes on its own thread")
+check("private readonly Brush?[] _tabTintBrushes" in TRACE_CUSTOM,
+      "one brush per palette slot is cached instead of one per row")
+TRACE_LOG = read("GlassUIStudio/MainWindow.TraceLog.cs")
+check("Task.Run(() =>" in TRACE_LOG and
+      "parts[index] = BuildTraceLogProjection(entries, options);" in TRACE_LOG,
+      "the tree projection really is built on the thread pool, which is why the tab style holds no XAML")
+check("public Brush? TabTint" in FLAT_THREAD and
+      "public Brush? TabTint" in read("GlassUIStudio/Services/ProbeTraceClient.cs"),
+      "both tab view models carry an optional tint and no brush of their own")
+check("trace projection failed thread=" in TRACE_LOG and "parts[index] = [];" in TRACE_LOG,
+      "one broken thread must not take the whole projection with it")
 check("thread.NoteLineCount(thread.Rows.Count);" in TRACE_CUSTOM,
       "a live capture keeps the tab count in step with its rows")
 check("thread.FlushLineCount(thread.Rows.Count);" in TRACE_CUSTOM,

@@ -453,14 +453,25 @@ public sealed partial class MainWindow
     {
         var flatTinted = _flatThreads.Count > 1;
         foreach (var thread in _flatThreads)
-            thread.TabTint = flatTinted
-                ? TraceThreadTabStyle.TintFor(OrdinalForThread(thread.ThreadId))
-                : TraceThreadTabStyle.Transparent;
+            thread.TabTint = flatTinted ? TabTintBrush(OrdinalForThread(thread.ThreadId)) : null;
         var treeTinted = TraceThreads.Count > 1;
         foreach (var thread in TraceThreads)
-            thread.TabTint = treeTinted
-                ? TraceThreadTabStyle.TintFor(OrdinalForThread(thread.ThreadId))
-                : TraceThreadTabStyle.Transparent;
+            thread.TabTint = treeTinted ? TabTintBrush(OrdinalForThread(thread.ThreadId)) : null;
+    }
+
+    // Кисти оттенков живут здесь и создаются только на UI-потоке: SolidColorBrush —
+    // объект XAML, а проекция дерева строится на потоке пула. Кисть на поток
+    // оттенка одна и та же, поэтому повторное присваивание привязку не дёргает.
+    private readonly Brush?[] _tabTintBrushes = new Brush?[TraceThreadTabStyle.PaletteSize];
+
+    private Brush TabTintBrush(int ordinal)
+    {
+        var index = TraceThreadTabStyle.TintIndexFor(ordinal);
+        if (_tabTintBrushes[index] is { } cached)
+            return cached;
+        var brush = new SolidColorBrush(TraceThreadTabStyle.TintColorAt(index));
+        _tabTintBrushes[index] = brush;
+        return brush;
     }
 
     // Выбор вкладки потока: какой список сейчас показан.
@@ -583,11 +594,11 @@ public sealed partial class MainWindow
             thread.TabTooltip = tip;
         });
 
-    private void DecorateTab(uint threadId, Action<string, Brush, string> apply)
+    private void DecorateTab(uint threadId, Action<string, Brush?, string> apply)
     {
         var ordinal = OrdinalForThread(threadId);
         apply(TraceThreadTabStyle.LetterFor(ordinal),
-            TraceThreadTabStyle.TintFor(ordinal),
+            TabTintBrush(ordinal),
             F("Trace_ThreadHeaderFormat", threadId));
     }
 
