@@ -112,7 +112,9 @@ target process are designed as window groups in
 [WindowGroupsPlan.md](docs/WindowGroupsPlan.md) (stages A and B are implemented;
 C-E are still a plan). Before/after parameter values in the API trace are
 designed in [ApiTraceParamsPlan.md](docs/ApiTraceParamsPlan.md) (stages A and B
-are implemented; C and D are still a plan).
+are implemented; C and D are still a plan). Hover stimulation per control type
+(button, tree view, list view, header) is designed in
+[TraceStimulusPlan.md](docs/TraceStimulusPlan.md) and is still a plan.
 
 ## Native patch engine
 

@@ -416,7 +416,11 @@ switch between the UI thread (`trace requested/branch`,
 
 Trace stimulus modes (card combo):
 `Default` repaints the target; `Hover` posts synthetic `WM_MOUSEMOVE`
-into the element; `Select` (for text input fields — on other controls
+into the element (one point chosen from the element's class — a button gets the
+centre, a tree view a row, a list view an item below its header, a header an item
+between two dividers; designed in
+[TraceStimulusPlan.md](TraceStimulusPlan.md) and today still the single centre
+move); `Select` (for text input fields — on other controls
 the caller takes responsibility) first posts a quick click that
 collapses any existing selection, then a fast synthetic down/drag/up a
 few pixels wide inside the field to place the caret and select about
