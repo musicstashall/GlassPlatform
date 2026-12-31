@@ -22,6 +22,7 @@ public sealed partial class MainWindow
                 Text = T("Project_RecentEmpty"),
                 IsEnabled = false,
             });
+            AddCloseProjectItem();
             return;
         }
         // Одинаковые имена файлов в разных папках различаем папкой.
@@ -46,6 +47,29 @@ public sealed partial class MainWindow
             item.Click += RecentProject_Click;
             RecentProjectsMenu.Items.Add(item);
         }
+        AddCloseProjectItem();
+    }
+
+    // «Закрыть» — после разделителя, отдельно от списка последних проектов:
+    // закрывает открытый проект и возвращает окно в состояние старта.
+    private void AddCloseProjectItem()
+    {
+        RecentProjectsMenu.Items.Add(new MenuFlyoutSeparator());
+        var close = new MenuFlyoutItem
+        {
+            Text = T("Command_CloseProject"),
+            IsEnabled = _projectFilePath is not null,
+        };
+        close.Click += CommandBar_CloseProject_Click;
+        RecentProjectsMenu.Items.Add(close);
+    }
+
+    private void CommandBar_CloseProject_Click(object sender, RoutedEventArgs e)
+    {
+        if (_projectFilePath is null)
+            return;
+        StudioLog.Info("command bar: closing project.");
+        CloseProject();
     }
 
     // Пропавший проект не открываем: убираем его из списка и говорим об этом

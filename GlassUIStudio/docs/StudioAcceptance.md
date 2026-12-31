@@ -215,7 +215,20 @@ with the reason. Attach the studio log for every `fail`.
     bar below the ribbon keeps the same button. Pressed in that bar: the bar stays with its
     button for another try. In both cases the notice disappears only when the
     window is bound, the project is closed, or its X is pressed.
-53. Save a project and open another one. Expected: a green card confirms each
+53. Open a project while the trace view is on the flat list (the left toggle of
+    the view pair) and the session before it held a free trace with more threads
+    than one (ring overflow on two of them). Expected: the stored trace of the
+    node the tree selected appears in the flat list as soon as it is loaded — no
+    view switch (list -> tree) is needed to make it visible — and a node without
+    a trace shows the empty-state hint instead of the previous rows.
+54. Open the Open menu while a project is open. Expected: after a separator, the
+    last entry is the close item (`Command_CloseProject`); it is greyed out with
+    no project open. Pressing it returns the window to its start state: no target
+    pill, no window tree, no traces, no notices, no selected element, no tree
+    filter, no trace search, the title back to no-project and the footer to the
+    ready line. A capture in flight is cancelled, and opening a project
+    afterwards works as the first time.
+55. Save a project and open another one. Expected: a green card confirms each
     action at the middle column's width, and its bar (if it has one) is below the
     ribbon. When a state notice appears in the same moment (the target window is
     missing or minimized), that notice is announced by its card and gets its bar

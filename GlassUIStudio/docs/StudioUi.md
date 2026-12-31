@@ -581,6 +581,13 @@ View switch (`Плоский` / `Дерево`, paired toggles at the top right 
   The tree is kept until the trace changes, so switching back is instant.
 - Switching to **Плоский** after an automatic trace builds the flat rows from the
   collected trace, also under the shroud. Automatic traces still open as a tree.
+- A finished rebuild shows itself. The flat rows, like the tree, recompute the
+  view state when they are built — which area is visible, whether the empty-state
+  hint belongs there and whether the call card has something to show — and the
+  flat tab strip drops a tab whose thread is gone. A stored trace loaded while
+  the flat view is active is therefore on screen the moment it is built; it never
+  waits for a view switch (list -> tree) to become visible, which used to mask a
+  trace that had loaded but was not shown.
 - Selecting a flat row drives the same call card as the tree.
 - Both toggles are disabled while recording or while another operation is running.
 - Ctrl+F search works on the tree only.
@@ -808,7 +815,14 @@ stock `AppBarSeparator` cannot carry the graded heights, so it is not used here.
   covers projects opened from the command line or handed over by another instance.
   A project that no longer exists is not opened: it is dropped from the list and
   the status line says so. An empty list shows a single disabled
-  "No recent projects yet" entry rather than an empty popup.
+  "No recent projects yet" entry rather than an empty popup. After a separator
+  the same menu carries **Close** (`Command_CloseProject`), which is enabled
+  only while a project is open: it closes the project and returns the window to
+  its start state — no target, no window tree, no traces, no notices, no selected
+  element, no tree filter and no trace search — while the title and the session
+  card go back to "no project". A capture or an aim in flight is cancelled first,
+  and the project's working copy (`project\` + `draft\` in the workspace) is
+  removed, because the next open unpacks it again.
 - **Save** (`Command_Save`) — the left half saves **silently**: no dialog, straight
   into the file of the open project that was already saved before, with the result
   reported in the status line only. A project that has never been saved has no

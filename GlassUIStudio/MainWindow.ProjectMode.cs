@@ -327,6 +327,13 @@ public sealed partial class MainWindow
         _snapshotLoadGeneration++;
         HideTraceViewBuildPanel();
         ClearTraceSession();
+        // Счётчик потерянных записей принадлежит прошлой сессии: пока запись не
+        // идёт, он сбрасывается вместе со списками.
+        if (!_customCapturing)
+        {
+            _customOverflow = false;
+            _customLostRecords = 0;
+        }
         UpdateTraceUiState();
         UpdateCustomStatus();
         var node = DefaultSelectedNode();
@@ -484,8 +491,17 @@ public sealed partial class MainWindow
         return root;
     }
 
+    // Закрытие проекта — возврат к состоянию старта: ни цели, ни дерева, ни
+    // трасс, ни уведомлений, ни выбранного элемента. Файл проекта остаётся на
+    // диске, рабочая копия в workspace больше не нужна и удаляется.
     public void CloseProject()
     {
+        // Захват и запись принадлежат прежнему состоянию: закрытый проект не
+        // оставляет ни прицела, ни идущей записи.
+        if (_probeState != ProbeService.ProbeState.Idle)
+            _probe.CancelProbe();
+        if (_customCapturing)
+            _ = CustomDeactivateAsync("Trace_StopManual");
         _probe.ClearTargetFilter();
         _projectFilePath = null;
         _projectManifest = null;
@@ -498,14 +514,51 @@ public sealed partial class MainWindow
         _draftViewExe = "";
         _draftViewArch = "";
         _draftViewPid = 0;
-        HideNotice(MinimizedNoticeKey);
-        HideNotice(TargetMissingNoticeKey);
         _minimizedNoticeDismissed = false;
+        // Окно — как после запуска студии: уведомления сняты, списки трасс
+        // пусты, дерево и выбранный элемент убраны, поиск закрыт, фильтр снят.
+        ClearAllNotices();
+        ClearTraceSession();
+        ClearCapturedTarget();
+        ClearElementCard();
+        SetTraceSearchBarVisible(false);
+        if (TreeFilterBox is not null)
+            TreeFilterBox.Text = "";
+        _selectedOffline = false;
+        UpdateTraceUiState();
+        UpdateTraceViewToggles();
+        // Рабочая копия проекта (baseline и черновик) — не нужна до следующего
+        // открытия, при котором проект распакуется заново.
+        var ws = _workspace;
+        if (ws is not null)
+        {
+            ProjectWorkspace.TryDeleteTree(ws.ProjectDir);
+            ProjectWorkspace.TryDeleteTree(ws.DraftDir);
+            // Каталоги остаются на месте, пустыми: их наличие — часть раскладки
+            // рабочей копии экземпляра.
+            try
+            {
+                Directory.CreateDirectory(ws.ProjectDir);
+                Directory.CreateDirectory(ws.DraftDir);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                StudioLog.Warn("project workspace dirs unavailable after close: " + ex.Message);
+            }
+        }
         RefreshProjectTitle();
         WriteProjectSessionInfo();
         // Badges/dots belonged to the project index; recompute against
         // nothing so the live tree (if any) shows a clean state.
         QueueDraftMarksRefresh();
+        StatusText.Text = ReadyStatusText();
+        // Снятие прицела отвечает своей строкой состояния асинхронно: строку
+        // старта возвращаем уже после неё.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_projectFilePath is null && _probeState == ProbeService.ProbeState.Idle)
+                StatusText.Text = ReadyStatusText();
+        });
         StudioLog.Info("project closed.");
     }
 

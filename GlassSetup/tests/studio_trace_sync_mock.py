@@ -37,6 +37,7 @@ CALL_DETAILS = read("GlassUIStudio/MainWindow.CallDetails.cs")
 PROBE = read("GlassUIStudio/MainWindow.Probe.cs")
 MAIN_XAML_CS = read("GlassUIStudio/MainWindow.xaml.cs")
 XAML = read("GlassUIStudio/MainWindow.xaml")
+TRACE_CUSTOM = read("GlassUIStudio/MainWindow.TraceCustom.cs")
 
 checks = 0
 
@@ -286,5 +287,26 @@ check('x:Name="TraceEmptyText"' in XAML and XAML.count('x:Name="TraceEmptyText"'
 check("stored trace skipped for node id={node?.MapId}" in DRAFT_LOAD and
       "analysis={_traceAnalysisRunning} capturing={_customCapturing}" in DRAFT_LOAD,
       "a skipped stored-trace load must name the flag holding the view")
+
+# A finished rebuild must present itself: the flat rows refresh the view state
+# (visible area, empty hint, call card) and the tab strip drops a selection that
+# no longer exists. A stored trace used to load behind the state the previous
+# session left behind and became visible only after switching list -> tree.
+REBUILD_TAIL = TRACE_CUSTOM.rsplit("_flatBuiltVersion = _traceVersion;", 1)[1].split("\n    }", 1)[0]
+check("EnsureFlatListBound();" in REBUILD_TAIL and "UpdateTraceUiState();" in REBUILD_TAIL,
+      "a finished flat rebuild must bind the tabs and refresh the visible view state")
+check(REBUILD_TAIL.index("EnsureFlatListBound();") < REBUILD_TAIL.index("UpdateTraceUiState();"),
+      "the tabs are bound before the view state is computed")
+BIND_FLAT = TRACE_CUSTOM.split("private void BindFlatTabs()", 1)[1].split("\n    }", 1)[0]
+check("!_flatThreads.Contains(selected)" in BIND_FLAT,
+      "a flat tab selected from a removed thread must count as no selection")
+check("TraceFlatTabView.SelectedItem = _flatThreads[0];" in BIND_FLAT,
+      "the flat tab strip must select the first thread that exists")
+CLEAR_FLAT = TRACE_CUSTOM.split("private void ClearFlatThreads()", 1)[1].split("\n    }", 1)[0]
+check("TraceFlatTabView.SelectedItem = null;" in CLEAR_FLAT,
+      "clearing the flat threads must drop the tab selection that pointed at them")
+RESET_LISTS = PROJECT_MODE.split("private void ResetTraceListsForProject()", 1)[1].split("\n    }", 1)[0]
+check("_customLostRecords = 0;" in RESET_LISTS and "if (!_customCapturing)" in RESET_LISTS,
+      "a project open resets the lost-record count of the ended session, but never mid-recording")
 
 print(f"studio_trace_sync_mock: {checks} checks passed")

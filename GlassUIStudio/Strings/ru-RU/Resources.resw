@@ -172,6 +172,7 @@
   <data name="Command_Open" xml:space="preserve"><value>Открыть</value></data>
   <data name="Command_Save" xml:space="preserve"><value>Сохранить</value></data>
   <data name="Command_OpenRecent" xml:space="preserve"><value>Последние проекты (10)</value></data>
+  <data name="Command_CloseProject" xml:space="preserve"><value>Закрыть</value></data>
   <data name="Command_SaveMenu" xml:space="preserve"><value>Другие способы сохранения</value></data>
   <data name="Command_SaveAs" xml:space="preserve"><value>Сохранить как…</value></data>
   <data name="Project_RecentEmpty" xml:space="preserve"><value>Недавних проектов пока нет</value></data>

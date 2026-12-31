@@ -253,4 +253,38 @@ for language in ("en-US", "ru-RU"):
 check("split" in DOCS.lower(), "the ribbon split sections must be documented")
 check("RecentProjects" in DOCS, "the docs must name where the recent list lives")
 
+# --- 4. Close project ------------------------------------------------------
+# «Закрыть» lives in the Open menu after a separator, is enabled only while a
+# project is open, and returns the window to its start state.
+check(RECENT_CS.count("AddCloseProjectItem();") == 2,
+      "the close item must be appended for an empty and a filled recent list")
+ADD_CLOSE = RECENT_CS.split("private void AddCloseProjectItem()", 1)[1].split("\n    }", 1)[0]
+check("MenuFlyoutSeparator" in ADD_CLOSE, "the close item must follow a separator")
+check(ADD_CLOSE.index("MenuFlyoutSeparator") < ADD_CLOSE.index("MenuFlyoutItem"),
+      "the separator comes before the close item")
+check("IsEnabled = _projectFilePath is not null," in ADD_CLOSE,
+      "close is enabled only while a project is open")
+check("CloseProject();" in RECENT_CS, "the item must close the project")
+check('Text = T("Command_CloseProject")' in ADD_CLOSE, "the item must use the close label")
+
+CLOSE_BODY = PROJECT_MODE.split("public void CloseProject()", 1)[1]
+for reset in ("ClearAllNotices();", "ClearTraceSession();", "ClearCapturedTarget();",
+              "ClearElementCard();", "SetTraceSearchBarVisible(false);",
+              'TreeFilterBox.Text = "";', "UpdateTraceUiState();", "UpdateTraceViewToggles();"):
+    check(reset in CLOSE_BODY, f"closing a project must reset {reset}")
+check(CLOSE_BODY.index("_projectFilePath = null;") < CLOSE_BODY.index("RefreshProjectTitle();"),
+      "the title goes back to no-project only after the path is dropped")
+check("_probe.CancelProbe();" in CLOSE_BODY and 'CustomDeactivateAsync("Trace_StopManual")' in CLOSE_BODY,
+      "a capture or an aim in flight is cancelled by the close")
+check("StatusText.Text = ReadyStatusText();" in CLOSE_BODY,
+      "the footer returns to the ready line")
+check("ProjectWorkspace.TryDeleteTree(ws.ProjectDir);" in CLOSE_BODY and
+      "ProjectWorkspace.TryDeleteTree(ws.DraftDir);" in CLOSE_BODY,
+      "the working copy of the closed project is removed")
+for language in ("en-US", "ru-RU"):
+    resw = read(f"GlassUIStudio/Strings/{language}/Resources.resw")
+    check('name="Command_CloseProject"' in resw, f"{language} is missing Command_CloseProject")
+check("Close" in DOCS and "Command_CloseProject" in DOCS,
+      "the close item must be documented")
+
 print(f"studio_project_files_mock: {checks} checks passed")

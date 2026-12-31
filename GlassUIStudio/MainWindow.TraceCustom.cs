@@ -429,7 +429,11 @@ public sealed partial class MainWindow
         var bound = ReferenceEquals(TraceFlatTabView.TabItemsSource, _flatThreads);
         if (!bound)
             TraceFlatTabView.TabItemsSource = _flatThreads;
-        if (_flatThreads.Count > 0 && TraceFlatTabView.SelectedItem is null)
+        // Выбор переживает перестройку только если он указывает на вкладку из
+        // нового набора: после очистки в SelectedItem мог остаться закрытый
+        // поток, и тогда ни одна вкладка не выбрана — контента не видно.
+        var selected = TraceFlatTabView.SelectedItem as TraceFlatThread;
+        if (_flatThreads.Count > 0 && (selected is null || !_flatThreads.Contains(selected)))
             TraceFlatTabView.SelectedItem = _flatThreads[0];
     }
 
@@ -659,6 +663,10 @@ public sealed partial class MainWindow
 
     private void ClearFlatThreads()
     {
+        // Выбор вкладки указывает на удалённый поток: без сброса TabView держал
+        // бы ссылку на него и после новой привязки не показал бы ничего.
+        if (TraceFlatTabView is not null)
+            TraceFlatTabView.SelectedItem = null;
         _flatThreads.Clear();
         _flatThreadById.Clear();
         _flatViews.Clear();
@@ -715,6 +723,13 @@ public sealed partial class MainWindow
                 await Task.Yield();
         }
         _flatBuiltVersion = _traceVersion;
+        // Строки построены — состояние вида пересчитывается здесь же. Видимость
+        // области, пустая подсказка и карточка вызова зависят от их наличия, а
+        // до этой строки плоский вид оставался в том виде, в каком его оставила
+        // очистка: загруженная сохранённая трасса была в данных, но не на экране
+        // (лечилось только переключением вида, которое пересчитывает состояние).
+        EnsureFlatListBound();
+        UpdateTraceUiState();
     }
 
     private void ScrollFlatListToTail()
