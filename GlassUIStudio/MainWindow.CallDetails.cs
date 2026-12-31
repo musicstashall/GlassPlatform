@@ -22,6 +22,11 @@ public sealed partial class MainWindow : Window
 {
 
     private List<CallParamRow> _callParamRoots = [];
+    // Выбранный вызов и карта объектов: переключатель Before в шапке карточки
+    // перестраивает строки из той же записи, не перечитывая трассу.
+    private TraceRawEntry? _callParamEntry;
+    private IReadOnlyDictionary<uint, TraceLogRowViewModel>? _callParamObjectMap;
+    private bool _callParamShowBefore;
 
     // Развёрнутая проекция карточки: плоский список видимых строк с
     // пересчётом полос по видимому порядку (как в дереве трассы).
@@ -48,6 +53,20 @@ public sealed partial class MainWindow : Window
 
     private bool _callParamToggleAnimating;
     private CancellationTokenSource? _callParamAnimCts;
+
+    // Режим столбца значений: до вызова оригинала вместо значений после вызова.
+    // Строки строятся заново из сохранённой записи; трасса и объектная карта не
+    // пересобираются, а состояние режима переживает выбор другой строки.
+    private void CallParamBeforeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _callParamShowBefore = CallParamBeforeToggle.IsChecked == true;
+        // Подпись столбца не меняется: режим показывает сама кнопка, а длинная
+        // подпись в узкой шапке переносилась на вторую строку.
+        if (_callParamEntry is not { } entry)
+            return;
+        _callParamRoots = BuildCallParamRows(entry, _callParamObjectMap, _callParamShowBefore);
+        RefreshCallParamsList();
+    }
 
     private async void CallParamExpand_Click(object sender, RoutedEventArgs e)
     {
@@ -336,11 +355,15 @@ public sealed partial class MainWindow : Window
             var map = row.Owner is { } owner
                 ? BuildTraceObjectMap(owner, owner.Rows.IndexOf(row))
                 : null;
-            _callParamRoots = BuildCallParamRows(row.Raw, map);
+            _callParamEntry = row.Raw;
+            _callParamObjectMap = map;
+            _callParamRoots = BuildCallParamRows(row.Raw, map, _callParamShowBefore);
             RefreshCallParamsList();
         }
         else
         {
+            _callParamEntry = null;
+            _callParamObjectMap = null;
             _callParamRoots = [];
             CallParamsList.ItemsSource = Array.Empty<CallParamRow>();
         }
@@ -702,6 +725,7 @@ public sealed partial class MainWindow : Window
                (!string.IsNullOrEmpty(entry.Text) && entry.Text.Contains(query, comparison)) ||
                (!string.IsNullOrEmpty(row.ApiText) && row.ApiText.Contains(query, comparison)) ||
                (!string.IsNullOrEmpty(row.Module) && row.Module.Contains(query, comparison)) ||
+               // Подпись «было» в поиск не входит: это не значение аргумента.
                BuildCallParamRows(entry).Any(param =>
                    param.Name.Contains(query, comparison) ||
                    param.Value.Contains(query, comparison));
@@ -1220,6 +1244,9 @@ public sealed partial class MainWindow : Window
             return $"{name} (0x{unchecked((uint)entry.Part):X})";
 
         var parts = new List<string>();
+        // Текстовые theme-API кладут текст в строку раньше общего хвоста:
+        // иначе он добавился бы вторым, уже после part/state.
+        var textAddedAbove = false;
         switch (name)
         {
             case "BeginPaint" or "EndPaint" or "GetDC" or "GetDCEx" or
@@ -1236,8 +1263,6 @@ public sealed partial class MainWindow : Window
                     parts.Add(FormatTraceHandle(entry.Hdc));
                 break;
             case "CreateCompatibleDC" or "DeleteDC" or
-                 "DrawThemeBackground" or "DrawThemeBackgroundEx" or
-                 "DrawThemeText" or "DrawThemeTextEx" or
                  "DrawTextW" or "DrawTextA" or "DrawTextExW" or "DrawTextExA" or
                  "ExtTextOutW" or "ExtTextOutA" or "TextOutW" or "TextOutA" or
                  "TabbedTextOutW" or "TabbedTextOutA" or
@@ -1255,15 +1280,51 @@ public sealed partial class MainWindow : Window
                  "MoveToEx" or "SetTextAlign" or "GetDeviceCaps" or
                  "BeginBufferedPaint":
                 // CreateCompatibleDC stores the returned memory DC here (the
-                // source-DC argument is not recorded); the theme text/background
-                // APIs store their second argument, the HDC, after the theme
-                // handle, which the ring entry does not carry.
+                // source-DC argument is not recorded).
                 if (entry.Hdc != 0)
                     parts.Add(FormatTraceHandle(entry.Hdc));
                 break;
+            case "GetThemeColor":
+                // Аргументы позиционные и показываются всегда, включая 0:
+                // hTheme (класс — в развороте карточки), iPartId, iStateId,
+                // iPropId (слот arg0, формат v6) и pColor — цвет после вызова,
+                // а если вызов его не записал, то значение «до».
+                if (entry.ObjectHandle != 0)
+                    parts.Add(FormatTraceHandle(unchecked((long)entry.ObjectHandle)));
+                parts.Add(entry.Part.ToString(CultureInfo.InvariantCulture));
+                parts.Add(entry.State.ToString(CultureInfo.InvariantCulture));
+                if (entry.HasArg0)
+                    parts.Add(entry.Arg0.ToString(CultureInfo.InvariantCulture));
+                if (entry.Color != 0 || entry.HasPre0)
+                    parts.Add($"0x{(entry.Color != 0 ? entry.Color : unchecked((uint)entry.Pre0)):X}");
+                break;
+            case "DrawThemeBackground" or "DrawThemeBackgroundEx":
+                // Тема: часть/состояние позиционные и показываются всегда, включая
+                // 0 (свойство уровня класса), в порядке сигнатуры — после хэндла
+                // темы и hdc, до ректы.
+                if (entry.ObjectHandle != 0)
+                    parts.Add(FormatTraceHandle(unchecked((long)entry.ObjectHandle)));
+                if (entry.Hdc != 0)
+                    parts.Add(FormatTraceHandle(entry.Hdc));
+                parts.Add(entry.Part.ToString(CultureInfo.InvariantCulture));
+                parts.Add(entry.State.ToString(CultureInfo.InvariantCulture));
+                break;
+            case "DrawThemeText" or "DrawThemeTextEx":
+                if (entry.ObjectHandle != 0)
+                    parts.Add(FormatTraceHandle(unchecked((long)entry.ObjectHandle)));
+                if (entry.Hdc != 0)
+                    parts.Add(FormatTraceHandle(entry.Hdc));
+                if (!string.IsNullOrEmpty(entry.Text))
+                {
+                    parts.Add($"\"{EscapeTraceText(entry.Text)}\"");
+                    textAddedAbove = true;
+                }
+                parts.Add(entry.Part.ToString(CultureInfo.InvariantCulture));
+                parts.Add(entry.State.ToString(CultureInfo.InvariantCulture));
+                break;
             case "CreateRectRgn" or "OffsetRgn" or "CreateSolidBrush" or
                  "GetSysColor" or "GetSysColorBrush" or "GetStockObject" or
-                 "GetThemeColor" or "GdiFlush" or "GetObjectW" or
+                 "GdiFlush" or "GetObjectW" or
                  "EndBufferedPaint" or "BufferedPaintClear" or
                  "BufferedPaintSetAlpha" or "SetSystemVisualStyle":
                 break;
@@ -1272,7 +1333,7 @@ public sealed partial class MainWindow : Window
                     parts.Add(FormatTraceHandle(entry.Hwnd));
                 break;
         }
-        if (!string.IsNullOrEmpty(entry.Text))
+        if (!textAddedAbove && !string.IsNullOrEmpty(entry.Text))
             parts.Add($"\"{EscapeTraceText(entry.Text)}\"");
         // Список показывает переменные вызова: указатель на RECT вместо
         // развёрнутых координат (значения — в развороте карточки); у FillRect
@@ -1289,25 +1350,29 @@ public sealed partial class MainWindow : Window
         }
         if (name is "BitBlt" or "PatBlt" or "StretchBlt")
         {
-            // rop продюсеры пишут в Part; показываем имя, как API Monitor.
-            parts.Add(RopName((uint)entry.Part) ?? entry.Part.ToString(CultureInfo.InvariantCulture));
+            // rop продюсеры пишут в Part: в списке — само значение (имя ROP
+            // живёт на развороте строки rop в карточке).
+            parts.Add($"0x{unchecked((uint)entry.Part):X}");
         }
         else if (name == "FillRect" && entry.ObjectHandle != 0)
             parts.Add(FormatTraceHandle(unchecked((long)entry.ObjectHandle)));
-        else if (entry.Color != 0 || name is "SetBkColor" or "SetTextColor" or "SetDCBrushColor")
+        else if ((entry.Color != 0 || name is "SetBkColor" or "SetTextColor" or "SetDCBrushColor") &&
+                 name != "GetThemeColor")
             // COLORREF — в hex-представлении, как принято.
             parts.Add($"0x{entry.Color:X}");
-        if ((entry.Part != 0 || entry.State != 0) && name is not ("BitBlt" or "PatBlt" or "StretchBlt" or "BeginPaint"))
+        // GetThemeColor/BeginPaint кладут в Part/State свои позиционные
+        // аргументы и уже добавили их выше: второй раз они не выводятся.
+        // Theme-API кладут part/state в строку выше (позиционно, даже при 0), и
+        // BeginPaint пакует в State свои флаги — второй раз они не выводятся.
+        if ((entry.Part != 0 || entry.State != 0) &&
+            name is not ("BitBlt" or "PatBlt" or "StretchBlt" or "BeginPaint" or "GetThemeColor" or
+                         "DrawThemeBackground" or "DrawThemeBackgroundEx" or
+                         "DrawThemeText" or "DrawThemeTextEx"))
         {
-            // Индексы с именованными значениями показываем именем, как API Monitor.
-            var partText = name switch
-            {
-                "GetSysColor" or "GetSysColorBrush" => ColorIndexName(entry.Part) ?? entry.Part.ToString(CultureInfo.InvariantCulture),
-                "GetStockObject" => StockObjectName(entry.Part) ?? entry.Part.ToString(CultureInfo.InvariantCulture),
-                "SetBkMode" => BkModeName(entry.Part) ?? entry.Part.ToString(CultureInfo.InvariantCulture),
-                _ => entry.Part.ToString(CultureInfo.InvariantCulture),
-            };
-            parts.Add(partText);
+            // Список трассы несёт только числа: имена констант (COLOR_*,
+            // OBJ_*, TRANSPARENT, ...) показываются разворотом строки в
+            // карточке, а не подменяют значение здесь.
+            parts.Add(entry.Part.ToString(CultureInfo.InvariantCulture));
             parts.Add(entry.State.ToString(CultureInfo.InvariantCulture));
         }
         return parts.Count == 0 ? name : $"{name} ({string.Join(", ", parts)})";
@@ -1316,6 +1381,192 @@ public sealed partial class MainWindow : Window
     // Двойной клик по вызову — та же таблица параметров, что в карточке
     // «Параметры API», в диалоге «Выбранный вызов» (патч-конструктор
     // открывается из верхнего списка трассы, а не из снимка трассы).
+
+    // ── Имена констант для кода возврата ────────────────────────────────────
+    // Win32 возвращает не «число», а перечисление: BOOL, HRESULT, тип региона,
+    // OBJ_*, TA_*, DCB_*. В списке трассы и в таблице значение остаётся числом;
+    // имя приходит строкой разворота вместе с видом константы («HRESULT
+    // E_PROP_ID_UNSUPPORTED»). Неизвестное значение разворота не получает —
+    // догадок карточка не делает.
+    private static (string Kind, string Name)? ReturnConstant(string apiName, long value) => apiName switch
+    {
+        // uxtheme, DWM и buffered paint возвращают HRESULT.
+        "DrawThemeBackground" or "DrawThemeBackgroundEx" or
+        "DrawThemeText" or "DrawThemeTextEx" or "GetThemeColor" or
+        "SetSystemVisualStyle" or "GdiDrawStream" or "PaintBackground" or
+        "EndBufferedPaint" or "BufferedPaintClear" or "BufferedPaintSetAlpha" or
+        "DwmExtendFrameIntoClientArea" or "DwmEnableBlurBehindWindow" or
+        "DwmSetWindowAttribute" => NamedConstant("HRESULT", HResultName(value)),
+        // Отсечение/смещение региона: 0 ERROR, 1 NULLREGION, 2 SIMPLEREGION,
+        // 3 COMPLEXREGION.
+        "SelectClipRgn" or "ExtSelectClipRgn" or "IntersectClipRect" or
+        "ExcludeClipRect" or "OffsetRgn" or "CreateRectRgn" =>
+            NamedConstant("region type", RegionTypeName(value)),
+        // GetClipRgn отвечает не типом региона, а фактом выбора клипа.
+        "GetClipRgn" => NamedConstant("clip", value switch
+        {
+            1 => "clip region selected",
+            0 => "no clip region",
+            -1 => "ERROR",
+            _ => null
+        }),
+        "GetObjectType" => NamedConstant("object type", ObjectTypeName(value)),
+        "SetBkMode" => NamedConstant("mode", BkModeName(unchecked((int)value))),
+        "GetLayout" => NamedConstant("layout", unchecked((uint)value) switch
+        {
+            0 => "LTR",
+            1 => "RTL",
+            0xFFFFFFFFu => "GDI_ERROR",
+            _ => null
+        }),
+        "SetTextAlign" => NamedConstant("text align", TextAlignName(value)),
+        "GetBoundsRect" or "SetBoundsRect" =>
+            NamedConstant("bounds flags", BoundsFlagsName(value)),
+        "SelectObject" => NamedConstant("handle",
+            unchecked((uint)value) == 0xFFFFFFFFu ? "HGDI_ERROR" : null),
+        "ReleaseDC" => NamedConstant("result",
+            value switch { 1 => "released", 0 => "not released", _ => null }),
+        "GetRandomRgn" => NamedConstant("result",
+            value switch { 1 => "TRUE", -1 => "ERROR", _ => null }),
+        "SetBkColor" or "SetTextColor" or "SetDCBrushColor" => NamedConstant("color",
+            unchecked((uint)value) == 0xFFFFFFFFu ? "CLR_INVALID" : null),
+        // GetObjectW отвечает числом байт, а 0 у него — отказ.
+        "GetObjectW" => NamedConstant("result", value == 0 ? "ERROR" : null),
+        // BOOL-API: FALSE/TRUE, а нестандартное непустое значение тоже TRUE.
+        "EndPaint" or "DeleteDC" or "ExtTextOutW" or "ExtTextOutA" or
+        "TextOutW" or "TextOutA" or "FillRect" or "Rectangle" or "PatBlt" or
+        "BitBlt" or "StretchBlt" or "AlphaBlend" or "TransparentBlt" or
+        "DrawFrameControl" or "DrawEdge" or "DrawIconEx" or "GradientFill" or
+        "DrawTextWithGlow" or "SetWindowCompositionAttribute" or "AnimateWindow" or
+        "DeleteObject" or "GetTextMetricsW" or "MoveToEx" or "GdiFlush" =>
+            NamedConstant("BOOL", BoolsName(value)),
+        _ => null
+    };
+
+    // Вид константы без имени не нужен: разворот показывается только тогда,
+    // когда у значения действительно есть известное имя.
+    private static (string Kind, string Name)? NamedConstant(string kind, string? name) =>
+        name is null ? null : (kind, name);
+
+    // ── Строки разворота и цветовая схема значений ───────────────────────────
+    // Роль строки решает её цвет (ParamPalette): число — обычный текст, текст
+    // значения — оранжевый, имя константы — бардовый. Строки собираются
+    // помощниками ниже, поэтому цвет не может разойтись между карточками.
+    private static CallParamRow ConstantRow(string name, string value) =>
+        new() { Name = name, Value = value, ValueRole = ParamValueRole.Constant };
+
+    // Имя константы, если оно известно; неизвестное значение остаётся числом
+    // обычного цвета — догадок карточка не делает.
+    private static CallParamRow NamedRow(string name, string? constant, long number) =>
+        constant is null
+            ? new() { Name = name, Value = number.ToString(CultureInfo.InvariantCulture) }
+            : new() { Name = name, Value = constant, ValueRole = ParamValueRole.Constant };
+
+    // Текстовое значение: строка в кавычках, лицо шрифта, класс темы.
+    private static CallParamRow TextRow(string name, string value) =>
+        new() { Name = name, Value = value, ValueRole = ParamValueRole.Text };
+
+    // Имя константы строкой разворота уже собранной строки.
+    private static void AddConstant(CallParamRow row, string kind, string? name)
+    {
+        if (!string.IsNullOrEmpty(name))
+            row.Children.Add(ConstantRow(kind, name!));
+    }
+
+    // HRESULT-коды, которые зонд видит у своих API.
+    private static string? HResultName(long value) => unchecked((int)value) switch
+    {
+        0 => "S_OK",
+        1 => "S_FALSE",
+        unchecked((int)0x80004001) => "E_NOTIMPL",
+        unchecked((int)0x80004005) => "E_FAIL",
+        unchecked((int)0x80070005) => "E_ACCESSDENIED",
+        unchecked((int)0x80070006) => "E_HANDLE",
+        unchecked((int)0x80070057) => "E_INVALIDARG",
+        unchecked((int)0x8007000E) => "E_OUTOFMEMORY",
+        unchecked((int)0x80070490) => "E_PROP_ID_UNSUPPORTED",
+        _ => null
+    };
+
+    private static string? RegionTypeName(long value) => value switch
+    {
+        0 => "ERROR",
+        1 => "NULLREGION",
+        2 => "SIMPLEREGION",
+        3 => "COMPLEXREGION",
+        _ => null
+    };
+
+    private static string? ObjectTypeName(long value) => value switch
+    {
+        1 => "OBJ_PEN",
+        2 => "OBJ_BRUSH",
+        3 => "OBJ_DC",
+        4 => "OBJ_METADC",
+        5 => "OBJ_PAL",
+        6 => "OBJ_FONT",
+        7 => "OBJ_BITMAP",
+        8 => "OBJ_REGION",
+        9 => "OBJ_METAFILE",
+        10 => "OBJ_MEMDC",
+        11 => "OBJ_EXTPEN",
+        12 => "OBJ_ENHMETADC",
+        13 => "OBJ_ENHMETAFILE",
+        14 => "OBJ_COLORSPACE",
+        _ => null
+    };
+
+    // BOOL не обещает ровно 1: -1 или любое другое непустое значение — TRUE.
+    // Само число остаётся в таблице, имя — на развороте, поэтому числу в имени
+    // места нет.
+    private static string? BoolsName(long value) => value == 0 ? "FALSE" : "TRUE";
+
+    // Предыдущее выравнивание текста: TA_* — битовое поле, поэтому имя
+    // собирается из групп (горизонталь, вертикаль, UPDATECP, RTLREADING).
+    private static string? TextAlignName(long value)
+    {
+        var bits = unchecked((uint)value);
+        if (bits == 0xFFFFFFFFu)
+            return "GDI_ERROR";
+        var flags = new List<string>();
+        switch (bits & 0x6u)
+        {
+            case 0: flags.Add("TA_LEFT"); break;
+            case 2: flags.Add("TA_RIGHT"); break;
+            case 6: flags.Add("TA_CENTER"); break;
+            default: return null;
+        }
+        switch (bits & 0x18u)
+        {
+            case 0: flags.Add("TA_TOP"); break;
+            case 8: flags.Add("TA_BOTTOM"); break;
+            case 0x18: flags.Add("TA_BASELINE"); break;
+            default: return null;
+        }
+        if ((bits & 0x1u) != 0)
+            flags.Add("TA_UPDATECP");
+        if ((bits & 0x100u) != 0)
+            flags.Add("TA_RTLREADING");
+        if ((bits & ~0x1FFu) != 0)
+            return null;
+        return string.Join(" | ", flags);
+    }
+
+    // Состояние накопленного прямоугольника DCB_*; 0 — вызов не удался.
+    private static string? BoundsFlagsName(long value)
+    {
+        var bits = unchecked((uint)value);
+        if (bits == 0)
+            return "ERROR";
+        var flags = new List<string>();
+        if ((bits & 0x1u) != 0) flags.Add("DCB_RESET");
+        if ((bits & 0x2u) != 0) flags.Add("DCB_ACCUMULATE");
+        if ((bits & 0x4u) != 0) flags.Add("DCB_ENABLE");
+        if ((bits & 0x8u) != 0) flags.Add("DCB_DISABLE");
+        if ((bits & ~0xFu) != 0)
+            flags.Add($"0x{bits & ~0xFu:X}");
+        return string.Join(" | ", flags);
+    }
 
     private static string? ColorIndexName(int index) => index switch
     {
@@ -1404,21 +1655,21 @@ public sealed partial class MainWindow : Window
 
     private static string? StockObjectTypeName(int index) => index switch
     {
-        0 or 1 or 2 or 3 or 4 or 5 or 18 => "OBJ_BRUSH (2)",
-        6 or 7 or 8 or 19 => "OBJ_PEN (1)",
-        10 or 11 or 12 or 13 or 14 or 16 or 17 => "OBJ_FONT (6)",
-        15 => "OBJ_PAL (5)",
+        0 or 1 or 2 or 3 or 4 or 5 or 18 => "OBJ_BRUSH",
+        6 or 7 or 8 or 19 => "OBJ_PEN",
+        10 or 11 or 12 or 13 or 14 or 16 or 17 => "OBJ_FONT",
+        15 => "OBJ_PAL",
         _ => null
     };
 
     private static string? ObjectTypeNameForCreation(string apiName, TraceRawEntry entry) => apiName switch
     {
-        "CreateSolidBrush" or "GetSysColorBrush" => "OBJ_BRUSH (2)",
-        "CreateCompatibleBitmap" => "OBJ_BITMAP (7)",
-        "CreateRectRgn" or "CreateRectRgnIndirect" => "OBJ_REGION (8)",
-        "CreateCompatibleDC" => "OBJ_MEMDC (11)",
-        "CreatePen" => "OBJ_PEN (1)",
-        "CreateFontW" => "OBJ_FONT (6)",
+        "CreateSolidBrush" or "GetSysColorBrush" => "OBJ_BRUSH",
+        "CreateCompatibleBitmap" => "OBJ_BITMAP",
+        "CreateRectRgn" or "CreateRectRgnIndirect" => "OBJ_REGION",
+        "CreateCompatibleDC" => "OBJ_MEMDC",
+        "CreatePen" => "OBJ_PEN",
+        "CreateFontW" => "OBJ_FONT",
         "GetStockObject" => StockObjectTypeName(entry.Part),
         _ => null
     };
@@ -1454,8 +1705,12 @@ public sealed partial class MainWindow : Window
         return map;
     }
 
+    // Строки карточки «Параметры API». showBefore переключает столбец значений
+    // на аргументы до вызова оригинала: подписи таблицы (Parameter/Value,
+    // имена параметров, was/now) намеренно английские — как имена параметров
+    // API, поэтому смена языка студии их не переводит (см. MainWindow.Probe.cs).
     private static List<CallParamRow> BuildCallParamRows(TraceRawEntry entry,
-        IReadOnlyDictionary<uint, TraceLogRowViewModel>? objectMap = null)
+        IReadOnlyDictionary<uint, TraceLogRowViewModel>? objectMap = null, bool showBefore = false)
     {
         var rows = new List<CallParamRow>();
         var name = entry.Api;
@@ -1468,12 +1723,50 @@ public sealed partial class MainWindow : Window
             if (value != 0)
                 rows.Add(new() { Name = paramName, Value = value.ToString(CultureInfo.InvariantCulture) });
         }
+        void DecAll(string paramName, long value)
+        {
+            // Позиционный аргумент: 0 — допустимое значение (например часть 0
+            // у свойства уровня класса), поэтому строка не скрывается.
+            rows.Add(new() { Name = paramName, Value = value.ToString(CultureInfo.InvariantCulture) });
+        }
+        // Приписка ко значению (формат трассы v6): «было» в обычном режиме и
+        // «стало» в режиме до вызова. Показывается только при отличии, иначе
+        // строка дублировала бы сама себя.
+        static string Hint(string label, string value, string other) =>
+            value == other ? "" : $"{label} {value}";
+        // Пара LONG, упакованная продюсером в слот «до вызова»: (left, top) и
+        // (right, bottom) для RECT.
+        string PairText(ulong packed) =>
+            $"({TraceRawEntry.UnpackPair(packed).First}, {TraceRawEntry.UnpackPair(packed).Second})";
+        // Прямоугольник до вызова: пара слотов -> "(left, top), (right, bottom)".
+        string RectBeforeText(ulong pre0, ulong pre1) => $"{PairText(pre0)}, {PairText(pre1)}";
+        string RectAfterText() => $"({entry.Left}, {entry.Top}), ({entry.Right}, {entry.Bottom})";
+        // BOOL-параметр: в таблице 1/0, имя TRUE/FALSE — строкой разворота.
+        void BoolRow(string paramName, bool value)
+        {
+            var row = new CallParamRow
+            {
+                Name = paramName,
+                Value = value ? "1" : "0"
+            };
+            row.Children.Add(ConstantRow("BOOL", value ? "TRUE" : "FALSE"));
+            rows.Add(row);
+        }
+        // Образец цвета — тоже на развороте, прямоугольником с заливкой:
+        // числовое значение строки-родителя остаётся числом.
+        static void AddColorSwatch(CallParamRow row, uint color)
+        {
+            row.Children.Add(new() { Name = "color", Value = "", ColorRef = color });
+        }
         void HexColor(string paramName, long value, bool force = false)
         {
             // force — COLORREF-аргумент API всегда показывается, включая
             // чёрный 0 (без force строка цвета пропадала целиком).
-            if (force || value != 0)
-                rows.Add(new() { Name = paramName, Value = $"0x{unchecked((uint)value):X}", ColorRef = unchecked((uint)value) });
+            if (!force && value == 0)
+                return;
+            var row = new CallParamRow { Name = paramName, Value = $"0x{unchecked((uint)value):X}" };
+            AddColorSwatch(row, unchecked((uint)value));
+            rows.Add(row);
         }
         void BlitScalars(string xName, string yName, string wName, string hName)
         {
@@ -1489,14 +1782,13 @@ public sealed partial class MainWindow : Window
         }
         void RopRow(string paramName, long rop)
         {
-            var ropName = RopName(unchecked((uint)rop));
-            rows.Add(new()
+            var row = new CallParamRow
             {
                 Name = paramName,
-                Value = ropName is null
-                    ? rop.ToString(CultureInfo.InvariantCulture)
-                    : $"{ropName} ({unchecked((uint)rop)})"
-            });
+                Value = $"0x{unchecked((uint)rop):X}"
+            };
+            AddConstant(row, "rop", RopName(unchecked((uint)rop)));
+            rows.Add(row);
         }
         uint? StockBrushColorOf(int part) => part switch
         {
@@ -1515,30 +1807,82 @@ public sealed partial class MainWindow : Window
             if (value != 0)
                 rows.Add(new() { Name = paramName, Value = FormatTraceHandle(value) });
         }
-        void Rect(string paramName)
+        // Хэндл темы: разворачивается в класс темы (Button, Explorer::TreeView).
+        // Класс снимает зонд в момент вызова через экспорт uxtheme GetThemeClass:
+        // HTHEME чужого процесса не читается, поэтому без зонда его не узнать.
+        void ThemeHandle(string paramName)
+        {
+            if (entry.ObjectHandle == 0)
+                return;
+            var row = new CallParamRow
+            {
+                Name = paramName,
+                Value = FormatTraceHandle(unchecked((long)entry.ObjectHandle))
+            };
+            // Имя класса темы — текстовое значение: оранжевым, как и прочий
+            // текст в трассе и в таблице.
+            row.Children.Add(TextRow("class",
+                string.IsNullOrEmpty(entry.ThemeClass) ? "—" : entry.ThemeClass));
+            rows.Add(row);
+        }
+        // Родитель — хэндл/указатель переменной вызывающего (или числовой
+        // кортеж для скалярных координат); разворот показывает составляющие и
+        // производные ширину/высоту.
+        CallParamRow NewRectRow(string paramName, int left, int top, int right, int bottom)
+        {
+            return new CallParamRow
+            {
+                Name = paramName,
+                Value = entry.RectPointer != 0
+                    ? FormatTraceHandle(unchecked((long)entry.RectPointer))
+                    : $"({left}, {top}, {right}, {bottom})",
+                Children =
+                {
+                    new() { Name = "left", Value = left.ToString(CultureInfo.InvariantCulture) },
+                    new() { Name = "top", Value = top.ToString(CultureInfo.InvariantCulture) },
+                    new() { Name = "right", Value = right.ToString(CultureInfo.InvariantCulture) },
+                    new() { Name = "bottom", Value = bottom.ToString(CultureInfo.InvariantCulture) },
+                    new() { Name = "width", Value = (right - left).ToString(CultureInfo.InvariantCulture) },
+                    new() { Name = "height", Value = (bottom - top).ToString(CultureInfo.InvariantCulture) },
+                }
+            };
+        }
+        CallParamRow? Rect(string paramName)
         {
             if (entry.RectPointer != 0 || entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
             {
-                // Родитель — хэндл/указатель переменной вызывающего (или
-                // числовой кортеж для скалярных координат); разворот
-                // показывает составляющие и производные ширину/высоту.
-                rows.Add(new()
-                {
-                    Name = paramName,
-                    Value = entry.RectPointer != 0
-                        ? FormatTraceHandle(unchecked((long)entry.RectPointer))
-                        : $"({entry.Left}, {entry.Top}, {entry.Right}, {entry.Bottom})",
-                    Children =
-                    {
-                        new() { Name = "left", Value = entry.Left.ToString(CultureInfo.InvariantCulture) },
-                        new() { Name = "top", Value = entry.Top.ToString(CultureInfo.InvariantCulture) },
-                        new() { Name = "right", Value = entry.Right.ToString(CultureInfo.InvariantCulture) },
-                        new() { Name = "bottom", Value = entry.Bottom.ToString(CultureInfo.InvariantCulture) },
-                        new() { Name = "width", Value = (entry.Right - entry.Left).ToString(CultureInfo.InvariantCulture) },
-                        new() { Name = "height", Value = (entry.Bottom - entry.Top).ToString(CultureInfo.InvariantCulture) },
-                    }
-                });
+                var rectRow = NewRectRow(paramName, entry.Left, entry.Top, entry.Right, entry.Bottom);
+                rows.Add(rectRow);
+                return rectRow;
             }
+            return null;
+        }
+        // Прямоугольник с обеих сторон вызова (формат v6). В обычном режиме
+        // строка показывает то, что записал вызов, с припиской «было»; в режиме
+        // до вызова — байты буфера вызывающего с припиской «стало».
+        void RectWithHistory(string paramName)
+        {
+            var hasBefore = entry.HasPre0 && entry.HasPre1;
+            var beforeText = hasBefore ? RectBeforeText(entry.Pre0, entry.Pre1) : "";
+            CallParamRow? rectRow;
+            if (showBefore && hasBefore)
+            {
+                var left = TraceRawEntry.UnpackPair(entry.Pre0).First;
+                var top = TraceRawEntry.UnpackPair(entry.Pre0).Second;
+                var right = TraceRawEntry.UnpackPair(entry.Pre1).First;
+                var bottom = TraceRawEntry.UnpackPair(entry.Pre1).Second;
+                rectRow = NewRectRow(paramName, left, top, right, bottom);
+                if (rectRow is not null)
+                    rectRow.WasText = Hint("now", RectAfterText(), beforeText);
+            }
+            else
+            {
+                rectRow = Rect(paramName);
+                if (rectRow is not null && hasBefore)
+                    rectRow.WasText = Hint("was", beforeText, RectAfterText());
+            }
+            if (rectRow is not null)
+                rows.Add(rectRow);
         }
         void ObjectTag(string paramName, bool expand = true)
         {
@@ -1578,8 +1922,8 @@ public sealed partial class MainWindow : Window
             {
                 // Кисть FillRect создана вне трассы: известен только цвет
                 // (SolidBrushColor отдаёт его лишь для BS_SOLID).
-                row.Children.Add(new() { Name = "type", Value = "OBJ_BRUSH (2)" });
-                row.Children.Add(new() { Name = "style", Value = "BS_SOLID (0)" });
+                row.Children.Add(ConstantRow("type", "OBJ_BRUSH"));
+                row.Children.Add(ConstantRow("style", "BS_SOLID"));
                 row.Children.Add(new() { Name = "color", Value = $"0x{unchecked((uint)entry.Color):X}", ColorRef = unchecked((uint)entry.Color) });
             }
             rows.Add(row);
@@ -1595,31 +1939,31 @@ public sealed partial class MainWindow : Window
             switch (createdApi)
             {
                 case "CreateSolidBrush":
-                    row.Children.Add(new() { Name = "type", Value = "OBJ_BRUSH (2)" });
-                    row.Children.Add(new() { Name = "style", Value = "BS_SOLID (0)" });
+                    row.Children.Add(ConstantRow("type", "OBJ_BRUSH"));
+                    row.Children.Add(ConstantRow("style", "BS_SOLID"));
                     row.Children.Add(new() { Name = "color", Value = $"0x{unchecked((uint)raw.Color):X}", ColorRef = unchecked((uint)raw.Color) });
                     return true;
                 case "GetSysColorBrush":
-                    row.Children.Add(new() { Name = "type", Value = "OBJ_BRUSH (2)" });
-                    row.Children.Add(new() { Name = "nIndex", Value = ColorIndexName(raw.Part) is { } colorIndex ? $"{colorIndex} ({raw.Part})" : raw.Part.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(ConstantRow("type", "OBJ_BRUSH"));
+                    row.Children.Add(NamedRow("nIndex", ColorIndexName(raw.Part), raw.Part));
                     return true;
                 case "GetStockObject":
                 {
                     var any = false;
                     if (StockObjectTypeName(raw.Part) is { } stockTypeName)
                     {
-                        row.Children.Add(new() { Name = "type", Value = stockTypeName });
+                        row.Children.Add(ConstantRow("type", stockTypeName));
                         any = true;
                     }
                     if (raw.Part is 6 or 7 or 8)
                     {
-                        row.Children.Add(new() { Name = "style", Value = raw.Part == 8 ? "PS_NULL (5)" : "PS_SOLID (0)" });
+                        row.Children.Add(ConstantRow("style", raw.Part == 8 ? "PS_NULL" : "PS_SOLID"));
                         any = true;
                     }
                     if (raw.Part == 5)
                     {
                         // NULL_BRUSH: кисть без заливки, цвета нет.
-                        row.Children.Add(new() { Name = "style", Value = "BS_NULL (1)" });
+                        row.Children.Add(ConstantRow("style", "BS_NULL"));
                         any = true;
                     }
                     if (StockBrushColorOf(raw.Part) is { } stockBrushColor)
@@ -1630,32 +1974,32 @@ public sealed partial class MainWindow : Window
                     return any;
                 }
                 case "CreatePen":
-                    row.Children.Add(new() { Name = "type", Value = "OBJ_PEN (1)" });
-                    row.Children.Add(new() { Name = "style", Value = PenStyleName(raw.Part) is { } penStyle ? $"{penStyle} ({raw.Part})" : raw.Part.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(ConstantRow("type", "OBJ_PEN"));
+                    row.Children.Add(NamedRow("style", PenStyleName(raw.Part), raw.Part));
                     row.Children.Add(new() { Name = "width", Value = raw.State.ToString(CultureInfo.InvariantCulture) });
                     row.Children.Add(new() { Name = "color", Value = $"0x{unchecked((uint)raw.Color):X}", ColorRef = unchecked((uint)raw.Color) });
                     return true;
                 case "CreateFontW":
-                    row.Children.Add(new() { Name = "type", Value = "OBJ_FONT (6)" });
+                    row.Children.Add(ConstantRow("type", "OBJ_FONT"));
                     row.Children.Add(new() { Name = "height", Value = raw.Part.ToString(CultureInfo.InvariantCulture) });
                     row.Children.Add(new() { Name = "weight", Value = raw.State.ToString(CultureInfo.InvariantCulture) });
                     if (!string.IsNullOrEmpty(raw.Text))
-                        row.Children.Add(new() { Name = "faceName", Value = EscapeTraceText(raw.Text) });
+                        row.Children.Add(TextRow("faceName", EscapeTraceText(raw.Text)));
                     return true;
                 case "CreateCompatibleBitmap":
-                    row.Children.Add(new() { Name = "type", Value = "OBJ_BITMAP (7)" });
+                    row.Children.Add(ConstantRow("type", "OBJ_BITMAP"));
                     row.Children.Add(new() { Name = "width", Value = (raw.Right - raw.Left).ToString(CultureInfo.InvariantCulture) });
                     row.Children.Add(new() { Name = "height", Value = (raw.Bottom - raw.Top).ToString(CultureInfo.InvariantCulture) });
                     return true;
                 case "CreateRectRgn":
-                    row.Children.Add(new() { Name = "type", Value = "OBJ_REGION (8)" });
+                    row.Children.Add(ConstantRow("type", "OBJ_REGION"));
                     row.Children.Add(new() { Name = "left", Value = raw.Left.ToString(CultureInfo.InvariantCulture) });
                     row.Children.Add(new() { Name = "top", Value = raw.Top.ToString(CultureInfo.InvariantCulture) });
                     row.Children.Add(new() { Name = "right", Value = raw.Right.ToString(CultureInfo.InvariantCulture) });
                     row.Children.Add(new() { Name = "bottom", Value = raw.Bottom.ToString(CultureInfo.InvariantCulture) });
                     return true;
                 case "CreateCompatibleDC":
-                    row.Children.Add(new() { Name = "type", Value = "OBJ_MEMDC (11)" });
+                    row.Children.Add(ConstantRow("type", "OBJ_MEMDC"));
                     return true;
                 default:
                     return false;
@@ -1672,19 +2016,19 @@ public sealed partial class MainWindow : Window
                 return;
             var typeName = entry.Left switch
             {
-                1 => "OBJ_BRUSH (2)",
-                2 => "OBJ_PEN (1)",
+                1 => "OBJ_BRUSH",
+                2 => "OBJ_PEN",
                 3 => "OBJ_EXTPEN",
-                4 => "OBJ_FONT (6)",
-                5 => "OBJ_BITMAP (7)",
-                6 => "OBJ_REGION (8)",
-                7 => "OBJ_MEMDC (11)",
+                4 => "OBJ_FONT",
+                5 => "OBJ_BITMAP",
+                6 => "OBJ_REGION",
+                7 => "OBJ_MEMDC",
                 8 => "OBJ_DC",
-                9 => "OBJ_PAL (5)",
-                10 => entry.Bottom != 0 ? $"OBJ ({entry.Bottom})" : "OBJ_UNKNOWN",
-                _ => $"OBJ_KIND {entry.Left}"
+                9 => "OBJ_PAL",
+                10 => "OBJ_UNKNOWN",
+                _ => "OBJ_UNKNOWN"
             };
-            row.Children.Add(new() { Name = "type", Value = typeName });
+            row.Children.Add(ConstantRow("type", typeName));
             switch (entry.Left)
             {
                 case 1:
@@ -1693,10 +2037,10 @@ public sealed partial class MainWindow : Window
                     // кистей там хэндл растрового образа — образца цвета нет,
                     // показываем тип узора (строка style) и хэндл образа;
                     // у BS_INDEXED — индекс палитры; у BS_NULL цвета нет.
-                    row.Children.Add(new() { Name = "style", Value = BrushStyleName(entry.State) is { } brushStyle ? $"{brushStyle} ({entry.State})" : entry.State.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(NamedRow("style", BrushStyleName(entry.State), entry.State));
                     if (entry.State == 2)
                     {
-                        row.Children.Add(new() { Name = "hatch", Value = HatchStyleName(entry.Top) is { } hatchName ? $"{hatchName} ({entry.Top})" : entry.Top.ToString(CultureInfo.InvariantCulture) });
+                        row.Children.Add(NamedRow("hatch", HatchStyleName(entry.Top), entry.Top));
                         row.Children.Add(new() { Name = "color", Value = $"0x{unchecked((uint)entry.Color):X}", ColorRef = unchecked((uint)entry.Color) });
                     }
                     else if (entry.State is 3 or 5 or 6 or 7 or 8)
@@ -1715,18 +2059,18 @@ public sealed partial class MainWindow : Window
                 }
                 case 2:
                 case 3:
-                    row.Children.Add(new() { Name = "style", Value = PenStyleName(entry.State) is { } penStyle ? $"{penStyle} ({entry.State})" : entry.State.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(NamedRow("style", PenStyleName(entry.State), entry.State));
                     row.Children.Add(new() { Name = "width", Value = entry.Top.ToString(CultureInfo.InvariantCulture) });
                     if (entry.Left == 3 && entry.Bottom != 0)
-                        row.Children.Add(new() { Name = "hatch", Value = HatchStyleName(entry.Bottom) is { } penHatch ? $"{penHatch} ({entry.Bottom})" : entry.Bottom.ToString(CultureInfo.InvariantCulture) });
+                        row.Children.Add(NamedRow("hatch", HatchStyleName(entry.Bottom), entry.Bottom));
                     row.Children.Add(new() { Name = "color", Value = $"0x{unchecked((uint)entry.Color):X}", ColorRef = unchecked((uint)entry.Color) });
                     break;
                 case 4:
                     row.Children.Add(new() { Name = "height", Value = entry.Top.ToString(CultureInfo.InvariantCulture) });
                     row.Children.Add(new() { Name = "weight", Value = entry.Right.ToString(CultureInfo.InvariantCulture) });
-                    row.Children.Add(new() { Name = "charSet", Value = CharSetName(entry.Bottom) is { } charSetName ? $"{charSetName} ({entry.Bottom})" : entry.Bottom.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(NamedRow("charSet", CharSetName(entry.Bottom), entry.Bottom));
                     if (!string.IsNullOrEmpty(entry.Text))
-                        row.Children.Add(new() { Name = "faceName", Value = EscapeTraceText(entry.Text) });
+                        row.Children.Add(TextRow("faceName", EscapeTraceText(entry.Text)));
                     break;
                 case 5:
                     row.Children.Add(new() { Name = "width", Value = entry.Top.ToString(CultureInfo.InvariantCulture) });
@@ -1740,8 +2084,8 @@ public sealed partial class MainWindow : Window
         void Text()
         {
             if (!string.IsNullOrEmpty(entry.Text))
-                rows.Add(new() { Name = "text",
-                                 Value = EscapeTraceText(entry.Text) + (entry.TextLength > entry.Text.Length ? "…" : "") });
+                rows.Add(TextRow("text",
+                    EscapeTraceText(entry.Text) + (entry.TextLength > entry.Text.Length ? "…" : "")));
         }
 
         switch (name)
@@ -1751,9 +2095,11 @@ public sealed partial class MainWindow : Window
                 // Поля PAINTSTRUCT: hdc, fErase, rcPaint, fIncUpdate;
                 // fErase/fIncUpdate проба пакует битами в state.
                 Handle("hdc", entry.Hdc);
-                rows.Add(new() { Name = "fErase", Value = (entry.State & 1) != 0 ? "TRUE (1)" : "FALSE (0)" });
-                Rect("rcPaint");
-                rows.Add(new() { Name = "fIncUpdate", Value = (entry.State & 2) != 0 ? "TRUE (1)" : "FALSE (0)" });
+                BoolRow("fErase", (entry.State & 1) != 0);
+                // «До вызова» у BeginPaint — содержимое структуры вызывающего
+                // (обычно неинициализированное или переиспользованный буфер).
+                RectWithHistory("rcPaint");
+                BoolRow("fIncUpdate", (entry.State & 2) != 0);
                 break;
             case "EndPaint":
             case "GetDC":
@@ -1805,7 +2151,7 @@ public sealed partial class MainWindow : Window
                     {
                         Name = "hdc (created)",
                         Value = FormatTraceHandle(entry.Hdc),
-                        Children = { new() { Name = "type", Value = "OBJ_MEMDC (11)" } }
+                        Children = { ConstantRow("type", "OBJ_MEMDC") }
                     });
                 }
                 break;
@@ -1814,17 +2160,21 @@ public sealed partial class MainWindow : Window
                 break;
             case "DrawThemeBackground":
             case "DrawThemeBackgroundEx":
+                ThemeHandle("hTheme");
                 Handle("hdc", entry.Hdc);
-                Dec("iPartId", entry.Part);
-                Dec("iStateId", entry.State);
+                // Часть/состояние — позиционные аргументы: 0 — обычное
+                // значение (отрисовка свойства уровня класса), строка остаётся.
+                DecAll("iPartId", entry.Part);
+                DecAll("iStateId", entry.State);
                 Rect("prc");
                 break;
             case "DrawThemeText":
             case "DrawThemeTextEx":
+                ThemeHandle("hTheme");
                 Handle("hdc", entry.Hdc);
                 Text();
-                Dec("iPartId", entry.Part);
-                Dec("iStateId", entry.State);
+                DecAll("iPartId", entry.Part);
+                DecAll("iStateId", entry.State);
                 Rect("prcText");
                 break;
             case "DrawTextW":
@@ -1962,20 +2312,30 @@ public sealed partial class MainWindow : Window
                 break;
             case "GetBoundsRect":
             case "SetBoundsRect":
+            {
                 Handle("hdc", entry.Hdc);
-                Rect("lpRect");
+                // «До вызова» у GetBoundsRect осмысленно: буфер вызова обычно
+                // хранит предыдущие границы DC (SetBoundsRect их только задаёт,
+                // поэтому его слот не показывается).
+                if (name == "GetBoundsRect")
+                    RectWithHistory("lpRect");
+                else
+                    Rect("lpRect");
                 Dec("flags", entry.Part);
                 break;
+            }
             case "SetBkMode":
+            {
                 Handle("hdc", entry.Hdc);
-                rows.Add(new()
+                var modeRow = new CallParamRow
                 {
                     Name = "mode",
-                    Value = BkModeName(entry.Part) is { } modeName
-                        ? $"{modeName} ({entry.Part})"
-                        : entry.Part.ToString(CultureInfo.InvariantCulture)
-                });
+                    Value = entry.Part.ToString(CultureInfo.InvariantCulture)
+                };
+                AddConstant(modeRow, "mode", BkModeName(entry.Part));
+                rows.Add(modeRow);
                 break;
+            }
             case "SetTextColor":
                 Handle("hdc", entry.Hdc);
                 HexColor("color", entry.Color, force: true);
@@ -2020,24 +2380,18 @@ public sealed partial class MainWindow : Window
                 // разбор объекта-кисти — у потребляющих API (FillRect,
                 // SelectObject), там свои свойства объекта.
                 {
-                    rows.Add(new()
-                    {
-                        Name = "crColor",
-                        Value = $"0x{unchecked((uint)entry.Color):X}",
-                        ColorRef = unchecked((uint)entry.Color)
-                    });
+                    HexColor("crColor", entry.Color, force: true);
                 }
                 break;
             case "CreatePen":
             {
-                var styleName = PenStyleName(entry.Part);
-                rows.Add(new()
+                var styleRow = new CallParamRow
                 {
                     Name = "iStyle",
-                    Value = styleName is null
-                        ? entry.Part.ToString(CultureInfo.InvariantCulture)
-                        : $"{styleName} ({entry.Part})"
-                });
+                    Value = entry.Part.ToString(CultureInfo.InvariantCulture)
+                };
+                AddConstant(styleRow, "style", PenStyleName(entry.Part));
+                rows.Add(styleRow);
                 rows.Add(new() { Name = "cWidth", Value = entry.State.ToString(CultureInfo.InvariantCulture) });
                 HexColor("color", entry.Color, force: true);
                 break;
@@ -2046,75 +2400,113 @@ public sealed partial class MainWindow : Window
                 rows.Add(new() { Name = "cHeight", Value = entry.Part.ToString(CultureInfo.InvariantCulture) });
                 rows.Add(new() { Name = "cWeight", Value = entry.State.ToString(CultureInfo.InvariantCulture) });
                 if (!string.IsNullOrEmpty(entry.Text))
-                    rows.Add(new() { Name = "faceName", Value = EscapeTraceText(entry.Text) });
+                    rows.Add(TextRow("faceName", EscapeTraceText(entry.Text)));
                 break;
             case "GetSysColor":
             {
-                var colorName = ColorIndexName(entry.Part);
                 var row = new CallParamRow
                 {
                     Name = "nIndex",
-                    Value = colorName is null
-                        ? entry.Part.ToString(CultureInfo.InvariantCulture)
-                        : $"{colorName} ({entry.Part})"
+                    Value = entry.Part.ToString(CultureInfo.InvariantCulture)
                 };
-                row.Children.Add(new() { Name = "index", Value = entry.Part.ToString(CultureInfo.InvariantCulture) });
+                AddConstant(row, "index", ColorIndexName(entry.Part));
+                // Значение вызова — COLORREF; образец показывается его
+                // разворотом, как и прочие имена.
                 if (entry.ReturnValue != 0)
-                    row.Children.Add(new()
-                    {
-                        Name = "color",
-                        Value = $"0x{unchecked((uint)entry.ReturnValue):X}",
-                        ColorRef = unchecked((uint)entry.ReturnValue)
-                    });
+                    AddColorSwatch(row, unchecked((uint)entry.ReturnValue));
                 rows.Add(row);
                 break;
             }
             case "GetSysColorBrush":
             {
-                var colorName = ColorIndexName(entry.Part);
-                rows.Add(new()
+                var row = new CallParamRow
                 {
                     Name = "nIndex",
-                    Value = colorName is null
-                        ? entry.Part.ToString(CultureInfo.InvariantCulture)
-                        : $"{colorName} ({entry.Part})",
-                    Children =
-                    {
-                        new() { Name = "index", Value = entry.Part.ToString(CultureInfo.InvariantCulture) },
-                        new() { Name = "type", Value = "OBJ_BRUSH (2)" },
-                    }
-                });
+                    Value = entry.Part.ToString(CultureInfo.InvariantCulture)
+                };
+                AddConstant(row, "index", ColorIndexName(entry.Part));
+                AddConstant(row, "type", "OBJ_BRUSH");
+                rows.Add(row);
                 break;
             }
             case "GetStockObject":
             {
-                var stockName = StockObjectName(entry.Part);
                 var row = new CallParamRow
                 {
                     Name = "fnObject",
-                    Value = stockName is null
-                        ? entry.Part.ToString(CultureInfo.InvariantCulture)
-                        : $"{stockName} ({entry.Part})"
+                    Value = entry.Part.ToString(CultureInfo.InvariantCulture)
                 };
-                row.Children.Add(new() { Name = "index", Value = entry.Part.ToString(CultureInfo.InvariantCulture) });
-                if (StockObjectTypeName(entry.Part) is { } stockType)
-                    row.Children.Add(new() { Name = "type", Value = stockType });
+                AddConstant(row, "index", StockObjectName(entry.Part));
+                AddConstant(row, "type", StockObjectTypeName(entry.Part));
                 // Стоковые солидные кисти/перья имеют фиксированный цвет:
-                // показываем его параметром color с образцом.
+                // его образец — на развороте, как и прочие имена.
                 if (StockBrushColorOf(entry.Part) is { } brushColor)
-                    row.Children.Add(new()
-                    {
-                        Name = "color",
-                        Value = $"0x{brushColor:X}",
-                        ColorRef = brushColor
-                    });
+                    AddColorSwatch(row, brushColor);
                 rows.Add(row);
                 break;
             }
             case "GetThemeColor":
-                Dec("iPartId", entry.Part);
-                Dec("iStateId", entry.State);
-                HexColor("color", entry.Color);
+                // Аргументы позиционные: iPartId/iStateId остаются и при 0,
+                // иначе карточка вызова темы пуста; iPropId приходит в слоте
+                // arg0 (формат v6). pColor показывает то, что вызов записал,
+                // а если не записал — содержимое буфера вызывающего (см. ниже).
+                ThemeHandle("hTheme");
+                DecAll("iPartId", entry.Part);
+                DecAll("iStateId", entry.State);
+                if (entry.HasArg0)
+                {
+                    var propRow = new CallParamRow
+                    {
+                        Name = "iPropId",
+                        Value = entry.Arg0.ToString(CultureInfo.InvariantCulture)
+                    };
+                    propRow.Children.Add(new()
+                    {
+                        Name = "hex",
+                        Value = $"0x{unchecked((uint)entry.Arg0):X}"
+                    });
+                    rows.Add(propRow);
+                }
+                {
+                    // Записал ли вызов pColor, решает HRESULT: у неуспешного
+                    // вызова буфер вызывающего не тронут, и 0 в нём — не «чёрный
+                    // цвет», а прежние байты. Поэтому образец цвета ставится
+                    // только на значение, которое вызов действительно записал.
+                    var wrote = unchecked((int)entry.ReturnValue) >= 0;
+                    var before = entry.HasPre0 ? unchecked((uint)entry.Pre0) : (uint?)null;
+                    var after = wrote ? (uint?)entry.Color : null;
+                    var pColorRow = new CallParamRow { Name = "pColor" };
+                    if (showBefore && before is { } passed)
+                    {
+                        pColorRow.Value = $"0x{passed:X}";
+                        // Образец — только у цвета, который принадлежит
+                        // успешному вызову: байты неудачного в буфере
+                        // вызывающего цветом не являются.
+                        if (wrote)
+                            AddColorSwatch(pColorRow, passed);
+                        if (after is { } written)
+                            pColorRow.WasText = Hint("now", $"0x{written:X}", $"0x{passed:X}");
+                    }
+                    else if (after is { } written)
+                    {
+                        pColorRow.Value = $"0x{written:X}";
+                        AddColorSwatch(pColorRow, written);
+                        if (before is { } previous)
+                            pColorRow.WasText = Hint("was", $"0x{previous:X}", $"0x{written:X}");
+                    }
+                    else if (before is { } untouched)
+                    {
+                        // Вызов ничего не записал: показываем содержимое буфера
+                        // без образца цвета — это не результат вызова.
+                        pColorRow.Value = $"0x{untouched:X}";
+                        pColorRow.WasText = "not written";
+                    }
+                    else
+                    {
+                        pColorRow.Value = "—";
+                    }
+                    rows.Add(pColorRow);
+                }
                 break;
             case "CreateRectRgn":
                 Dec("left", entry.Left);
@@ -2140,14 +2532,18 @@ public sealed partial class MainWindow : Window
                 Dec("state", entry.State);
                 break;
         }
+        // Код возврата — числом, как и все параметры: имя константы (HRESULT,
+        // BOOL, тип региона, OBJ_*, TA_*, DCB_*) приходит строкой разворота.
         var returnRow = new CallParamRow { Name = "return", Value = FormatTraceHandle(entry.ReturnValue) };
+        if (ReturnConstant(name, entry.ReturnValue) is { } returnConstant)
+            returnRow.Children.Add(ConstantRow(returnConstant.Kind, returnConstant.Name));
         // У создающих вызовов без отдельной строки объекта разворот строки
         // return показывает тип созданного объекта; поля создания уже
         // показаны своими строками выше.
         if (objectMap is not null && entry.ReturnValue != 0 &&
             ObjectTypeNameForCreation(name, entry) is { } returnType &&
             name is not ("GetSysColor" or "GetSysColorBrush" or "GetStockObject" or "CreateSolidBrush" or "CreateCompatibleDC"))
-            returnRow.Children.Add(new() { Name = "type", Value = returnType });
+            returnRow.Children.Add(ConstantRow("type", returnType));
         rows.Add(returnRow);
         for (var i = 0; i < rows.Count; i++)
             rows[i].IsAltRow = i % 2 == 1;

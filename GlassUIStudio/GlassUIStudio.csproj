@@ -5,6 +5,8 @@
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>GlassUIStudio</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Иконка приложения: app.ico собрана из Assets\app.svg (tools/build-icons.mjs). -->
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <Platforms>x64;x86</Platforms>
     <RuntimeIdentifiers>win-x64;win-x86</RuntimeIdentifiers>
     <WindowsPackageType>None</WindowsPackageType>
@@ -35,6 +37,14 @@
 
   <ItemGroup>
     <Content Include="Assets\folder.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- Иконки нужны рядом с exe: app.ico — окно/панель задач при запуске из
+         папки сборки, glassproj.ico — DefaultIcon ассоциации .glassproj. -->
+    <Content Include="Assets\app.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Assets\glassproj.ico">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <EmbeddedResource Include="Assets\probe-reticle.cur" LogicalName="probe-reticle.cur" />

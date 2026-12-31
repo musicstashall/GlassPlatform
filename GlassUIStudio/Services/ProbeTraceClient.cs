@@ -53,7 +53,25 @@ public sealed record TraceRawEntry(
     long Hwnd = 0, long Tick64 = 0, long Hdc = 0, long ReturnValue = 0,
     int CallDepth = 0, bool HasCallDepth = false, uint ThreadId = 0,
     string Text = "", uint TextLength = 0,
-    ulong RectPointer = 0, ulong ObjectHandle = 0);
+    ulong RectPointer = 0, ulong ObjectHandle = 0,
+    // Хвост «до вызова» (формат v6, 648-байтовая запись): значения аргументов, снятые детуром до
+    // вызова оригинала. PreFlags говорит, какие слоты действительно сняты:
+    // bit0 — Pre0, bit1 — Pre1, bit2 — Arg0.
+    ulong Pre0 = 0, ulong Pre1 = 0, int Arg0 = 0, uint PreFlags = 0,
+    // Класс темы (формат v7): снят зондом из самого HTHEME через экспорт
+    // uxtheme #74, потому что хэндл чужого процесса не читается. Пусто —
+    // вызов без темы либо класс не разрешён.
+    string ThemeClass = "")
+{
+    public bool HasPre0 => (PreFlags & 1u) != 0;
+    public bool HasPre1 => (PreFlags & 2u) != 0;
+    public bool HasArg0 => (PreFlags & 4u) != 0;
+
+    // Пара LONG, упакованная продюсером в слот «до вызова» (младшие 32 бита —
+    // первое значение, старшие — второе).
+    public static (int First, int Second) UnpackPair(ulong packed) =>
+        (unchecked((int)(uint)packed), unchecked((int)(uint)(packed >> 32)));
+}
 
 public enum TraceSessionKind
 {
@@ -111,12 +129,33 @@ public sealed class CallParamRow : INotifyPropertyChanged
         get => _value;
         set { if (_value != value) { _value = value; OnPropertyChanged(); } }
     }
+
+    // Роль значения в цветовой схеме параметров (ParamPalette): число, текст
+    // или имя константы. Строка цвет не выбирает — только заявляет роль, а
+    // цвет приходит из единственной схемы.
+    public ParamValueRole ValueRole { get; set; }
+
+    // Кисть значения по роли. x:Bind берёт её один раз при создании контейнера;
+    // смена темы меняет Color самой кисти, поэтому строка перекрашивается без
+    // пересборки.
+    public SolidColorBrush ValueBrush => ParamPalette.Brush(ValueRole);
     // Чередование фона таблицы «Параметры API» по видимому порядку строк.
     public bool IsAltRow
     {
         get => _isAltRow;
         set { if (_isAltRow != value) { _isAltRow = value; OnPropertyChanged(); } }
     }
+
+    // Значение аргумента ДО вызова оригинала (формат трассы v6). Показывается
+    // только когда оно отличается от значения после вызова: строка остаётся
+    // одной колонкой, «было» — это приписка справа.
+    private string _wasText = "";
+    public string WasText
+    {
+        get => _wasText;
+        set { if (_wasText != value) { _wasText = value; OnPropertyChanged(); OnPropertyChanged(nameof(WasVisibility)); } }
+    }
+    public Visibility WasVisibility => string.IsNullOrEmpty(WasText) ? Visibility.Collapsed : Visibility.Visible;
 
     public List<CallParamRow> Children { get; } = [];
     public bool HasChildren => Children.Count > 0;
@@ -209,6 +248,9 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public string ApiPrefix { get; set; } = "";
     public string ApiTextBody { get; set; } = "";
     public string ApiSuffix { get; set; } = "";
+    // Цвет текстового значения в строке трассы: та же роль Text, что и в
+    // таблице параметров, — список и карточка красятся одной схемой.
+    public SolidColorBrush TextBodyBrush => ParamPalette.Brush(ParamValueRole.Text);
     // Ширина заливок строки: ширина всего содержимого потока
     // (thread.ContentWidth, уже с запасом под вертикальную полосу),
     // чтобы фон доходил до правого края списка на любой прокрутке.
@@ -415,6 +457,52 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
 {
     private string _header = "";
     public uint ThreadId { get; set; }
+
+    // Вкладка дерева повторяет вкладку плоского списка: буква потока и число
+    // строк трассы вместо ThreadId; он же — в тултипе.
+    private string _tabLabel = "";
+    public string TabLabel
+    {
+        get => _tabLabel;
+        set { if (_tabLabel != value) { _tabLabel = value; OnPropertyChanged(); } }
+    }
+
+    private int _lineCount;
+    public int LineCount
+    {
+        get => _lineCount;
+        set
+        {
+            if (_lineCount == value)
+                return;
+            _lineCount = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(LineCountText));
+        }
+    }
+
+    public string LineCountText => TraceThreadTabStyle.LinesText(_lineCount);
+
+    // Смена языка: подпись вкладки перечитывает ресурс.
+    public void RefreshTabCaption() => OnPropertyChanged(nameof(LineCountText));
+
+    // Язычок не подкрашен, пока поток один: кисть выдаёт окно со своего
+    // потока (TraceThreadTabStyle объектов XAML не создаёт). Модель строится
+    // и на потоке пула, поэтому здесь не может быть кистей по умолчанию.
+    private Brush? _tabTint;
+    public Brush? TabTint
+    {
+        get => _tabTint;
+        set { if (!ReferenceEquals(_tabTint, value)) { _tabTint = value; OnPropertyChanged(); } }
+    }
+
+    private string _tabTooltip = "";
+    public string TabTooltip
+    {
+        get => _tabTooltip;
+        set { if (_tabTooltip != value) { _tabTooltip = value; OnPropertyChanged(); } }
+    }
+
     public string Header
     {
         get => _header;
@@ -1054,8 +1142,15 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
             IntPtr hoverHit = IntPtr.Zero;
             TraceStimulus.ScrollState? scrollSave = null;
+            // Тип задан явно: условное выражение с null не должно зависеть
+            // от вывода типа.
+            StimulusTarget? hoverTarget = stimulus == TraceStimulusMode.Hover
+                ? StimulusTarget.Read(hwnd)
+                : null;
             if (stimulus == TraceStimulusMode.Hover)
             {
+                // Уход (S3) — до settle: fade-out уходит в тишину, а не в трассу.
+                HoverStimulus.Prepare(hoverTarget!);
                 // Settle перед стимулом: анимация, уже идущая в цели
                 // (fade-out после RestoreHover при LockAt, физический
                 // ховер пользователя), должна завершиться до сброса
@@ -1073,11 +1168,30 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             switch (stimulus)
             {
                 case TraceStimulusMode.Hover:
-                    hoverHit = TraceStimulus.SendHover(hwnd);
-                    Thread.Sleep(150);
-                    TraceStimulus.MoveHoverWithin(hwnd, hoverHit);
-                    StudioLog.Info($"probe stage=stimulus-hover pid={pid} hit=0x{hoverHit.ToInt64():X}");
+                {
+                    // План по типу элемента: кнопка — центр, дерево — строка,
+                    // список — пункт под заголовком, заголовок — пункт между
+                    // разделителями (TraceStimulusPlan.md). Лестница проверяет,
+                    // что точка дала записи, sweep — последний шаг.
+                    var hover = HoverStimulus.Run(hoverTarget!, () => session!.TraceCountRaw, ct);
+                    hoverHit = hover.Hit;
+                    StudioLog.Info($"probe stage=stimulus-hover pid={pid} class={hoverTarget!.ClassName} " +
+                                   $"type={hover.Class} strategy={hover.Kind} attempts={hover.Attempts} " +
+                                   $"point=({hover.X},{hover.Y}) recs={hover.Records} sweep={(hover.Sweep ? 1 : 0)}" +
+                                   (hover.Note.Length > 0 ? $" note={hover.Note}" : "") +
+                                   $" hit=0x{hoverHit.ToInt64():X}");
+                    // Стимула не было (композиция или пустой прямоугольник):
+                    // откат на перерисовку, как в Default, — иначе трасса
+                    // осталась бы пустой без объяснения.
+                    if (hover.Kind == "none")
+                    {
+                        WindowProbe.Repaint(hwnd);
+                        var hoverRoot = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
+                        if (hoverRoot != IntPtr.Zero && hoverRoot != hwnd)
+                            WindowProbe.Repaint(hoverRoot);
+                    }
                     break;
+                }
                 case TraceStimulusMode.Select:
                     hoverHit = TraceStimulus.SendSelect(hwnd);
                     StudioLog.Info($"probe stage=stimulus-select pid={pid} hit=0x{hoverHit.ToInt64():X}");

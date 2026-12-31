@@ -369,6 +369,16 @@ namespace GlassCore::PaintTrace
             entry.returnValue = 0; // PaintTrace возвращаемое значение не собирает
             entry.rectPointer = d.rectPointer;
             entry.objectHandle = d.objectHandle;
+            // Хвост «до вызова» (v6) заполняет только ApiProbe: слот кольца
+            // переиспользуется, поэтому здесь он обнуляется всегда, иначе
+            // запись PaintTrace унаследовала бы чужие значения «до».
+            entry.pre0 = 0;
+            entry.pre1 = 0;
+            entry.arg0 = 0;
+            entry.preFlags = 0;
+            // Класс темы (v7) пишет только ApiProbe из недокументированного
+            // GetThemeClass; запись PaintTrace слот не наследует.
+            entry.themeClass[0] = L'\0';
             entry.text[0] = L'\0';
             entry.textLength = 0;
             if (d.text && d.textLength > 0)

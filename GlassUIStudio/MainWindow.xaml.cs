@@ -72,6 +72,9 @@ public sealed partial class MainWindow : Window
     private bool _eyeHover;
     private ProbeService.ProbeState _probeState = ProbeService.ProbeState.Idle;
     private WindowElement? _archMismatchInfo;
+    // Крестик полосы расхождения разрядности отклоняет уведомление только
+    // для того окна (0 — отклонения нет). Другая цель снова показывает полосу.
+    private long _archWarningDismissedHwnd;
     private DispatcherTimer? _platformTimer;
     private DispatcherTimer? _captureAvailabilityTimer;
     private WindowElement? _capturedElement;
@@ -163,6 +166,14 @@ public sealed partial class MainWindow : Window
         {
         }
 
+        // Канал HUD: главное окно принимает сообщение «отпусти HUD» от других
+        // экземпляров студии (нужен hwnd, поэтому сразу после его получения).
+        InstallHudChannel();
+
+        // Зеркало уведомления уходит в штатное место по первой активности
+        // пользователя в окне, поэтому слушаем корень окна с самого начала.
+        InstallNoticeActivityHandlers();
+
         Activated += OnWindowActivatedApplyTitleBar;
 
         BuildApiTree();
@@ -189,6 +200,9 @@ public sealed partial class MainWindow : Window
         _traceClient.TraceSnapshotReady += OnProbeTraceSnapshotReady;
         Closed += (_, _) =>
         {
+            // Канал HUD: снимаем свою запись владельца и сабкласс окна, чтобы
+            // другая студия сразу могла занять HUD.
+            CloseHudChannel();
             StopCaptureAvailabilityMonitoring();
             _probe.Dispose();
             // Выгрузка при закрытии уже выполнена под шторкой (см.
@@ -234,8 +248,9 @@ public sealed partial class MainWindow : Window
         };
         _platformTimer.Start();
         RefreshPlatformToggle();
-        if (_hotkeyVk != 0 && !_probe.HotkeyRegistered)
-            StudioLog.Warn($"global hotkey {StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk)} was not registered; HUD only");
+        // Клавиша регистрируется только при включённом HUD (тумблер — глобальное
+        // владение), поэтому на старте её нет: предупреждать не о чем, о
+        // недоступной клавише сообщает включение HUD.
         // Черновики свободного анализа (этап 2): свой корень %TEMP% на PID
         // студии, тихая чистка чужих мёртвых корней.
         InitDraftSupport();
@@ -308,7 +323,14 @@ public sealed partial class MainWindow : Window
         OpenProjectFile(path);
     }
 
-    private async void CommandBar_Save_Click(object sender, RoutedEventArgs e)
+    // Простое нажатие: молча пишем в файл открытого проекта, если он уже был
+    // сохранён. Иначе (новый проект или свободный анализ) это «Сохранить как…».
+    private void CommandBar_Save_Click(object sender, RoutedEventArgs e) => SaveProject(askForPath: false);
+
+    // Пункт меню второй половины кнопки: всегда спрашиваем путь.
+    private void CommandBar_SaveAs_Click(object sender, RoutedEventArgs e) => SaveProject(askForPath: true);
+
+    private async void SaveProject(bool askForPath)
     {
         var ws = _workspace;
         if (ws is null)
@@ -351,19 +373,31 @@ public sealed partial class MainWindow : Window
                 return (bundle, ok ? "" : error);
             };
         }
-        var initialPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), suggestedName);
-        if (!NativeMethods.TryGetSaveFileName(
-                _studioHwnd, T("Command_Save"), initialPath,
-                "GlassUI project (*.glassproj)\0*.glassproj\0", "glassproj",
-                out var path, out var extendedError))
+        // Тихий путь: проект открыт из файла и уже сохранялся — диалога нет.
+        var hasPath = !string.IsNullOrWhiteSpace(_projectFilePath);
+        var silent = !askForPath && _projectManifest is not null && hasPath;
+        string path;
+        if (silent)
         {
-            if (extendedError != 0)
-                StudioLog.Warn("command bar: save dialog failed, error " + extendedError);
-            return;
+            path = _projectFilePath!;
         }
-        if (string.IsNullOrWhiteSpace(path))
-            return;
+        else
+        {
+            var initialPath = askForPath && hasPath
+                ? _projectFilePath!
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), suggestedName);
+            if (!NativeMethods.TryGetSaveFileName(
+                    _studioHwnd, T("Command_Save"), initialPath,
+                    "GlassUI project (*.glassproj)\0*.glassproj\0", "glassproj",
+                    out path, out var extendedError))
+            {
+                if (extendedError != 0)
+                    StudioLog.Warn("command bar: save dialog failed, error " + extendedError);
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(path))
+                return;
+        }
         var (bundle, buildError) = await Task.Run(build).ConfigureAwait(true);
         if (bundle is null)
         {
@@ -380,11 +414,29 @@ public sealed partial class MainWindow : Window
             StudioLog.Warn("command bar: save failed: " + saveError);
             return;
         }
-        StudioLog.Info("project saved: " + path);
+        StudioLog.Info((silent ? "project saved silently: " : "project saved: ") + path);
+        StudioRecentProjects.Remember(path);
+        // Зелёное общее уведомление: файл записан. Действия нет — в штатном
+        // месте оно не закрепляется, остаётся зеркало.
+        ShowNotice("project-saved", StudioNoticeSeverity.Success,
+            title: "", message: F("Project_SavedFormat", Path.GetFileName(path)));
+        if (silent)
+        {
+            // Вид уже привязан к этому файлу — переоткрывать нечего. Но рабочий
+            // каталог остался прежним: baseline — старый, черновик — с только
+            // что записанными трассами, поэтому янтарные точки «несохранено»
+            // жили бы дальше, хотя расхождения с файлом больше нет. Пересборка
+            // рабочей копии гасит их без переоткрытия: дерево, выделение и
+            // показанная трасса остаются на месте.
+            await RebaseWorkingCopyAfterSaveAsync(ws, bundle);
+            StatusText.Text = F("Project_SavedFormat", Path.GetFileName(path));
+            return;
+        }
         StatusText.Text = F("Project_SavedFormat", Path.GetFileName(path));
         // Привязка вида к сохранённому файлу: точки/заголовок/сессия — как
-        // после открытия (свободный анализ тоже становится проектом).
-        OpenProjectFile(path);
+        // после открытия (свободный анализ тоже становится проектом). Зелёное
+        // уведомление уже сказало «проект сохранён», поэтому открытие молчит.
+        OpenProjectFile(path, announce: false);
     }
 
     private void CommandBar_Apply_Click(object sender, RoutedEventArgs e) =>
@@ -400,6 +452,20 @@ public sealed partial class MainWindow : Window
         {
             var (showCmd, left, top, width, height) = StudioWindowPlacement.LoadOrDefault();
             var appWindow = AppWindow;
+            // Иконка окна и панели задач: exe несёт app.ico, но у распакованной
+            // сборки окно берёт её у AppWindow — задаём явно, если файл на месте.
+            var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
+            if (File.Exists(iconPath))
+            {
+                try
+                {
+                    appWindow.SetIcon(iconPath);
+                }
+                catch (Exception iconError)
+                {
+                    StudioLog.Warn("window icon: " + iconError.Message);
+                }
+            }
             appWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
             appWindow.Move(new Windows.Graphics.PointInt32(left, top));
             _normalRect = (left, top, width, height);
@@ -529,12 +595,19 @@ public sealed partial class MainWindow : Window
     // ── Localization / theme / hotkeys (окно настроек) ───────────────────────
     private void ApplyStudioTheme(int mode)
     {
-        RootGrid.RequestedTheme = mode switch
+        var theme = mode switch
         {
             1 => ElementTheme.Light,
             2 => ElementTheme.Dark,
             _ => ElementTheme.Default,
         };
+        RootGrid.RequestedTheme = theme;
+        // Цветовая схема значений: кисти создаются здесь (UI-поток) и дальше
+        // только читаются — строки трассы собираются на фоновом потоке.
+        // «Системная» тема — это тема приложения, а не ElementTheme.Default.
+        ParamPalette.ApplyTheme(theme == ElementTheme.Default
+            ? Application.Current?.RequestedTheme == ApplicationTheme.Dark
+            : theme == ElementTheme.Dark);
     }
 
     // Текст назначенной комбинации для статусных строк футера:
@@ -543,6 +616,16 @@ public sealed partial class MainWindow : Window
         _hotkeyVk == 0
             ? T("Settings_HotkeyNone")
             : StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk);
+
+    // Строка «Готово»: без включённого HUD глобальная клавиша не работает и
+    // хуков нет, поэтому подсказка сначала просит включить HUD, а не подаёт
+    // комбинацию как готовую к нажатию. Читает сам тумблер, поэтому строка не
+    // может разойтись с ним: включили HUD — в футере уже обычная подсказка с
+    // комбинацией, выключили — снова просьба включить.
+    private string ReadyStatusText() =>
+        HudToggle?.IsChecked == true
+            ? F("Status_ReadyFormat", ProbeHotkeyText())
+            : F("Status_ReadyHudOffFormat", ProbeHotkeyText());
 
     // Подсказки пустых полей («Окно», «Снимок трассы»): комбинация в них —
     // та же переменная ProbeHotkeyText(), чтобы всегда совпадала с настройкой.
@@ -561,7 +644,15 @@ public sealed partial class MainWindow : Window
             DispatcherQueue.TryEnqueue(RefreshHotkeyTexts);
             return;
         }
-        SettingsPanel.SetProbeHotkeyRegistered(_probe.HotkeyRegistered);
+        var hudOn = HudToggle.IsChecked == true;
+        StudioLog.Info($"hotkey state: hud={hudOn} registered={_probe.HotkeyRegistered} vk=0x{_hotkeyVk:X}");
+        SettingsPanel.SetProbeHotkeyRegistered(_probe.HotkeyRegistered, hudOn);
+        if (hudOn && _hotkeyVk != 0 && !_probe.HotkeyRegistered)
+        {
+            // HUD включён, но сочетание занято другим приложением: остаётся HUD.
+            StudioLog.Warn($"global hotkey {StudioHotkey.Describe(_hotkeyModifiers, _hotkeyVk)} was not registered while the HUD is on");
+            StatusText.Text = T("Status_HotkeyUnavailable");
+        }
         RefreshEmptyTexts();
     }
 

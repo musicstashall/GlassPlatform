@@ -47,6 +47,10 @@ public sealed partial class MainWindow
     private TraceViewKind _traceView = TraceViewKind.Tree;
     private bool _customCapturing;
     private bool _customOverflow;
+    // Сколько записей кольцо перезаписало, пока читатель до них не дошёл:
+    // число попадает в уведомление о переполнении, иначе причина остановки
+    // («почему на 24 964 записях, если лимит 300 000») остаётся невидимой.
+    private long _customLostRecords;
     private bool _customStopRequested;
     // Трассы потоков (в порядке первого появления) — единственный источник для списка,
     // дерева и экспорта. Общего снимка нет.
@@ -84,6 +88,9 @@ public sealed partial class MainWindow
         if (TraceButton is null)
             return;
         var busy = _traceAnalysisRunning;
+        // Кнопка — тумблер: включена, пока зонд активен (идёт запись в цели
+        // или ещё не завершён разовый сбор).
+        TraceButton.IsChecked = ProbeActiveForButton();
         if (!IsCustomMode)
         {
             TraceButton.Content = T("Btn_Trace");
@@ -103,6 +110,11 @@ public sealed partial class MainWindow
         UpdateTraceViewToggles();
         UpdateCustomStatus();
     }
+
+    // «Зонд активен» для тумблера трассы: идёт запись в цели (ручной режим),
+    // идёт разовый сбор или ещё не завершена активация.
+    private bool ProbeActiveForButton() =>
+        _traceClient.IsCustomActive || _customCapturing || _traceAnalysisRunning;
 
     // Вход кнопки трассы в ручном режиме: активен зонд — деактивация,
     // иначе — активация (с немедленным стартом записи).
@@ -188,7 +200,9 @@ public sealed partial class MainWindow
             _customStopNote = "";
             _customStopRequested = false;
             _customMaxRecords = StudioTraceLimit.Load();
-            HideTraceNotice();
+            // Новая запись снимает уведомления прошлой.
+            HideNotice(TraceOverflowNoticeKey);
+            HideNotice(TraceLimitNoticeKey);
             ResetCustomTraceData();
 
             _customAliveTimer ??= DispatcherQueue.CreateTimer();
@@ -243,9 +257,12 @@ public sealed partial class MainWindow
         _customStopNote = reasonKey;
         // Остановка по переполнению или лимиту — явное уведомление; ручная остановка — без него.
         if (reasonKey == "Trace_StopOverflow")
-            ShowTraceNotice(T("Trace_NoticeOverflowTitle"), T("Trace_NoticeOverflowBody"));
+            ShowNotice(TraceOverflowNoticeKey, StudioNoticeSeverity.Critical,
+                T("Trace_NoticeOverflowTitle"),
+                F("Trace_NoticeOverflowBody", _customLostRecords.ToString("N0", CultureInfo.CurrentCulture)));
         else if (reasonKey == "Trace_StopLimit")
-            ShowTraceNotice(T("Trace_NoticeLimitTitle"), T("Trace_NoticeLimitBody"));
+            ShowNotice(TraceLimitNoticeKey, StudioNoticeSeverity.Caution,
+                T("Trace_NoticeLimitTitle"), T("Trace_NoticeLimitBody"));
         _customAliveTimer?.Stop();
         if (_customCapturing)
             await StopRecordingCoreAsync();
@@ -311,6 +328,14 @@ public sealed partial class MainWindow
         var marker = new TaskCompletionSource();
         if (DispatcherQueue.TryEnqueue(() => marker.TrySetResult()))
             await marker.Task;
+        // Все строки уже на месте: подписи вкладок получают точное число.
+        RefreshFlatLineCounts();
+    }
+
+    private void RefreshFlatLineCounts()
+    {
+        foreach (var thread in _flatThreads)
+            thread.FlushLineCount(thread.Rows.Count);
     }
 
     // Вызывается на рабочем потоке читателя: только постановка в UI-очередь.
@@ -322,7 +347,10 @@ public sealed partial class MainWindow
     private void ApplyCustomBatch(TraceRingBatch batch)
     {
         if (batch.GapCount > 0)
+        {
             _customOverflow = true;
+            _customLostRecords += batch.GapCount;
+        }
         var anchor = _customAnchor ?? TraceLogTimeAnchor.Capture();
         var wasEmpty = _flatTotal == 0;
         var followTail = _customCapturing && SelectedFlatThread() is { FollowTail: true };
@@ -389,6 +417,7 @@ public sealed partial class MainWindow
     {
         ClearTraceSession();
         _customOverflow = false;
+        _customLostRecords = 0;
         EnsureFlatListBound();
     }
 
@@ -408,8 +437,41 @@ public sealed partial class MainWindow
         var bound = ReferenceEquals(TraceFlatTabView.TabItemsSource, _flatThreads);
         if (!bound)
             TraceFlatTabView.TabItemsSource = _flatThreads;
-        if (_flatThreads.Count > 0 && TraceFlatTabView.SelectedItem is null)
+        // Выбор переживает перестройку только если он указывает на вкладку из
+        // нового набора: после очистки в SelectedItem мог остаться закрытый
+        // поток, и тогда ни одна вкладка не выбрана — контента не видно.
+        var selected = TraceFlatTabView.SelectedItem as TraceFlatThread;
+        if (_flatThreads.Count > 0 && (selected is null || !_flatThreads.Contains(selected)))
             TraceFlatTabView.SelectedItem = _flatThreads[0];
+        RefreshThreadTabTints();
+    }
+
+    // Язычки вкладок подкрашиваются, только когда потоков несколько: один
+    // поток различать не с чем. Оттенок — по номеру потока, поэтому он один
+    // и тот же у дерева и у плоского списка.
+    private void RefreshThreadTabTints()
+    {
+        var flatTinted = _flatThreads.Count > 1;
+        foreach (var thread in _flatThreads)
+            thread.TabTint = flatTinted ? TabTintBrush(OrdinalForThread(thread.ThreadId)) : null;
+        var treeTinted = TraceThreads.Count > 1;
+        foreach (var thread in TraceThreads)
+            thread.TabTint = treeTinted ? TabTintBrush(OrdinalForThread(thread.ThreadId)) : null;
+    }
+
+    // Кисти оттенков живут здесь и создаются только на UI-потоке: SolidColorBrush —
+    // объект XAML, а проекция дерева строится на потоке пула. Кисть на поток
+    // оттенка одна и та же, поэтому повторное присваивание привязку не дёргает.
+    private readonly Brush?[] _tabTintBrushes = new Brush?[TraceThreadTabStyle.PaletteSize];
+
+    private Brush TabTintBrush(int ordinal)
+    {
+        var index = TraceThreadTabStyle.TintIndexFor(ordinal);
+        if (_tabTintBrushes[index] is { } cached)
+            return cached;
+        var brush = new SolidColorBrush(TraceThreadTabStyle.TintColorAt(index));
+        _tabTintBrushes[index] = brush;
+        return brush;
     }
 
     // Выбор вкладки потока: какой список сейчас показан.
@@ -489,8 +551,56 @@ public sealed partial class MainWindow
         return thread is not null && _flatViews.TryGetValue(thread, out var view) ? view : null;
     }
 
-    private TraceFlatThread? SelectedFlatThread() =>
-        TraceFlatTabView?.SelectedItem as TraceFlatThread ?? _flatThreads.FirstOrDefault();
+    // Выбранный поток — только из текущего набора: после очистки в SelectedItem
+    // может остаться закрытый поток, и тогда выбор — первый существующий.
+    private TraceFlatThread? SelectedFlatThread()
+    {
+        var selected = TraceFlatTabView?.SelectedItem as TraceFlatThread;
+        return selected is not null && _flatThreads.Contains(selected)
+            ? selected
+            : _flatThreads.FirstOrDefault();
+    }
+
+    // Порядковый номер потока в сеансе. Букву вкладки выдают обе проекции —
+    // дерево и плоский список, — поэтому она берётся отсюда, а не из порядка
+    // построения вида: один поток читается одинаково в обоих.
+    private readonly Dictionary<uint, int> _threadOrdinals = [];
+    private int _nextThreadOrdinal;
+
+    private int OrdinalForThread(uint threadId)
+    {
+        if (_threadOrdinals.TryGetValue(threadId, out var ordinal))
+            return ordinal;
+        ordinal = _nextThreadOrdinal++;
+        _threadOrdinals[threadId] = ordinal;
+        return ordinal;
+    }
+
+    // Вкладка потока: буква, оттенок язычка и ThreadId в тултипе. Число строк
+    // приходит из строк трассы — оно же у дерева и у плоского списка.
+    private void DecorateFlatTab(TraceFlatThread thread) =>
+        DecorateTab(thread.ThreadId, (label, tint, tip) =>
+        {
+            thread.TabLabel = label;
+            thread.TabTint = tint;
+            thread.TabTooltip = tip;
+        });
+
+    private void DecorateTreeTab(TraceThreadLogViewModel thread) =>
+        DecorateTab(thread.ThreadId, (label, tint, tip) =>
+        {
+            thread.TabLabel = label;
+            thread.TabTint = tint;
+            thread.TabTooltip = tip;
+        });
+
+    private void DecorateTab(uint threadId, Action<string, Brush?, string> apply)
+    {
+        var ordinal = OrdinalForThread(threadId);
+        apply(TraceThreadTabStyle.LetterFor(ordinal),
+            TabTintBrush(ordinal),
+            F("Trace_ThreadHeaderFormat", threadId));
+    }
 
     private TraceFlatThread FlatThreadFor(uint threadId)
     {
@@ -501,6 +611,7 @@ public sealed partial class MainWindow
             Header = F("Trace_ThreadHeaderFormat", threadId),
             CanClose = !_customCapturing,
         };
+        DecorateFlatTab(thread);
         _flatThreadById[threadId] = thread;
         _flatThreads.Add(thread);
         BindFlatTabs();
@@ -511,6 +622,9 @@ public sealed partial class MainWindow
     {
         var thread = FlatThreadFor(threadId);
         thread.Rows.Add(row);
+        // «N lines» на вкладке: строк ровно столько, сколько записей потока
+        // (подпись обновляется с троттлингом, точное число ставит конец сбора).
+        thread.NoteLineCount(thread.Rows.Count);
         if (row.ApiText.Length > thread.MaxApiChars)
             thread.MaxApiChars = row.ApiText.Length;
         thread.ContentWidth = FlatThreadContentWidth(thread);
@@ -572,6 +686,9 @@ public sealed partial class MainWindow
     {
         _threadTraces.Clear();
         _threadTraceById.Clear();
+        // Буквы вкладок принадлежат трассе: новая трасса начинается с A.
+        _threadOrdinals.Clear();
+        _nextThreadOrdinal = 0;
         _traceTotal = 0;
         _traceVersion++;
     }
@@ -611,95 +728,10 @@ public sealed partial class MainWindow
         _treeBuiltVersion = -1;
     }
 
-    // Уведомления: popup-карточка поверх окна (NoticePopupHost, ширина 500;
-    // цвета — как уведомления GlassSettings: критично — красная подложка).
-    // Появление — выездом сверху вниз (сдвиг + проявление 260 мс); скрытие —
-    // симметрично вверх с затуханием (180 мс). Повторный показ поверх видимой
-    // карточки только меняет текст. Раскадровки останавливают друг друга,
-    // чтобы быстрые пары событий не оставляли карточку в полусостоянии.
-    private Storyboard? _noticeShowBoard;
-    private Storyboard? _noticeHideBoard;
-    // Начальный сдвиг выезда: карточка ~90 px высотой, запас — за верхний край.
-    private const double NoticeSlideFromY = -112;
-
-    private void ShowTraceNotice(string title, string body)
-    {
-        if (TraceNoticeCard is null || TraceNoticeSlide is null)
-            return;
-        TraceNoticeCard.Background = NoticeBrush("SystemFillColorCriticalBackgroundBrush");
-        TraceNoticeIcon.Glyph = "\uE783";
-        TraceNoticeIcon.Foreground = NoticeBrush("SystemFillColorCriticalBrush");
-        TraceNoticeTitle.Text = title;
-        TraceNoticeBody.Text = body;
-        if (TraceNoticeCard.Visibility == Visibility.Visible)
-            return;
-        _noticeHideBoard?.Stop();
-        TraceNoticeCard.Visibility = Visibility.Visible;
-        _noticeShowBoard?.Stop();
-        var board = new Storyboard();
-        var slide = new DoubleAnimation
-        {
-            From = NoticeSlideFromY,
-            To = 0,
-            Duration = TimeSpan.FromMilliseconds(260),
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
-        };
-        Storyboard.SetTarget(slide, TraceNoticeSlide);
-        Storyboard.SetTargetProperty(slide, "Y");
-        var fade = new DoubleAnimation
-        {
-            From = 0,
-            To = 1,
-            Duration = TimeSpan.FromMilliseconds(260),
-        };
-        Storyboard.SetTarget(fade, TraceNoticeCard);
-        Storyboard.SetTargetProperty(fade, "Opacity");
-        board.Children.Add(slide);
-        board.Children.Add(fade);
-        _noticeShowBoard = board;
-        board.Begin();
-    }
-
-    private void HideTraceNotice()
-    {
-        if (TraceNoticeCard is null || TraceNoticeSlide is null ||
-            TraceNoticeCard.Visibility != Visibility.Visible)
-            return;
-        _noticeShowBoard?.Stop();
-        _noticeHideBoard?.Stop();
-        var board = new Storyboard();
-        var slide = new DoubleAnimation
-        {
-            From = 0,
-            To = NoticeSlideFromY,
-            Duration = TimeSpan.FromMilliseconds(180),
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn },
-        };
-        Storyboard.SetTarget(slide, TraceNoticeSlide);
-        Storyboard.SetTargetProperty(slide, "Y");
-        var fade = new DoubleAnimation
-        {
-            From = 1,
-            To = 0,
-            Duration = TimeSpan.FromMilliseconds(180),
-        };
-        Storyboard.SetTarget(fade, TraceNoticeCard);
-        Storyboard.SetTargetProperty(fade, "Opacity");
-        board.Children.Add(slide);
-        board.Children.Add(fade);
-        _noticeHideBoard = board;
-        board.Completed += (s, e) =>
-        {
-            if (ReferenceEquals(_noticeHideBoard, board))
-                TraceNoticeCard.Visibility = Visibility.Collapsed;
-        };
-        board.Begin();
-    }
-
-    private void TraceNoticeClose_Click(object sender, RoutedEventArgs e) => HideTraceNotice();
-
-    private static Brush? NoticeBrush(string key) =>
-        Application.Current.Resources.TryGetValue(key, out var value) ? value as Brush : null;
+    // Уведомления трассы живут в общей системе (MainWindow.Notices.cs): переполнение
+    // кольца — красное (данные потеряны), лимит записей — жёлтое.
+    private const string TraceOverflowNoticeKey = "trace-overflow";
+    private const string TraceLimitNoticeKey = "trace-limit";
 
     // Контекстное меню плоского списка: то же, что у дерева (копирование ячейки/строки, экспорт).
     private void TraceFlatList_ContextRequested(object sender, ContextRequestedEventArgs e)
@@ -723,6 +755,10 @@ public sealed partial class MainWindow
 
     private void ClearFlatThreads()
     {
+        // Выбор вкладки указывает на удалённый поток: без сброса TabView держал
+        // бы ссылку на него и после новой привязки не показал бы ничего.
+        if (TraceFlatTabView is not null)
+            TraceFlatTabView.SelectedItem = null;
         _flatThreads.Clear();
         _flatThreadById.Clear();
         _flatViews.Clear();
@@ -778,7 +814,16 @@ public sealed partial class MainWindow
             if ((i + 1) % FlatRebuildChunk == 0)
                 await Task.Yield();
         }
+        // Строки построены: подписи вкладок получают точное число строк.
+        RefreshFlatLineCounts();
         _flatBuiltVersion = _traceVersion;
+        // Строки построены — состояние вида пересчитывается здесь же. Видимость
+        // области, пустая подсказка и карточка вызова зависят от их наличия, а
+        // до этой строки плоский вид оставался в том виде, в каком его оставила
+        // очистка: загруженная сохранённая трасса была в данных, но не на экране
+        // (лечилось только переключением вида, которое пересчитывает состояние).
+        EnsureFlatListBound();
+        UpdateTraceUiState();
     }
 
     private void ScrollFlatListToTail()

@@ -351,7 +351,7 @@ INVALID = {
 # --- Этап 2: PatchSession / временная классификация / PaintTrace ---
 session_h = (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
 for token in [
-    "kGlassPatchSessionVersion = 5", "kGlassPatchSessionJsonBufferBytes = 16384",
+    "kGlassPatchSessionVersion = 7", "kGlassPatchSessionJsonBufferBytes = 16384",
     "kGlassPatchSessionTraceCapacity = 16384",
     "kGlassPatchSessionHeartbeatTimeoutMs = 3000",
     "Local\\GlassPlatform.PatchSession.",
@@ -411,7 +411,7 @@ for token in [
     "OffTargetHwnd = 24", "OffHeartbeat = 32", "OffPatchJsonBytes = 40",
     "OffTraceEnabled = 44", "OffTraceHead = 48", "OffTraceCount = 52",
     "OffErrorText = 56", "OffPatchJson = 312", "JsonBufferBytes = 16384",
-    "TraceEntrySize = 624", "TraceCapacity = 16384", "TraceDbgCapacityCount = 8",
+    "TraceEntrySize = 712", "TraceCapacity = 16384", "TraceDbgCapacityCount = 8",
     "CreateFileMappingW",
     "OffPreviewKind = 20", "StatusPending = 3", "ErrRequiresRestart = 1",
     "SendCommandCore", "ApplyPreviewAsync", "ClearPreviewAsync",
@@ -775,8 +775,8 @@ assert "IsTraceLogFocused" in main_cs and "GetFocusedElement" in main_cs
 _xaml_lines = main_xaml.splitlines()
 _log_title_line = next(i for i, l in enumerate(_xaml_lines) if 'x:Name="LogTitleText"' in l)
 assert any("TraceSearchHintText" in l for l in _xaml_lines[_log_title_line:_log_title_line + 8]), "Ctrl+F hint must sit in the snapshot card title row"
-assert "TraceApiTextBrush" in (root / "GlassUIStudio/App.xaml").read_text(encoding="utf-8")
-assert "{ThemeResource TraceApiTextBrush}" in tab_host_xaml
+assert "ParamPalette" in (root / "GlassUIStudio/Services/ParamPalette.cs").read_text(encoding="utf-8")
+assert "{x:Bind TextBodyBrush}" in tab_host_xaml
 assert "TraceSearchHintText" in main_xaml and "Trace_SearchHotHint" in main_cs
 assert "CollectLogDragGrids" in main_cs and "_logColumnDragQueued" not in main_cs
 assert main_cs.count('ElementTitleText.Text = T("Element_Title")') >= 2
@@ -918,7 +918,7 @@ assert "Row.HighlightBrush, Mode=OneWay" in tab_host_xaml
 assert 'BorderThickness="3" CornerRadius="6"' in tab_host_xaml
 assert 'Background="Transparent" IsHitTestVisible="False"' in tab_host_xaml
 assert "Snapshot JSON diagnostics were removed" in (root / "GlassUIStudio/docs/StudioUi.md").read_text(encoding="utf-8")
-assert "TraceStimulusMode" in trace_client and "SendHover" in (root / "GlassUIStudio/Services/TraceStimulus.cs").read_text(encoding="utf-8")
+assert "TraceStimulusMode" in trace_client and "ResolvePoint" in (root / "GlassUIStudio/Services/TraceStimulus.cs").read_text(encoding="utf-8")
 _stimulus_text = (root / "GlassUIStudio/Services/TraceStimulus.cs").read_text(encoding="utf-8")
 assert "Select = 3" in _stimulus_text and "SendSelect" in _stimulus_text and "WM_LBUTTONDOWN" in _stimulus_text and "RestoreSelect" in _stimulus_text
 assert "сбрасывает текущее выделение" in _stimulus_text

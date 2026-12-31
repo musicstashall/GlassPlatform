@@ -4,9 +4,9 @@
 // tree.json), not a path tree. Traces are flat files (traces/<id>.<mode>)
 // bound by map id; WindowNode.MapId is that binding for the shown tree.
 //
-// Live lock: AssignLiveMapIds resolves the live tree against the working map
-// (reused ids keep trace history, new windows get fresh ids) and grafts dead
-// map entries as offline children so their traces stay clickable.
+// Live lock: MainWindow.WindowGroups resolves every captured window against
+// the working map (reused ids keep trace history, new windows get fresh ids)
+// and turns dead map roots into closed groups so their traces stay clickable.
 // Aim/cancel: the hover chain replaces _treeRoot, so the pre-aim tree is
 // stashed and restored on Idle (Escape) instead of leaving a husk.
 using GlassUIStudio.Services;
@@ -71,24 +71,6 @@ public sealed partial class MainWindow
         node.VisibilityKind = "missing";
     }
 
-    // Resolves live-tree ids against the working map and grafts dead entries.
-    // No-op without a working map (drafts unavailable).
-    private void AssignLiveMapIds(WindowNode root)
-    {
-        var map = _draftViewMap;
-        if (map is null)
-            return;
-        var live = ToMapWindow(root);
-        var idsByNode = new Dictionary<MapWindow, string>();
-        var dead = new List<TreeSnapshotNode>();
-        map.ResolveIds(live, idsByNode, dead);
-        ApplyMapIds(live, root, idsByNode);
-        if (dead.Count > 0)
-            GraftDeadEntries(root, dead);
-        StudioLog.Info(
-            $"map ids: live tree bound ({CountNodes(root)} nodes), {dead.Count} dead entries grafted.");
-    }
-
     private static void ApplyMapIds(
         MapWindow live, WindowNode ui, Dictionary<MapWindow, string> idsByNode)
     {
@@ -98,93 +80,12 @@ public sealed partial class MainWindow
             ApplyMapIds(live.Children[i], ui.Children[i], idsByNode);
     }
 
-    // Dead map entries (matched by nothing live) become offline children so
-    // their stored traces stay reachable. Entries arrive parents-first, so a
-    // grafted parent is already lookable-up when its children are processed.
-    private static void GraftDeadEntries(
-        WindowNode root, IReadOnlyList<TreeSnapshotNode> dead)
-    {
-        var byId = new Dictionary<string, WindowNode>(StringComparer.Ordinal);
-        CollectNodesById(root, byId);
-        foreach (var entry in dead)
-        {
-            if (byId.ContainsKey(entry.Id))
-                continue;
-            WindowNode? parent = null;
-            if (entry.ParentId.Length == 0)
-            {
-                // A dead root (the live root took a fresh id): hang it under
-                // the live root rather than dropping its whole subtree.
-                if (!string.Equals(entry.Id, root.MapId, StringComparison.Ordinal))
-                    parent = root;
-            }
-            else
-            {
-                byId.TryGetValue(entry.ParentId, out parent);
-            }
-            parent ??= root;
-            var grafted = new WindowNode
-            {
-                Hwnd = IntPtr.Zero,
-                Parent = parent,
-            };
-            CopyMapDataToNode(entry, grafted);
-            parent.Children.Add(grafted);
-            byId[entry.Id] = grafted;
-        }
-    }
-
     private static void CollectNodesById(WindowNode node, Dictionary<string, WindowNode> byId)
     {
         if (node.MapId.Length != 0 && !byId.ContainsKey(node.MapId))
             byId[node.MapId] = node;
         foreach (var child in node.Children)
             CollectNodesById(child, byId);
-    }
-
-    // Offline model from the working map: entries in stored order (parents
-    // first), children nested by ParentId. Several roots hang under a
-    // synthetic container so the view stays a tree.
-    private static WindowNode? BuildOfflineModelFromMap(WindowMap map, string title)
-    {
-        if (map.Entries.Count == 0)
-            return null;
-        var models = new Dictionary<string, WindowNode>(StringComparer.Ordinal);
-        var roots = new List<WindowNode>();
-        foreach (var entry in map.Entries)
-        {
-            var node = new WindowNode { Hwnd = IntPtr.Zero };
-            CopyMapDataToNode(entry, node);
-            models[entry.Id] = node;
-            if (entry.ParentId.Length == 0)
-                roots.Add(node);
-            else if (models.TryGetValue(entry.ParentId, out var parent))
-            {
-                node.Parent = parent;
-                parent.Children.Add(node);
-            }
-            else
-            {
-                roots.Add(node);
-            }
-        }
-        if (roots.Count == 0)
-            return null;
-        if (roots.Count == 1)
-            return roots[0];
-        var container = new WindowNode
-        {
-            Hwnd = IntPtr.Zero,
-            ClassName = title,
-            Title = "",
-            VisibilityKind = "missing",
-        };
-        foreach (var root in roots)
-        {
-            root.Parent = container;
-            container.Children.Add(root);
-        }
-        return container;
     }
 
     // Window-id of the target: the selected model node's binding first

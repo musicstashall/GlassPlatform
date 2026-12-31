@@ -27,6 +27,13 @@ public static class StudioRegistry
     public const string WindowBusyOverlayModeValue = "WindowBusyOverlayMode";
     public const string ProbeHotkeyModifiersValue = "ProbeHotkeyModifiers";
     public const string ProbeHotkeyVkValue = "ProbeHotkeyVk";
+    // Владелец HUD между экземплярами студии: "pid;hwnd;время старта процесса".
+    // Через это значение новый владелец находит окно, которому отправляет
+    // сообщение «отпусти HUD».
+    public const string HudOwnerValue = "HudOwner";
+    // Последние проекты (до десяти путей, свежие первыми) — для сплит-меню
+    // «Открыть» в ленте.
+    public const string RecentProjectsValue = "RecentProjects";
 }
 
 /// <summary>Draggable panel layout (splitters) in HKCU, mirroring the preview mockup's localStorage.</summary>
@@ -401,6 +408,31 @@ public static class StudioTheme
             StudioLog.Warn("studio theme save failed: " + ex.Message);
         }
     }
+
+    // Системная тема приложений — зеркало ThemeRegistry GlassSettings
+    // (Personalize\AppsUseLightTheme: 0 — тёмная). Нужна шапке: у пары
+    // ToggleButton нет третьего состояния, поэтому выбор стороны, совпавшей с
+    // системной, сохраняется как режим 0 («Системная»).
+    public static bool IsSystemDark()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", writable: false);
+            if (key?.GetValue("AppsUseLightTheme") is int v)
+                return v == 0;
+            if (key?.GetValue("AppsUseLightTheme") is uint u)
+                return u == 0;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("system theme read failed: " + ex.Message);
+        }
+        return false;
+    }
+
+    // Действующая тема в терминах режима: 1 — светлая, 2 — тёмная.
+    public static int SystemMode() => IsSystemDark() ? 2 : 1;
 }
 
 /// <summary>Backdrop окна студии (реестр WindowBackdrop) — зеркало

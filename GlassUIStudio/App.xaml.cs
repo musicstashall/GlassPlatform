@@ -53,24 +53,28 @@ public partial class App : Application
             return;
         }
 
+        // Stage 7 routing: a double-click on a project that is already open
+        // in another live studio instance activates that window and exits
+        // before any workspace or window is created. Everything else starts
+        // a normal new instance.
+        var projectArgument = ResolveProjectArgument(commandLine);
+        if (projectArgument is not null && TryRouteToOpenInstance(projectArgument))
+        {
+            Environment.Exit(0);
+            return;
+        }
+
         try
         {
             _window = new MainWindow();
             _window.Activate();
             StudioLog.Info("main window activated");
             StudioLog.Info("build stamp: probe-guards eb08333");
-            // Stage 5 test enabler (full association + single-instance
-            // routing is stage 7): GlassUIStudio.exe <file.glassproj>
-            // opens the project at launch.
-            if (commandLine.Length >= 2 &&
-                commandLine[1].EndsWith(
-                    GlassUIStudio.Services.Project.StudioProjectFormat.Extension,
-                    StringComparison.OrdinalIgnoreCase) &&
-                File.Exists(commandLine[1]) &&
-                _window is MainWindow studio)
+            // GlassUIStudio.exe <file.glassproj> opens the project at launch.
+            if (projectArgument is not null && _window is MainWindow studio)
             {
-                StudioLog.Info("opening project from command line: " + commandLine[1]);
-                studio.OpenProjectFile(Path.GetFullPath(commandLine[1]));
+                StudioLog.Info("opening project from command line: " + projectArgument);
+                studio.OpenProjectFile(projectArgument);
             }
         }
         catch (Exception ex)
@@ -78,6 +82,54 @@ public partial class App : Application
             StudioLog.Error("startup failed: " + ex);
             LogCrash("OnLaunched", ex);
             throw;
+        }
+    }
+
+    // Первый аргумент — существующий файл проекта; null для остальных
+    // запусков (в том числе для служебных ключей --validate/--l10n-check,
+    // которые обрабатываются раньше).
+    private static string? ResolveProjectArgument(string[] commandLine)
+    {
+        if (commandLine.Length < 2)
+            return null;
+        var argument = commandLine[1];
+        if (!argument.EndsWith(
+                GlassUIStudio.Services.Project.StudioProjectFormat.Extension,
+                StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(argument))
+            return null;
+        return Path.GetFullPath(argument);
+    }
+
+    // True — проект уже открыт живым экземпляром, его окно активировано и
+    // этот процесс должен завершиться. Любая неудача (нет кандидата, окно не
+    // поднялось) означает обычный запуск: маршрутизация не блокирует работу.
+    private static bool TryRouteToOpenInstance(string projectPath)
+    {
+        try
+        {
+            if (!GlassUIStudio.Services.Project.StudioInstanceRouter.TryFindOpenInstance(
+                    projectPath, out var session, out var error) ||
+                session is null)
+            {
+                if (!string.IsNullOrEmpty(error))
+                    StudioLog.Warn("route: lookup failed: " + error);
+                return false;
+            }
+            if (!GlassUIStudio.Services.Project.StudioInstanceRouter.TryActivate(session))
+            {
+                StudioLog.Warn(
+                    $"route: project is open in pid={session.Pid} but its window did not come to front; starting a new instance.");
+                return false;
+            }
+            StudioLog.Info(
+                $"route: project already open in pid={session.Pid} hwnd=0x{session.MainWindow:X}; activated it, exiting this process.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("route: failed: " + ex.Message);
+            return false;
         }
     }
 

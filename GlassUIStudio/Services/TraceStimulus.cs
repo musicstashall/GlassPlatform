@@ -85,9 +85,10 @@ public static class TraceStimulus
         return (hit, hitClient, screen);
     }
 
-    // Центр клиентской области цели и окно под этой точкой.
+    // Центр клиентской области цели и окно под этой точкой. Имя отличается от
+    // записи StimulusTarget намеренно: метод и тип не должны спорить.
     private static (IntPtr Hit, NativeMethods.POINT ClientPoint, NativeMethods.POINT ScreenPoint)
-        StimulusTarget(IntPtr hwnd)
+        TargetPoint(IntPtr hwnd)
     {
         var client = new NativeMethods.POINT();
         if (hwnd == IntPtr.Zero || !NativeMethods.GetClientRect(hwnd, out var rect))
@@ -153,29 +154,39 @@ public static class TraceStimulus
         }
     }
 
-    // Синтетический вход курсора в центр элемента. Возвращает окно, которому
-    // слали сообщения (для последующего RestoreHover).
-    public static IntPtr SendHover(IntPtr hwnd)
+    // Точка стимула: окно под ней и её координаты в клиентской области этого
+    // окна, плюс экранные координаты (нужны дереву доступности).
+    public readonly record struct ResolvedPoint(IntPtr Hit, int X, int Y, int ScreenX, int ScreenY);
+
+    // Разрешить точку клиентской области цели в окно, которому её слать.
+    // Планировщик стимула считает точки в координатах цели, а сообщение должно
+    // уйти окну под точкой: у списка это может быть его заголовок, и именно
+    // поэтому тип элемента решает, какие точки вообще предлагать.
+    public static ResolvedPoint ResolvePoint(IntPtr hwnd, int clientX, int clientY)
     {
-        var (hit, client, _) = StimulusTarget(hwnd);
-        NativeMethods.PostMessageW(hit, WM_MOUSEMOVE, IntPtr.Zero, PackPoint(client.X, client.Y));
-        return hit;
+        if (hwnd == IntPtr.Zero)
+            return new ResolvedPoint(IntPtr.Zero, clientX, clientY, 0, 0);
+        var client = new NativeMethods.POINT { X = clientX, Y = clientY };
+        var (hit, hitClient, screen) = StimulusTargetAt(hwnd, client);
+        return new ResolvedPoint(hit, hitClient.X, hitClient.Y, screen.X, screen.Y);
     }
 
-    // Второй шаг ховера: смещение вглубь элемента (paint «прохода» курсора).
-    public static void MoveHoverWithin(IntPtr hwnd, IntPtr hit)
+    // Одно синтетическое движение курсора в уже разрешённое окно.
+    public static void PostMove(IntPtr hit, int x, int y)
     {
-        if (hit == IntPtr.Zero || hwnd == IntPtr.Zero ||
-            !NativeMethods.GetClientRect(hwnd, out var rect))
+        if (hit == IntPtr.Zero || !NativeMethods.IsWindow(hit))
             return;
-        var point = new NativeMethods.POINT
-        {
-            X = rect.Left + rect.Width * 5 / 8,
-            Y = rect.Top + rect.Height * 5 / 8,
-        };
-        NativeMethods.ClientToScreen(hwnd, ref point);
-        NativeMethods.ScreenToClient(hit, ref point);
-        NativeMethods.PostMessageW(hit, WM_MOUSEMOVE, IntPtr.Zero, PackPoint(point.X, point.Y));
+        NativeMethods.PostMessageW(hit, WM_MOUSEMOVE, IntPtr.Zero, PackPoint(x, y));
+    }
+
+    // Уход без восстановления (S3 плана): уводим «курсор» и шлём
+    // WM_MOUSELEAVE, чтобы у пункта не осталось hot-состояния перед входом.
+    public static void LeavePoint(IntPtr hit)
+    {
+        if (hit == IntPtr.Zero || !NativeMethods.IsWindow(hit))
+            return;
+        NativeMethods.PostMessageW(hit, WM_MOUSEMOVE, IntPtr.Zero, PackPoint(-8, -8));
+        NativeMethods.PostMessageW(hit, WM_MOUSELEAVE, IntPtr.Zero, IntPtr.Zero);
     }
 
     // Select: поставить каретку в поле ввода и выделить несколько пикселей
@@ -280,7 +291,7 @@ public static class TraceStimulus
     public static ScrollState? SendScroll(IntPtr hwnd)
     {
         var saved = SaveScroll(hwnd);
-        var (hit, _, screen) = StimulusTarget(hwnd);
+        var (hit, _, screen) = TargetPoint(hwnd);
         var wheelParam = new IntPtr(unchecked((int)((uint)(ushort)(-120) << 16)));
         for (var i = 0; i < 3; i++)
         {

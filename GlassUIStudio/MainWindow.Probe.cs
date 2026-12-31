@@ -10,6 +10,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.Win32;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -32,7 +33,7 @@ public sealed partial class MainWindow : Window
             SettingsDialogTitleText.Text = T("Settings_Title");
             SettingsDialogPrimaryButton.Content = T("Settings_Close");
             SettingsPanel.RefreshLocalizedContent();
-            RefreshThemeHeaderCombo();
+            RefreshThemeHeaderToggle();
 
             TreeTitleText.Text = T("Tree_Title");
             RefreshEmptyTexts();
@@ -75,6 +76,16 @@ public sealed partial class MainWindow : Window
             CommandOpenButton.Label = T("Command_Open");
             CommandSaveButton.Label = T("Command_Save");
             CommandApplyButton.Label = T("Command_Apply");
+            // Сплит-секции ленты: вторая половина каждой кнопки.
+            ToolTipService.SetToolTip(CommandOpenRecentButton, T("Command_OpenRecent"));
+            ToolTipService.SetToolTip(CommandSaveMenuButton, T("Command_SaveMenu"));
+            // Узкие половины сплит-секций несут только мелкий шеврон: без имени
+            // они безымянны и для средств автоматизации, и для диктора.
+            AutomationProperties.SetName(CommandOpenRecentButton, T("Command_OpenRecent"));
+            AutomationProperties.SetName(CommandSaveMenuButton, T("Command_SaveMenu"));
+            SaveAsMenuItem.Text = T("Command_SaveAs");
+            HudToggle.Label = T("Hud_ToggleLabel");
+            ToolTipService.SetToolTip(HudToggle, T("Hud_ToggleTooltip"));
             TraceSearchHintText.Text = T("Trace_SearchHotHint");
             UpdateTraceButtonState();
             if (TraceSearchBox is not null)
@@ -99,14 +110,13 @@ public sealed partial class MainWindow : Window
         if (_selected is not null)
             UpdateElementCard(_selected);
         UpdateArchWarning();
-        // Этап 5: жёлтая панель проекта тоже переводится на лету.
-        if (ProjectNoticeBar.IsOpen)
-            OnProbeTargetRejected(_lastTargetRejected);
+        // Уведомления проекта (свёрнутая цель, пропавшее окно) — тоже на лету.
+        RefreshProjectNotices();
         UpdateApiTreeEmptyState();
         UpdateWindowTreeEmptyState();
         UpdateTraceUiState();
         if (resetStatus)
-            StatusText.Text = F("Status_ReadyFormat", ProbeHotkeyText());
+            StatusText.Text = ReadyStatusText();
     }
 
     // ── Probe events ─────────────────────────────────────────────────────────
@@ -118,6 +128,7 @@ public sealed partial class MainWindow : Window
             StopCaptureAvailabilityMonitoring();
         _probeState = state;
         StudioLog.Info("probe state -> " + state);
+        UpdateTraceButtonState();
         switch (state)
         {
             case ProbeService.ProbeState.Aim:
@@ -284,16 +295,19 @@ public sealed partial class MainWindow : Window
             return;
         if (root is not null)
         {
-            _treeRoot = root;
-            // Этап 5b: привязка живого дерева к карте окон (переиспользование
-            // id сохраняет историю трасс) + подсадка мёртвых записей карты
-            // офлайн-узлами — до ApplyTree, иначе их не будет на экране.
-            AssignLiveMapIds(root);
-            ComputeNodeGlyphs(root);
-            ApplyTree(root, selected, WindowNode.SelectedHighlightBrush);
-            // Этап 4: полное дерево после захвата — расставить метки трасс
-            // черновика (бейджи, шевроны, офлайн-признаки).
-            QueueDraftMarksRefresh();
+            // Захват аддитивный: окно становится группой леса. Совпавшая
+            // модель (переоткрыли то же окно) обновляет свою группу на месте,
+            // другая модель добавляет группу рядом — прошлое дерево не
+            // заменяется. Остальные независимые корни того же процесса
+            // собираются сразу, чтобы монитор следил за всеми окнами цели.
+            AdoptCapturedWindow(root, rootOwner);
+            await CaptureSiblingWindowsAsync(info.ProcessId, rootOwner, captureRequest);
+            if (captureRequest != _captureRequestSerial || !ReferenceEquals(_capturedElement, info))
+                return;
+            // Id карты по группам (переиспользование id сохраняет историю
+            // трасс), закрытые записи — офлайн-группами, метки трасс черновика
+            // и только потом показ леса: экран не видит полусобранного дерева.
+            PresentWindowForest(selected);
         }
         _captureAvailabilityReady = true;
         RefreshCapturedTargetAvailability();
@@ -323,24 +337,61 @@ public sealed partial class MainWindow : Window
         StatusText.Text = F("Status_ProbeErrorFormat", message);
     }
 
+    // Тумблер HUD в ленте: видимость кнопки захвата. В Aim HUD скрыт по
+    // определению, поэтому включение видно в Idle/Interact. Захват эксклюзива
+    // и реакция на уступку — MainWindow.HudLease.cs.
+    // Тумблер HUD — глобальное владение: включённый HUD разрешает прицеливание,
+    // хуки мыши и клавиатуры и регистрацию горячей клавиши; выключенный не
+    // оставляет ни одного хука.
+    private void SetHudEnabled(bool enabled)
+    {
+        try
+        {
+            if (_probe is not null)
+                _probe.HudEnabled = enabled;
+            StudioLog.Info($"hud toggle: {(enabled ? "on" : "off")}");
+        }
+        finally
+        {
+            // Подсказка в настройках и строка футера зависят от того, включён ли
+            // HUD: обновляем их всегда, даже если оверлей не принял переключение.
+            RefreshHotkeyTexts();
+        }
+    }
+
     private void OnProbeArchMismatch(WindowElement? info)
     {
         _archMismatchInfo = info;
         UpdateArchWarning();
     }
 
+    // Расхождение разрядности — красное уведомление: анализ заблокирован.
+    // Крестик отклоняет его только для этого окна; следующая цель с другой
+    // разрядностью и повторное расхождение после снятия показываются снова.
     private void UpdateArchWarning()
     {
-        if (_archMismatchInfo is null)
+        const string key = "arch-mismatch";
+        var info = _archMismatchInfo;
+        if (info is null)
         {
-            ArchWarningBar.IsOpen = false;
-            ArchWarningBar.Visibility = Visibility.Collapsed;
+            HideNotice(key);
+            _archWarningDismissedHwnd = 0;
             return;
         }
-        var info = _archMismatchInfo;
-        ArchWarningBar.Title = T("ArchWarningTitle");
-        ArchWarningBar.Message = F("ArchWarningMessageFormat", info.ExeName, info.ProcessArch, PatchPaths.Arch);
-        ArchWarningBar.Visibility = Visibility.Visible;
-        ArchWarningBar.IsOpen = true;
+        // Уведомление закрыли именно для этого окна — не возвращаем.
+        if (_archWarningDismissedHwnd != 0 &&
+            _archWarningDismissedHwnd == info.Hwnd.ToInt64())
+            return;
+        if (_archWarningDismissedHwnd != 0)
+        {
+            // Другая цель с расхождением: прошлый крестик к ней не относится,
+            // поэтому уведомление для неё показывается снова.
+            HideNotice(key);
+            _archWarningDismissedHwnd = 0;
+        }
+        ShowNotice(key, StudioNoticeSeverity.Critical,
+            T("ArchWarningTitle"),
+            F("ArchWarningMessageFormat", info.ExeName, info.ProcessArch, PatchPaths.Arch),
+            onDismissed: () => _archWarningDismissedHwnd = info.Hwnd.ToInt64());
     }
 }

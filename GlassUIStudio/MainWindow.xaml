@@ -20,6 +20,100 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
+            <!-- Сегмент пары ToggleButton в заголовке (тема). Свой шаблон нужен
+                 потому, что штатный ToggleButton рисует фон и рамку с обеих
+                 сторон: выключенная кнопка не сливалась с обоймой, а на стыке
+                 с включённой давала рваный край. Здесь кнопка не рисует ни фона,
+                 ни рамки — заливку включённой стороны даёт «бегунок» под ней
+                 (ThemeHeaderThumb), а ховер и нажатие — отдельный слой поверх,
+                 поэтому подсветка видна и на активной стороне. -->
+            <Style x:Key="ThemeHeaderToggleStyle" TargetType="ToggleButton">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="VerticalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <!-- Вся площадь сегмента — зона клика (Background=Transparent
+                                 у корня), поэтому попадать по нему легко, а иконка
+                                 центрируется презентером, а не своей позицией. -->
+                            <Grid x:Name="Segment" Background="Transparent"
+                                  HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                  CornerRadius="{TemplateBinding CornerRadius}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal">
+                                            <VisualState.Setters>
+                                                <Setter Target="SegmentHover.Opacity" Value="0" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="SegmentHover.Opacity" Value="1" />
+                                                <Setter Target="SegmentHover.Background"
+                                                        Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="SegmentHover.Opacity" Value="1" />
+                                                <Setter Target="SegmentHover.Background"
+                                                        Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="SegmentHover.Opacity" Value="0" />
+                                                <Setter Target="SegmentIcon.Opacity" Value="0.35" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="CheckStates">
+                                        <VisualState x:Name="Unchecked">
+                                            <VisualState.Setters>
+                                                <Setter Target="SegmentIcon.Foreground"
+                                                        Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Checked">
+                                            <VisualState.Setters>
+                                                <Setter Target="SegmentIcon.Foreground"
+                                                        Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Indeterminate" />
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <!-- Ховер/нажатие: слой над «бегунком», поэтому подсветка
+                                     видна и на залитой активной стороне. -->
+                                <Border x:Name="SegmentHover" Background="Transparent" Opacity="0"
+                                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                        CornerRadius="{TemplateBinding CornerRadius}" />
+                                <!-- Глиф — строковый Content, а не вложенный TextBlock:
+                                     только тогда Foreground из CheckStates реально
+                                     красит иконку (у вложенного TextBlock он не
+                                     наследуется). -->
+                                <ContentPresenter x:Name="SegmentIcon"
+                                                  Content="{TemplateBinding Content}"
+                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                  Foreground="{TemplateBinding Foreground}"
+                                                  FontFamily="{TemplateBinding FontFamily}"
+                                                  FontSize="{TemplateBinding FontSize}"
+                                                  HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
             <!-- Подзаголовок студии под названием в TitleBar.LeftHeader. -->
             <Style x:Key="StudioSubtitleStyle" BasedOn="{StaticResource BodyTextBlockStyle}" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -58,6 +152,127 @@
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
             </Style>
+        <!-- Язычок вкладки со своим шаблоном: штатный TabViewItem красит только
+             внутреннюю область с отступами 8,3,4,3, поэтому подкраска потока в
+             нём всегда висела прямоугольником в середине вкладки. Здесь слои
+             идут от края до края: фон язычка темы, серый слой наведения, а
+             поверх — шапка на всю вкладку (она и рисует тинт), причём крестик
+             стоит поверх шапки у правого края. Имена частей (ContentPresenter,
+             CloseButton) обязательны: TabViewItem ищет их в шаблоне сам. -->
+        <Style x:Key="TraceTabItemStyle" TargetType="TabViewItem">
+            <Setter Property="Background" Value="{ThemeResource TabViewItemHeaderBackground}" />
+            <Setter Property="Foreground" Value="{ThemeResource TabViewItemHeaderForeground}" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Margin" Value="0,0,2,0" />
+            <Setter Property="CornerRadius" Value="8,8,0,0" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabViewItem">
+                        <Grid x:Name="LayoutRoot" Background="Transparent">
+                            <Border x:Name="TabTongue" Background="{TemplateBinding Background}"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Control.IsTemplateFocusTarget="True" />
+                            <!-- Наведение и нажатие — слой под шапкой: тинт
+                                 полупрозрачный, поэтому серый слой виден сквозь
+                                 него, а цвет потока не теряется. -->
+                            <Border x:Name="HoverOverlay" Opacity="0"
+                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                    CornerRadius="{TemplateBinding CornerRadius}" />
+                            <ContentPresenter x:Name="ContentPresenter" Content=""
+                                              ContentTemplate="{TemplateBinding HeaderTemplate}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              HorizontalAlignment="Stretch"
+                                              VerticalAlignment="Stretch" />
+                            <Button x:Name="CloseButton"
+                                    HorizontalAlignment="Right" VerticalAlignment="Center"
+                                    Width="32" Height="24" Padding="0" Margin="4,0,2,0"
+                                    IsTabStop="False" Background="Transparent" BorderThickness="0"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                <FontIcon Glyph="&#xE711;" FontSize="10" />
+                            </Button>
+                            <!-- Линия под вкладкой: у выбранной её нет — она
+                                 сливается с содержимым, как в штатном TabView. -->
+                            <Border x:Name="BottomBorderLine" Height="1" VerticalAlignment="Bottom"
+                                    Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.5" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.8" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Selected">
+                                        <VisualState.Setters>
+                                            <Setter Target="BottomBorderLine.Visibility" Value="Collapsed" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="PointerOverSelected">
+                                        <VisualState.Setters>
+                                            <Setter Target="BottomBorderLine.Visibility" Value="Collapsed" />
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.5" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="PressedSelected">
+                                        <VisualState.Setters>
+                                            <Setter Target="BottomBorderLine.Visibility" Value="Collapsed" />
+                                            <Setter Target="HoverOverlay.Opacity" Value="0.8" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="SelectedDisabled" />
+                                </VisualStateGroup>
+                                <VisualStateGroup x:Name="DisabledStates">
+                                    <VisualState x:Name="Enabled" />
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="LayoutRoot.Opacity" Value="0.4" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                                <VisualStateGroup x:Name="CloseIconStates">
+                                    <VisualState x:Name="CloseButtonVisible" />
+                                    <VisualState x:Name="CloseButtonCollapsed">
+                                        <VisualState.Setters>
+                                            <Setter Target="CloseButton.Visibility" Value="Collapsed" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- Вкладка потока: буква и число строк трассы вместо ThreadId (он к
+             патчам отношения не имеет). Счётчик — мелким шрифтом у правого края
+             язычка, слева от крестика. Язычок подкрашен светлым оттенком потока
+             и закрашивается целиком, до краёв. -->
+        <DataTemplate x:Key="TraceFlatTabHeaderTemplate" x:DataType="services:TraceFlatThread">
+            <!-- Шапка на всю вкладку: сплошная заливка от края до края, справа
+                 зарезервировано место под крестик (32 + зазор), поэтому подпись
+                 числа строк стоит у правого края — слева от крестика. -->
+            <Border Background="{x:Bind TabTint, Mode=OneWay}" CornerRadius="8,8,0,0"
+                    Padding="12,0,40,0" MinHeight="32">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{x:Bind TabLabel, Mode=OneWay}" FontSize="12" FontWeight="SemiBold"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind LineCountText, Mode=OneWay}" FontSize="10"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+        </DataTemplate>
         <DataTemplate x:Key="TraceFlatThreadContentTemplate" x:DataType="services:TraceFlatThread">
             <Grid Tag="FlatThreadRoot">
                 <Grid.RowDefinitions>
@@ -215,14 +430,48 @@
                             </Border>
                         </Grid>
                     </TitleBar.Content>
-                    <!-- Правый край заголовка перед системными кнопками: комбобокс темы
-                         и шестерёнка настроек. Кнопка — Subtle без прямоугольника, 32px
-                         вровень с комбобоксом и Padding=0, иначе штатный паддинг стиля
+                    <!-- Правый край заголовка перед системными кнопками: тема и
+                         шестерёнка настроек. Тема — два ToggleButton в полукруглой
+                         обойме: солнце (светлая) и луна (тёмная). Радиус обоймы —
+                         половина её высоты, у кнопок на 1px меньше, иначе боковые
+                         края не круглые. Кнопка настроек — Subtle без
+                         прямоугольника, 32px, Padding=0: штатный паддинг стиля
                          срезает глиф 20px внутри кнопки 32px. -->
                     <TitleBar.RightHeader>
                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <ComboBox x:Name="ThemeHeaderCombo" MinWidth="140" VerticalAlignment="Center"
-                                      SelectionChanged="ThemeHeaderCombo_SelectionChanged" />
+                            <!-- Высота 32 — вровень с шестерёнкой настроек рядом,
+                                 ширина 84 даёт половине 41 px: попадать легко.
+                                 Радиус — половина высоты (16), у кнопок и заливки
+                                 на 1 px меньше (паддинг обоймы). -->
+                            <Border x:Name="ThemeHeaderSwitch" Height="32" Width="84" Padding="1"
+                                    CornerRadius="16" BorderThickness="1"
+                                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                    HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <!-- Заливка действующей стороны: один скруглённый
+                                         прямоугольник, переезжает в колонку темы. Кнопки
+                                         ничего не рисуют, поэтому стыков и внутренних
+                                         краёв нет, а ховер ложится поверх заливки. -->
+                                    <Border x:Name="ThemeHeaderThumb" Grid.Column="0"
+                                            CornerRadius="15" Margin="0"
+                                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                            Background="{ThemeResource AccentFillColorDefaultBrush}" />
+                                    <ToggleButton x:Name="ThemeLightToggle" Grid.Column="0"
+                                                  Style="{StaticResource ThemeHeaderToggleStyle}"
+                                                  CornerRadius="15" Click="ThemeHeaderToggle_Click"
+                                                  Content="&#xE706;" FontSize="14"
+                                                  FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                                    <ToggleButton x:Name="ThemeDarkToggle" Grid.Column="1"
+                                                  Style="{StaticResource ThemeHeaderToggleStyle}"
+                                                  CornerRadius="15" Click="ThemeHeaderToggle_Click"
+                                                  Content="&#xE708;" FontSize="14"
+                                                  FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" />
+                                </Grid>
+                            </Border>
                             <Button x:Name="SettingsButton" Click="Settings_Click" VerticalAlignment="Center"
                                     Style="{StaticResource SubtleButtonStyle}" Width="32" Height="32" Padding="0">
                                 <FontIcon Glyph="&#xE713;" FontSize="20" VerticalAlignment="Center" HorizontalAlignment="Center" />
@@ -249,14 +498,85 @@
                     </Grid.ColumnDefinitions>
                     <CommandBar Grid.Column="0" DefaultLabelPosition="Right" Background="Transparent">
                         <CommandBar.PrimaryCommands>
+                            <!-- Открыть: сплит-секция. Сама кнопка — диалог, вторая
+                                 половина — меню из десяти последних проектов.
+                                 Половина сделана узкой кнопкой с мелким шевроном
+                                 (FontSize 9, ширина 22, высота 36 — как у видимой
+                                 рамки основной кнопки, иначе пара выглядела ниже):
+                                 штатный AppBarButton растягивал зону до размера
+                                 иконки, и шеврон читался как вторая галочка —
+                                 рядом с «Применить» (Accept) они выглядели
+                                 одинаково.
+                                 У AppBarElementContainer по умолчанию
+                                 VerticalContentAlignment=Top, и содержимое вставало
+                                 к верхнему краю полосы (48): шеврон уезжал на 8 выше
+                                 иконки соседней кнопки. Поэтому у контейнеров пар
+                                 выравнивание задано явно — по центру. -->
                             <AppBarButton x:Name="CommandOpenButton" Icon="OpenFile" Click="CommandBar_Open_Click" />
-                            <AppBarSeparator />
+                            <AppBarElementContainer VerticalContentAlignment="Center">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <!-- Разделитель внутри пары — вдвое ниже кнопок. -->
+                                    <Rectangle Width="1" Height="18" Margin="1,0,1,0"
+                                               VerticalAlignment="Center"
+                                               Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                    <Button x:Name="CommandOpenRecentButton"
+                                            Style="{StaticResource SubtleButtonStyle}"
+                                            Width="22" Height="36" Padding="0" MinWidth="0"
+                                            VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE70D;" FontSize="9" />
+                                        <Button.Flyout>
+                                            <MenuFlyout x:Name="RecentProjectsMenu"
+                                                        Opening="RecentProjectsMenu_Opening" />
+                                        </Button.Flyout>
+                                    </Button>
+                                </StackPanel>
+                            </AppBarElementContainer>
+                            <!-- Разделитель между парами — ровно в высоту кнопки (36). -->
+                            <AppBarElementContainer VerticalContentAlignment="Center">
+                                <Rectangle Width="1" Height="36" Margin="4,0,4,0"
+                                           VerticalAlignment="Center"
+                                           Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            </AppBarElementContainer>
+                            <!-- Сохранить: сплит-секция. Простое нажатие молча пишет в
+                                 тот же файл; вторая половина — узкая зона с мелким
+                                 шевроном и пунктом «Сохранить как…» (см. выше). -->
                             <AppBarButton x:Name="CommandSaveButton" Icon="Save" Click="CommandBar_Save_Click" />
+                            <AppBarElementContainer VerticalContentAlignment="Center">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Rectangle Width="1" Height="18" Margin="1,0,1,0"
+                                               VerticalAlignment="Center"
+                                               Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                    <Button x:Name="CommandSaveMenuButton"
+                                            Style="{StaticResource SubtleButtonStyle}"
+                                            Width="22" Height="36" Padding="0" MinWidth="0"
+                                            VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE70D;" FontSize="9" />
+                                        <Button.Flyout>
+                                            <MenuFlyout x:Name="SaveOptionsMenu">
+                                                <MenuFlyoutItem x:Name="SaveAsMenuItem"
+                                                                Click="CommandBar_SaveAs_Click" />
+                                            </MenuFlyout>
+                                        </Button.Flyout>
+                                    </Button>
+                                </StackPanel>
+                            </AppBarElementContainer>
+                            <!-- Между группами (файл | платформа) разделителя нет:
+                                 границу читает воздух перед «Применить», а линия во
+                                 всю высоту полосы перевешивала хайрлайны пар. -->
                             <AppBarButton x:Name="CommandApplyButton" Icon="Accept" Click="CommandBar_Apply_Click" />
                         </CommandBar.PrimaryCommands>
                     </CommandBar>
                     <CommandBar Grid.Column="2" DefaultLabelPosition="Right" Background="Transparent">
                         <CommandBar.PrimaryCommands>
+                            <!-- HUD: исключение из правила «в ленте только иконки» —
+                                 видимость кнопки захвата подписана словом. Состояние
+                                 не сохраняется: при запуске HUD скрыт. -->
+                            <AppBarToggleButton x:Name="HudToggle" IsChecked="False"
+                                                Checked="HudToggle_Checked" Unchecked="HudToggle_Unchecked">
+                                <AppBarToggleButton.Icon>
+                                    <FontIcon Glyph="&#xE7C9;" />
+                                </AppBarToggleButton.Icon>
+                            </AppBarToggleButton>
                             <AppBarToggleButton x:Name="PlatformToggleButton" Icon="Play"
                                                 Checked="PlatformToggle_Checked" Unchecked="PlatformToggle_Unchecked" />
                         </CommandBar.PrimaryCommands>
@@ -265,11 +585,26 @@
             </Grid>
         </Border>
 
-        <InfoBar x:Name="ArchWarningBar" Grid.Row="1" Margin="16,8,16,0" IsOpen="False" Visibility="Collapsed"
-                 IsClosable="False" Severity="Warning" />
-
-        <InfoBar x:Name="ProjectNoticeBar" Grid.Row="1" Margin="16,8,16,0" IsOpen="False" Visibility="Collapsed"
-                 IsClosable="False" Severity="Warning" />
+        <!-- Штатное место уведомлений: полоса под лентой на всю ширину окна.
+             Сюда уведомление попадает из зеркала (см. NoticePopupHost), кроме
+             двух случаев: зеркало закрыли крестиком и уведомление общего
+             характера (зелёное без кнопки действия) — такие не закрепляются.
+             Полосы создаются кодом: MainWindow.Notices.cs.
+             Отступ сверху — тот же, что даёт рабочая область снизу: карточки
+             колонок начинаются с верхнего поля 10, поэтому полоса без своего
+             верхнего поля прилипала к линии ленты и выглядела смещённой вверх.
+             Своё поле только сверху: нижнее уже даёт WorkspaceGrid. -->
+        <!-- Полосы живут в прокручиваемом списке: высота штатного места — три
+             уведомления, дальше полоса прокрутки, поэтому накопленные
+             уведомления не отбирают окно у рабочей области. Высоту считает код
+             по настоящей высоте полосы (MainWindow.Notices.cs), а не константа
+             в пикселях: шрифт и масштаб экрана у всех разные. -->
+        <ScrollViewer x:Name="NoticeStripHost" Grid.Row="1" Margin="0,10,0,0"
+                      VerticalScrollBarVisibility="Auto" VerticalScrollMode="Auto"
+                      HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled"
+                      HorizontalContentAlignment="Stretch">
+            <StackPanel x:Name="NoticeStripPanel" Spacing="8" />
+        </ScrollViewer>
 
         <Grid x:Name="WorkspaceGrid" Grid.Row="2">
             <Grid.ColumnDefinitions>
@@ -364,15 +699,16 @@
                                     <Grid MinHeight="28">
                                     <Rectangle Fill="{ThemeResource SubtleFillColorTertiaryBrush}"
                                                Visibility="{Binding Content.StripeVisibility}" />
-                                    <Grid ColumnSpacing="6" Padding="4,2" MinHeight="0"
-                                          Opacity="{Binding Content.NodeOpacity}">
+                                    <!-- Строка не гаснет ни при свёрнутой цели, ни у снимка:
+                                         о состоянии окна говорят только маркеры (точка и глаз).
+                                         Правый край собран одной панелью: счётчик трасс, точка
+                                         несохранённого, шеврон и глаз стоят вплотную, без
+                                         пустой колонки между счётчиком и шевроном. -->
+                                    <Grid ColumnSpacing="6" Padding="4,2" MinHeight="0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="{Binding Content.IconGlyph}" FontSize="13" VerticalAlignment="Center" />
@@ -380,26 +716,30 @@
                                                 Background="{Binding Content.VisibilityBrush}" VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="2" Text="{Binding Content.ClassName}"
                                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Grid.Column="3" Text="{Binding Content.TraceBadgeText}"
-                                                   Visibility="{Binding Content.TraceBadgeVisibility}"
-                                                   Foreground="{Binding Content.TraceBadgeBrush}"
-                                                   FontSize="11" FontWeight="Bold"
-                                                   VerticalAlignment="Center" />
-                                        <Ellipse Grid.Column="4" Width="6" Height="6" Fill="#E8A33D"
-                                                 Visibility="{Binding Content.UnsavedDotVisibility}"
-                                                 VerticalAlignment="Center" Margin="2,0,0,0" />
-                                        <Button Grid.Column="5" x:Name="NodeTraceButton" Tag="{Binding Content}"
-                                                Visibility="{Binding Content.TraceButtonVisibility}"
-                                                Background="Transparent" BorderThickness="0" Padding="6,2"
-                                                MinHeight="0" VerticalAlignment="Center">
-                                            <FontIcon Glyph="&#xE70D;" FontSize="11" Opacity="0.8" />
-                                        </Button>
-                                        <Button Grid.Column="6" x:Name="EyeButton" Tag="{Binding Content}"
-                                                Background="Transparent" BorderThickness="0" Padding="6,2"
-                                                MinHeight="0" VerticalAlignment="Center">
-                                            <FontIcon Glyph="{Binding Content.EyeGlyph}" FontSize="13"
-                                                      Opacity="{Binding Content.EyeOpacity}" />
-                                        </Button>
+                                        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="0"
+                                                    VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Content.TraceBadgeText}"
+                                                       Visibility="{Binding Content.TraceBadgeVisibility}"
+                                                       Foreground="{Binding Content.TraceBadgeBrush}"
+                                                       FontSize="11" FontWeight="Bold"
+                                                       VerticalAlignment="Center" Margin="0,0,2,0" />
+                                            <Ellipse Width="6" Height="6" Fill="#E8A33D"
+                                                     Visibility="{Binding Content.UnsavedDotVisibility}"
+                                                     VerticalAlignment="Center" Margin="0,0,2,0" />
+                                            <Button x:Name="NodeTraceButton" Tag="{Binding Content}"
+                                                    Visibility="{Binding Content.TraceButtonVisibility}"
+                                                    Background="Transparent" BorderThickness="0" Padding="3,2"
+                                                    MinHeight="0" MinWidth="0" VerticalAlignment="Center">
+                                                <FontIcon Glyph="&#xE70D;" FontSize="11" Opacity="0.8" />
+                                            </Button>
+                                            <Button x:Name="EyeButton" Tag="{Binding Content}"
+                                                    Background="Transparent" BorderThickness="0" Padding="3,2"
+                                                    MinHeight="0" MinWidth="0" VerticalAlignment="Center"
+                                                    Margin="2,0,0,0">
+                                                <FontIcon Glyph="{Binding Content.EyeGlyph}" FontSize="13"
+                                                          Opacity="{Binding Content.EyeOpacity}" />
+                                            </Button>
+                                        </StackPanel>
                                     </Grid>
                                     <Border Margin="1" BorderThickness="3" CornerRadius="6"
                                             BorderBrush="{Binding Content.HighlightBrush}"
@@ -427,7 +767,8 @@
             </Border>
 
             <!-- CENTER: редактор хуков, лог вызовов по потокам -->
-            <Grid x:Name="CenterGrid" Grid.Column="2" Padding="2.5,10,2.5,10">
+            <Grid x:Name="CenterGrid" Grid.Column="2" Padding="2.5,10,2.5,10"
+                  SizeChanged="CenterGrid_SizeChanged">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="1.2*" />
                     <RowDefinition Height="7" />
@@ -494,7 +835,11 @@
                                     <DataTemplate x:DataType="services:TraceFlatThread">
                                         <!-- Content задаётся явно: без него ContentTemplate не применялся,
                                              и список потока не создавался ни во время сбора, ни после. -->
-                                        <TabViewItem Header="{x:Bind Header, Mode=OneWay}"
+                                        <TabViewItem Style="{StaticResource TraceTabItemStyle}"
+                                                     Header="{x:Bind}"
+                                                     HeaderTemplate="{StaticResource TraceFlatTabHeaderTemplate}"
+                                                     AutomationProperties.Name="{x:Bind Header, Mode=OneWay}"
+                                                     ToolTipService.ToolTip="{x:Bind TabTooltip, Mode=OneWay}"
                                                      IsClosable="{x:Bind CanClose, Mode=OneWay}"
                                                      Content="{x:Bind}"
                                                      ContentTemplate="{StaticResource TraceFlatThreadContentTemplate}" />
@@ -694,7 +1039,11 @@
                                                    ValueChanged="ActivateWindowDwell_ValueChanged" />
                                     </Grid>
                                     <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="0,2,0,0" />
-                                    <Button x:Name="TraceButton" HorizontalAlignment="Right" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" MinWidth="150" />
+                                    <!-- Тумблер: включён, пока зонд активен. AccentButtonStyle
+                                         сюда не подходит — он объявлен для Button, а не
+                                         для ToggleButton. -->
+                                    <ToggleButton x:Name="TraceButton" HorizontalAlignment="Right"
+                                                  Click="Trace_Click" MinWidth="150" />
                                 </StackPanel>
                                 <StackPanel x:Name="HookBlockedPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" Visibility="Collapsed">
                                     <TextBlock x:Name="HookBlockedText" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="280" />
@@ -713,15 +1062,22 @@
                                             <ColumnDefinition Width="140" />
                                             <ColumnDefinition Width="1" />
                                             <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="CallParamNameHeader" Text="Parameter" Grid.Column="0" Margin="8,0"
                                                    Style="{StaticResource HintStyle}" FontWeight="SemiBold"
-                                                   VerticalAlignment="Center" />
+                                                   TextWrapping="NoWrap" VerticalAlignment="Center" />
                                         <Border Grid.Column="1" Width="1"
                                                 Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                                         <TextBlock x:Name="CallParamValueHeader" Text="Value" Grid.Column="2" Margin="8,0"
                                                    Style="{StaticResource HintStyle}" FontWeight="SemiBold"
-                                                   VerticalAlignment="Center" />
+                                                   TextWrapping="NoWrap" VerticalAlignment="Center" />
+                                        <!-- Режим столбца значений: аргументы до вызова оригинала
+                                             (формат трассы v6) вместо значений после вызова. -->
+                                        <ToggleButton x:Name="CallParamBeforeToggle" Grid.Column="3" Margin="8,2"
+                                                      Padding="8,0" MinWidth="0" MinHeight="24" FontSize="11"
+                                                      Content="Before" VerticalAlignment="Center"
+                                                      Click="CallParamBeforeToggle_Click" />
                                     </Grid>
                                 </Border>
                                 <!-- Горизонтальная прокрутка карточки — как у дерева трассы: полоса Visible
@@ -773,6 +1129,7 @@
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*" />
                                                             <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
                                                         <Button Width="24" Height="28" Padding="0" Background="Transparent" BorderThickness="0"
                                                             HorizontalAlignment="Left" VerticalAlignment="Center"
@@ -780,10 +1137,23 @@
                                                             Click="CallParamExpand_Click" Tag="{x:Bind}">
                                                             <TextBlock Text="{x:Bind ExpanderGlyph, Mode=OneWay}" FontSize="18" />
                                                         </Button>
+                                                        <!-- Цвет значения — по роли из ParamPalette: число обычным
+                                                             текстом, текстовое значение оранжевым, имя константы
+                                                             бардовым. -->
                                                         <TextBlock Grid.Column="0" Text="{x:Bind Value}" Style="{StaticResource MonoStyle}"
+                                                            Foreground="{x:Bind ValueBrush}"
                                                             Margin="{x:Bind ValueTextMargin, Mode=OneWay}"
                                                             VerticalAlignment="Center" IsTextSelectionEnabled="True" />
-                                                        <Border Grid.Column="1" Width="14" Height="14" Margin="8,0,0,0" CornerRadius="2"
+                                                        <!-- «Было»: значение аргумента до вызова оригинала
+                                                             (формат трассы v6), только если оно отличается. -->
+                                                        <TextBlock Grid.Column="1" Text="{x:Bind WasText, Mode=OneWay}"
+                                                            Style="{StaticResource HintStyle}" Margin="8,0,0,0"
+                                                            VerticalAlignment="Center" IsTextSelectionEnabled="True"
+                                                            Visibility="{x:Bind WasVisibility, Mode=OneWay}" />
+                                                        <!-- Образец цвета — прямоугольник с заливкой: строка
+                                                             разворота числового значения (само число остаётся
+                                                             в таблице и в списке трассы). -->
+                                                        <Border Grid.Column="2" Width="28" Height="14" Margin="8,0,0,0" CornerRadius="2"
                                                             BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                                             Background="{x:Bind SwatchBrush, Mode=OneWay}"
                                                             Visibility="{x:Bind SwatchVisibility, Mode=OneWay}"
@@ -812,35 +1182,45 @@
         </Border>
 
         <!-- Popup уведомлений трассы: парит поверх окна, но живёт в разметке
-             главного окна (выше шторок), по центру сверху, ширина 500. У хоста
+             главного окна (выше шторок), по центру сверху. У хоста
              нет фона, поэтому клики проходят мимо карточки в окно; видна
              карточка только при событии. Появление — выездом сверху вниз
-             (сдвиг + проявление, см. ShowTraceNotice). -->
+             (сдвиг + проявление, см. MainWindow.Notices.cs). -->
         <Grid x:Name="NoticePopupHost" Grid.Row="0" Grid.RowSpan="4" Canvas.ZIndex="103">
-            <Border x:Name="TraceNoticeCard" Visibility="Collapsed"
-                    HorizontalAlignment="Center" VerticalAlignment="Top"
+            <!-- Зеркало уведомления: выпадающая карточка ровно над средней
+                 колонкой окна (ширина и левый край выставляются кодом в
+                 PositionNoticeMirror). Подложка и иконка — по категории:
+                 красная, жёлтая, зелёная. Кнопка действия стоит с отступом от
+                 крестика, у крестика — закрытие зеркала без закрепления. -->
+            <Border x:Name="NoticeMirrorCard" Visibility="Collapsed"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"
                     Margin="0,8,0,0" Width="500"
                     Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
                     BorderBrush="#607A8699" BorderThickness="1"
                     CornerRadius="4" Padding="8,6"
                     Shadow="{StaticResource TraceSearchBarShadow}" Translation="0,0,8">
                 <Border.RenderTransform>
-                    <TranslateTransform x:Name="TraceNoticeSlide" Y="0" />
+                    <TranslateTransform x:Name="NoticeMirrorSlide" Y="0" />
                 </Border.RenderTransform>
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <FontIcon x:Name="TraceNoticeIcon" FontSize="16" VerticalAlignment="Center" />
+                    <FontIcon x:Name="NoticeMirrorIcon" FontSize="16" VerticalAlignment="Center" />
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                        <TextBlock x:Name="TraceNoticeTitle" FontWeight="SemiBold" FontSize="13" TextWrapping="WrapWholeWords" />
-                        <TextBlock x:Name="TraceNoticeBody" FontSize="12" TextWrapping="WrapWholeWords"
+                        <TextBlock x:Name="NoticeMirrorTitle" FontWeight="SemiBold" FontSize="13" TextWrapping="WrapWholeWords" />
+                        <TextBlock x:Name="NoticeMirrorBody" FontSize="12" TextWrapping="WrapWholeWords"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
-                    <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" MinWidth="32" MinHeight="32"
-                            Padding="0" VerticalAlignment="Center" Click="TraceNoticeClose_Click">
+                    <Button x:Name="NoticeMirrorAction" Grid.Column="2" Visibility="Collapsed"
+                            MinWidth="120" VerticalAlignment="Center"
+                            Click="NoticeMirrorAction_Click" />
+                    <Button x:Name="NoticeMirrorClose" Grid.Column="3" Style="{StaticResource SubtleButtonStyle}"
+                            MinWidth="32" MinHeight="32" Padding="0" VerticalAlignment="Center"
+                            Click="NoticeMirrorClose_Click">
                         <FontIcon Glyph="&#xE711;" FontSize="10" />
                     </Button>
                 </Grid>
@@ -864,15 +1244,21 @@
         <!-- Hosted-диалог настроек по образцу GlassSettings (HostedDialogHost):
              штора + панель в текущем окне, а не отдельное окно. -->
         <Grid x:Name="SettingsDialogHost" Grid.Row="0" Grid.RowSpan="4"
-              Canvas.ZIndex="102" Visibility="Collapsed">
+              Canvas.ZIndex="102" Visibility="Collapsed"
+              SizeChanged="SettingsDialogHost_SizeChanged">
             <Rectangle x:Name="SettingsDialogScrim" Fill="{ThemeResource LayerFillColorDefaultBrush}"
                        Opacity="0.55" PointerPressed="SettingsScrim_PointerPressed" />
             <!-- Хром hosted-диалога по GlassSettings (docs/GlassSettings-hosted-dialog.md,
                  BuildHostedDialogChrome): surface без бокового паддинга (только верх из
                  ContentDialogPadding), шапка и тело — с inset 24px, разделитель футера
                  во всю ширину без боковых отступов, полоса кнопок 48+12, кнопки 88px. -->
-            <Border HorizontalAlignment="Center" VerticalAlignment="Center"
-                    MinWidth="580" MaxWidth="660" MaxHeight="720"
+            <!-- Ширина — диапазон диалога настроек GlassSettings (580..660, берётся
+                 максимум). Высота не зашита: её выставляет окно по доступной высоте
+                 (ApplySettingsDialogHeight), поэтому диалог вытянут на всё место и не
+                 зависит от страницы. Что не влезло — прокручивает ScrollViewer тела. -->
+            <Border x:Name="SettingsDialogPanel"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    MinWidth="580" MaxWidth="660"
                     Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}" BorderThickness="1"
                     CornerRadius="{ThemeResource OverlayCornerRadius}" Padding="0,24,0,0">
@@ -900,8 +1286,10 @@
                     <ScrollViewer Grid.Row="1" Margin="0,8,0,0"
                                   HorizontalScrollBarVisibility="Disabled"
                                   VerticalScrollBarVisibility="Auto">
+                        <!-- Нижний отступ: последняя карточка не должна упираться в
+                             край прокручиваемой области. -->
                         <local:StudioSettingsPanel x:Name="SettingsPanel"
-                                                 Margin="24,0,24,0" HorizontalAlignment="Stretch" />
+                                                 Margin="24,0,24,4" HorizontalAlignment="Stretch" />
                     </ScrollViewer>
                     <StackPanel Grid.Row="2" Spacing="0">
                         <Border Height="1" Margin="0,8,0,0"

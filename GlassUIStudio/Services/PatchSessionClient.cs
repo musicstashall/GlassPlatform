@@ -32,7 +32,7 @@ public sealed class PatchSessionClient : IDisposable
     private const int OffPatchJson = 312; // 56 + 128 wchar
     private const int JsonBufferBytes = 16384;
     private const int OffTrace = OffPatchJson + JsonBufferBytes;
-    private const int TraceEntrySize = 624; // v4: v3 + rectPointer/objectHandle в хвосте (GlassPatchSession.h)
+    private const int TraceEntrySize = 712; // v7: v6 + класс темы (themeClass) в хвосте (GlassPatchSession.h)
     // Mirror kGlassPatchSessionTraceCapacity. The larger ring keeps the observed
     // 7272-record capture, including its opening BeginPaint.
     internal const int TraceCapacity = 16384;
@@ -40,7 +40,7 @@ public sealed class PatchSessionClient : IDisposable
     private const int TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize; // хвост (этап 1)
     private const int SectionSize = TraceDbgOffset + TraceDbgCapacityCount * 4;
 
-    private const uint Version = 5; // зеркало kGlassPatchSessionVersion
+    private const uint Version = 7; // зеркало kGlassPatchSessionVersion
     private const uint CmdNone = 0;
     private const uint CmdApplyPreview = 1;
     private const uint CmdClearPreview = 2;
@@ -437,7 +437,12 @@ public sealed class PatchSessionClient : IDisposable
             hasCallDepth ? (int)((reserved1 >> 28) & 0x0F) : 0, hasCallDepth,
             (uint)BitConverter.ToInt32(buffer, entryOffset + 4),
             ReadTraceText(buffer, entryOffset), (uint)BitConverter.ToInt32(buffer, entryOffset + 600),
-            BitConverter.ToUInt64(buffer, entryOffset + 608), BitConverter.ToUInt64(buffer, entryOffset + 616));
+            BitConverter.ToUInt64(buffer, entryOffset + 608), BitConverter.ToUInt64(buffer, entryOffset + 616),
+            // Хвост «до вызова» (v6) и класс темы (v7).
+            BitConverter.ToUInt64(buffer, entryOffset + 624), BitConverter.ToUInt64(buffer, entryOffset + 632),
+            BitConverter.ToInt32(buffer, entryOffset + 640), (uint)BitConverter.ToInt32(buffer, entryOffset + 644),
+            // Класс темы (v7): снят зондом из HTHEME, студия его не резолвит.
+            ReadTraceThemeClass(buffer, entryOffset));
     }
 
     // Live-читатель: прочитать `count` записей, начиная с порядкового номера
@@ -451,6 +456,8 @@ public sealed class PatchSessionClient : IDisposable
     // Вызывается только с рабочего потока читателя.
     private Dictionary<long, string>? _liveModuleNames;
     private long _liveModuleNamesAt;
+    // Переиспользуемый буфер чтения кольца живым читателем (см. ReadTraceEntries).
+    private byte[] _traceReadBuffer = Array.Empty<byte>();
 
     public IReadOnlyList<TraceRawEntry> ResolveLiveCallers(IReadOnlyList<TraceRawEntry> entries)
     {
@@ -484,18 +491,39 @@ public sealed class PatchSessionClient : IDisposable
 
     public IReadOnlyList<TraceRawEntry> ReadTraceEntries(long firstSeq, int count)
     {
-        if (count <= 0 || _view == IntPtr.Zero)
+        if (count <= 0 || _view == IntPtr.Zero || firstSeq < 0)
             return Array.Empty<TraceRawEntry>();
+        count = (int)Math.Min(count, TraceCapacity);
+        // Слоты кольца идут подряд, поэтому нужный диапазон — не больше двух
+        // смежных кусков: от слота firstSeq до конца кольца и с его начала.
+        // Копируем куски целиком, а не по записи: копия на каждую запись
+        // (712 байт) отнимала у читателя больше времени, чем он имеет между
+        // опросами, а не успевший читатель и есть причина переполнения —
+        // кольцо вмещает 16 384 записи, и всё, что записано сверх этого между
+        // двумя чтениями, теряется.
+        var slot = (int)(firstSeq % TraceCapacity);
+        // Буфер копии живёт между чтениями: два с половиной мегабайта на
+        // батч из 4096 записей попадали бы в LOH на каждом опросе, а читатель
+        // и так работает в своём потоке (ResolveLiveCallers уже объявлен
+        // однопоточным). Растёт только если батч стал больше.
+        var needed = count * TraceEntrySize;
+        if (_traceReadBuffer.Length < needed)
+            _traceReadBuffer = new byte[needed];
+        var buffer = _traceReadBuffer;
+        var copied = 0;
+        while (copied < count)
+        {
+            var chunk = Math.Min(count - copied, TraceCapacity - slot);
+            Marshal.Copy(
+                IntPtr.Add(_view, OffTrace + slot * TraceEntrySize),
+                buffer, copied * TraceEntrySize, chunk * TraceEntrySize);
+            copied += chunk;
+            slot = 0;
+        }
         var result = new List<TraceRawEntry>(count);
-        var buffer = new byte[TraceEntrySize];
         for (var k = 0; k < count; k++)
         {
-            var seq = firstSeq + k;
-            if (seq < 0)
-                continue;
-            var slot = (int)(seq % TraceCapacity);
-            Marshal.Copy(IntPtr.Add(_view, OffTrace + slot * TraceEntrySize), buffer, 0, TraceEntrySize);
-            var entry = DecodeTraceEntry(buffer, 0);
+            var entry = DecodeTraceEntry(buffer, k * TraceEntrySize);
             if (entry is not null)
                 result.Add(entry);
         }
@@ -546,6 +574,15 @@ public sealed class PatchSessionClient : IDisposable
         var text = Encoding.Unicode.GetString(buffer, entryOffset + 88, 512);
         var end = text.IndexOf('\0');
         return end >= 0 ? text[..end] : text;
+    }
+
+    // Класс темы (v7, themeClass[32] после preFlags): пустая строка — вызов без
+    // темы или класс не разрешён зондом.
+    private static string ReadTraceThemeClass(byte[] buffer, int entryOffset)
+    {
+        var name = Encoding.Unicode.GetString(buffer, entryOffset + 648, 64);
+        var end = name.IndexOf('\0');
+        return end >= 0 ? name[..end] : name;
     }
 
     // Analyze a stable snapshot on a worker thread. Both public views are built

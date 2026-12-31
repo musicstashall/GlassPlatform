@@ -84,11 +84,23 @@ public sealed class WindowMap
     public void ResolveIds(
         MapWindow root,
         Dictionary<MapWindow, string> idsByNode,
+        List<TreeSnapshotNode> dead) =>
+        ResolveGroupIds([root], idsByNode, dead);
+
+    // Раздача Id нескольким живым корням сразу: каждое независимое окно
+    // цели — своя группа узлов. Сохранённый корень достаётся не более чем
+    // одному живому окну (паросочетание один-к-одному), поэтому окно того же
+    // класса (все окна папок Explorer — CabinetWClass с controlId 0) больше не
+    // забирает чужую историю: лишние живые корни получают свежие Id, а их
+    // сохранённые записи остаются мёртвыми до возвращения своего окна.
+    public void ResolveGroupIds(
+        IReadOnlyList<MapWindow> roots,
+        Dictionary<MapWindow, string> idsByNode,
         List<TreeSnapshotNode> dead)
     {
         var byId = Entries.ToDictionary(n => n.Id, StringComparer.Ordinal);
         var childrenOf = new Dictionary<string, List<TreeSnapshotNode>>(StringComparer.Ordinal);
-        var roots = new List<TreeSnapshotNode>();
+        var mapRoots = new List<TreeSnapshotNode>();
         foreach (var node in Entries)
         {
             if (!string.IsNullOrEmpty(node.ParentId) && byId.ContainsKey(node.ParentId))
@@ -102,21 +114,26 @@ public sealed class WindowMap
             }
             else
             {
-                roots.Add(node);
+                mapRoots.Add(node);
             }
         }
         var matched = new HashSet<string>(StringComparer.Ordinal);
         var used = new HashSet<string>(Entries.Select(n => n.Id), StringComparer.Ordinal);
-        var rootEntry = roots.FirstOrDefault(r => IsSameWindow(r, root));
-        if (rootEntry is null)
+        var claimed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var root in roots)
         {
-            // Другое окно той же цели: всё живое — новое, вся карта — мёртвая.
-            // Новые записи дописываются в карту (родитель — корень карты),
-            // иначе их трассы остались бы сиротами без узла.
-            AllocateFresh(root, parentId: "", idsByNode, used);
-        }
-        else
-        {
+            if (root is null)
+                continue;
+            var rootEntry = BestStoredRoot(mapRoots, root, claimed);
+            if (rootEntry is null)
+            {
+                // Окно, которого карта ещё не знает: всё живое — новое. Новые
+                // записи дописываются в карту (родитель — корень карты), иначе
+                // их трассы остались бы сиротами без узла.
+                AllocateFresh(root, parentId: "", idsByNode, used);
+                continue;
+            }
+            claimed.Add(rootEntry.Id);
             MatchSubtree(rootEntry, root, childrenOf, matched, idsByNode, used);
         }
         // Свежие записи дописаны в Entries выше, но у них есть живое
@@ -163,6 +180,43 @@ public sealed class WindowMap
     private static bool IsSameWindow(TreeSnapshotNode entry, MapWindow live) =>
         string.Equals(entry.Class, live.Class, StringComparison.Ordinal) &&
         entry.ControlId == live.ControlId;
+
+    // Лучшая свободная запись среди корней карты для живого окна. Класс и
+    // controlId — фильтр, заголовок — сигнал (одинаковый заголовок почти всегда
+    // то же окно: папка, документ), порядок карты — последний тай-брейк.
+    // Ничего не подошло — null, живое окно станет новой группой.
+    private static TreeSnapshotNode? BestStoredRoot(
+        IReadOnlyList<TreeSnapshotNode> mapRoots, MapWindow live, HashSet<string> claimed)
+    {
+        TreeSnapshotNode? best = null;
+        var bestScore = -1;
+        foreach (var entry in mapRoots)
+        {
+            if (claimed.Contains(entry.Id) || !IsSameWindow(entry, live))
+                continue;
+            var score = TitleScore(entry.Title, live.Title);
+            if (score > bestScore)
+            {
+                best = entry;
+                bestScore = score;
+            }
+        }
+        return best;
+    }
+
+    // 2 — заголовок совпал точно, 1 — совпал без регистра и крайних пробелов,
+    // 0 — разный. Одинаковый заголовок почти всегда то же окно (папка,
+    // документ), поэтому при равном классе он и решает, кому достанется запись;
+    // переименованное окно всё равно получает свою запись, а не новую.
+    private static int TitleScore(string stored, string live)
+    {
+        if (string.Equals(stored, live, StringComparison.Ordinal))
+            return 2;
+        if (stored.Trim().Length != 0 &&
+            string.Equals(stored.Trim(), live.Trim(), StringComparison.OrdinalIgnoreCase))
+            return 1;
+        return 0;
+    }
 
     private void MatchSubtree(
         TreeSnapshotNode entry,

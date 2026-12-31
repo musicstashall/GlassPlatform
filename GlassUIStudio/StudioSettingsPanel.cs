@@ -1,6 +1,8 @@
 using CommunityToolkit.WinUI.Controls;
 using GlassUIStudio.Services;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using System;
 
@@ -22,6 +24,7 @@ public sealed partial class StudioSettingsPanel : UserControl
 
     private bool _loading;
     private bool _probeHotkeyRegistered;
+    private bool _probeHudEnabled;
     private uint _hotkeyModifiers;
     private uint _hotkeyVk;
 
@@ -34,6 +37,44 @@ public sealed partial class StudioSettingsPanel : UserControl
     }
 
     private void OnLoaded(object? sender, RoutedEventArgs e) => RefreshLocalizedContent();
+
+    // Полоса вкладок только выбирает страницу: контент живёт вне TabView, как в
+    // ThreadTabHost, а высоту диалога задаёт окно (MainWindow.Settings.cs).
+    // Поэтому страница с любым содержимым не меняет габарит, а длинная
+    // прокручивается телом под полосой вкладок.
+    private void SettingsTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        // Событие приходит и из InitializeComponent, когда страницы ещё не созданы.
+        if (GeneralPage is null || HotkeysPage is null || TracePage is null)
+            return;
+        ApplyPageVisibility();
+    }
+
+    private void ApplyPageVisibility()
+    {
+        // Без выбора (SelectedIndex = -1) показываем первую страницу: пустой
+        // панели быть не должно.
+        var index = SettingsTabs.SelectedIndex < 0 ? 0 : SettingsTabs.SelectedIndex;
+        SetPageActive(GeneralPage, index == 0);
+        SetPageActive(HotkeysPage, index == 1);
+        SetPageActive(TracePage, index == 2);
+    }
+
+    // Неактивная страница остаётся в раскладке, но прозрачна и неинтерактивна:
+    // так общая область всегда высотой с самую высокую страницу — диалог держит
+    // свою полную высоту при переключении вкладок, без замера и без чисел.
+    // Параметр — Control, а не FrameworkElement: IsEnabled объявлен только у
+    // Control (у панелей его нет), и без него Tab заводил бы фокус в прозрачную
+    // страницу. Поэтому страницы в XAML обёрнуты в ContentControl.
+    private static void SetPageActive(Control page, bool active)
+    {
+        page.Opacity = active ? 1 : 0;
+        page.IsHitTestVisible = active;
+        page.IsEnabled = active;
+        // Прозрачная страница не должна попадать и в дерево доступности.
+        AutomationProperties.SetAccessibilityView(page,
+            active ? AccessibilityView.Content : AccessibilityView.Raw);
+    }
 
     public void RefreshLocalizedContent()
     {
@@ -48,11 +89,13 @@ public sealed partial class StudioSettingsPanel : UserControl
     /// <summary>Идёт запись сочетания — Esc в этот момент отменяет запись, а не закрывает диалог.</summary>
     public bool IsCapturingHotkey => HotkeyProbeBox.IsCapturing;
 
-    // Зонд докладывает, удалось ли зарегистрировать текущее сочетание:
-    // занятое другим приложением — остаёмся только на HUD.
-    public void SetProbeHotkeyRegistered(bool registered)
+    // Зонд докладывает, удалось ли зарегистрировать текущее сочетание, и включён
+    // ли HUD: клавиша регистрируется только у владельца HUD, поэтому при
+    // выключенном HUD «не зарегистрирована» — это норма, а не занятость.
+    public void SetProbeHotkeyRegistered(bool registered, bool hudEnabled)
     {
         _probeHotkeyRegistered = registered;
+        _probeHudEnabled = hudEnabled;
         RefreshHotkeyStatus();
     }
 
@@ -66,6 +109,10 @@ public sealed partial class StudioSettingsPanel : UserControl
         ApplySettingsCardHeader(BusyOverlayCard, "Settings_BusyOverlayHeader", "Settings_BusyOverlayDescription");
         BusyOverlaySwitch.OnContent = G("Settings_BusyOverlayModeAcrylic");
         BusyOverlaySwitch.OffContent = G("Settings_BusyOverlayModeDim");
+        ApplySettingsCardHeader(FileAssociationCard, "Settings_FileAssociationHeader",
+            "Settings_FileAssociationDescription");
+        FileAssociationSwitch.OnContent = G("Settings_FileAssociationOn");
+        FileAssociationSwitch.OffContent = G("Settings_FileAssociationOff");
         ApplySettingsCardHeader(HotkeyCard, "Settings_Hotkeys", "Settings_HotkeyProbe");
         HotkeyProbeResetButton.Content = G("Settings_HotkeyReset");
         HotkeyProbeBox.PromptText = G("Settings_HotkeyPrompt");
@@ -127,6 +174,10 @@ public sealed partial class StudioSettingsPanel : UserControl
         _loading = true;
         try
         {
+            // Ассоциация живёт в HKCU и зависит от пути студии: состояние читаем
+            // каждый раз, а не храним рядом с настройками.
+            FileAssociationSwitch.IsOn = StudioFileAssociation.IsRegistered();
+            FileAssociationHint.Visibility = Visibility.Collapsed;
             StudioHotkey.Load(out _hotkeyModifiers, out _hotkeyVk);
             HotkeyProbeBox.SetCombination(_hotkeyModifiers, _hotkeyVk);
             SelectTheme(StudioTheme.Load());
@@ -164,6 +215,47 @@ public sealed partial class StudioSettingsPanel : UserControl
         StudioBackdrop.Save(mode);
         BackdropChanged?.Invoke(mode);
         StudioLog.Info($"settings backdrop changed mode={mode}");
+    }
+
+    // Переключатель ассоциации: пишем/снимаем ключи в HKCU\Software\Classes и
+    // просим проводник перечитать их. Ошибка возвращает переключатель назад и
+    // объясняет причину подсказкой под карточкой.
+    private void FileAssociationSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+            return;
+        if (FileAssociationSwitch.IsOn)
+        {
+            if (!StudioFileAssociation.Register(out var error))
+            {
+                SetFileAssociationSwitch(on: false);
+                ShowFileAssociationHint(G("Settings_FileAssociationFailed") + " " + error);
+                return;
+            }
+            ShowFileAssociationHint(G("Settings_FileAssociationRegistered"));
+            return;
+        }
+        StudioFileAssociation.Unregister();
+        ShowFileAssociationHint(G("Settings_FileAssociationRemoved"));
+    }
+
+    private void SetFileAssociationSwitch(bool on)
+    {
+        _loading = true;
+        try
+        {
+            FileAssociationSwitch.IsOn = on;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void ShowFileAssociationHint(string text)
+    {
+        FileAssociationHint.Text = text;
+        FileAssociationHint.Visibility = Visibility.Visible;
     }
 
     private void BusyOverlaySwitch_Toggled(object sender, RoutedEventArgs e)
@@ -210,9 +302,11 @@ public sealed partial class StudioSettingsPanel : UserControl
 
     private void RefreshHotkeyStatus()
     {
-        HotkeyStatusText.Text = _hotkeyVk != 0 && !_probeHotkeyRegistered
-            ? G("Settings_HotkeyBusyHint")
-            : G("Settings_HotkeyCaptureHint");
+        HotkeyStatusText.Text = _hotkeyVk == 0 || _probeHudEnabled ? (
+            _hotkeyVk != 0 && !_probeHotkeyRegistered
+                ? G("Settings_HotkeyBusyHint")
+                : G("Settings_HotkeyCaptureHint"))
+            : G("Settings_HotkeyHudHint");
     }
 
     private void ApplyHotkey(uint modifiers, uint vk)

@@ -407,9 +407,30 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // Лес групп: маркеры считаются по каждой группе отдельно (свёрнутая
+        // цель — жёлтая, закрытое окно — красное, остальные живут), поэтому
+        // единого прохода по корню здесь нет.
+        if (_windowGroups.Count > 0)
+        {
+            if (availability == CapturedProcessAvailability.Exited)
+            {
+                // Процесс цели завершился: все окна закрыты, модели остаются.
+                foreach (var group in _windowGroups)
+                {
+                    group.LastState = TargetWindowState.Absent;
+                    WindowProbe.MarkWindowTreeUnavailable(group.Root);
+                }
+                return;
+            }
+            RefreshAllGroupMarkers();
+            return;
+        }
         var root = _treeRoot;
         if (root is null)
             return;
+        // Свёрнутое окно цели: узлы на экране отсутствуют, но окно живо —
+        // маркеры жёлтые. Возврат окна снимает наложение.
+        ApplyTargetWindowMarkers(root);
         if (availability == CapturedProcessAvailability.Exited ||
             !NativeMethods.IsWindow(root.Hwnd))
         {
@@ -427,6 +448,13 @@ public sealed partial class MainWindow : Window
     private void ClearCapturedTarget()
     {
         StopCaptureAvailabilityMonitoring();
+        // Группы не выбрасываются: окна закрылись, а их модели и трассы
+        // остаются в проекте (монитор и уведомления считают их закрытыми).
+        foreach (var group in _windowGroups)
+        {
+            group.Hwnd = IntPtr.Zero;
+            group.LastState = TargetWindowState.Absent;
+        }
         _treeRoot = null;
         _selectedNode = null;
         _selected = null;
@@ -498,7 +526,11 @@ public sealed partial class MainWindow : Window
     {
         foreach (var child in node.Children)
         {
-            if (!NativeMethods.IsWindowVisible(child.Hwnd) || SubtreeHasHidden(child))
+            // Контейнер леса и закрытые группы окнами не являются: иначе
+            // IsWindowVisible(0) считал бы их скрытыми и ветка схлопывалась бы.
+            if (child.Hwnd != IntPtr.Zero && !NativeMethods.IsWindowVisible(child.Hwnd))
+                return true;
+            if (SubtreeHasHidden(child))
                 return true;
         }
         return false;
@@ -774,6 +806,79 @@ public sealed partial class MainWindow : Window
         var exact = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var prefixes = new List<string>();
         ApplyGlyphs(root, exact, prefixes);
+        // Состояние окна цели — поверх посчитанных маркеров: свёрнутое окно
+        // жёлтое, а не красное (оно не исчезло), и это единственное, что
+        // говорит о доступности цели: строки дерева не гаснут.
+        ApplyTargetWindowMarkers(root);
+    }
+
+    // Состояние окна цели: на экране, свёрнуто, отсутствует. От него зависят
+    // только маркеры дерева — дерево, трассы и карточки остаются рабочими.
+    private enum TargetWindowState { Live, Minimized, Absent }
+
+    // Для живого дерева корень уже известен (перечисление окон не нужно),
+    // для снимка цель ищется по exe проекта. Существование окна проверяется
+    // всегда: у закрытого окна HWND остаётся в модели, IsIconic на нём молчит,
+    // и без IsWindow студия считала бы закрытую цель живой.
+    private TargetWindowState CurrentTargetWindowState()
+    {
+        // Лес групп: цель жива, пока на экране хотя бы одно её окно. Все
+        // захваченные окна свёрнуты — свёрнуто и состояние цели; ни одного
+        // живого нет — окна нет (снимок остаётся рабочим).
+        if (_windowGroups.Count > 0)
+        {
+            var anyMinimized = false;
+            foreach (var group in _windowGroups)
+            {
+                switch (GroupStateOf(group))
+                {
+                    case TargetWindowState.Live:
+                        return TargetWindowState.Live;
+                    case TargetWindowState.Minimized:
+                        anyMinimized = true;
+                        break;
+                }
+            }
+            return anyMinimized ? TargetWindowState.Minimized : TargetWindowState.Absent;
+        }
+        var root = _treeRoot;
+        if (root is not null && root.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(root.Hwnd))
+            return NativeMethods.IsIconic(root.Hwnd)
+                ? TargetWindowState.Minimized : TargetWindowState.Live;
+        var exe = _draftViewExe;
+        if (exe.Length == 0)
+            return TargetWindowState.Absent;
+        var target = FindLiveTargetRoot(exe);
+        if (target == IntPtr.Zero)
+            return TargetWindowState.Absent;
+        return NativeMethods.IsIconic(target)
+            ? TargetWindowState.Minimized : TargetWindowState.Live;
+    }
+
+    private void ApplyTargetWindowMarkers(WindowNode? root)
+    {
+        if (root is null)
+            return;
+        // Лес групп: у каждой группы своё окно и свой маркер, общий флаг
+        // «свёрнуто» врал бы (одно окно на экране, другое свернули).
+        if (_windowGroups.Count > 0)
+        {
+            RefreshAllGroupMarkers();
+            return;
+        }
+        SetTargetMinimized(root, CurrentTargetWindowState() == TargetWindowState.Minimized);
+    }
+
+    // Только свойства модели: ни одного вызова Win32 на узел, поэтому
+    // обновление состояния окна дешёвое и не трогает дерево.
+    private static void SetTargetMinimized(WindowNode? node, bool minimized)
+    {
+        // Дерева может не быть (проект только открывается) — маркеров тогда тоже нет.
+        if (node is null)
+            return;
+        node.TargetMinimized = minimized;
+        foreach (var child in node.Children)
+            SetTargetMinimized(child, minimized);
     }
 
     private void ApplyGlyphs(WindowNode node, HashSet<string> patchExact, List<string> patchPrefixes,
@@ -1237,8 +1342,24 @@ public sealed partial class MainWindow : Window
             return;
         var item = FindTreeItemAtPoint(treeView, e);
         var node = item is null ? null : ResolveWindowNode(item);
-        if (node is null || node.Hwnd == IntPtr.Zero || !NativeMethods.IsWindow(node.Hwnd))
+        if (node is null)
             return;
+        var isRoot = ReferenceEquals(node, _treeRoot);
+        if (node.Hwnd == IntPtr.Zero || !NativeMethods.IsWindow(node.Hwnd))
+        {
+            // Офлайн-снимок проекта: HWND нет ни у одного узла, поэтому меню
+            // открывается только на корне — и в нём одно действие, поиск окна.
+            if (!isRoot || _projectManifest is null)
+                return;
+            var findOnly = new MenuFlyout();
+            findOnly.Items.Add(CreateFindWindowMenuItem());
+            if (e.TryGetPosition(treeView, out var findPosition))
+                findOnly.ShowAt(treeView, findPosition);
+            else
+                findOnly.ShowAt(treeView);
+            e.Handled = true;
+            return;
+        }
 
         var flyout = new MenuFlyout();
 
@@ -1273,11 +1394,27 @@ public sealed partial class MainWindow : Window
             StudioLog.Info("tree menu: set rule (not implemented yet)");
         flyout.Items.Add(setRule);
 
+        // Корень проекта: «Найти окно» — то же действие, что у уведомления о
+        // пропавшем окне проекта.
+        if (isRoot && _projectManifest is not null)
+        {
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            flyout.Items.Add(CreateFindWindowMenuItem());
+        }
+
         if (e.TryGetPosition(treeView, out var position))
             flyout.ShowAt(treeView, position);
         else
             flyout.ShowAt(treeView);
         e.Handled = true;
+    }
+
+    // Пункт «Найти окно»: ищет окно цели проекта и возобновляет анализ.
+    private MenuFlyoutItem CreateFindWindowMenuItem()
+    {
+        var item = new MenuFlyoutItem { Text = T("Project_FindWindowAction") };
+        item.Click += (_, _) => FindProjectWindow();
+        return item;
     }
 
     private static TreeViewItem? FindTreeItemAtPoint(TreeView treeView, ContextRequestedEventArgs e)
@@ -1325,27 +1462,46 @@ public sealed partial class MainWindow : Window
         node ??= WindowTreeView.SelectedNode?.Content as WindowNode;
         if (node is null)
             return;
+        // Узел становится выбранным (строка, карточка, подсветка окна, путь):
+        // null — выбор отклонён (мёртвый HWND без снимка и без трасс).
+        if (SelectNodeInTree(node) is not { } info)
+            return;
+        // Этап 3: выбор узла подменяет вид сохранённой трассой (узел, режим).
+        // Комбобокс режима следует за сохранённой трассой узла.
+        SyncStimulusModeToStoredTrace(node, info);
+        LoadStoredTraceForNode(info, node);
+    }
+
+    // Узел как выбранный элемент вида: строка выбрана в дереве, узел несёт
+    // рамку выбранного и прокручен в вид, карточка, путь и (у живой цели)
+    // подсветка окна — по этому узлу. Один путь и для клика по строке, и для
+    // пункта меню узла (выбор сохранённой трассы из шеврона): без него
+    // комбобокс и загруженная трасса относились бы к узлу, который в дереве не
+    // выделен и которого не видно. Возвращает элемент для карточки; null —
+    // выбор отклонён.
+    private WindowElement? SelectNodeInTree(WindowNode node)
+    {
         WindowElement info;
         if (!NativeMethods.IsWindow(node.Hwnd))
         {
-            if (!HasStoredDraftTraces(node))
+            // Снимок проекта окна не требует: выбирается любой узел, даже без
+            // сохранённой трассы — карточка говорит, что она показывает снимок,
+            // а список остаётся пустым. Подсветка зонда не ставится, сбор на
+            // таком узле запрещён флагом _selectedOffline.
+            var snapshotTree = IsShowingSnapshotTree();
+            if (!snapshotTree && !HasStoredDraftTraces(node))
             {
                 StatusText.Text = T("Status_SnapshotHwndGone");
                 StudioLog.Info($"clicked destroyed snapshot hwnd=0x{node.Hwnd.ToInt64():X} class={node.ClassName}");
-                return;
+                return null;
             }
-            // Этап 4: офлайн-узел (HWND мёртв, трассы в черновике остались) —
-            // выбор через заглушку без подсветки зонда; сбор на нём запрещён
-            // флагом _selectedOffline, а загрузка сохранённой трассы — как обычно.
             // Этап 5b: id — из модели (у снимка проекта Hwnd нулевой у всех,
             // привязка трасс — MapId карты окон).
             info = DraftElementForNode(node);
             _selectedOffline = true;
-            StatusText.Text = T("Status_OfflineNodeTrace");
-            StudioLog.Info($"offline node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName}");
+            StatusText.Text = T(snapshotTree ? "Status_SnapshotNode" : "Status_OfflineNodeTrace");
+            StudioLog.Info($"offline node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName} snapshot={snapshotTree}");
             SelectNodeForEditing(info, node, highlight: false);
-            // Этап 3: выбор узла подменяет вид сохранённой трассой (узел, режим).
-            LoadStoredTraceForNode(info, node);
         }
         else
         {
@@ -1355,16 +1511,56 @@ public sealed partial class MainWindow : Window
             info = DraftElementForNode(node);
             StudioLog.Info($"tree node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName} style=0x{info.Style:X8}");
             SelectNodeForEditing(info, node, highlight: true);
-            // Этап 3: выбор узла подменяет вид сохранённой трассой (узел, режим).
-            LoadStoredTraceForNode(info);
         }
-        if (_treeRoot is not null)
+        SelectTreeNodeRow(node);
+        return info;
+    }
+
+    // Строка дерева для узла модели: выбор, рамка выбранного и центровка.
+    // Реестр _treeNodes ключуется HWND, а у офлайн-снимка проекта HWND нулевой
+    // у всех узлов, поэтому там строка ищется по ссылке на модель.
+    private void SelectTreeNodeRow(WindowNode node)
+    {
+        if (_treeRoot is null)
+            return;
+        // Цветная рамка узла и центровка, как после захвата.
+        SetTreeHighlight(_treeRoot, node, WindowNode.SelectedHighlightBrush);
+        if (FindTreeNodeFor(node) is not { } treeNode)
+            return;
+        try
         {
-            // Цветная рамка узла и центровка, как после захвата.
-            SetTreeHighlight(_treeRoot, node, WindowNode.SelectedHighlightBrush);
-            if (_treeNodes.TryGetValue(node.Hwnd, out var selectedTreeNode))
-                CenterTreeNodeOnScreen(selectedTreeNode);
+            WindowTreeView.SelectedNode = treeNode;
         }
+        catch
+        {
+            // runtime TreeView versions differ; highlighting does not depend on selection
+        }
+        CenterTreeNodeOnScreen(treeNode);
+    }
+
+    private TreeViewNode? FindTreeNodeFor(WindowNode node)
+    {
+        if (node.Hwnd != IntPtr.Zero && _treeNodes.TryGetValue(node.Hwnd, out var byHwnd) &&
+            ReferenceEquals(byHwnd.Content, node))
+            return byHwnd;
+        foreach (var root in WindowTreeView.RootNodes)
+        {
+            if (FindTreeNodeFor(root, node) is { } found)
+                return found;
+        }
+        return null;
+    }
+
+    private static TreeViewNode? FindTreeNodeFor(TreeViewNode parent, WindowNode node)
+    {
+        if (ReferenceEquals(parent.Content, node))
+            return parent;
+        foreach (var child in parent.Children)
+        {
+            if (FindTreeNodeFor(child, node) is { } found)
+                return found;
+        }
+        return null;
     }
 
     private void SelectNodeForEditing(WindowElement info, WindowNode? node, bool highlight = true)

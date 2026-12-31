@@ -42,6 +42,9 @@ public sealed partial class MainWindow
             return;
         }
         _workspace = ws;
+        // Визитка экземпляра пишется сразу: маршрутизация двойного клика
+        // (этап 7) ищет открытый проект по session.json, а не по окнам.
+        WriteProjectSessionInfo();
     }
 
     private void ShutdownDraftSupport()
@@ -92,16 +95,24 @@ public sealed partial class MainWindow
             TargetArch = arch,
             CapturedUtc = DateTime.UtcNow,
         };
-        var root = _treeRoot;
         var map = _draftViewMap;
-        if (root is null || map is null)
+        if (map is null)
         {
             return snapshot;
         }
-        var live = ToMapWindow(root);
-        var idsByNode = new Dictionary<MapWindow, string>();
-        map.ResolveIds(live, idsByNode, new List<TreeSnapshotNode>());
-        ApplyMapIds(live, root, idsByNode);
+        // Id раздаются по всем группам леса: снимок хранит все захваченные окна
+        // цели, а не только то, что было последним под курсором.
+        if (_windowGroups.Count > 0)
+        {
+            ResolveForestIds(out _);
+        }
+        else if (_treeRoot is { } root)
+        {
+            var live = ToMapWindow(root);
+            var idsByNode = new Dictionary<MapWindow, string>();
+            map.ResolveIds(live, idsByNode, new List<TreeSnapshotNode>());
+            ApplyMapIds(live, root, idsByNode);
+        }
         var built = map.ToSnapshot(exe, arch);
         // Припаркованные (-32000) прямоугольники свёрнутых окон в файл не пишем:
         // при чтении они выглядели бы позицией с большими отрицательными значениями.

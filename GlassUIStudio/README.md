@@ -14,13 +14,51 @@ its patch-authoring UI is not complete: the library/editor commands and the
   `{Binding}` templates.
 - **Window placement and settings** — Studio settings live in
   `HKCU\Software\StanislavKa\GlassPlatform\GlassUIStudio`. The settings dialog
-  provides language, theme, backdrop, busy-overlay and probe-hotkey options.
+  provides language, theme, backdrop, busy-overlay, project-file association and
+  probe-hotkey options. Its width keeps the GlassSettings range and its height is
+  its own (the tallest page), so it stays centred instead of stretching with the
+  window; a short window caps it and the body scrolls. The pages sit under the
+  studio's own tab strip, and inactive ones stay in the layout, so switching tabs
+  never resizes it.
   Window placement is restored on the next launch; off-screen rectangles are
   ignored.
+- **Projects in the ribbon** — **Open** is a split section: the button opens the
+  file dialog, the chevron lists the ten most recent projects (`RecentProjects` in
+  the studio registry key; a project that no longer exists is dropped and
+  reported). **Save** is a split section too: a plain press saves silently into the
+  project file that is already open and was saved before, while the chevron offers
+  "Save as…"; a project that was never saved asks for a path on the same press.
+  Apply stays a stub.
+- **Project files association** — the settings dialog can associate `.glassproj`
+  with this studio for the current user only (`HKCU\Software\Classes`, ProgID
+  `GlassPlatform.StudioProject`, `SHChangeNotify` after the change). No installer
+  and no elevation are involved; a foreign association is never touched. Opening a
+  project from the shell uses the ordinary command-line path, so a running studio
+  takes it over.
+- **Workspace leftovers** — each process works in
+  `%TEMP%\GlassPlatform\GlassUIStudio\<pid>` and removes its root on close; the
+  startup sweep removes the roots of dead (and pid-reused) instances only, keeps
+  anything alive, and logs every decision plus a summary.
+- **Icons** — `Assets/app.svg` (application: two glass plates with a probe
+  crosshair) and `Assets/glassproj.svg` (project files: the same plates with an
+  aperture) are built into multi-size `.ico` files by `tools/build-icons.mjs`;
+  the base geometry is measured from `GlassSettings/Assets/app.ico`, so the studio
+  stays in the family.
 - **Localization** — MRT Core resources are available in `Strings/en-US` and
   `Strings/ru-RU`. `--l10n-check` verifies that both bundles load. Product
   localization is separate from the English technical documentation.
-- **Probe overlay** — a dedicated message thread owns a non-activating HUD.
+- **Probe overlay** — a dedicated message thread owns a non-activating HUD. The
+  HUD starts hidden and is shown by the labelled **HUD** toggle in the ribbon;
+  its visibility is not persisted, and the switch also owns the global hotkey and
+  the input hooks: with the HUD off the studio installs no hooks and registers no
+  key, and turning the HUD off ends a running capture. The
+  HUD belongs to the user: studios share one owner record (pid, window handle,
+  process start time) in the studio registry key and send a registered release
+  message into that window with a synchronous `SendMessage`. Ownership moves only
+  after the previous holder has cancelled its capture session and answered that
+  its mouse and keyboard hooks are gone; a holder that cannot release keeps the
+  record and the claimant keeps its HUD off. A record whose process and window are gone owns no hooks, so any
+  studio may replace it. The studio that switched the HUD on last keeps it.
   **Aim** mode tracks the HWND under the cursor and locks it on a click;
   **Interact** mode lets the target application receive input. The overlay uses
   an embedded reticle cursor, a layered highlight frame and low-level input
@@ -54,6 +92,11 @@ its patch-authoring UI is not complete: the library/editor commands and the
   API signature instead of dumping every non-zero ring field. Independent DC
   sessions are kept separate from a later `BeginPaint` session; `GetDC` and
   `GetDCEx` rows use a distinct session color.
+- **Project files** — `.glassproj` archives open through the command bar or from
+  the command line. A double-click on a project that is already open in another
+  live studio instance activates that window and closes the second process
+  instead of starting a duplicate session. The per-user `.glassproj` association
+  and its settings card exist; the installer entry still does not.
 - **Platform control** — the command bar can start or stop GlassPlatform when
   the corresponding `GlassCompat.dll` is available. Probe and platform lifecycle
   operations are guarded against unsafe unload and active-trace states.
@@ -61,7 +104,19 @@ its patch-authoring UI is not complete: the library/editor commands and the
 The asynchronous capture, snapshot and projection procedure, including its
 validation limits, is documented in
 [TraceAnalysisPipeline.md](docs/TraceAnalysisPipeline.md). Window-tree and
-trace-card behavior is documented in [StudioUi.md](docs/StudioUi.md).
+trace-card behavior is documented in [StudioUi.md](docs/StudioUi.md). The project
+archive, the workspace directories and the registry entries are specified in
+[ProjectFormat.md](docs/ProjectFormat.md); the manual checklist for one pass on
+Windows is [StudioAcceptance.md](docs/StudioAcceptance.md). Several windows of one
+target process are designed as window groups in
+[WindowGroupsPlan.md](docs/WindowGroupsPlan.md) (stages A and B are implemented;
+C-E are still a plan). Before/after parameter values in the API trace are
+designed in [ApiTraceParamsPlan.md](docs/ApiTraceParamsPlan.md) (stages A and B
+are implemented; C and D are still a plan). Hover stimulation per control type
+(button, tree view, list view, header) is designed in
+[TraceStimulusPlan.md](docs/TraceStimulusPlan.md): the class table with
+pointer-free item queries and the accessibility item rectangle are implemented,
+the probe-side item rects (option B) and the manual strategy override are not.
 
 ## Native patch engine
 

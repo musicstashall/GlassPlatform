@@ -1363,7 +1363,20 @@ public sealed partial class MainWindow : Window
             var entries = traces[i].Entries;
             tasks[i] = Task.Run(() =>
             {
-                parts[index] = BuildTraceLogProjection(entries, options);
+                // Сломанный поток не уносит с собой всю проекцию: остальные
+                // трассы показываются, а виновник назван в логе. Пустой список
+                // вместо исключения — иначе Task.WhenAll гасит и дерево, и
+                // плоский вид разом (так и выглядел разрыв на пуле потоков).
+                try
+                {
+                    parts[index] = BuildTraceLogProjection(entries, options);
+                }
+                catch (Exception ex)
+                {
+                    StudioLog.Warn(
+                        $"trace projection failed thread={traces[index].ThreadId}: {ex.Message}");
+                    parts[index] = [];
+                }
                 var now = Interlocked.Add(ref done, entries.Count);
                 progress?.Report(0.75 * now / total);
             });
@@ -1484,7 +1497,15 @@ public sealed partial class MainWindow : Window
     {
         ClearTraceThreads();
         foreach (var thread in projection)
+        {
+            // Вкладка дерева — как вкладка плоского списка: буква, оттенок и
+            // число строк трассы (записей потока), а не ThreadId.
+            DecorateTreeTab(thread);
+            thread.LineCount = _threadTraceById.TryGetValue(thread.ThreadId, out var trace)
+                ? trace.Entries.Count
+                : thread.Rows.Count;
             TraceThreads.Add(thread);
+        }
         UpdateTraceUiState();
         if (TraceThreads.Count > 0)
             TraceThreadTabView.SelectedIndex = 0;
@@ -1497,6 +1518,8 @@ public sealed partial class MainWindow : Window
         foreach (var thread in TraceThreads)
             TraceVisibleRows.Rebuild(thread);
         UpdateTraceUiState();
+        // Язычки вкладок — по числу потоков, как в плоском списке.
+        RefreshThreadTabTints();
     }
 
     private static string TraceAnomalyText(TraceLogNode node) =>
@@ -1509,9 +1532,18 @@ public sealed partial class MainWindow : Window
         foreach (var thread in TraceThreads)
         {
             thread.Header = F("Trace_ThreadHeaderFormat", thread.ThreadId);
+            thread.TabTooltip = thread.Header;
+            thread.RefreshTabCaption();
             foreach (var row in thread.Rows)
                 row.AnomalyText = TraceAnomalyText(row.Node);
             UpdateTraceContentWidth(thread);
+        }
+        // Плоский вид: тултип с ThreadId и подпись числа строк — на языке
+        // интерфейса, как у дерева.
+        foreach (var thread in _flatThreads)
+        {
+            thread.TabTooltip = F("Trace_ThreadHeaderFormat", thread.ThreadId);
+            thread.RefreshTabCaption();
         }
     }
 
