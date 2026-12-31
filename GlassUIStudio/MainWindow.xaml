@@ -1062,6 +1062,7 @@
                                             <ColumnDefinition Width="140" />
                                             <ColumnDefinition Width="1" />
                                             <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="CallParamNameHeader" Text="Parameter" Grid.Column="0" Margin="8,0"
                                                    Style="{StaticResource HintStyle}" FontWeight="SemiBold"
@@ -1071,6 +1072,12 @@
                                         <TextBlock x:Name="CallParamValueHeader" Text="Value" Grid.Column="2" Margin="8,0"
                                                    Style="{StaticResource HintStyle}" FontWeight="SemiBold"
                                                    VerticalAlignment="Center" />
+                                        <!-- Режим столбца значений: аргументы до вызова оригинала
+                                             (формат трассы v6) вместо значений после вызова. -->
+                                        <ToggleButton x:Name="CallParamBeforeToggle" Grid.Column="3" Margin="8,2"
+                                                      Padding="8,0" MinWidth="0" MinHeight="24" FontSize="11"
+                                                      Content="Before" VerticalAlignment="Center"
+                                                      Click="CallParamBeforeToggle_Click" />
                                     </Grid>
                                 </Border>
                                 <!-- Горизонтальная прокрутка карточки — как у дерева трассы: полоса Visible

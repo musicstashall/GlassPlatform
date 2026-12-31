@@ -80,7 +80,6 @@
   <data name="Trace_RoleText" xml:space="preserve"><value>Text</value></data>
   <data name="Trace_RoleBackground" xml:space="preserve"><value>Background</value></data>
   <data name="Trace_TabLinesFormat" xml:space="preserve"><value>{0} lines</value></data>
-  <data name="Trace_CallParamWasFormat" xml:space="preserve"><value>was {0}</value></data>
   <data name="Trace_ThreadHeaderFormat" xml:space="preserve"><value>Thread {0}</value></data>
   <data name="Trace_LogUnmatchedCloser" xml:space="preserve"><value>unmatched closer</value></data>
   <data name="Trace_LogUnclosedSession" xml:space="preserve"><value>unclosed session</value></data>

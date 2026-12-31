@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Portable checks for API trace parameters (before/after the original call).
 
-No Windows and no .NET toolchain is available here, so the two production rules
-that build a call card are mirrored in a small model and the source paths are
-pinned as text checks.
+No Windows and no .NET toolchain is available here, so the production rules that
+build a call card are mirrored in a small model and the source paths are pinned
+as text checks.
 
 Contract:
 - a positional argument is shown even when its value is 0, so a theme lookup at
@@ -11,8 +11,12 @@ Contract:
 - an argument the call writes into a caller buffer is captured at hook entry and
   carried in the same ring entry (a 24-byte tail, 624 -> 648), never in a second
   entry: one call is one record;
-- the card keeps one value column and shows the before-value as a `was ...`
-  suffix, only when it differs;
+- whether an out-parameter was written at all is decided by the call's HRESULT,
+  not by the value it left behind: a zeroed buffer after a failed theme lookup is
+  not "black", and it gets no colour swatch;
+- the card keeps one value column; a `was ...` / `now ...` suffix marks the other
+  side of the call, and a `Before` toggle swaps the column to the arguments as
+  they arrived;
 - the saved trace body is version 2 (144-byte records) and a version 1 file
   (120-byte records) still opens.
 """
@@ -41,6 +45,7 @@ PLAN = read("GlassUIStudio/docs/ApiTraceParamsPlan.md")
 PROJECT_FORMAT = read("GlassUIStudio/docs/ProjectFormat.md")
 PIPELINE = read("GlassUIStudio/docs/TraceAnalysisPipeline.md")
 UI_DOC = read("GlassUIStudio/docs/StudioUi.md")
+ACCEPTANCE = read("GlassUIStudio/docs/StudioAcceptance.md")
 README = read("GlassUIStudio/README.md")
 
 checks = 0
@@ -57,38 +62,59 @@ def slice_between(text: str, start: str, end: str) -> str:
     return text[first:text.index(end, first)]
 
 
-# --- 1. Card model: positional arguments, one value column -------------------
-def theme_rows(part: int, state: int, prop: int | None, written: int | None,
-               before: int | None) -> list[tuple[str, str, str]]:
-    """Mirror of the `case "GetThemeColor"` block of BuildCallParamRows.
+# --- 1. Card model: what the call wrote, and whether it wrote at all ---------
+def pcolor_row(hresult: int, color: int, before: int | None,
+               show_before: bool = False) -> tuple[str, bool, str]:
+    """Mirror of the pColor row: (value, has swatch, hint).
 
-    part/state/prop are positional and always shown; the colour row shows what
-    the call wrote, or what was already in the buffer when it wrote nothing, and
-    carries a `was ...` suffix only when the two differ.
+    The HRESULT decides whether the call wrote the out-parameter; a zero value
+    means "black" only when the call succeeded. A value that was never written is
+    shown as the caller's buffer content, without a swatch, because it is not a
+    colour the call produced.
     """
-    rows = [("iPartId", str(part), ""), ("iStateId", str(state), "")]
-    if prop is not None:
-        rows.append(("iPropId", f"{prop} (0x{prop:X})", ""))
-    written_value = written or 0
-    shown = written_value if written_value != 0 else (before or 0)
-    was = f"was 0x{before:X}" if before is not None and before != shown else ""
-    rows.append(("pColor", f"0x{shown:X}", was))
-    return rows
+    wrote = hresult >= 0
+    after = color if wrote else None
+    if show_before and before is not None:
+        hint = f"now 0x{after:X}" if after is not None and after != before else ""
+        return (f"0x{before:X}", True, hint)
+    if after is not None:
+        hint = f"was 0x{before:X}" if before is not None and before != after else ""
+        return (f"0x{after:X}", True, hint)
+    if before is not None:
+        return (f"0x{before:X}", False, "not written")
+    return ("—", False, "")
 
 
-rows = theme_rows(0, 0, None, 0, None)
-check([name for name, _, _ in rows] == ["iPartId", "iStateId", "pColor"],
-      "a theme call at (0, 0) is not empty and keeps its rows")
-check(rows[0][1] == "0" and rows[1][1] == "0", "zero is shown as the value")
+FAILED = -2147023728  # 0x80070490 E_PROP_ID_UNSUPPORTED
+OK = 0
 
-rows = theme_rows(5, 1, 3803, 0x00FFFFFF, 0)
-check(("iPropId", "3803 (0xEDB)", "") in rows, "iPropId renders decimal and hex")
-check(("pColor", "0xFFFFFF", "was 0x0") in rows,
+# The reported case: a failed lookup over a zeroed buffer showed a black swatch.
+check(pcolor_row(FAILED, 0, 0) == ("0x0", False, "not written"),
+      "a failed lookup is not presented as a black colour")
+check(pcolor_row(FAILED, 0, 0x123456) == ("0x123456", False, "not written"),
+      "a failed lookup shows the caller's buffer, not a colour")
+check(pcolor_row(FAILED, 0, None) == ("—", False, ""),
+      "a v1 trace without a before value shows no value at all")
+check(pcolor_row(OK, 0, None) == ("0x0", True, ""),
+      "a successful black lookup keeps its swatch: zero is a real colour")
+check(pcolor_row(OK, 0, 0x123456) == ("0x0", True, "was 0x123456"),
       "a written colour carries the before-value")
+check(pcolor_row(OK, 0x123456, 0x123456) == ("0x123456", True, ""),
+      "an unchanged value has no suffix")
+check(pcolor_row(OK, 0, 0x123456, show_before=True) == ("0x123456", True, "now 0x0"),
+      "Before mode swaps the column and says what the call left")
 
-rows = theme_rows(0, 0, 3803, 0, 0x123456)
-check(("pColor", "0x123456", "") in rows,
-      "a lookup that wrote nothing shows what was already there, without a suffix")
+
+def theme_headers(prop: int | None) -> list[str]:
+    names = ["iPartId", "iStateId"]
+    if prop is not None:
+        names.append("iPropId")
+    names.append("pColor")
+    return names
+
+
+check(theme_headers(None) == ["iPartId", "iStateId", "pColor"],
+      "a theme call at (0, 0) keeps its positional rows")
 
 
 # --- 2. Log line model ------------------------------------------------------
@@ -110,10 +136,8 @@ check(theme_line(5, 1, 3803, 0xFFFFFF, 0) == "GetThemeColor (5, 1, 3803, 0xFFFFF
 
 # --- 3. Native producer: capture before the call, one entry ------------------
 check("struct Prefetched" in PROBE, "the probe has a stack-local before snapshot")
-check("Prefetched pre;" in slice_between(PROBE, "HRESULT WINAPI Probe_GetThemeColor",
-                                         "return result;"),
-      "the theme detour declares the snapshot")
 theme_body = slice_between(PROBE, "HRESULT WINAPI Probe_GetThemeColor", "return result;")
+check("Prefetched pre;" in theme_body, "the theme detour declares the snapshot")
 check(theme_body.index("pre.pre0 = static_cast<UINT64>(*pColor);") <
       theme_body.index("g_origGetThemeColor(hTheme, iPartId, iStateId, iPropId, pColor)"),
       "the colour is read before the original call writes it")
@@ -192,42 +216,62 @@ check("public bool HasPre0 => (PreFlags & 1u) != 0;" in CLIENT and
 check("public static (int First, int Second) UnpackPair(ulong packed)" in CLIENT,
       "a packed RECT pair has one unpacking rule")
 check("public string WasText" in CLIENT and "WasVisibility" in CLIENT,
-      "a row can carry the before-value")
+      "a row can carry the other side of the call")
 
-# The log line and the card both interpret this API: the card is the second
-# occurrence of the case label.
 first = DETAILS.index('case "GetThemeColor":')
 card = slice_between(DETAILS[first + 1:], 'case "GetThemeColor":', 'case "CreateRectRgn"')
 check('DecAll("iPartId", entry.Part);' in card, "card shows iPartId unconditionally")
 check('DecAll("iStateId", entry.State);' in card, "card shows iStateId unconditionally")
 check('Name = "iPropId"' in card and "entry.HasArg0" in card,
       "iPropId comes from the arg0 slot")
-check('Name = "pColor"' in card and "pColorRow.WasText" in card,
-      "the colour row carries the before-value")
+check("unchecked((int)entry.ReturnValue) >= 0" in card,
+      "the HRESULT decides whether the call wrote pColor")
+check('pColorRow.WasText = "not written";' in card,
+      "an unwritten out-parameter says so instead of faking a colour")
+check("pColorRow.ColorRef = written;" in card and
+      "pColorRow.ColorRef = passed;" in card,
+      "only a real colour value gets a swatch")
 check('Dec("iPartId", entry.Part);' not in DETAILS,
       "no theme card drops a zero part/state any more")
 for api in ("DrawThemeBackground", "DrawThemeText"):
     theme = slice_between(DETAILS, f'case "{api}":', "break;")
     check('DecAll("iPartId", entry.Part);' in theme,
           f"{api} card keeps its positional part/state")
-check('name is not ("BitBlt" or "PatBlt" or "StretchBlt" or "BeginPaint" or "GetThemeColor")'
-      in DETAILS,
-      "the theme arguments are not appended twice by the shared tail")
-check("string Was(string before, string now)" in DETAILS,
-      "the was-suffix has one formatting rule")
-check('T("Trace_CallParamWasFormat")' in DETAILS,
-      "the suffix is localized, not hardcoded")
 
+check("static string Hint(string label, string value, string other)" in DETAILS,
+      "the was/now suffix has one formatting rule")
+check('Hint("was",' in DETAILS and 'Hint("now",' in DETAILS,
+      "the suffix can name either side of the call")
+check("void RectWithHistory(string paramName)" in DETAILS,
+      "a rectangle row carries both sides of the call")
 bounds = slice_between(DETAILS, 'case "GetBoundsRect":', 'case "SetBkMode":')
-check("boundsRow.WasText = Was(" in bounds, "GetBoundsRect shows its before-value")
+check('RectWithHistory("lpRect");' in bounds, "GetBoundsRect shows its before-value")
 paint = slice_between(DETAILS, 'case "BeginPaint":', 'case "EndPaint":')
-check("paintRow.WasText = Was(" in paint, "BeginPaint shows its before-value")
+check('RectWithHistory("rcPaint");' in paint, "BeginPaint shows its before-value")
 
+check("private static string? ThemeHResultName(long value)" in DETAILS and
+      '"E_PROP_ID_UNSUPPORTED"' in DETAILS,
+      "a failed theme lookup is named, not just printed as a number")
+check('returnRow.Children.Add(new() { Name = "status"' in DETAILS,
+      "the status is attached to the return row")
+
+# Toggle: one value column, switched by one button.
+check('x:Name="CallParamBeforeToggle"' in XAML and 'Content="Before"' in XAML,
+      "the card header carries a Before toggle")
+check("private void CallParamBeforeToggle_Click" in DETAILS,
+      "the toggle rebuilds the rows")
+check("bool showBefore = false" in DETAILS, "the builder takes the column mode")
+check('_callParamRoots = BuildCallParamRows(entry, _callParamObjectMap, _callParamShowBefore);'
+      in DETAILS, "the toggle rebuilds from the stored entry, not from the trace")
+check('CallParamValueHeader.Text = _callParamShowBefore ? "Value before" : "Value";'
+      in DETAILS, "the column header says which side it shows")
+check('Name = "pColor"' in card and "color swatch" not in XAML,
+      "the swatch stays a per-row element")
 check("<TextBlock Grid.Column=\"1\" Text=\"{x:Bind WasText, Mode=OneWay}\"" in XAML,
-      "the card template renders the before-value")
-check(("WasText" in XAML) and ("WasVisibility" in XAML), "the row template binds both")
-check('Trace_CallParamWasFormat' in RESW_RU and 'Trace_CallParamWasFormat' in RESW_EN,
-      "the suffix exists in both languages")
+      "the card template renders the other side")
+check("Trace_CallParamWasFormat" not in RESW_RU and
+      "Trace_CallParamWasFormat" not in RESW_EN,
+      "the table stays English like its parameter names (no half-localized table)")
 
 
 # --- 6. Saved trace body: v2 with v1 still readable -------------------------
@@ -251,7 +295,7 @@ check("pre0, pre1, arg0, preFlags);" in TRACE_DOC, "the reader returns the tail"
 
 
 # --- 7. Plan and documents stay in step -------------------------------------
-check("Status: **stages A and B implemented; C and D are a plan.**" in PLAN,
+check("Status: **stages A to C implemented; D is a plan.**" in PLAN,
       "the plan states what shipped")
 for token in ("624", "632", "640", "644", "**648**", "120 → 144",
               "16384 × 648 = 10.6 MB"):
@@ -260,19 +304,25 @@ check("**Decision: a hard-coded list, declared once in one table.**" in PLAN,
       "the plan decides for a fixed API list")
 check("Two permanent columns (`Before | After`) are rejected" in PLAN,
       "the plan rejects two permanent columns")
-check("`Before | After` toggle" in PLAN, "the plan keeps a switch instead")
+check("`Before | After` toggle" in PLAN or "`Before` toggle" in PLAN,
+      "the plan keeps a switch instead")
 for api in ("GetThemeColor", "GetBoundsRect", "BeginPaint", "GetObjectW",
             "GetTextMetricsW", "GetClipRgn"):
     check(f"`{api}`" in PLAN, f"the pinned list names {api}")
 for stage in ("**Stage A", "**Stage B", "**Stage C", "**Stage D"):
     check(stage in PLAN, f"the plan stages the work: {stage}")
 check("74 detours" in PLAN, "the plan counts the detours it does not describe")
+check("not written" in PLAN or "untouched" in PLAN,
+      "the plan documents what an unwritten out-parameter means")
 check("144-byte" in PROJECT_FORMAT and "version: 2" in PROJECT_FORMAT,
       "ProjectFormat.md documents the v2 body")
 check("648-byte copy per entry" in PIPELINE and "648 bytes" in PIPELINE,
       "TraceAnalysisPipeline.md documents the entry size")
-check("was 0x0" in UI_DOC and "ApiTraceParamsPlan.md" in UI_DOC,
+check("was 0x" in UI_DOC and "Before" in UI_DOC and "ApiTraceParamsPlan.md" in UI_DOC,
       "StudioUi.md documents the card and links the plan")
+check("HRESULT" in UI_DOC, "StudioUi.md says when a value was really written")
+check("67." in ACCEPTANCE and "68." in ACCEPTANCE and "69." in ACCEPTANCE,
+      "StudioAcceptance.md carries the trace-parameter items")
 check("ApiTraceParamsPlan.md" in README, "the studio README links the plan")
 
 # Documentation is English only: no Cyrillic in the new document.

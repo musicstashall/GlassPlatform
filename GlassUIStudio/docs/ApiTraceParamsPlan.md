@@ -1,14 +1,16 @@
 # API trace parameters: what the call received and what it wrote back
 
-Status: **stages A and B implemented; C and D are a plan.** Shipped: positional
-theme arguments (the card of a theme call is not empty any more), the 24-byte
-"before the call" tail in the ring (session version 6, 648 bytes), the `.trace`
-body version 2 (144 bytes, v1 still readable), pre-capture in three native
-detours, `iPropId` in the new `arg0` slot, and the `was …` suffix in the card.
-Still to do: the `TraceParamSpec` table that joins the log line and the card into
-one description, `TMT_*` names, the `Before | After` toggle, and the per-API
-opt-in. The checklist stays a plan, not an acceptance matrix: items move into
-[StudioAcceptance.md](StudioAcceptance.md) with the stage that lands them.
+Status: **stages A to C implemented; D is a plan.** Shipped: positional theme
+arguments (the card of a theme call is not empty any more), the 24-byte "before
+the call" tail in the ring (session version 6, 648 bytes), the `.trace` body
+version 2 (144 bytes, v1 still readable), pre-capture in three native detours,
+`iPropId` in the new `arg0` slot, the `was …` / `now …` suffix, the `Before`
+toggle in the card header, and the HRESULT rule that decides whether an
+out-parameter was written at all. Still to do: the `TraceParamSpec` table that
+joins the log line and the card into one description, `TMT_*` names, named
+part/state, and the per-API opt-in. The checklist stays a plan, not an acceptance
+matrix: items move into [StudioAcceptance.md](StudioAcceptance.md) with the stage
+that lands them.
 
 Related: [TraceAnalysisPipeline.md](TraceAnalysisPipeline.md) (ring, snapshot,
 projection), [StudioUi.md](StudioUi.md) (API call card),
@@ -215,22 +217,29 @@ Two permanent columns (`Before | After`) are rejected: the card is
 columns, and the table already has a horizontal scrollbar for long values.
 Doubling it would cost width everywhere to serve four rows per call.
 
-Proposed shape, keeping the current table:
+Shipped shape, keeping the current table:
 
-- The **Value** column keeps the post-call value — that is what the card shows
-  today and what a user reads off a draw call.
-- A row whose before-value exists **and differs** gets a short mono suffix, e.g.
-  `0x00FFFFFF` + `was 0x000000` in `HintStyle`, plus an accent on the name so a
-  written parameter is visible while scanning. Identical values stay clean.
-- The card header (next to `Parameter | Value`) gets a two-state
-  `Before | After` toggle that swaps the whole value column, for a one-click
-  comparison of one call. New resource keys in both `.resw` files.
-- The **log line** stays one line and shows the post-call values, in signature
-  order and with zeros kept: `GetThemeColor (5, 1, 3803, 0xFFFFFF)`. A lookup that
-  wrote nothing falls back to the value that was already in the buffer.
+- The **Value** column keeps the post-call value — that is what a user reads off a
+  draw call.
+- A row whose before-value exists **and differs** gets a dimmed suffix, e.g.
+  `0x00FFFFFF` + `was 0x0`. Identical values stay clean.
+- The card header (after `Parameter | Value`) carries a `Before` toggle that
+  swaps the whole value column to the arguments as they arrived, flips the suffix
+  to `now …`, and retitles the column to `Value before`. The mode survives
+  selecting another call and never touches the trace: rows are rebuilt from the
+  selected entry.
 - A declared parameter that is zero is shown as `0` instead of being dropped
   (§1.1). That is the actual fix for the reported symptom and it applies to the
   pinned list only; the rest of the catalog keeps the compact rule.
+- Whether an out-parameter was written at all is decided by the call's **HRESULT**,
+  not by the value left behind. A failed theme lookup leaves the caller's buffer
+  untouched, so its bytes are shown with a `not written` marker and **no colour
+  swatch** — `0x0` is a real black only when the call succeeded. The `return` row
+  gains a `status` child (`E_PROP_ID_UNSUPPORTED` for `0x80070490`) so the reason
+  is on screen, not in a header file.
+- The **log line** stays one line and shows the post-call values, in signature
+  order and with zeros kept: `GetThemeColor (5, 1, 3803, 0xFFFFFF)`. A lookup that
+  wrote nothing falls back to the value that was already in the buffer.
 
 `GetThemeColor` once Stage C adds the property name:
 
@@ -257,12 +266,13 @@ return      0x00000000  S_OK
   pre-capture in three detours (`GetThemeColor`, `GetBoundsRect`, `BeginPaint`),
   studio decode, `arg0` for `iPropId`, `was …` suffix in the card
   (`Trace_CallParamWasFormat` in both `.resw`).
-- **Stage C — names.** `TMT_*` names for `iPropId` (a small table of the ids
-  GlassCore already references: `TMT_FILLCOLOR`, `TMT_TEXTCOLOR`,
-  `TMT_BORDERCOLOR`, `TMT_COMPOSITED`, `TMT_CONTENTMARGINS`, …), the
-  `Before | After` toggle, named part/state for the theme APIs, and the post-value
-  slots that `GetObjectW` / `GetTextMetricsW` need before they can have a
-  before-value at all.
+- **Stage C — names and the toggle (partly shipped).** The `Before` toggle, the
+  `not written` rule and the HRESULT status child are in. Still to do: `TMT_*`
+  names for `iPropId` (a small table of the ids GlassCore already references:
+  `TMT_FILLCOLOR`, `TMT_TEXTCOLOR`, `TMT_BORDERCOLOR`, `TMT_COMPOSITED`,
+  `TMT_CONTENTMARGINS`, …), named part/state for the theme APIs, and the
+  post-value slots that `GetObjectW` / `GetTextMetricsW` need before they can have
+  a before-value at all.
 - **Stage D — optional, per API.** A "record arguments" checkbox on an API tree
   node reusing `CheckedApiFilterIds`, for an API that is not on the fixed list.
 
@@ -271,8 +281,8 @@ return      0x00000000  S_OK
 1. **Fixed list vs every API.** Recommended: the fixed list in §4, with the
    opt-in of Stage D later. Every API would need a parameter grammar and would
    pay per-call cost for values nobody displays.
-2. **Two columns vs one column plus a toggle.** Recommended: one column plus the
-   `Before | After` toggle and the `was …` suffix (§6).
+2. **Two columns vs one column plus a toggle.** Settled: one column plus the
+   `Before` toggle and the `was …` / `now …` suffix (§6).
 3. **`arg0` slot for `iPropId`.** Recommended: yes — without it `GetThemeColor`
    cannot be interpreted at all. The alternative is to keep showing the raw
    property number from a spare slot of another field, which only moves the
@@ -281,8 +291,9 @@ return      0x00000000  S_OK
    row as "not recorded" — a theme handle is meaningless outside the process that
    produced it, and the archive rules already keep handles out.
 5. **What to do when the API fails without writing** (`pColor` untouched,
-   `SUCCEEDED` false): recommended — show the before value as the value and mark
-   the row as unchanged, instead of an empty colour row.
+   `SUCCEEDED` false). Settled: show the buffer bytes with a `not written` marker
+   and no swatch, and name the HRESULT on the `return` row — a zero value there is
+   not a black colour.
 
 ## 9. Verification
 

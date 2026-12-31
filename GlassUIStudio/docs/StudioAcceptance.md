@@ -311,15 +311,22 @@ with the reason. Attach the studio log for every `fail`.
     `GetThemeColor`, select such a row. Expected: the log line reads
     `GetThemeColor (0, 0, …)` — part and state are positional and are shown even
     at `0` — and the card lists `iPartId`, `iStateId`, `iPropId` (decimal and
-    hex), `pColor` with its colour swatch, and `return`. A colour the call wrote
-    carries a dimmed `was 0x…` suffix; a lookup that wrote nothing shows what was
-    already in the caller's buffer and no suffix.
+    hex), `pColor` and `return`. A colour the call wrote has a colour swatch and,
+    when it overwrote something, a dimmed `was 0x…` suffix. A lookup that failed
+    (`return 0x80070490`) shows the buffer bytes with `not written`, **no**
+    swatch — `0x0` is not reported as black — and the `return` row expands to
+    `status: E_PROP_ID_UNSUPPORTED`.
 68. **Before/after around the call.** With the same trace, pick a `GetBoundsRect`
     row and a `BeginPaint` row. Expected: `lpRect` / `rcPaint` show the value the
     call left, with a `was (l, t), (r, b)` suffix when the caller's buffer held a
     different rectangle. Save the project, reopen it and the trace: the suffix is
     still there, and a trace saved by an older studio (a v1 `.trace` file) still
     opens, without the suffix.
+69. **Before/after column.** Press the `Before` toggle in the API Parameters
+    header. Expected: the header reads `Value before`, the `pColor` and
+    `lpRect`/`rcPaint` rows show what the call received and their suffix flips to
+    `now 0x…`, every other row keeps its value, and pressing it again restores the
+    post-call column. Selecting another call keeps the chosen mode.
 
 ## 8. What this pass does not cover
 

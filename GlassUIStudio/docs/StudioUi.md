@@ -257,15 +257,30 @@ destination coordinates rather than a `RECT`, so the card shows
 (both producers store it in the `Part` slot).
 
 Where the ring carries both sides, the card shows the value the call left and
-the value that was there before it: a row gets a dimmed `was 0x0` suffix
-(`Trace_CallParamWasFormat`, localized) only when the two differ. That is
-`GetThemeColor` (`iPropId` from the `arg0` slot, `pColor` with its incoming
-value), `GetBoundsRect` (`lpRect`) and `BeginPaint` (`rcPaint`). A theme colour
-the call did not write (a property lookup that failed leaves the caller's buffer
-untouched) is shown as the value that was already there, with no suffix. The
-values come from the 24-byte tail added to the trace format (v6 ring, v2 file);
-the slots, the per-API table and the remaining stages are specified in
+the value that was there before it: a row gets a dimmed `was 0x0` suffix only when
+the two differ. That is `GetThemeColor` (`iPropId` from the `arg0` slot, `pColor`
+with its incoming value), `GetBoundsRect` (`lpRect`) and `BeginPaint` (`rcPaint`).
+The values come from the 24-byte tail added to the trace format (v6 ring, v2
+file); the slots, the per-API table and the remaining stages are specified in
 [ApiTraceParamsPlan.md](ApiTraceParamsPlan.md).
+
+A `Before` toggle in the card header swaps the whole value column to the
+arguments as they arrived: the suffixes read `now …`, the header reads
+`Value before`, and rows are rebuilt from the selected call — the trace, the
+object map and the selection are untouched, and the mode survives picking another
+row. The toggle only changes rows that have a captured before-value; every other
+row shows the same value in both modes.
+
+**Was it written at all?** The ring's `Color`, `Rect` and `pre` slots do not say
+whether the call touched them, so the card asks the call's **HRESULT**: for
+`GetThemeColor` a value is shown as a colour (with the swatch) only when the call
+succeeded, because a failed lookup leaves the caller's buffer untouched and `0x0`
+there is stale bytes, not black. Such a row reads `0x0` + `not written`, without a
+swatch, and the `return` row gains a `status` child naming the code
+(`E_PROP_ID_UNSUPPORTED` for `0x80070490`, `S_OK`, `E_INVALIDARG`, `E_HANDLE`).
+The table's own captions — `Parameter`, `Value`, `Before`, `was`, `now`,
+`not written` — stay English like the parameter names they sit next to, so
+switching the studio language never translates one half of the table.
 
 The element table carries bottom padding inside its horizontal scroll area
 so the auto-appearing horizontal scrollbar never covers the last row.
