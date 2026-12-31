@@ -89,6 +89,14 @@ guarded, so a click on «Find window» and the timer never build the tree at
 once): markers turn green or grey again, and the element cards go back to live
 geometry.
 
+The tree shows one window of the target process. A process may show several
+top-level windows — two Explorer folders, two WinUI frames — and they are planned
+as *window groups*: a synthetic identity per group, one-to-one matching against
+the stored map, a forest under a target container, a selector for the active
+group and a format change. That work is a plan, not implemented behaviour; its
+stages and open questions are in
+[WindowGroupsPlan.md](WindowGroupsPlan.md).
+
 Visibility is effective, computed like display state: a node is shown only
 when its own `WS_VISIBLE` bit is set **and** every ancestor is shown.
 `WindowProbe.RefreshWindowTreeAvailability` recomputes every node's state

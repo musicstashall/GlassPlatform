@@ -107,7 +107,9 @@ validation limits, is documented in
 trace-card behavior is documented in [StudioUi.md](docs/StudioUi.md). The project
 archive, the workspace directories and the registry entries are specified in
 [ProjectFormat.md](docs/ProjectFormat.md); the manual checklist for one pass on
-Windows is [StudioAcceptance.md](docs/StudioAcceptance.md).
+Windows is [StudioAcceptance.md](docs/StudioAcceptance.md). Several windows of one
+target process are designed as window groups in
+[WindowGroupsPlan.md](docs/WindowGroupsPlan.md) (a plan: not implemented yet).
 
 ## Native patch engine
 

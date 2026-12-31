@@ -47,6 +47,22 @@ Class names are normalised exactly like the platform's
 `WndCompat::NormalizeWindowClass`, otherwise the same window would get two
 identities.
 
+Handles are not part of the map, and that is a rule rather than a gap: a window
+handle dies with its process and the system recycles the value for unrelated
+windows, so an archive that stored one would point at somebody else's window on
+the next run. Handles exist only in the live tree held in memory; the map is
+refreshed with the titles, styles and rectangles of the windows that matched,
+under their stored ids. The only handles anywhere are `targetHwnd` in a `.trace`
+header and `mainWindow` in the session card of the working copy, and both are
+diagnostic: the binding of a trace is `windowId`, and the session card names the
+studio's own window, never the target's.
+
+A project is bound to one executable, and one executable may show several
+top-level windows (two Explorer folders, two WinUI windows). A snapshot currently
+describes a single window; the multi-window design — a synthetic `windowKey` per
+window group, one-to-one group matching, a forest in the tree and format v3 — is
+specified in [WindowGroupsPlan.md](WindowGroupsPlan.md).
+
 ## 3. Trace files (`traces/<id>.<mode>.trace`)
 
 A trace file is `magic` (little-endian `0x31545347`, the bytes `GST1`), the length
