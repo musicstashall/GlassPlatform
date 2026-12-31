@@ -53,7 +53,21 @@ public sealed record TraceRawEntry(
     long Hwnd = 0, long Tick64 = 0, long Hdc = 0, long ReturnValue = 0,
     int CallDepth = 0, bool HasCallDepth = false, uint ThreadId = 0,
     string Text = "", uint TextLength = 0,
-    ulong RectPointer = 0, ulong ObjectHandle = 0);
+    ulong RectPointer = 0, ulong ObjectHandle = 0,
+    // Хвост «до вызова» (формат v6): значения аргументов, снятые детуром до
+    // вызова оригинала. PreFlags говорит, какие слоты действительно сняты:
+    // bit0 — Pre0, bit1 — Pre1, bit2 — Arg0.
+    ulong Pre0 = 0, ulong Pre1 = 0, int Arg0 = 0, uint PreFlags = 0)
+{
+    public bool HasPre0 => (PreFlags & 1u) != 0;
+    public bool HasPre1 => (PreFlags & 2u) != 0;
+    public bool HasArg0 => (PreFlags & 4u) != 0;
+
+    // Пара LONG, упакованная продюсером в слот «до вызова» (младшие 32 бита —
+    // первое значение, старшие — второе).
+    public static (int First, int Second) UnpackPair(ulong packed) =>
+        (unchecked((int)(uint)packed), unchecked((int)(uint)(packed >> 32)));
+}
 
 public enum TraceSessionKind
 {
@@ -117,6 +131,17 @@ public sealed class CallParamRow : INotifyPropertyChanged
         get => _isAltRow;
         set { if (_isAltRow != value) { _isAltRow = value; OnPropertyChanged(); } }
     }
+
+    // Значение аргумента ДО вызова оригинала (формат трассы v6). Показывается
+    // только когда оно отличается от значения после вызова: строка остаётся
+    // одной колонкой, «было» — это приписка справа.
+    private string _wasText = "";
+    public string WasText
+    {
+        get => _wasText;
+        set { if (_wasText != value) { _wasText = value; OnPropertyChanged(); OnPropertyChanged(nameof(WasVisibility)); } }
+    }
+    public Visibility WasVisibility => string.IsNullOrEmpty(WasText) ? Visibility.Collapsed : Visibility.Visible;
 
     public List<CallParamRow> Children { get; } = [];
     public bool HasChildren => Children.Count > 0;

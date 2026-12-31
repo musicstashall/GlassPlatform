@@ -543,7 +543,7 @@ check("private const int TraceRingPollMs = 15;" in READER,
       "the reader must poll fast enough for the ring not to wrap between reads")
 check("while (copied < count)" in SESSION and
       "buffer, copied * TraceEntrySize, chunk * TraceEntrySize);" in SESSION,
-      "the live reader copies the ring in contiguous chunks, not one 624-byte copy per entry")
+      "the live reader copies the ring in contiguous chunks, not one 648-byte copy per entry")
 check("TraceCapacity" not in TRACE_CUSTOM and "_customMaxRecords" in TRACE_CUSTOM,
       "the record limit is the studio's stop threshold, not the ring size")
 

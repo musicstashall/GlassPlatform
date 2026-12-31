@@ -11,7 +11,8 @@ Contract:
 - ids address nodes, never handles; unknown trace names make the project invalid;
 - the loader refuses unsafe names (zip-slip, absolute, duplicates) and archives
   over the limits; the writer goes through a temporary file and a move;
-- a trace file starts with the `GST1` magic and a 120-byte record body;
+- a trace file starts with the `GST1` magic and a 144-byte record body (v2;
+  a v1 file with 120-byte records still opens);
 - the workspace is `%TEMP%\\GlassPlatform\\GlassUIStudio\\<pid>`, one draft per
   instance, `session.json` for routing, sweep on start;
 - the registry holds the settings, the ten recent projects and the association.
@@ -219,14 +220,17 @@ check("source-generated model" in DOC, "document states unknown fields are not p
 # --- 7. trace file contract ------------------------------------------------
 
 check('public const string FormatName = "GlassStudio.Trace";' in TRACE_CS, "trace format name")
-check("public const int Version = 1;" in TRACE_CS, "trace version")
+check("public const int Version = 2;" in TRACE_CS, "trace version")
 check("private const uint Magic = 0x31545347;" in TRACE_CS, "trace magic")
-check("private const int RecordSize = 120;" in TRACE_CS, "trace record size")
+check("private const int RecordSize = 144;" in TRACE_CS, "trace record size")
+check("private const int LegacyRecordSize = 120;" in TRACE_CS, "legacy v1 record size")
+check("public const int Version = 2;" in TRACE_CS, "trace body version v2")
+check("public const int LegacyVersion = 1;" in TRACE_CS, "legacy v1 body version")
 check("private const int MaxEntryCount = 1_000_000;" in TRACE_CS, "trace entry limit")
 check("public long CaptureTick64 { get; set; }" in TRACE_CS, "trace header keeps the time anchor")
 check("public DateTime CapturedUtc { get; set; }" in TRACE_CS, "trace header keeps the wall-clock anchor")
 check("BitConverter.ToUInt32(data, 0) != 0x31545347" in FORMAT_CS, "loader checks the magic")
-check("`GST1`" in DOC and "120-byte" in DOC and "1 000 000" in DOC,
+check("`GST1`" in DOC and "144-byte" in DOC and "1 000 000" in DOC,
       "document states magic, record size and limit")
 
 # --- 8. workspace, routing and sweep --------------------------------------

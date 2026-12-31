@@ -80,6 +80,7 @@
   <data name="Trace_RoleText" xml:space="preserve"><value>Текст</value></data>
   <data name="Trace_RoleBackground" xml:space="preserve"><value>Фон</value></data>
   <data name="Trace_TabLinesFormat" xml:space="preserve"><value>{0} стр.</value></data>
+  <data name="Trace_CallParamWasFormat" xml:space="preserve"><value>было {0}</value></data>
   <data name="Trace_ThreadHeaderFormat" xml:space="preserve"><value>Поток {0}</value></data>
   <data name="Trace_LogUnmatchedCloser" xml:space="preserve"><value>сессия открыта вне снимка</value></data>
   <data name="Trace_LogUnclosedSession" xml:space="preserve"><value>сессия не закрыта в снимке</value></data>

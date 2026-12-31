@@ -32,7 +32,7 @@ public sealed class PatchSessionClient : IDisposable
     private const int OffPatchJson = 312; // 56 + 128 wchar
     private const int JsonBufferBytes = 16384;
     private const int OffTrace = OffPatchJson + JsonBufferBytes;
-    private const int TraceEntrySize = 624; // v4: v3 + rectPointer/objectHandle в хвосте (GlassPatchSession.h)
+    private const int TraceEntrySize = 648; // v6: v4 + pre0/pre1/arg0/preFlags в хвосте (GlassPatchSession.h)
     // Mirror kGlassPatchSessionTraceCapacity. The larger ring keeps the observed
     // 7272-record capture, including its opening BeginPaint.
     internal const int TraceCapacity = 16384;
@@ -40,7 +40,7 @@ public sealed class PatchSessionClient : IDisposable
     private const int TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize; // хвост (этап 1)
     private const int SectionSize = TraceDbgOffset + TraceDbgCapacityCount * 4;
 
-    private const uint Version = 5; // зеркало kGlassPatchSessionVersion
+    private const uint Version = 6; // зеркало kGlassPatchSessionVersion
     private const uint CmdNone = 0;
     private const uint CmdApplyPreview = 1;
     private const uint CmdClearPreview = 2;
@@ -437,7 +437,10 @@ public sealed class PatchSessionClient : IDisposable
             hasCallDepth ? (int)((reserved1 >> 28) & 0x0F) : 0, hasCallDepth,
             (uint)BitConverter.ToInt32(buffer, entryOffset + 4),
             ReadTraceText(buffer, entryOffset), (uint)BitConverter.ToInt32(buffer, entryOffset + 600),
-            BitConverter.ToUInt64(buffer, entryOffset + 608), BitConverter.ToUInt64(buffer, entryOffset + 616));
+            BitConverter.ToUInt64(buffer, entryOffset + 608), BitConverter.ToUInt64(buffer, entryOffset + 616),
+            // Хвост «до вызова» (v6): снимок аргументов до оригинала.
+            BitConverter.ToUInt64(buffer, entryOffset + 624), BitConverter.ToUInt64(buffer, entryOffset + 632),
+            BitConverter.ToInt32(buffer, entryOffset + 640), (uint)BitConverter.ToInt32(buffer, entryOffset + 644));
     }
 
     // Live-читатель: прочитать `count` записей, начиная с порядкового номера
@@ -492,7 +495,7 @@ public sealed class PatchSessionClient : IDisposable
         // Слоты кольца идут подряд, поэтому нужный диапазон — не больше двух
         // смежных кусков: от слота firstSeq до конца кольца и с его начала.
         // Копируем куски целиком, а не по записи: копия на каждую запись
-        // (624 байта) отнимала у читателя больше времени, чем он имеет между
+        // (648 байт) отнимала у читателя больше времени, чем он имеет между
         // опросами, а не успевший читатель и есть причина переполнения —
         // кольцо вмещает 16 384 записи, и всё, что записано сверх этого между
         // двумя чтениями, теряется.

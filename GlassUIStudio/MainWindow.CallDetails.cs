@@ -336,7 +336,7 @@ public sealed partial class MainWindow : Window
             var map = row.Owner is { } owner
                 ? BuildTraceObjectMap(owner, owner.Rows.IndexOf(row))
                 : null;
-            _callParamRoots = BuildCallParamRows(row.Raw, map);
+            _callParamRoots = BuildCallParamRows(row.Raw, map, T("Trace_CallParamWasFormat"));
             RefreshCallParamsList();
         }
         else
@@ -702,6 +702,7 @@ public sealed partial class MainWindow : Window
                (!string.IsNullOrEmpty(entry.Text) && entry.Text.Contains(query, comparison)) ||
                (!string.IsNullOrEmpty(row.ApiText) && row.ApiText.Contains(query, comparison)) ||
                (!string.IsNullOrEmpty(row.Module) && row.Module.Contains(query, comparison)) ||
+               // Подпись «было» в поиск не входит: это не значение аргумента.
                BuildCallParamRows(entry).Any(param =>
                    param.Name.Contains(query, comparison) ||
                    param.Value.Contains(query, comparison));
@@ -1261,9 +1262,21 @@ public sealed partial class MainWindow : Window
                 if (entry.Hdc != 0)
                     parts.Add(FormatTraceHandle(entry.Hdc));
                 break;
+            case "GetThemeColor":
+                // Аргументы позиционные и показываются всегда, включая 0:
+                // iPartId, iStateId, iPropId (слот arg0, формат v6) и pColor —
+                // цвет после вызова, а если вызов его не записал, то значение
+                // «до» (оно и есть то, что в буфере вызывающего).
+                parts.Add(entry.Part.ToString(CultureInfo.InvariantCulture));
+                parts.Add(entry.State.ToString(CultureInfo.InvariantCulture));
+                if (entry.HasArg0)
+                    parts.Add(entry.Arg0.ToString(CultureInfo.InvariantCulture));
+                if (entry.Color != 0 || entry.HasPre0)
+                    parts.Add($"0x{(entry.Color != 0 ? entry.Color : unchecked((uint)entry.Pre0)):X}");
+                break;
             case "CreateRectRgn" or "OffsetRgn" or "CreateSolidBrush" or
                  "GetSysColor" or "GetSysColorBrush" or "GetStockObject" or
-                 "GetThemeColor" or "GdiFlush" or "GetObjectW" or
+                 "GdiFlush" or "GetObjectW" or
                  "EndBufferedPaint" or "BufferedPaintClear" or
                  "BufferedPaintSetAlpha" or "SetSystemVisualStyle":
                 break;
@@ -1294,13 +1307,14 @@ public sealed partial class MainWindow : Window
         }
         else if (name == "FillRect" && entry.ObjectHandle != 0)
             parts.Add(FormatTraceHandle(unchecked((long)entry.ObjectHandle)));
-        else if (entry.Color != 0 || name is "SetBkColor" or "SetTextColor" or "SetDCBrushColor")
+        else if ((entry.Color != 0 || name is "SetBkColor" or "SetTextColor" or "SetDCBrushColor") &&
+                 name != "GetThemeColor")
             // COLORREF — в hex-представлении, как принято.
             parts.Add($"0x{entry.Color:X}");
-        // GetThemeColor: part/state — позиционные аргументы, строка вызова
-        // показывает их и при 0 (иначе вызов темы остаётся без параметров).
-        if ((entry.Part != 0 || entry.State != 0 || name == "GetThemeColor") &&
-            name is not ("BitBlt" or "PatBlt" or "StretchBlt" or "BeginPaint"))
+        // GetThemeColor/BeginPaint кладут в Part/State свои позиционные
+        // аргументы и уже добавили их выше: второй раз они не выводятся.
+        if ((entry.Part != 0 || entry.State != 0) &&
+            name is not ("BitBlt" or "PatBlt" or "StretchBlt" or "BeginPaint" or "GetThemeColor"))
         {
             // Индексы с именованными значениями показываем именем, как API Monitor.
             var partText = name switch
@@ -1458,7 +1472,7 @@ public sealed partial class MainWindow : Window
     }
 
     private static List<CallParamRow> BuildCallParamRows(TraceRawEntry entry,
-        IReadOnlyDictionary<uint, TraceLogRowViewModel>? objectMap = null)
+        IReadOnlyDictionary<uint, TraceLogRowViewModel>? objectMap = null, string wasFormat = "")
     {
         var rows = new List<CallParamRow>();
         var name = entry.Api;
@@ -1477,6 +1491,17 @@ public sealed partial class MainWindow : Window
             // у свойства уровня класса), поэтому строка не скрывается.
             rows.Add(new() { Name = paramName, Value = value.ToString(CultureInfo.InvariantCulture) });
         }
+        // «Было» (формат трассы v6): значение аргумента до вызова оригинала.
+        // Показывается припиской к значению и только когда оно отличается —
+        // иначе строка дублировала бы сама себя.
+        string Was(string before, string now) =>
+            string.IsNullOrEmpty(wasFormat) || before == now
+                ? ""
+                : string.Format(CultureInfo.CurrentCulture, wasFormat, before);
+        // Пара LONG, упакованная продюсером в слот «до вызова»: (left, top) и
+        // (right, bottom) для RECT.
+        string WasPair(ulong packed) =>
+            $"({TraceRawEntry.UnpackPair(packed).First}, {TraceRawEntry.UnpackPair(packed).Second})";
         void HexColor(string paramName, long value, bool force = false)
         {
             // force — COLORREF-аргумент API всегда показывается, включая
@@ -1524,14 +1549,14 @@ public sealed partial class MainWindow : Window
             if (value != 0)
                 rows.Add(new() { Name = paramName, Value = FormatTraceHandle(value) });
         }
-        void Rect(string paramName)
+        CallParamRow? Rect(string paramName)
         {
             if (entry.RectPointer != 0 || entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
             {
                 // Родитель — хэндл/указатель переменной вызывающего (или
                 // числовой кортеж для скалярных координат); разворот
                 // показывает составляющие и производные ширину/высоту.
-                rows.Add(new()
+                var rectRow = new CallParamRow
                 {
                     Name = paramName,
                     Value = entry.RectPointer != 0
@@ -1546,8 +1571,11 @@ public sealed partial class MainWindow : Window
                         new() { Name = "width", Value = (entry.Right - entry.Left).ToString(CultureInfo.InvariantCulture) },
                         new() { Name = "height", Value = (entry.Bottom - entry.Top).ToString(CultureInfo.InvariantCulture) },
                     }
-                });
+                };
+                rows.Add(rectRow);
+                return rectRow;
             }
+            return null;
         }
         void ObjectTag(string paramName, bool expand = true)
         {
@@ -1761,7 +1789,15 @@ public sealed partial class MainWindow : Window
                 // fErase/fIncUpdate проба пакует битами в state.
                 Handle("hdc", entry.Hdc);
                 rows.Add(new() { Name = "fErase", Value = (entry.State & 1) != 0 ? "TRUE (1)" : "FALSE (0)" });
-                Rect("rcPaint");
+                var paintRow = Rect("rcPaint");
+                // «До вызова» у BeginPaint — содержимое структуры вызывающего
+                // (обычно неинициализированное или переиспользованный буфер).
+                if (paintRow is not null && entry.HasPre0 && entry.HasPre1)
+                {
+                    var before = $"{WasPair(entry.Pre0)}, {WasPair(entry.Pre1)}";
+                    var now = $"({entry.Left}, {entry.Top}), ({entry.Right}, {entry.Bottom})";
+                    paintRow.WasText = Was(before, now);
+                }
                 rows.Add(new() { Name = "fIncUpdate", Value = (entry.State & 2) != 0 ? "TRUE (1)" : "FALSE (0)" });
                 break;
             case "EndPaint":
@@ -1973,10 +2009,22 @@ public sealed partial class MainWindow : Window
                 break;
             case "GetBoundsRect":
             case "SetBoundsRect":
+            {
                 Handle("hdc", entry.Hdc);
-                Rect("lpRect");
+                var boundsRow = Rect("lpRect");
+                // «До вызова» у GetBoundsRect осмысленно: буфер вызова обычно
+                // хранит предыдущие границы DC (SetBoundsRect их только задаёт,
+                // поэтому слот не показывается).
+                if (boundsRow is not null && name == "GetBoundsRect" &&
+                    entry.HasPre0 && entry.HasPre1)
+                {
+                    var before = $"{WasPair(entry.Pre0)}, {WasPair(entry.Pre1)}";
+                    var now = $"({entry.Left}, {entry.Top}), ({entry.Right}, {entry.Bottom})";
+                    boundsRow.WasText = Was(before, now);
+                }
                 Dec("flags", entry.Part);
                 break;
+            }
             case "SetBkMode":
                 Handle("hdc", entry.Hdc);
                 rows.Add(new()
@@ -2123,14 +2171,33 @@ public sealed partial class MainWindow : Window
                 break;
             }
             case "GetThemeColor":
-                // iPartId/iStateId — позиционные аргументы: строка остаётся и
-                // при 0, иначе карточка вызова темы пуста. Цвет — только при
-                // успехе (у неуспешного вызова буфер вызывающего не тронут).
-                // iPropId и значение pColor до вызова кольцо не хранит:
-                // docs/ApiTraceParamsPlan.md, этап B.
+                // Аргументы позиционные: iPartId/iStateId остаются и при 0,
+                // иначе карточка вызова темы пуста. iPropId приходит в слоте
+                // arg0 (формат v6), pColor — цвет после вызова; если вызов его
+                // не записал (свойство не найдено), показывается значение «до»,
+                // то есть то, что лежало в буфере вызывающего.
                 DecAll("iPartId", entry.Part);
                 DecAll("iStateId", entry.State);
-                HexColor("color", entry.Color);
+                if (entry.HasArg0)
+                    rows.Add(new()
+                    {
+                        Name = "iPropId",
+                        Value = $"{entry.Arg0.ToString(CultureInfo.InvariantCulture)} (0x{unchecked((uint)entry.Arg0):X})"
+                    });
+                {
+                    var written = entry.Color;
+                    var before = entry.HasPre0 ? unchecked((uint)entry.Pre0) : written;
+                    var shown = written != 0 ? written : before;
+                    var pColorRow = new CallParamRow
+                    {
+                        Name = "pColor",
+                        Value = $"0x{shown:X}",
+                        ColorRef = shown
+                    };
+                    if (entry.HasPre0)
+                        pColorRow.WasText = Was($"0x{before:X}", $"0x{shown:X}");
+                    rows.Add(pColorRow);
+                }
                 break;
             case "CreateRectRgn":
                 Dec("left", entry.Left);

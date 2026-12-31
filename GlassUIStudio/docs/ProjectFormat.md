@@ -67,12 +67,16 @@ specified in [WindowGroupsPlan.md](WindowGroupsPlan.md).
 
 A trace file is `magic` (little-endian `0x31545347`, the bytes `GST1`), the length
 of the JSON header, the header itself in UTF-8, then the body: a deduplicated
-string table followed by fixed-size 120-byte records. The binary body exists
+string table followed by fixed-size 144-byte records. The binary body exists
 because a 300 000-entry custom trace would cost roughly 120 MB as JSON while the
 binary form is four to five times smaller and needs no intermediate DOM.
 JSON export stays an explicit user command (`TraceJsonExporter`).
 
-The header carries `format: GlassStudio.Trace`, `version: 1`, the capture mode,
+Version 2 added the 24-byte "before the call" tail (`pre0`, `pre1`, `arg0`,
+`preFlags`); a version 1 file keeps 120-byte records and still opens, with the
+before-value column empty. New files are always written as version 2.
+
+The header carries `format: GlassStudio.Trace`, `version: 2`, the capture mode,
 the time anchor (`capturedUtc` plus `captureTick64`), the collection branch
 (`probe` or platform patch `session`), the target identity, the probe API mask, the
 `windowId` that binds the trace to the map, and the entry and thread counts. The

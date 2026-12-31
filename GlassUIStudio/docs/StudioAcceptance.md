@@ -307,6 +307,19 @@ with the reason. Attach the studio log for every `fail`.
     letter's line. Selecting a tab drops its bottom line, hovering washes it
     slightly, and a tab that cannot be closed shows no X. With one thread there is
     no tint at all.
+67. **Theme call parameters.** Capture a trace from a themed window that calls
+    `GetThemeColor`, select such a row. Expected: the log line reads
+    `GetThemeColor (0, 0, …)` — part and state are positional and are shown even
+    at `0` — and the card lists `iPartId`, `iStateId`, `iPropId` (decimal and
+    hex), `pColor` with its colour swatch, and `return`. A colour the call wrote
+    carries a dimmed `was 0x…` suffix; a lookup that wrote nothing shows what was
+    already in the caller's buffer and no suffix.
+68. **Before/after around the call.** With the same trace, pick a `GetBoundsRect`
+    row and a `BeginPaint` row. Expected: `lpRect` / `rcPaint` show the value the
+    call left, with a `was (l, t), (r, b)` suffix when the caller's buffer held a
+    different rectangle. Save the project, reopen it and the trace: the suffix is
+    still there, and a trace saved by an older studio (a v1 `.trace` file) still
+    opens, without the suffix.
 
 ## 8. What this pass does not cover
 

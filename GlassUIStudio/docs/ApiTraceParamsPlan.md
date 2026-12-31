@@ -1,11 +1,13 @@
 # API trace parameters: what the call received and what it wrote back
 
-Status: **plan, partly implemented.** Stage A is studio-only and landed with
-this document in its cheapest form: the theme part/state rows and the
-`GetThemeColor` log line no longer drop zero-valued arguments, so the card of a
-theme call is not empty. Its `TraceParamSpec` table and stages B–D, which need
-the ring layout and the `.trace` record to grow, are still to do. The checklist
-stays a plan, not an acceptance matrix: items move into
+Status: **stages A and B implemented; C and D are a plan.** Shipped: positional
+theme arguments (the card of a theme call is not empty any more), the 24-byte
+"before the call" tail in the ring (session version 6, 648 bytes), the `.trace`
+body version 2 (144 bytes, v1 still readable), pre-capture in three native
+detours, `iPropId` in the new `arg0` slot, and the `was …` suffix in the card.
+Still to do: the `TraceParamSpec` table that joins the log line and the card into
+one description, `TMT_*` names, the `Before | After` toggle, and the per-API
+opt-in. The checklist stays a plan, not an acceptance matrix: items move into
 [StudioAcceptance.md](StudioAcceptance.md) with the stage that lands them.
 
 Related: [TraceAnalysisPipeline.md](TraceAnalysisPipeline.md) (ring, snapshot,
@@ -43,11 +45,10 @@ its parameters:
    Even a perfect formatter cannot show these three today.
 
 So item 1 of the request is a formatter bug (§1.1) plus a storage gap (§1.3),
-not a hook bug. The formatter half is fixed: theme part/state rows are positional
-now (`DecAll`, `MainWindow.CallDetails.cs:1474`) and `GetThemeColor` renders them in
-its log line even at `0`. The storage half is what the rest of this plan
-addresses — the card is complete only once `iPropId` and the incoming `pColor`
-have somewhere to live.
+not a hook bug. Both halves are closed now: theme part/state rows are positional
+(`DecAll`) and `GetThemeColor` renders them in its log line even at `0`, `iPropId`
+travels in the new `arg0` slot, and the incoming `pColor` is captured before the
+call and shown as a `was …` suffix when the call overwrote it.
 
 ## 2. What "before" and "after" mean in this trace
 
@@ -120,9 +121,10 @@ would fault on its own write, so the pre-read adds no new fault class. Rules:
 ## 4. Which APIs: a fixed list, not all of them
 
 The probe attaches 74 detours (`AttachOne`, `ApiProbe.cpp:1683`–`1760`). Eight of
-them have a parameter the studio either cannot interpret or cannot see at all,
-and five of those write into a caller buffer, so they are the only ones with a
-**before** value worth capturing. Recording before/after for every API
+them have a parameter the studio either cannot interpret or cannot see at all;
+three of those both write into a caller buffer **and** have a slot that already
+holds what they wrote, so they are the only ones where a before/after pair is
+possible without inventing more storage. Recording before/after for every API
 would mean describing the full parameter grammar of 74 Win32 functions (types,
 sizes, in/out, optionality) — a marshalling layer, per-call cost for data nobody
 displays, and a much larger fault surface.
@@ -147,17 +149,20 @@ The pinned list and the slots each one needs:
 
 | API | Missing today | Before value | Slots |
 |---|---|---|---|
-| `GetThemeColor` | `iPropId`, colour passed in | `*pColor` at entry | `arg0` (iPropId), `pre0` |
-| `GetBoundsRect` | nothing wrong, but only the written RECT | caller's `RECT` (previous bounds) | `pre0`+`pre1` |
-| `BeginPaint` | `PAINTSTRUCT` mostly dropped | `lpPaint` at entry | `pre0` (rcPaint pair) |
-| `GetObjectW` | buffer contents (type-specific) | first 8 bytes of `pv` | `pre0` |
-| `GetTextMetricsW` | the whole `TEXTMETRICW` is dropped (`LPTEXTMETRICW` unused, `ApiProbe.cpp:1418`) | `tmHeight` | `pre0` |
+| `GetThemeColor` | `iPropId`, colour passed in | `*pColor` at entry | `arg0` (iPropId), `pre0` — shipped |
+| `GetBoundsRect` | nothing wrong, but only the written RECT | caller's `RECT` (previous bounds) | `pre0`+`pre1` — shipped |
+| `BeginPaint` | `PAINTSTRUCT` mostly dropped | `lpPaint` at entry | `pre0`+`pre1` (rcPaint) — shipped |
+| `GetObjectW` | nothing of what the call wrote | first 8 bytes of `pv` | needs a post-value slot first |
+| `GetTextMetricsW` | the whole `TEXTMETRICW` is dropped (`LPTEXTMETRICW` unused, `ApiProbe.cpp:1418`) | `tmHeight` | needs a post-value slot first |
 | `GetClipRgn`, `GetRandomRgn` | only the region handle | region *contents* are not readable | none — keep the handle |
 | `GetDeviceCaps`, `SelectObject` | index / old object | return value only | none |
 
+`GetObjectW` and `GetTextMetricsW` prove the rule that a before-value is only
+worth its bytes when the ring already stores the after-value: neither producer
+copies the buffer those calls fill, so a `was …` suffix would have nothing to
+compare against. They get a post-value slot before a pre-slot (Stage C).
 `GetClipRgn`/`GetRandomRgn`/`GetDeviceCaps`/`SelectObject` stay in the table (so
-their card is complete) but take no before/after slot — they prove the rule that
-the list is about *interpretation*, not about writing more memory.
+their card is complete) but take no before/after slot.
 
 An opt-in per API is possible later (Stage D) without touching the format: the
 API tree already has a checkbox per API and `CheckedApiFilterIds` already ships
@@ -176,7 +181,7 @@ that filter to the probe, so "capture before values for this API" can reuse it.
 | 644 | `DWORD preFlags` | bit0 `pre0` valid, bit1 `pre1` valid, bit2 `arg0` valid |
 | — | **648** | new entry size |
 
-Consequences:
+Shipped as designed:
 
 - `kGlassPatchSessionVersion` 5 → 6, `PatchSessionClient.Version` 5 → 6,
   `TraceEntrySize` 624 → 648, `TraceDbgOffset`/`SectionSize` follow the constant.
@@ -220,13 +225,14 @@ Proposed shape, keeping the current table:
 - The card header (next to `Parameter | Value`) gets a two-state
   `Before | After` toggle that swaps the whole value column, for a one-click
   comparison of one call. New resource keys in both `.resw` files.
-- The **log line** stays one line and shows the post-call values:
-  `GetThemeColor (iPartId 5, iStateId 1, TMT_TEXTCOLOR (3803), 0x00FFFFFF)`.
+- The **log line** stays one line and shows the post-call values, in signature
+  order and with zeros kept: `GetThemeColor (5, 1, 3803, 0xFFFFFF)`. A lookup that
+  wrote nothing falls back to the value that was already in the buffer.
 - A declared parameter that is zero is shown as `0` instead of being dropped
   (§1.1). That is the actual fix for the reported symptom and it applies to the
   pinned list only; the rest of the catalog keeps the compact rule.
 
-`GetThemeColor` after Stage C:
+`GetThemeColor` once Stage C adds the property name:
 
 ```
 hTheme      —                      (process-scoped handle, not stored)
@@ -246,13 +252,17 @@ return      0x00000000  S_OK
   the pinned list, so the log line and the card read one table instead of two
   switches, and the `TMT_*`/part names stay keyed to the slot mapping. No native
   change, no version bump.
-- **Stage B — ring and file.** Entry 648 bytes, version 6, `.trace` v2 (writer
-  v2, reader v1+v2), pre-capture in the five native detours (§4), studio decode,
-  `was …` suffix in the card.
+- **Stage B — ring and file (shipped).** Entry 648 bytes, session version 6,
+  `.trace` v2 (writer v2, reader v1+v2), `Prefetched` + `PackPair` in the probe,
+  pre-capture in three detours (`GetThemeColor`, `GetBoundsRect`, `BeginPaint`),
+  studio decode, `arg0` for `iPropId`, `was …` suffix in the card
+  (`Trace_CallParamWasFormat` in both `.resw`).
 - **Stage C — names.** `TMT_*` names for `iPropId` (a small table of the ids
   GlassCore already references: `TMT_FILLCOLOR`, `TMT_TEXTCOLOR`,
   `TMT_BORDERCOLOR`, `TMT_COMPOSITED`, `TMT_CONTENTMARGINS`, …), the
-  `Before | After` toggle, and named part/state for the theme APIs.
+  `Before | After` toggle, named part/state for the theme APIs, and the post-value
+  slots that `GetObjectW` / `GetTextMetricsW` need before they can have a
+  before-value at all.
 - **Stage D — optional, per API.** A "record arguments" checkbox on an API tree
   node reusing `CheckedApiFilterIds`, for an API that is not on the fixed list.
 

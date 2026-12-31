@@ -2,17 +2,19 @@
 """Portable checks for API trace parameters (before/after the original call).
 
 No Windows and no .NET toolchain is available here, so the two production rules
-that make a call card empty are mirrored in a small model and the source paths
-are pinned as text checks.
+that build a call card are mirrored in a small model and the source paths are
+pinned as text checks.
 
 Contract:
-- a positional argument of a listed API is shown even when its value is 0, so a
-  theme lookup at part/state 0 is not left with an empty card;
-- the ring entry stays the single source: nothing is recorded twice, and the
-  before-values planned in ApiTraceParamsPlan.md add a fixed 24-byte tail
-  (624 -> 648) instead of a second entry;
-- the plan keeps an English-only, fixed-list design: 74 detours, six APIs with a
-  writable output buffer, four with a meaningful before value.
+- a positional argument is shown even when its value is 0, so a theme lookup at
+  part/state 0 is not left with an empty card;
+- an argument the call writes into a caller buffer is captured at hook entry and
+  carried in the same ring entry (a 24-byte tail, 624 -> 648), never in a second
+  entry: one call is one record;
+- the card keeps one value column and shows the before-value as a `was ...`
+  suffix, only when it differs;
+- the saved trace body is version 2 (144-byte records) and a version 1 file
+  (120-byte records) still opens.
 """
 from __future__ import annotations
 
@@ -28,9 +30,16 @@ def read(relative: str) -> str:
 
 DETAILS = read("GlassUIStudio/MainWindow.CallDetails.cs")
 SESSION = read("GlassUIStudio/Services/PatchSessionClient.cs")
+CLIENT = read("GlassUIStudio/Services/ProbeTraceClient.cs")
 TRACE_DOC = read("GlassUIStudio/Services/Project/TraceDocument.cs")
 SHARED = read("GlassShared/include/GlassPatchSession.h")
+PROBE = read("GlassCore/src/Hooks/ApiProbe.cpp")
+XAML = read("GlassUIStudio/MainWindow.xaml")
+RESW_RU = read("GlassUIStudio/Strings/ru-RU/Resources.resw")
+RESW_EN = read("GlassUIStudio/Strings/en-US/Resources.resw")
 PLAN = read("GlassUIStudio/docs/ApiTraceParamsPlan.md")
+PROJECT_FORMAT = read("GlassUIStudio/docs/ProjectFormat.md")
+PIPELINE = read("GlassUIStudio/docs/TraceAnalysisPipeline.md")
 UI_DOC = read("GlassUIStudio/docs/StudioUi.md")
 README = read("GlassUIStudio/README.md")
 
@@ -48,75 +57,95 @@ def slice_between(text: str, start: str, end: str) -> str:
     return text[first:text.index(end, first)]
 
 
-# --- 1. Card model: a positional argument survives a zero value ---------------
-def theme_rows(part: int, state: int, color: int) -> list[str]:
+# --- 1. Card model: positional arguments, one value column -------------------
+def theme_rows(part: int, state: int, prop: int | None, written: int | None,
+               before: int | None) -> list[tuple[str, str, str]]:
     """Mirror of the `case "GetThemeColor"` block of BuildCallParamRows.
 
-    DecAll adds the row unconditionally (a positional argument), HexColor keeps
-    the compact rule (a failed lookup leaves the caller's buffer untouched, so a
-    black result is not an argument).
+    part/state/prop are positional and always shown; the colour row shows what
+    the call wrote, or what was already in the buffer when it wrote nothing, and
+    carries a `was ...` suffix only when the two differ.
     """
-    rows = ["iPartId", "iStateId"]
-    if color != 0:
-        rows.append("color")
-    return [(name, {"iPartId": part, "iStateId": state, "color": color}[name])
-            for name in rows]
+    rows = [("iPartId", str(part), ""), ("iStateId", str(state), "")]
+    if prop is not None:
+        rows.append(("iPropId", f"{prop} (0x{prop:X})", ""))
+    written_value = written or 0
+    shown = written_value if written_value != 0 else (before or 0)
+    was = f"was 0x{before:X}" if before is not None and before != shown else ""
+    rows.append(("pColor", f"0x{shown:X}", was))
+    return rows
 
 
-rows = theme_rows(0, 0, 0)
-check([name for name, _ in rows] == ["iPartId", "iStateId"],
-      "part/state rows survive a zero value: the card is not empty")
-check(rows[0][1] == 0 and rows[1][1] == 0, "zero stays the shown value")
-check([name for name, _ in theme_rows(5, 1, 0x00FFFFFF)] == ["iPartId", "iStateId", "color"],
-      "a successful lookup adds the colour row")
+rows = theme_rows(0, 0, None, 0, None)
+check([name for name, _, _ in rows] == ["iPartId", "iStateId", "pColor"],
+      "a theme call at (0, 0) is not empty and keeps its rows")
+check(rows[0][1] == "0" and rows[1][1] == "0", "zero is shown as the value")
+
+rows = theme_rows(5, 1, 3803, 0x00FFFFFF, 0)
+check(("iPropId", "3803 (0xEDB)", "") in rows, "iPropId renders decimal and hex")
+check(("pColor", "0xFFFFFF", "was 0x0") in rows,
+      "a written colour carries the before-value")
+
+rows = theme_rows(0, 0, 3803, 0, 0x123456)
+check(("pColor", "0x123456", "") in rows,
+      "a lookup that wrote nothing shows what was already there, without a suffix")
 
 
-# --- 2. Log line model: the same call keeps its positional arguments ----------
-def theme_line(part: int, state: int, color: int) -> str:
-    """Mirror of the tail of FormatTraceLogApi that renders part/state."""
-    parts = []
-    if color != 0:
-        parts.append(f"0x{color:X}")
-    parts.append(str(part))
-    parts.append(str(state))
+# --- 2. Log line model ------------------------------------------------------
+def theme_line(part: int, state: int, prop: int | None, written: int | None,
+               before: int | None) -> str:
+    parts = [str(part), str(state)]
+    if prop is not None:
+        parts.append(str(prop))
+    if (written or 0) != 0 or before is not None:
+        parts.append(f"0x{(written or 0) or (before or 0):X}")
     return f"GetThemeColor ({', '.join(parts)})"
 
 
-check(theme_line(0, 0, 0) == "GetThemeColor (0, 0)",
-      "a theme call with zero arguments still shows them")
-check(theme_line(5, 1, 0x00FFFFFF).endswith(", 5, 1)"),
-      "part/state follow the colour in the existing order")
+check(theme_line(0, 0, None, 0, None) == "GetThemeColor (0, 0)",
+      "the log line keeps positional arguments at zero")
+check(theme_line(5, 1, 3803, 0xFFFFFF, 0) == "GetThemeColor (5, 1, 3803, 0xFFFFFF)",
+      "the log line follows the signature order")
 
 
-# --- 3. Source pins ----------------------------------------------------------
-card = slice_between(DETAILS, 'case "GetThemeColor":', 'case "CreateRectRgn"')
-check('DecAll("iPartId", entry.Part);' in card, "card shows iPartId unconditionally")
-check('DecAll("iStateId", entry.State);' in card, "card shows iStateId unconditionally")
-check('Dec("iPartId", entry.Part);' not in DETAILS and
-      'Dec("iStateId", entry.State);' not in DETAILS,
-      "no theme card drops a zero part/state any more")
-for api in ("DrawThemeBackground", "DrawThemeText"):
-    theme = slice_between(DETAILS, f'case "{api}":', "break;")
-    check('DecAll("iPartId", entry.Part);' in theme,
-          f"{api} card keeps its positional part/state")
-check('HexColor("color", entry.Color);' in card, "colour row keeps the compact rule")
-check("void DecAll(string paramName, long value)" in DETAILS,
-      "DecAll exists next to Dec")
-check("docs/ApiTraceParamsPlan.md" in card,
-      "the card points at the plan for the missing iPropId/pColor slots")
+# --- 3. Native producer: capture before the call, one entry ------------------
+check("struct Prefetched" in PROBE, "the probe has a stack-local before snapshot")
+check("Prefetched pre;" in slice_between(PROBE, "HRESULT WINAPI Probe_GetThemeColor",
+                                         "return result;"),
+      "the theme detour declares the snapshot")
+theme_body = slice_between(PROBE, "HRESULT WINAPI Probe_GetThemeColor", "return result;")
+check(theme_body.index("pre.pre0 = static_cast<UINT64>(*pColor);") <
+      theme_body.index("g_origGetThemeColor(hTheme, iPartId, iStateId, iPropId, pColor)"),
+      "the colour is read before the original call writes it")
+check("pre.arg0 = iPropId;" in theme_body, "iPropId travels in the arg0 slot")
+check("pre.flags |= 1u;" in theme_body and "pre.flags |= 4u;" in theme_body,
+      "the flags say which slots were really captured")
 
-check('name == "GetThemeColor"' in DETAILS,
-      "the log line renders part/state for the theme API even at zero")
-no_handle = slice_between(DETAILS, 'case "CreateRectRgn" or "OffsetRgn"',
-                          'default:')
-check('"GetThemeColor"' in no_handle,
-      "the theme API still adds no handle argument (it has none to read)")
+bounds_body = slice_between(PROBE, "UINT WINAPI Probe_GetBoundsRect", "return result;")
+check(bounds_body.index("PackPair(rect->left, rect->top)") <
+      bounds_body.index("g_origGetBoundsRect(hdc, rect, flags)"),
+      "GetBoundsRect snapshots the caller's RECT before the call")
+check("0, pre);" in bounds_body, "the snapshot reaches the ring write")
+
+paint_body = slice_between(PROBE, "HDC WINAPI Probe_BeginPaint", "return hdc;")
+check(paint_body.index("PackPair(lpPaint->rcPaint.left") <
+      paint_body.index("g_origBeginPaint(hWnd, lpPaint)"),
+      "BeginPaint snapshots rcPaint before the call")
+
+check("Record(DWORD apiId, HWND hwnd, const RECT* rect = nullptr, DWORD color = 0," in PROBE
+      and "const Prefetched& pre = Prefetched{}" in PROBE,
+      "Record carries the snapshot as an optional tail")
+for field in ("entry.pre0 = pre.pre0;", "entry.pre1 = pre.pre1;",
+              "entry.arg0 = pre.arg0;", "entry.preFlags = pre.flags;"):
+    check(field in PROBE, f"the ring write stores {field}")
 
 
-# --- 4. Format arithmetic pinned against the plan ----------------------------
-entry = slice_between(SHARED, "struct GlassPatchSessionTraceEntry", "};")
-# Field sizes in declaration order, laid out with natural alignment: the
-# offsets must agree with the hard-coded reads in DecodeTraceEntry.
+# --- 4. Ring layout: the 24-byte tail, offsets pinned against the decoder ----
+entry = slice_between(SHARED, "struct GlassPatchSessionTraceEntry", "\n    };")
+for field in ("UINT64 pre0 = 0;", "UINT64 pre1 = 0;", "LONG arg0 = 0;",
+              "DWORD preFlags = 0;"):
+    check(field in entry, f"the entry declares {field}")
+
 fields = [
     ("apiId", 4), ("threadId", 4), ("hwnd", 8), ("tick64", 8),
     ("rectLeft", 4), ("rectTop", 4), ("rectRight", 4), ("rectBottom", 4),
@@ -124,6 +153,7 @@ fields = [
     ("callerModuleBase", 8), ("reserved0", 4), ("reserved1", 4),
     ("hdc", 8), ("returnValue", 8), ("text[256]", 512), ("textLength", 4),
     ("rectPointer", 8), ("objectHandle", 8),
+    ("pre0", 8), ("pre1", 8), ("arg0", 4), ("preFlags", 4),
 ]
 offsets: dict[str, int] = {}
 offset = 0
@@ -133,31 +163,99 @@ for name, size in fields:
     offsets[name] = offset
     offset += size
 entry_size = (offset + 7) // 8 * 8
-check(entry_size == 624, "the current ring entry is 624 bytes with its padding")
+check(entry_size == 648, "the entry is 648 bytes with its tail and padding")
 for name, expected in (("apiId", 0), ("threadId", 4), ("hwnd", 8), ("tick64", 16),
                        ("rectLeft", 24), ("color", 40), ("themePart", 44),
                        ("themeState", 48), ("callerModuleBase", 56),
                        ("reserved0", 64), ("reserved1", 68), ("hdc", 72),
                        ("returnValue", 80), ("text[256]", 88),
                        ("textLength", 600), ("rectPointer", 608),
-                       ("objectHandle", 616)):
+                       ("objectHandle", 616), ("pre0", 624), ("pre1", 632),
+                       ("arg0", 640), ("preFlags", 644)):
     check(offsets[name] == expected, f"{name} sits where the studio reads it")
-check("TraceEntrySize = 624" in SESSION, "the studio mirrors 624 today")
-check("kGlassPatchSessionVersion = 5" in SHARED, "session version is 5 today")
+
+check("TraceEntrySize = 648" in SESSION, "the studio mirrors the entry size")
+check("Version = 6" in SESSION, "the studio mirrors the session version")
+check("kGlassPatchSessionVersion = 6" in SHARED, "the native session version is 6")
 check("kGlassPatchSessionTraceCapacity = 16384" in SHARED, "the ring stays 16384")
-check("RecordSize = 120" in TRACE_DOC, "the .trace body record is 120 bytes today")
-
-plan_offsets = [int(value) for value in re.findall(r"^\| (\d{3}) \| `", PLAN, re.M)]
-check(plan_offsets == [624, 632, 640, 644],
-      "the plan lists the tail offsets it adds: 624, 632, 640, 644")
-check("**648**" in PLAN, "the plan states the resulting entry size")
-check(648 - 624 == 24 and 624 + 24 == 648, "entry growth is 24 bytes")
-check("16384 × 648 = 10.6 MB" in PLAN,
-      "the plan states the section size the growth costs")
-check("120 → 144" in PLAN, "the plan states the new .trace record size")
+for read_offset in ("entryOffset + 624", "entryOffset + 632", "entryOffset + 640",
+                    "entryOffset + 644"):
+    check(read_offset in SESSION, f"the decoder reads the tail at {read_offset}")
 
 
-# --- 5. Plan shape: fixed list, one column, staged ---------------------------
+# --- 5. Studio model and card wiring ----------------------------------------
+check("ulong Pre0 = 0, ulong Pre1 = 0, int Arg0 = 0, uint PreFlags = 0)" in CLIENT,
+      "the raw entry carries the tail")
+check("public bool HasPre0 => (PreFlags & 1u) != 0;" in CLIENT and
+      "public bool HasArg0 => (PreFlags & 4u) != 0;" in CLIENT,
+      "the flags are decoded into named predicates")
+check("public static (int First, int Second) UnpackPair(ulong packed)" in CLIENT,
+      "a packed RECT pair has one unpacking rule")
+check("public string WasText" in CLIENT and "WasVisibility" in CLIENT,
+      "a row can carry the before-value")
+
+# The log line and the card both interpret this API: the card is the second
+# occurrence of the case label.
+first = DETAILS.index('case "GetThemeColor":')
+card = slice_between(DETAILS[first + 1:], 'case "GetThemeColor":', 'case "CreateRectRgn"')
+check('DecAll("iPartId", entry.Part);' in card, "card shows iPartId unconditionally")
+check('DecAll("iStateId", entry.State);' in card, "card shows iStateId unconditionally")
+check('Name = "iPropId"' in card and "entry.HasArg0" in card,
+      "iPropId comes from the arg0 slot")
+check('Name = "pColor"' in card and "pColorRow.WasText" in card,
+      "the colour row carries the before-value")
+check('Dec("iPartId", entry.Part);' not in DETAILS,
+      "no theme card drops a zero part/state any more")
+for api in ("DrawThemeBackground", "DrawThemeText"):
+    theme = slice_between(DETAILS, f'case "{api}":', "break;")
+    check('DecAll("iPartId", entry.Part);' in theme,
+          f"{api} card keeps its positional part/state")
+check('name is not ("BitBlt" or "PatBlt" or "StretchBlt" or "BeginPaint" or "GetThemeColor")'
+      in DETAILS,
+      "the theme arguments are not appended twice by the shared tail")
+check("string Was(string before, string now)" in DETAILS,
+      "the was-suffix has one formatting rule")
+check('T("Trace_CallParamWasFormat")' in DETAILS,
+      "the suffix is localized, not hardcoded")
+
+bounds = slice_between(DETAILS, 'case "GetBoundsRect":', 'case "SetBkMode":')
+check("boundsRow.WasText = Was(" in bounds, "GetBoundsRect shows its before-value")
+paint = slice_between(DETAILS, 'case "BeginPaint":', 'case "EndPaint":')
+check("paintRow.WasText = Was(" in paint, "BeginPaint shows its before-value")
+
+check("<TextBlock Grid.Column=\"1\" Text=\"{x:Bind WasText, Mode=OneWay}\"" in XAML,
+      "the card template renders the before-value")
+check(("WasText" in XAML) and ("WasVisibility" in XAML), "the row template binds both")
+check('Trace_CallParamWasFormat' in RESW_RU and 'Trace_CallParamWasFormat' in RESW_EN,
+      "the suffix exists in both languages")
+
+
+# --- 6. Saved trace body: v2 with v1 still readable -------------------------
+check("public const int Version = 2;" in TRACE_DOC, "the body is version 2")
+check("public const int LegacyVersion = 1;" in TRACE_DOC, "version 1 stays readable")
+check("private const int RecordSize = 144;" in TRACE_DOC, "records are 144 bytes")
+check("private const int LegacyRecordSize = 120;" in TRACE_DOC,
+      "a v1 record is still 120 bytes")
+check("if (header.Version != Version && (forSave || header.Version != LegacyVersion))"
+      in TRACE_DOC, "saving requires v2, loading accepts v1")
+check("header.Version = Version;" in TRACE_DOC,
+      "a loaded v1 header is rewritten as v2")
+check("var recordSize = header!.Version == LegacyVersion ? LegacyRecordSize : RecordSize;"
+      in TRACE_DOC, "the body size follows the header version")
+check("entries.Add(ReadRecord(reader, table, recordSize == RecordSize));" in TRACE_DOC,
+      "the reader skips the tail for a v1 body")
+for field in ("w.Write(e.Pre0);", "w.Write(e.Pre1);", "w.Write(e.Arg0);",
+              "w.Write(e.PreFlags);"):
+    check(field in TRACE_DOC, f"the writer emits {field}")
+check("pre0, pre1, arg0, preFlags);" in TRACE_DOC, "the reader returns the tail")
+
+
+# --- 7. Plan and documents stay in step -------------------------------------
+check("Status: **stages A and B implemented; C and D are a plan.**" in PLAN,
+      "the plan states what shipped")
+for token in ("624", "632", "640", "644", "**648**", "120 → 144",
+              "16384 × 648 = 10.6 MB"):
+    check(token in PLAN, f"the plan keeps its arithmetic: {token}")
 check("**Decision: a hard-coded list, declared once in one table.**" in PLAN,
       "the plan decides for a fixed API list")
 check("Two permanent columns (`Before | After`) are rejected" in PLAN,
@@ -169,9 +267,12 @@ for api in ("GetThemeColor", "GetBoundsRect", "BeginPaint", "GetObjectW",
 for stage in ("**Stage A", "**Stage B", "**Stage C", "**Stage D"):
     check(stage in PLAN, f"the plan stages the work: {stage}")
 check("74 detours" in PLAN, "the plan counts the detours it does not describe")
-
-check("ApiTraceParamsPlan.md" in UI_DOC.strip(),
-      "StudioUi.md links the plan from the API call card section")
+check("144-byte" in PROJECT_FORMAT and "version: 2" in PROJECT_FORMAT,
+      "ProjectFormat.md documents the v2 body")
+check("648-byte copy per entry" in PIPELINE and "648 bytes" in PIPELINE,
+      "TraceAnalysisPipeline.md documents the entry size")
+check("was 0x0" in UI_DOC and "ApiTraceParamsPlan.md" in UI_DOC,
+      "StudioUi.md documents the card and links the plan")
 check("ApiTraceParamsPlan.md" in README, "the studio README links the plan")
 
 # Documentation is English only: no Cyrillic in the new document.

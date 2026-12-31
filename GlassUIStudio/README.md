@@ -111,8 +111,8 @@ Windows is [StudioAcceptance.md](docs/StudioAcceptance.md). Several windows of o
 target process are designed as window groups in
 [WindowGroupsPlan.md](docs/WindowGroupsPlan.md) (stages A and B are implemented;
 C-E are still a plan). Before/after parameter values in the API trace are
-designed in [ApiTraceParamsPlan.md](docs/ApiTraceParamsPlan.md) (a plan: not
-implemented yet).
+designed in [ApiTraceParamsPlan.md](docs/ApiTraceParamsPlan.md) (stages A and B
+are implemented; C and D are still a plan).
 
 ## Native patch engine
 

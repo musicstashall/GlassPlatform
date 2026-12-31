@@ -256,12 +256,16 @@ destination coordinates rather than a `RECT`, so the card shows
 `x/y/width/height` scalars (no rect expansion) plus the named `rop`
 (both producers store it in the `Part` slot).
 
-One known consequence is left: parameters the ring has no slot for never appear
-at all, and none of the values a call writes into a caller buffer are shown as
-they were *before* the call. For `GetThemeColor` that hides `iPropId` and the
-incoming `pColor`. Before/after values, the slot changes they need and the
-per-API parameter table are specified in
-[ApiTraceParamsPlan.md](ApiTraceParamsPlan.md) (a plan: not implemented yet).
+Where the ring carries both sides, the card shows the value the call left and
+the value that was there before it: a row gets a dimmed `was 0x0` suffix
+(`Trace_CallParamWasFormat`, localized) only when the two differ. That is
+`GetThemeColor` (`iPropId` from the `arg0` slot, `pColor` with its incoming
+value), `GetBoundsRect` (`lpRect`) and `BeginPaint` (`rcPaint`). A theme colour
+the call did not write (a property lookup that failed leaves the caller's buffer
+untouched) is shown as the value that was already there, with no suffix. The
+values come from the 24-byte tail added to the trace format (v6 ring, v2 file);
+the slots, the per-API table and the remaining stages are specified in
+[ApiTraceParamsPlan.md](ApiTraceParamsPlan.md).
 
 The element table carries bottom padding inside its horizontal scroll area
 so the auto-appearing horizontal scrollbar never covers the last row.

@@ -351,7 +351,7 @@ INVALID = {
 # --- Этап 2: PatchSession / временная классификация / PaintTrace ---
 session_h = (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
 for token in [
-    "kGlassPatchSessionVersion = 5", "kGlassPatchSessionJsonBufferBytes = 16384",
+    "kGlassPatchSessionVersion = 6", "kGlassPatchSessionJsonBufferBytes = 16384",
     "kGlassPatchSessionTraceCapacity = 16384",
     "kGlassPatchSessionHeartbeatTimeoutMs = 3000",
     "Local\\GlassPlatform.PatchSession.",
@@ -411,7 +411,7 @@ for token in [
     "OffTargetHwnd = 24", "OffHeartbeat = 32", "OffPatchJsonBytes = 40",
     "OffTraceEnabled = 44", "OffTraceHead = 48", "OffTraceCount = 52",
     "OffErrorText = 56", "OffPatchJson = 312", "JsonBufferBytes = 16384",
-    "TraceEntrySize = 624", "TraceCapacity = 16384", "TraceDbgCapacityCount = 8",
+    "TraceEntrySize = 648", "TraceCapacity = 16384", "TraceDbgCapacityCount = 8",
     "CreateFileMappingW",
     "OffPreviewKind = 20", "StatusPending = 3", "ErrRequiresRestart = 1",
     "SendCommandCore", "ApplyPreviewAsync", "ClearPreviewAsync",
