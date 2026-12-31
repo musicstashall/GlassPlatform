@@ -9,9 +9,11 @@ Contract:
   one base — the two glass plates measured from `GlassSettings/Assets/app.ico` —
   and differ only in the mark drawn on top: a scope reticle for the application,
   an aperture for project files;
-- `tools/build-icons.mjs` renders both from SVG into ICO containers with the
-  sizes 16…256, PNG frames for the large sizes and 32-bit DIB frames for the small
-  ones, so both classic and modern consumers can read them;
+- `tools/build-icons.mjs` (a local build directory that Git does not carry)
+  renders both from SVG into ICO containers with the sizes 16…256, PNG frames for
+  the large sizes and 32-bit DIB frames for the small ones, so both classic and
+  modern consumers can read them; when the tool is absent its source checks are
+  skipped and said so, the built icons and the wiring are checked anyway;
 - the application icon is embedded in the executable and copied next to it, and
   `.glassproj` uses its own icon in the per-user association.
 """
@@ -29,7 +31,8 @@ def read(relative: str) -> str:
 
 APP_SVG = read("GlassUIStudio/Assets/app.svg")
 PROJ_SVG = read("GlassUIStudio/Assets/glassproj.svg")
-TOOL = read("tools/build-icons.mjs")
+TOOL_PATH = ROOT / "tools" / "build-icons.mjs"
+TOOL = TOOL_PATH.read_text(encoding="utf-8") if TOOL_PATH.exists() else None
 CSPROJ = read("GlassUIStudio/GlassUIStudio.csproj")
 MAIN = read("GlassUIStudio/MainWindow.xaml.cs")
 ASSOC = read("GlassUIStudio/Services/StudioFileAssociation.cs")
@@ -108,14 +111,22 @@ check("scope" in APP_SVG.lower() and "aperture" in PROJ_SVG.lower(),
 
 
 # --- 3. Build tool and wiring ---------------------------------------------
-check('const SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];' in TOOL,
-      "the tool must build every size")
-check('const PNG_FROM = 128;' in TOOL, "large frames must be PNG")
-check('join(assets, "app.svg")' in TOOL and 'join(assets, "glassproj.svg")' in TOOL,
-      "the tool must build both icons from their SVG sources")
-check("writeUInt16LE(1, 2)" in TOOL, "the tool must write an icon container")
-check("inflateSync" in TOOL, "the tool must decode the rendered PNG frames")
-check("header.writeInt32LE(size * 2, 8)" in TOOL, "the tool must write DIB masks correctly")
+# `/tools/` is a local build directory and is ignored by Git, so a fresh clone
+# has no build-icons.mjs at all. The built containers above are the artifact
+# that ships; the renderer's source can only be checked where it exists, and a
+# missing local tool must not turn this set red.
+if TOOL is None:
+    print("studio_icons_mock: tools/build-icons.mjs is not present "
+          "(local-only /tools/), its source checks are skipped")
+else:
+    check('const SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];' in TOOL,
+          "the tool must build every size")
+    check('const PNG_FROM = 128;' in TOOL, "large frames must be PNG")
+    check('join(assets, "app.svg")' in TOOL and 'join(assets, "glassproj.svg")' in TOOL,
+          "the tool must build both icons from their SVG sources")
+    check("writeUInt16LE(1, 2)" in TOOL, "the tool must write an icon container")
+    check("inflateSync" in TOOL, "the tool must decode the rendered PNG frames")
+    check("header.writeInt32LE(size * 2, 8)" in TOOL, "the tool must write DIB masks correctly")
 
 check("<ApplicationIcon>Assets\\app.ico</ApplicationIcon>" in CSPROJ,
       "the executable must carry the application icon")
