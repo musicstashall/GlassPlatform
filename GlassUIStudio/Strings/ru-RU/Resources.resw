@@ -46,8 +46,8 @@
   <data name="Trace_StimulusHintDefault" xml:space="preserve"><value>Без стимула: окно перерисовывается принудительно, в трассу попадает обычная отрисовка кадра. Просто выполните сбор — кнопкой или автоматически при захвате цели.</value></data>
   <data name="Trace_StimulusHintHover" xml:space="preserve"><value>Симулируется наведение на элемент: студия шлёт окну сообщения мыши при взведённой записи и собирает перерисовку под курсором — ховер-состояния и анимации. После сбора курсор возвращается на место.</value></data>
   <data name="Trace_HoverUnavailableTitle" xml:space="preserve"><value>У элемента нет состояния наведения</value></data>
-  <data name="Trace_HoverUnavailableBody" xml:space="preserve"><value>Элемент {0} не перерисовывается при наведении курсора: {1}. Hover-трасса совпадёт с обычной перерисовкой элемента — выберите другой элемент или путь трассировки.</value></data>
-  <data name="Trace_HoverReasonListNoTrackSelect" xml:space="preserve"><value>у списка нет стиля LVS_EX_TRACKSELECT, а тема Explorer, судя по стилям, не включена</value></data>
+  <data name="Trace_HoverUnavailableBody" xml:space="preserve"><value>Данный элемент {0} не перерисовывается при наведении курсора: {1}.</value></data>
+  <data name="Trace_HoverReasonListNoTrackSelect" xml:space="preserve"><value>у списка нет стиля LVS_EX_TRACKSELECT, а тема Explorer, судя по стилям, не включена для этого элемента</value></data>
   <data name="Trace_HoverReasonTreeNoTrackSelect" xml:space="preserve"><value>у дерева нет стиля TVS_TRACKSELECT</value></data>
   <data name="Trace_HoverReasonHeaderNoHotTrack" xml:space="preserve"><value>у заголовка нет стиля HDS_HOTTRACK</value></data>
   <data name="Trace_HoverReasonToolbarNotFlat" xml:space="preserve"><value>панель инструментов без стиля TBSTYLE_FLAT</value></data>
@@ -207,6 +207,10 @@
   <data name="Trace_ViewTree" xml:space="preserve"><value>Дерево</value></data>
   <data name="Trace_ViewRebuilding" xml:space="preserve"><value>Перестройка вида…</value></data>
   <data name="Trace_NodeDeleteTrace" xml:space="preserve"><value>Удалить эту трассу</value></data>
+  <data name="Trace_DeleteDialogTitle" xml:space="preserve"><value>Удалить трассу из проекта?</value></data>
+  <data name="Trace_DeleteDialogBody" xml:space="preserve"><value>Трасса {0} элемента {1} будет удалена из проекта вместе со всеми её потоками. Метки количества трасс и пункты меню на узлах дерева окна обновятся.</value></data>
+  <data name="Trace_DeleteDialogConfirm" xml:space="preserve"><value>Удалить</value></data>
+  <data name="Trace_DeleteDialogCancel" xml:space="preserve"><value>Отмена</value></data>
   <data name="Trace_NodeDeleteAll" xml:space="preserve"><value>Удалить все трассы этого узла</value></data>
   <data name="Status_SnapshotNode" xml:space="preserve"><value>Снимок проекта: карточка и трассы — из сохранённого состояния окна.</value></data>
   <data name="Status_OfflineNodeTrace" xml:space="preserve"><value>Окно закрыто — показана сохранённая трасса.</value></data>

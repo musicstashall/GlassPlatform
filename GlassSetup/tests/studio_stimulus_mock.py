@@ -470,8 +470,9 @@ check(TRACE_RUN.index("HoverStimulus.Prepare(hoverTarget!)") <
 check("TraceStimulus.MoveHoverWithin" not in PROBE + TRACE_RUN + STIMULUS,
       "the 5/8 nudge across the whole control is gone")
 for source, name in ((PROBE, "probe"), (TRACE_RUN, "session")):
-    check('if (hover.Kind == "none")' in source,
-          f"the {name} path falls back to a repaint when no stimulus was posted")
+    hover_case = source[source.index("case TraceStimulusMode.Hover:"):source.index("case TraceStimulusMode.Select:")]
+    check("WindowProbe.Repaint(" not in hover_case and "trace left empty" in hover_case,
+          f"the {name} path never substitutes a repaint for a hover that painted nothing")
 check("public static ResolvedPoint ResolvePoint(" in STIMULUS and
       "public static void LeavePoint(IntPtr hit)" in STIMULUS,
       "the low-level helpers live next to the other stimulus primitives")

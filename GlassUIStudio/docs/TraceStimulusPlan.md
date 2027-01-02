@@ -278,7 +278,7 @@ Independent of the geometry source, the number and order of moves can change.
   row, third row, track-select pass, ...); after each move the stimulus waits a
   short budget (e.g. 350 ms) and reads the ring count; the first candidate that
   produced records wins and the ladder stops. If nothing produced records, the
-  ladder falls through to S5 (or to the plain repaint).
+  ladder falls through to S5 (and, if that fails too, leaves the trace empty).
 - **S5 — sweep.** Option E, only as the last rung.
 
 **Recommended shape: S3 + S4** (with S2 when geometry exists, S5 only as the last
@@ -384,8 +384,10 @@ is selected while Hover is active, the studio raises a yellow notice
 hover. The notice warns, it does not block: the ladder still runs, and the
 Explorer theme of a foreign window cannot be read, so a themed list is the one
 case where the warning may be wrong. A list that paints nothing on hover (no
-`LVS_EX_TRACKSELECT`, no Explorer theme) ends with `strategy=none note=no-track-select;...;no-records` and
-the plain repaint fallback, instead of a header trace that looks like success.
+`LVS_EX_TRACKSELECT`, no Explorer theme) ends with `strategy=none note=no-track-select;...;no-records`
+and an **empty trace**: Hover never substitutes a plain repaint (the earlier
+fallback made a Hover capture look like a Default one), the reason stays in the
+log line and in the notice.
 
 **Header (`SysHeader32`, including a report list's child).** Strategy
 `header-item`. Facts: `HDM_GETITEMCOUNT`, `HDS_HOTTRACK`, the header's own
@@ -403,10 +405,10 @@ no "unknown" hole, not because they are the request.
 
 **Composition-only (`DirectUIHWND`, `Microsoft.UI.Content.*`,
 `Windows.UI.Composition.*`).** Strategy `none`. No move is posted (it cannot
-produce GDI paint), the log says `reason=no-gdi-paint`, and the collection falls
-back to the `Default` repaint so the user still gets a trace of whatever the
-element does paint on demand. The card explains it instead of showing an empty
-trace (see §8).
+produce GDI paint), the log says `reason=no-gdi-paint`, and the trace stays
+empty: Hover does not fall back to the `Default` repaint (a repaint is not a
+hover, and the substitute used to pass for one). The hover-availability notice
+names the reason before the capture.
 
 **Unknown class.** Strategy `whole-control` + S4 ladder with four generic
 candidates (centre; 3/8; 1/4 from the top at the text inset; a row grid at

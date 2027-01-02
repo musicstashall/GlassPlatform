@@ -46,8 +46,8 @@
   <data name="Trace_StimulusHintDefault" xml:space="preserve"><value>No stimulus: the window is force-repainted and the regular frame drawing is traced. Just collect — with the button or automatically on target lock.</value></data>
   <data name="Trace_StimulusHintHover" xml:space="preserve"><value>Simulates hovering the element: synthetic mouse messages are sent to the window while recording, tracing the redraw under the cursor — hover states and animations. The cursor is restored after collection.</value></data>
   <data name="Trace_HoverUnavailableTitle" xml:space="preserve"><value>The element has no hover state</value></data>
-  <data name="Trace_HoverUnavailableBody" xml:space="preserve"><value>Element {0} does not repaint on mouse hover: {1}. A Hover trace will match the plain repaint of the element — pick another element or trace path.</value></data>
-  <data name="Trace_HoverReasonListNoTrackSelect" xml:space="preserve"><value>the list has no LVS_EX_TRACKSELECT style and, judging by its styles, no Explorer theme</value></data>
+  <data name="Trace_HoverUnavailableBody" xml:space="preserve"><value>This element {0} does not repaint on mouse hover: {1}.</value></data>
+  <data name="Trace_HoverReasonListNoTrackSelect" xml:space="preserve"><value>the list has no LVS_EX_TRACKSELECT style and, judging by its styles, the Explorer theme is not enabled for this element</value></data>
   <data name="Trace_HoverReasonTreeNoTrackSelect" xml:space="preserve"><value>the tree has no TVS_TRACKSELECT style</value></data>
   <data name="Trace_HoverReasonHeaderNoHotTrack" xml:space="preserve"><value>the header has no HDS_HOTTRACK style</value></data>
   <data name="Trace_HoverReasonToolbarNotFlat" xml:space="preserve"><value>the toolbar has no TBSTYLE_FLAT style</value></data>
@@ -207,6 +207,10 @@
   <data name="Trace_ViewTree" xml:space="preserve"><value>Tree</value></data>
   <data name="Trace_ViewRebuilding" xml:space="preserve"><value>Rebuilding view…</value></data>
   <data name="Trace_NodeDeleteTrace" xml:space="preserve"><value>Delete this trace</value></data>
+  <data name="Trace_DeleteDialogTitle" xml:space="preserve"><value>Delete the trace from the project?</value></data>
+  <data name="Trace_DeleteDialogBody" xml:space="preserve"><value>The {0} trace of element {1} will be deleted from the project together with all of its threads. Trace-count marks and chevron menu items on the window tree nodes will be updated.</value></data>
+  <data name="Trace_DeleteDialogConfirm" xml:space="preserve"><value>Delete</value></data>
+  <data name="Trace_DeleteDialogCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="Trace_NodeDeleteAll" xml:space="preserve"><value>Delete all traces of this node</value></data>
   <data name="Status_SnapshotNode" xml:space="preserve"><value>Project snapshot: the card and the traces come from the stored window state.</value></data>
   <data name="Status_OfflineNodeTrace" xml:space="preserve"><value>The window is gone — showing the stored trace.</value></data>
