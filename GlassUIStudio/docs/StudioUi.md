@@ -1278,6 +1278,46 @@ the probe HUD button, the on-screen grip that arms the probe on click or drag:
   an unregistered hotkey is reported in the log instead of silently leaving the
   studio without a way to aim.
 
+### What `WS_EX_NOACTIVATE` on the HUD does and does not give
+
+The HUD and the reticle frame are created with `WS_EX_NOACTIVATE` and answer
+`MA_NOACTIVATE` to `WM_MOUSEACTIVATE` (`ProbeService.cs`, window creation and
+`HandleWindowMessage`). That keeps the **keyboard focus and the active window**
+where they were: a click on the grip does not activate the studio, the target
+stays the foreground window and its caret, focus rectangle and title bar do not
+flicker.
+
+It does **not** keep transient popups alive. Menus (`TrackPopupMenu`, the menu
+bar loop), combo-box drop-downs (`ComboLBox`), date pickers, tool-tips and the
+light-dismiss flyouts of XAML/WinUI targets are not closed by a loss of
+activation; they are closed by the mouse itself:
+
+- a Win32 menu loop and an open `ComboLBox` hold the **mouse capture** of the
+  target thread. When the user presses a button over a window of *another*
+  thread — and the HUD is such a window, activating or not — the system breaks
+  that capture (`WM_CAPTURECHANGED` / `WM_CANCELMODE`) before the click is
+  delivered anywhere, and the popup dismisses itself (`CBN_CLOSEUP`,
+  `WM_MENUSELECT` with `0xFFFF`);
+- even inside one thread a button-down outside the popup's own windows is the
+  "click outside" that ends the popup; the popup tests the pointer position, not
+  which window became active;
+- light-dismiss UI (WinUI `Popup`/`Flyout`, shell flyouts) subscribes to pointer
+  input outside its bounds and to `WM_ACTIVATEAPP`, so a non-activating click
+  still counts as "outside".
+
+The symptoms match: open a menu or a combo-box list in the target, click the
+HUD grip — the list or menu closes in the same instant, while the target window
+keeps its title bar active and its caret; the studio window does not come to
+the front. `WS_EX_NOACTIVATE` therefore only solves the focus half of the
+problem. The other half can only be solved **below** the window layer: the
+click that is meant for the HUD has to be swallowed in the studio's
+`WH_MOUSE_LL` hook (return non-zero for the down *and* the up over the grip)
+and interpreted by the hook from its own coordinates, so that it never enters
+any thread's input queue and never breaks the target's capture. This is the
+dependency a trace of a drop-down or a menu has to honour: any HUD interaction
+that is allowed while a popup is open must be hook-driven, not a real click on
+the HUD window.
+
 The HUD belongs to the user, not to a process: at most one studio has it on, and
 that is **the studio which switched it on last**. What is actually handed over is
 not a flag but the input hooks: the owner installs `WH_MOUSE_LL` and
