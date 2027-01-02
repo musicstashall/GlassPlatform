@@ -1094,6 +1094,28 @@ stock `AppBarSeparator` cannot carry the graded heights, so it is not used here.
   the new path at the top of the recent list.
 - **Apply** stays a stub: the patch constructor is not built yet.
 
+### Closing the studio with unsaved changes
+
+Closing the window while a project is open and its draft holds a trace that
+differs from the baseline (`ProjectIndex.HasUnsavedTraces`, the same test that
+draws the amber "unsaved" dots) cancels the close and asks in a dialog: **Save**
+(the silent save path; a never-saved project asks for a file, and cancelling
+that file dialog keeps the window open), **Don't save** (close, the draft is
+discarded with the working copy), **Cancel** (nothing happens). The question is
+asked once per close attempt; after a decision the close proceeds through the
+usual probe-unload shroud (`MainWindow.CloseConfirm.cs`).
+
+### Deleting a stored trace from a thread tab
+
+In project mode the close button of a thread tab (tree view or flat view) is a
+delete of the **stored trace** of the selected node and the current trace path,
+not just of the thread on screen. It asks for confirmation (`Trace_DeleteDialog*`)
+and, once confirmed, goes through `DeleteStoredTrace`: the trace file leaves the
+draft, the node's trace-count badge and the chevron menu rows are rebuilt from
+the index, and the card reloads (an empty list if nothing is left). Outside a
+project, or when the trace on screen is not stored in the draft, the tab closes
+as before (`MainWindow.TraceDelete.cs`).
+
 ## Notifications
 
 Every message the studio reports about an event goes through one system

@@ -215,6 +215,11 @@
   <data name="Status_SnapshotNode" xml:space="preserve"><value>Project snapshot: the card and the traces come from the stored window state.</value></data>
   <data name="Status_OfflineNodeTrace" xml:space="preserve"><value>The window is gone — showing the stored trace.</value></data>
   <data name="Project_MinimizedTargetBody" xml:space="preserve"><value>Target {1} of project “{0}” is minimized; analysis is not possible. Restore the window, or click “Restore” to restore it and connect it to the analysis.</value></data>
+  <data name="Project_CloseDialogTitle" xml:space="preserve"><value>Save project changes?</value></data>
+  <data name="Project_CloseDialogBody" xml:space="preserve"><value>Project “{0}” has unsaved traces. Save the project before closing the studio?</value></data>
+  <data name="Project_CloseDialogSave" xml:space="preserve"><value>Save</value></data>
+  <data name="Project_CloseDialogDiscard" xml:space="preserve"><value>Don’t save</value></data>
+  <data name="Project_CloseDialogCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="Project_RestoreWindowAction" xml:space="preserve"><value>Restore</value></data>
   <data name="Project_FindWindowAction" xml:space="preserve"><value>Find window</value></data>
   <data name="Project_TargetMissingTitle" xml:space="preserve"><value>Project window not found</value></data>

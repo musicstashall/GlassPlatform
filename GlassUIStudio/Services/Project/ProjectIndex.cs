@@ -73,6 +73,19 @@ public sealed class ProjectIndex
         return TraceHeadersDiffer(draftFile, baselineFile);
     }
 
+    // Есть ли в черновике хоть одна трасса, отличающаяся от baseline (новая
+    // или перезаписанная): проект изменён относительно файла. Удалённая копия
+    // черновика сюда не попадает — после удаления виден baseline, расхождения нет.
+    public bool HasUnsavedTraces()
+    {
+        foreach (var key in _draftModes)
+        {
+            if (IsUnsavedTrace(key.Id, key.Mode))
+                return true;
+        }
+        return false;
+    }
+
     private static bool TraceHeadersDiffer(string draftFile, string baselineFile)
     {
         try
