@@ -15,13 +15,13 @@ public sealed partial class MainWindow
     private bool _traceDeleteDialogOpen;
 
     // Сохранённая в проекте трасса, которую показывает карточка: узел выбран,
-    // проект открыт, в индексе черновика есть файл текущего режима.
+    // проект открыт, в оверлее есть трасса текущего режима (черновик или baseline).
     private WindowNode? StoredTraceNodeOnScreen()
     {
         if (_projectManifest is null || _selectedNode is not { } node || node.MapId.Length == 0)
             return null;
         var index = _draftViewIndex;
-        if (index is null || !index.IsDraftTrace(node.MapId, (int)_traceStimulusMode))
+        if (index is null || !index.CanDeleteTrace(node.MapId, (int)_traceStimulusMode))
             return null;
         return node;
     }

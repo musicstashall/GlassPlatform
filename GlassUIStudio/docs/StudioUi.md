@@ -1116,6 +1116,16 @@ the index, and the card reloads (an empty list if nothing is left). Outside a
 project, or when the trace on screen is not stored in the draft, the tab closes
 as before (`MainWindow.TraceDelete.cs`).
 
+Deleting a trace that lives in the project **baseline** (not only in the draft)
+does not touch the baseline: the draft receives a tombstone,
+`traces/<id>.<mode>.trace.deleted` (`ProjectIndex.TombstonePath`). The overlay
+index hides the trace, the node badge and chevron rows are rebuilt without it,
+`HasUnsavedTraces` turns true (so closing the studio asks to save), and the save
+bundle skips the trace. A save rebases the working copy and empties the draft,
+so no tombstones survive; a new capture of the same node and mode removes its
+tombstone before writing. The chevron menu therefore shows a delete button on
+every row, baseline or draft.
+
 ## Notifications
 
 Every message the studio reports about an event goes through one system
