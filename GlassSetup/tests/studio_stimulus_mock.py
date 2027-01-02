@@ -172,13 +172,14 @@ def points(kind: str, width: int, height: int, **overrides) -> list[tuple[int, i
             (width // 2, max(2, height // 6), "row-next")]
 
 
-def sweep(width: int, height: int) -> list[tuple[int, int, str]]:
-    """Mirror of StimulusPlan.Sweep."""
+def sweep(width: int, height: int, top_inset: int = 0) -> list[tuple[int, int, str]]:
+    """Mirror of StimulusPlan.Sweep (top_inset skips the header strip)."""
     out: list[tuple[int, int, str]] = []
     if width < 8 or height < 8:
         return out
-    step = max(MIN_SWEEP_STEP, height // SWEEP_GRID_DIVISOR)
-    y = step // 2
+    top = clamp(top_inset, 0, max(0, height - 8))
+    step = max(MIN_SWEEP_STEP, (height - top) // SWEEP_GRID_DIVISOR)
+    y = top + step // 2
     while y < height - 2 and len(out) < MAX_CANDIDATES:
         out.append((width // 4, y, "sweep"))
         if len(out) >= MAX_CANDIDATES:
@@ -287,7 +288,7 @@ check(refine(points(BUTTON, 320, 240), 320, 240, 500, 500) == points(BUTTON, 320
 check("public static StimulusClass Classify(string? className, uint style, uint exStyle)" in PLAN,
       "the type comes from one classifier")
 check("public static IReadOnlyList<StimulusCandidate> Points(" in PLAN and
-      "public static IReadOnlyList<StimulusCandidate> Sweep(int width, int height)" in PLAN,
+      "public static IReadOnlyList<StimulusCandidate> Sweep(int width, int height, int topInset = 0)" in PLAN,
       "the planner exposes points and the sweep as pure functions")
 check("public static bool WantsGeometry(StimulusClass type)" in PLAN and
       "StimulusClass.Unknown => true" in PLAN,
@@ -297,8 +298,33 @@ check("public readonly record struct StimulusNudge(int X, int Y);" in PLAN and
       "public StimulusNudge? Nudge { get; init; }" in PLAN and
       "StimulusCandidate? Nudge" not in PLAN,
       "the nudge is its own record: a struct cannot hold itself, not even through Nullable (CS0523)")
-check("private static bool TryPost(IntPtr hwnd, int x, int y, out IntPtr hit)" in HOVER,
+check("private static bool TryPost(IntPtr hwnd, int x, int y, bool ownSurface, out IntPtr hit, ref int skippedChild)" in HOVER,
       "the nudge is posted as coordinates, not as a ladder candidate")
+
+# --- 2b. A list hover must not be a header hover -----------------------------
+# The sweep of a short report list used to start inside the header strip
+# (y = step / 2 < header height), and a header with HDS_HOTTRACK paints on any
+# move: the ladder declared success with a header trace and no list paint.
+check(sweep(320, 150, 24)[0][1] > 24 and all(y > 24 for _, y, _ in sweep(320, 150, 24)),
+      "the sweep of a report list starts below its header")
+check(sweep(320, 150) == sweep(320, 150, 0),
+      "without a header the sweep is unchanged")
+check(len(sweep(320, 150, 24)) <= MAX_CANDIDATES and sweep(320, 150, 24)[-1][1] < 148,
+      "the inset sweep stays bounded and inside the client area")
+check(sweep(320, 12, 100) == sweep(320, 12, 4),
+      "an inset larger than the control collapses to the lowest usable strip")
+check("public static bool RequiresOwnSurface(StimulusClass type)" in PLAN and
+      "StimulusClass.ListView or StimulusClass.TreeView" in PLAN,
+      "item controls with child windows refuse moves that resolve into a child")
+check("if (ownSurface && hit != hwnd)" in HOVER and "skippedChild++" in HOVER,
+      "a move resolved into a child window is not posted and not counted as a hit")
+check("StimulusPlan.Sweep(target.Width, target.Height, facts.HeaderHeight)" in HOVER,
+      "the hover ladder passes the header height into the sweep")
+check("child-skipped=" in HOVER, "the verdict note says how many points were refused")
+# LVM_GETITEMSPACING takes a BOOL (TRUE = small icon spacing), not an LVSIL_* index.
+check("LVSIL_SMALL" not in HOVER and "SpacingSmallIcons = 1" in HOVER and
+      "smallIcons ? SpacingSmallIcons : SpacingLargeIcons" in HOVER,
+      "report and small-icon lists ask for the small-icon spacing")
 for source in (PROBE, TRACE_RUN):
     check("StimulusTarget? hoverTarget = stimulus == TraceStimulusMode.Hover" in source,
           "the stimulus target is declared with its nullable type, not left to var")

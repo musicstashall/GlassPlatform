@@ -359,7 +359,24 @@ paint its selection focus or its scrollbar on hover, but the expectation is set.
 4. the client centre inset by the scrollbar width;
 5. S5 sweep.
 The header is never a candidate for this type — it is a separate type (`Header`)
-and a separate window, so the user can trace it deliberately.
+and a separate window, so the user can trace it deliberately. Three guards keep
+it out (added after a report list's Hover trace came back as a header trace:
+`DrawThemeBackground` with the `Header` class and nothing from `ListView`):
+- a point that `WindowFromPoint` resolves into a **child** of the target is not
+  posted and does not count as a hit for `ListView`, `TreeView`, `Toolbar` and
+  `Tab` (`StimulusPlan.RequiresOwnSurface`); the verdict note carries
+  `child-skipped=N`;
+- the S5 sweep starts **below the header strip** (`Sweep(width, height,
+  headerHeight)`): on a short list `step / 2` used to land inside the header,
+  and a header with `HDS_HOTTRACK` paints on any move, so the ladder declared
+  success with the wrong window;
+- `LVM_GETITEMSPACING` is asked with `wParam = TRUE` (small-icon spacing) for
+  report, small-icon and list views — the parameter is a BOOL, not an `LVSIL_*`
+  index; the previous `FALSE` returned the large-icon spacing (~75 px), which
+  pushed "first row" several rows down and "next row" off the bottom.
+A list that paints nothing on hover (no `LVS_EX_TRACKSELECT`, no Explorer
+theme) now ends with `strategy=none note=no-track-select;...;no-records` and
+the plain repaint fallback, instead of a header trace that looks like success.
 
 **Header (`SysHeader32`, including a report list's child).** Strategy
 `header-item`. Facts: `HDM_GETITEMCOUNT`, `HDS_HOTTRACK`, the header's own
