@@ -801,19 +801,34 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <Grid HorizontalAlignment="Stretch" Margin="0,0,0,6" ColumnSpacing="16">
+                        <!-- Шапка: заголовок, плашка типа трассы (цвет — как у подсказки режима
+                             в «Управлении зондом»), счётчик записей, подсказка поиска, переключатель
+                             вида. Когда в одну строку не помещается, счётчик уходит на вторую
+                             строку под заголовок (TraceHeader_SizeChanged). -->
+                        <Grid x:Name="TraceHeaderGrid" HorizontalAlignment="Stretch" Margin="0,0,0,6" ColumnSpacing="12" RowSpacing="2"
+                              SizeChanged="TraceHeader_SizeChanged">
                             <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
                             <TextBlock x:Name="LogTitleText" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center" />
-                            <TextBlock x:Name="TraceCaptureStatusText" Grid.Column="1" Style="{StaticResource HintStyle}" VerticalAlignment="Center" TextWrapping="NoWrap" Visibility="Collapsed" />
-                            <TextBlock x:Name="TraceSearchHintText" Grid.Column="3" Style="{StaticResource HintStyle}" HorizontalAlignment="Right" TextWrapping="NoWrap" VerticalAlignment="Center" Text="Для поиска нажмите Ctrl+F" />
+                            <Border x:Name="TraceModeBadge" Grid.Column="1" CornerRadius="4" BorderThickness="1" Padding="8,1"
+                                    Background="#207A8699" BorderBrush="#607A8699" VerticalAlignment="Center">
+                                <TextBlock x:Name="TraceModeBadgeText" FontSize="12" FontWeight="SemiBold" TextWrapping="NoWrap"
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock x:Name="TraceCaptureStatusText" Grid.Column="2" Style="{StaticResource HintStyle}" VerticalAlignment="Center" TextWrapping="NoWrap" Visibility="Collapsed" />
+                            <TextBlock x:Name="TraceSearchHintText" Grid.Column="4" Style="{StaticResource HintStyle}" HorizontalAlignment="Right" TextWrapping="NoWrap" VerticalAlignment="Center" Text="Для поиска нажмите Ctrl+F" />
                             <!-- Вид трассы: сдвоенные переключатели как в выборе продуктов GlassSetup -->
-                            <Border x:Name="TraceViewSwitch" Grid.Column="4" CornerRadius="6" BorderThickness="1" Padding="1"
+                            <Border x:Name="TraceViewSwitch" Grid.Column="5" CornerRadius="6" BorderThickness="1" Padding="1"
                                     BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Spacing="1">
                                     <ToggleButton x:Name="TraceViewFlatToggle" Click="TraceViewToggle_Click" Padding="8,2" MinHeight="0" MinWidth="0"

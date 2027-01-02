@@ -1067,5 +1067,8 @@ public sealed partial class MainWindow
             text = F("Trace_CaptureStatusStopped", _traceTotal.ToString("N0", CultureInfo.CurrentCulture));
         TraceCaptureStatusText.Text = text;
         TraceCaptureStatusText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // Текст счётчика изменился — проверить, помещается ли шапка в одну строку.
+        TraceCaptureStatusText.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        UpdateTraceHeaderLayout(TraceHeaderGrid.ActualWidth);
     }
 }
