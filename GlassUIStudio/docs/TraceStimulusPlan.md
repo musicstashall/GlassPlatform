@@ -12,7 +12,9 @@ S4), and the sweep closes the ladder (S5). Deferred: item rects from the probe
 Shipped in `Services/StimulusPlan.cs` (classifier, point planner, sweep,
 refinement), `Services/HoverStimulus.cs` (the one hover implementation: prepare,
 ladder, nudge, verdict), `Services/StimulusGeometry.cs` (the MSAA item rectangle
-with a timeout) and `TraceStimulus.ResolvePoint`/`PostMove`/`LeavePoint`. Both
+with a timeout; `IAccessible` is declared dual with the full vtable — a
+late-bound `[DispId(-5011)]` call was answered with `DISP_E_MEMBERNOTFOUND` by
+the OleAcc proxies of the standard controls, so option C never fired) and `TraceStimulus.ResolvePoint`/`PostMove`/`LeavePoint`. Both
 capture paths call `HoverStimulus`, and `SendHover`/`MoveHoverWithin` are gone.
 `studio_stimulus_mock.py` mirrors the planner; nothing here was compiled or run
 on Windows yet (§9 of the mock's docstring lists what the mock cannot prove).

@@ -362,8 +362,22 @@ check("LVS_EX_TRACKSELECT" in HOVER and "TVS_TRACKSELECT" in HOVER and
       "the style that makes a hot item paint is read before the attempt")
 
 check("interned" not in GEOMETRY and "AccessibleObjectFromPoint" in GEOMETRY and
-      '[DispId(-5011)]' in GEOMETRY,
+      "void accLocation(out int pxLeft, out int pyTop, out int pcxWidth, out int pcyHeight," in GEOMETRY,
       "the item rectangle comes from the accessibility tree")
+# IAccessible is called through its vtable (dual), not through IDispatch::Invoke:
+# the OleAcc proxies of the standard controls answer DISP_E_MEMBERNOTFOUND to a
+# late-bound accLocation, so the single-method [DispId(-5011)] shape never worked.
+check("[DispId(-5011)]" not in GEOMETRY and
+      "InterfaceType(ComInterfaceType.InterfaceIsDual)" in GEOMETRY,
+      "IAccessible is declared dual with the full vtable")
+_acc_order = ["get_accParent", "get_accChildCount", "get_accChild", "get_accName",
+              "get_accValue", "get_accDescription", "get_accRole", "get_accState",
+              "get_accHelp", "get_accHelpTopic", "get_accKeyboardShortcut", "get_accFocus",
+              "get_accSelection", "get_accDefaultAction", "accSelect", "accLocation(",
+              "accNavigate", "accHitTest", "accDoDefaultAction", "put_accName", "put_accValue"]
+_body = GEOMETRY[GEOMETRY.index("private interface IAccessible"):]
+_positions = [_body.index(" " + name) for name in _acc_order]
+check(_positions == sorted(_positions), "IAccessible members follow the oleacc.h vtable order")
 check("public const int TimeoutMs = 400;" in GEOMETRY and
       "done.Wait(TimeoutMs)" in GEOMETRY,
       "a hung target cannot hold the capture")

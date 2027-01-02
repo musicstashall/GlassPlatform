@@ -38,16 +38,39 @@ internal static class StimulusGeometry
     [DllImport("ole32.dll")]
     private static extern void CoUninitialize();
 
-    // Подмножество IAccessible через IDispatch: accLocation — метод с
-    // DISPID -5011, остальные члены объявлять не нужно, вызов идёт по DispId.
+    // IAccessible (oleacc.h) как dual-интерфейс с полной таблицей методов:
+    // вызов идёт напрямую по vtable, а не через IDispatch::Invoke. Прежнее
+    // объявление с одним методом через DispId шло late binding'ом, и
+    // прокси OleAcc стандартных контролов отвечал DISP_E_MEMBERNOTFOUND —
+    // прямоугольник пункта не приходил ни для одного класса. Порядок и
+    // сигнатуры членов — ровно как в oleacc.h: смещение в vtable решает всё.
     [ComImport]
     [Guid("618736E0-3C3D-11CF-810C-00AA00389B71")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIDispatch)]
+    [InterfaceType(ComInterfaceType.InterfaceIsDual)]
     private interface IAccessible
     {
-        [DispId(-5011)]
+        [return: MarshalAs(UnmanagedType.IDispatch)] object get_accParent();
+        int get_accChildCount();
+        [return: MarshalAs(UnmanagedType.IDispatch)] object get_accChild([MarshalAs(UnmanagedType.Struct)] object varChild);
+        [return: MarshalAs(UnmanagedType.BStr)] string get_accName([MarshalAs(UnmanagedType.Struct)] object varChild);
+        [return: MarshalAs(UnmanagedType.BStr)] string get_accValue([MarshalAs(UnmanagedType.Struct)] object varChild);
+        [return: MarshalAs(UnmanagedType.BStr)] string get_accDescription([MarshalAs(UnmanagedType.Struct)] object varChild);
+        [return: MarshalAs(UnmanagedType.Struct)] object get_accRole([MarshalAs(UnmanagedType.Struct)] object varChild);
+        [return: MarshalAs(UnmanagedType.Struct)] object get_accState([MarshalAs(UnmanagedType.Struct)] object varChild);
+        [return: MarshalAs(UnmanagedType.BStr)] string get_accHelp([MarshalAs(UnmanagedType.Struct)] object varChild);
+        int get_accHelpTopic([MarshalAs(UnmanagedType.BStr)] out string pszHelpFile, [MarshalAs(UnmanagedType.Struct)] object varChild);
+        [return: MarshalAs(UnmanagedType.BStr)] string get_accKeyboardShortcut([MarshalAs(UnmanagedType.Struct)] object varChild);
+        [return: MarshalAs(UnmanagedType.Struct)] object get_accFocus();
+        [return: MarshalAs(UnmanagedType.Struct)] object get_accSelection();
+        [return: MarshalAs(UnmanagedType.BStr)] string get_accDefaultAction([MarshalAs(UnmanagedType.Struct)] object varChild);
+        void accSelect(int flagsSelect, [MarshalAs(UnmanagedType.Struct)] object varChild);
         void accLocation(out int pxLeft, out int pyTop, out int pcxWidth, out int pcyHeight,
             [MarshalAs(UnmanagedType.Struct)] object varChild);
+        [return: MarshalAs(UnmanagedType.Struct)] object accNavigate(int navDir, [MarshalAs(UnmanagedType.Struct)] object varStart);
+        [return: MarshalAs(UnmanagedType.Struct)] object accHitTest(int xLeft, int yTop);
+        void accDoDefaultAction([MarshalAs(UnmanagedType.Struct)] object varChild);
+        void put_accName([MarshalAs(UnmanagedType.Struct)] object varChild, [MarshalAs(UnmanagedType.BStr)] string szName);
+        void put_accValue([MarshalAs(UnmanagedType.Struct)] object varChild, [MarshalAs(UnmanagedType.BStr)] string szValue);
     }
 
     // Экранная точка -> прямоугольник пункта, уже в клиентских координатах
