@@ -134,17 +134,37 @@ internal static class StimulusGeometry
         var hr = CoInitializeEx(IntPtr.Zero, COINIT_APARTMENTTHREADED);
         try
         {
-            if (AccessibleObjectFromPoint(new NativeMethods.POINT { X = screenX, Y = screenY },
-                    out var accessible, out var child) != 0 || accessible is not IAccessible acc)
+            var fromPoint = AccessibleObjectFromPoint(new NativeMethods.POINT { X = screenX, Y = screenY },
+                out var accessible, out var child);
+            if (fromPoint != 0 || accessible is not IAccessible acc)
+            {
+                StudioLog.Info($"stimulus geometry: no object at ({screenX},{screenY}) hr=0x{fromPoint:X8}");
                 return false;
+            }
             // child — VARIANT: VT_I4 (номер пункта) или VT_DISPATCH (вложенный
             // объект доступности). Ноль и пусто значат «само окно», а не пункт.
-            if (child is null)
-                return false;
-            if (child is int childId && childId == 0)
-                return false;
+            // Тогда спрашиваем сам объект: accHitTest спускается на один уровень
+            // (окно списка -> пункт), чего AccessibleObjectFromPoint мог не сделать.
+            if (child is null || (child is int self && self == 0))
+            {
+                child = acc.accHitTest(screenX, screenY);
+                if (child is null || (child is int again && again == 0))
+                {
+                    StudioLog.Info($"stimulus geometry: window itself at ({screenX},{screenY}), no item");
+                    return false;
+                }
+            }
+            // Вложенный объект: прямоугольник — его собственный (CHILDID_SELF).
+            if (child is IAccessible nested)
+            {
+                acc = nested;
+                child = 0;
+            }
             acc.accLocation(out var left, out var top, out var width, out var height, child);
             item = new Item(left, top, width, height);
+            if (!item.IsUsable)
+                StudioLog.Info($"stimulus geometry: item at ({screenX},{screenY}) has empty rect " +
+                               $"{width}x{height} child={DescribeChild(child)}");
             return item.IsUsable;
         }
         finally
@@ -153,4 +173,12 @@ internal static class StimulusGeometry
                 CoUninitialize();
         }
     }
+
+    private static string DescribeChild(object? child) => child switch
+    {
+        null => "null",
+        int id => id.ToString(),
+        IAccessible => "object",
+        _ => child.GetType().Name,
+    };
 }
