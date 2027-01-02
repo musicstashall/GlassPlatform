@@ -148,6 +148,8 @@ public sealed partial class MainWindow : Window
         var previousMode = _traceStimulusMode;
         _traceStimulusMode = (TraceStimulusMode)TraceStimulusCombo.SelectedIndex;
         UpdateTraceStimulusHint();
+        // Hover: сразу сказать, есть ли у выбранного элемента состояние наведения.
+        UpdateHoverAvailabilityNotice();
         // Уход из ручного режима снимает зонд (запись останавливается внутри).
         if (previousMode == TraceStimulusMode.Custom && _traceStimulusMode != TraceStimulusMode.Custom)
             _ = CustomDeactivateAsync("Trace_StopManual");

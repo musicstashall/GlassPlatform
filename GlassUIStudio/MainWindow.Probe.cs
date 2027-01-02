@@ -60,6 +60,7 @@ public sealed partial class MainWindow : Window
             TraceStimulusLabelText.Text = T("Trace_StimulusPath");
             UpdateTraceStimulusHint();
             UpdateTraceStimulusLayout(TraceStimulusRow.ActualWidth);
+            UpdateHoverAvailabilityNotice();
             HookBlockedText.Text = T("HookBlocked_Text");
             AllowHooksButton.Content = T("HookBlocked_Allow");
             UnloadProbeToggle.Header = T("UnloadProbe_Header");

@@ -376,8 +376,15 @@ it out (added after a report list's Hover trace came back as a header trace:
   report, small-icon and list views — the parameter is a BOOL, not an `LVSIL_*`
   index; the previous `FALSE` returned the large-icon spacing (~75 px), which
   pushed "first row" several rows down and "next row" off the bottom.
-A list that paints nothing on hover (no `LVS_EX_TRACKSELECT`, no Explorer
-theme) now ends with `strategy=none note=no-track-select;...;no-records` and
+The same style facts feed a pre-capture verdict, `HoverSupport.Judge`
+(`Services/HoverSupport.cs`): when the trace path switches to Hover, or a node
+is selected while Hover is active, the studio raises a yellow notice
+(`hover-unavailable`) naming the class and the missing style (for example
+"the list has no `LVS_EX_TRACKSELECT` style") if the element cannot repaint on
+hover. The notice warns, it does not block: the ladder still runs, and the
+Explorer theme of a foreign window cannot be read, so a themed list is the one
+case where the warning may be wrong. A list that paints nothing on hover (no
+`LVS_EX_TRACKSELECT`, no Explorer theme) ends with `strategy=none note=no-track-select;...;no-records` and
 the plain repaint fallback, instead of a header trace that looks like success.
 
 **Header (`SysHeader32`, including a report list's child).** Strategy

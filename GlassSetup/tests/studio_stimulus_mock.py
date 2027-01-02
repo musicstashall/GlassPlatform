@@ -284,6 +284,78 @@ check(refined[0] == (47, 61, "item-rect") and len(refined) == 4,
 check(refine(points(BUTTON, 320, 240), 320, 240, 500, 500) == points(BUTTON, 320, 240),
       "a rectangle outside the control is ignored")
 
+# --- 2c. Hover availability verdict (HoverSupport.Judge mirror) ---------------
+SUPPORT = read("GlassUIStudio/Services/HoverSupport.cs")
+NOTICE = read("GlassUIStudio/MainWindow.HoverNotice.cs")
+RU = read("GlassUIStudio/Strings/ru-RU/Resources.resw")
+EN = read("GlassUIStudio/Strings/en-US/Resources.resw")
+
+
+def judge(kind: str, class_name: str = "", style: int = 0, list_ex: int = 0) -> tuple[str, str]:
+    """Mirror of HoverSupport.Judge: (availability, reason)."""
+    if kind == BUTTON:
+        bs = style & 0xF
+        if bs == 0x7:
+            return ("Unavailable", "GroupBox")
+        if bs == 0xB:
+            return ("Unknown", "")
+        return ("Available", "")
+    if kind == TEXT_INPUT:
+        return ("Unavailable", "Static") if class_name.lower() == "static" else ("Available", "")
+    if kind == TREE:
+        return ("Available", "") if style & 0x0200 else ("Unavailable", "TreeNoTrackSelect")
+    if kind == LIST:
+        if style & 0x0400:
+            return ("Unknown", "")
+        return ("Available", "") if list_ex & (0x8 | 0x40 | 0x80) else ("Unavailable", "ListNoTrackSelect")
+    if kind == HEADER:
+        return ("Available", "") if style & 0x0004 else ("Unavailable", "HeaderNoHotTrack")
+    if kind == TOOLBAR:
+        return ("Available", "") if style & 0x0800 else ("Unavailable", "ToolbarNotFlat")
+    if kind == TAB:
+        if style & 0x2000:
+            return ("Unknown", "")
+        return ("Available", "") if style & 0x0040 else ("Unavailable", "TabNoHotTrack")
+    if kind == SCROLLBAR:
+        return ("Available", "")
+    if kind == COMPOSITION:
+        return ("Unavailable", "Composition")
+    return ("Unknown", "")
+
+
+# The AutoIt list from the field log: LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,
+# no extended hot-tracking style -> the user is told before the capture.
+check(judge(LIST, "SysListView32", 0x5030000D, 0x0) == ("Unavailable", "ListNoTrackSelect"),
+      "a report list without LVS_EX_TRACKSELECT has no hover state")
+check(judge(LIST, "SysListView32", 0x5030000D, 0x8)[0] == "Available" and
+      judge(LIST, "SysListView32", 0x5030000D, 0x40)[0] == "Available",
+      "track-select or one-click-activate lists do hot-track")
+check(judge(TREE, style=0x0200)[0] == "Available" and judge(TREE)[1] == "TreeNoTrackSelect",
+      "a tree needs TVS_TRACKSELECT")
+check(judge(HEADER)[1] == "HeaderNoHotTrack" and judge(TOOLBAR)[1] == "ToolbarNotFlat" and
+      judge(TAB)[1] == "TabNoHotTrack", "header, toolbar and tab verdicts follow their hot-track styles")
+check(judge(BUTTON)[0] == "Available" and judge(BUTTON, style=0x7)[1] == "GroupBox" and
+      judge(BUTTON, style=0xB)[0] == "Unknown", "push buttons hover, group boxes do not, owner-draw is unknown")
+check(judge(TEXT_INPUT, "Static")[1] == "Static" and judge(TEXT_INPUT, "Edit")[0] == "Available",
+      "static text has no hover state, an edit box does")
+check(judge(COMPOSITION)[1] == "Composition" and judge(UNKNOWN)[0] == "Unknown",
+      "composition is reported, unknown classes stay silent")
+check("public static HoverVerdict Judge(StimulusClass type, string? className, uint style, uint listExtended)" in SUPPORT
+      and "LVM_GETEXTENDEDLISTVIEWSTYLE" in SUPPORT,
+      "the verdict is a pure function over class, style and the list's extended style")
+for reason in ("ListNoTrackSelect", "TreeNoTrackSelect", "HeaderNoHotTrack", "ToolbarNotFlat",
+               "TabNoHotTrack", "Static", "GroupBox", "Composition"):
+    check(f'HoverVerdict.No("{reason}")' in SUPPORT, f"reason {reason} is produced")
+    check(f'name="Trace_HoverReason{reason}"' in RU and f'name="Trace_HoverReason{reason}"' in EN,
+          f"reason {reason} has a localized text in both languages")
+check("StudioNoticeSeverity.Caution" in NOTICE and 'HoverUnavailableNoticeKey = "hover-unavailable"' in NOTICE,
+      "the verdict is shown as a yellow notice")
+check("UpdateHoverAvailabilityNotice();" in read("GlassUIStudio/MainWindow.Patch.cs") and
+      "UpdateHoverAvailabilityNotice();" in read("GlassUIStudio/MainWindow.WindowTree.cs"),
+      "the notice is refreshed on the mode switch and on node selection")
+check("condition: () => _traceStimulusMode == TraceStimulusMode.Hover" in NOTICE,
+      "the notice leaves with the Hover mode")
+
 # --- 3. Source pins ----------------------------------------------------------
 check("public static StimulusClass Classify(string? className, uint style, uint exStyle)" in PLAN,
       "the type comes from one classifier")

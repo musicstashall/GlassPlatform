@@ -459,6 +459,7 @@ public sealed partial class MainWindow : Window
         _selectedNode = null;
         _selected = null;
         UpdateTraceButtonState();
+        HideHoverAvailabilityNotice();
         _treeNodes.Clear();
         WindowTreeView.RootNodes.Clear();
         UpdateWindowTreeEmptyState();
@@ -1573,6 +1574,6 @@ public sealed partial class MainWindow : Window
             _probe.SetHighlight(info.Hwnd);
         SetPathText(BuildPathText(node));
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
-
+        UpdateHoverAvailabilityNotice();
     }
 }
