@@ -338,6 +338,12 @@ public sealed partial class MainWindow : Window
     // когда глобальный клавиатурный хук не сработал.
     private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == VirtualKey.Escape && IsConfirmDialogOpen)
+        {
+            e.Handled = true;
+            CloseConfirmDialog(StudioDialogResult.Dismissed);
+            return;
+        }
         if (e.Key == VirtualKey.Escape &&
             SettingsDialogHost.Visibility == Visibility.Visible &&
             !SettingsPanel.IsCapturingHotkey)
@@ -1348,17 +1354,28 @@ public sealed partial class MainWindow : Window
         var isRoot = ReferenceEquals(node, _treeRoot);
         if (node.Hwnd == IntPtr.Zero || !NativeMethods.IsWindow(node.Hwnd))
         {
-            // Офлайн-снимок проекта: HWND нет ни у одного узла, поэтому меню
-            // открывается только на корне — и в нём одно действие, поиск окна.
-            if (!isRoot || _projectManifest is null)
-                return;
-            var findOnly = new MenuFlyout();
-            findOnly.Items.Add(CreateFindWindowMenuItem());
-            if (e.TryGetPosition(treeView, out var findPosition))
-                findOnly.ShowAt(treeView, findPosition);
+            // Офлайн-снимок проекта (HWND нет ни у одного узла) или узел, окно
+            // которого уже разрушено: меню есть у каждого узла, но без действий
+            // над живым окном — «Перерисовать» и «Скрыть/Отобразить» требуют
+            // HWND. Остаются «Задать правило» и, на корне проекта, «Найти окно».
+            // Раньше меню здесь открывалось только на корне, и дерево открытого
+            // проекта выглядело так, будто контекстных меню у узлов нет вовсе.
+            var offline = new MenuFlyout();
+            var offlineRule = new MenuFlyoutItem { Text = T("TreeMenu_SetRule"), Tag = node };
+            offlineRule.Click += (s, _) =>
+                StudioLog.Info("tree menu: set rule (not implemented yet)");
+            offline.Items.Add(offlineRule);
+            if (isRoot && _projectManifest is not null)
+            {
+                offline.Items.Add(new MenuFlyoutSeparator());
+                offline.Items.Add(CreateFindWindowMenuItem());
+            }
+            if (e.TryGetPosition(treeView, out var offlinePosition))
+                offline.ShowAt(treeView, offlinePosition);
             else
-                findOnly.ShowAt(treeView);
+                offline.ShowAt(treeView);
             e.Handled = true;
+            StudioLog.Info($"tree menu: offline node class={node.ClassName} root={isRoot}");
             return;
         }
 

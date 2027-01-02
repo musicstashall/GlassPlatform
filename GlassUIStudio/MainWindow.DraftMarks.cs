@@ -407,11 +407,18 @@ public sealed partial class MainWindow
         row.Children.Add(label);
         if (onDelete is not null)
         {
+            // Компактная корзинка: без MinWidth кнопки по умолчанию, ровно под
+            // значок — иначе Grid строки растягивался на ширину стандартной кнопки.
             var trash = new Button
             {
                 Background = transparent,
                 BorderThickness = new Thickness(0),
-                Padding = new Thickness(8, 2, 8, 2),
+                Padding = new Thickness(0),
+                MinWidth = 0,
+                MinHeight = 0,
+                Width = 28,
+                Height = 24,
+                VerticalAlignment = VerticalAlignment.Center,
                 Content = new FontIcon { Glyph = "\uE74D", FontSize = 12 },
             };
             if (deleteTip is not null)
@@ -421,8 +428,19 @@ public sealed partial class MainWindow
             trash.SetValue(Grid.ColumnProperty, 2);
             row.Children.Add(trash);
         }
-        row.PointerEntered += (_, _) => row.Background = FlyoutMenuHoverBrush();
-        row.PointerExited += (_, _) => row.Background = transparent;
+        // PointerEntered/Exited всплывают от детей (корзинка, подпись): уход
+        // курсора с корзинки на строку приходил строке как Exited и гасил
+        // ховер — подсветка мигала. Реагируем только на события самой строки.
+        row.PointerEntered += (_, e) =>
+        {
+            if (ReferenceEquals(e.OriginalSource, row))
+                row.Background = FlyoutMenuHoverBrush();
+        };
+        row.PointerExited += (_, e) =>
+        {
+            if (ReferenceEquals(e.OriginalSource, row))
+                row.Background = transparent;
+        };
         row.PointerPressed += (_, e) =>
         {
             if (e.GetCurrentPoint(row).Properties.IsLeftButtonPressed)

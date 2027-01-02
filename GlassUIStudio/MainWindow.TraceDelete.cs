@@ -1,6 +1,4 @@
 using GlassUIStudio.Services;
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 
 namespace GlassUIStudio;
 
@@ -48,28 +46,19 @@ public sealed partial class MainWindow
         return true;
     }
 
+    // Hosted-диалог студии (MainWindow.ConfirmDialog): штора + панель, как в
+    // GlassSettings; «Удалить» — акцентная справа, «Отмена» — слева от неё.
     private async Task<bool> ConfirmTraceDeleteAsync(TraceStimulusMode mode, string className)
     {
-        if (Content?.XamlRoot is not { } xamlRoot)
-            return false;
         _traceDeleteDialogOpen = true;
         try
         {
-            var dialog = new ContentDialog
-            {
-                XamlRoot = xamlRoot,
-                RequestedTheme = RootGrid.RequestedTheme,
-                Title = T("Trace_DeleteDialogTitle"),
-                Content = new TextBlock
-                {
-                    Text = F("Trace_DeleteDialogBody", mode.ToString(), className),
-                    TextWrapping = TextWrapping.Wrap,
-                },
-                PrimaryButtonText = T("Trace_DeleteDialogConfirm"),
-                CloseButtonText = T("Trace_DeleteDialogCancel"),
-                DefaultButton = ContentDialogButton.Close,
-            };
-            return await dialog.ShowAsync() == ContentDialogResult.Primary;
+            var result = await ShowConfirmDialogAsync(
+                T("Trace_DeleteDialogTitle"),
+                F("Trace_DeleteDialogBody", mode.ToString(), className),
+                T("Trace_DeleteDialogConfirm"),
+                T("Trace_DeleteDialogCancel"));
+            return result == StudioDialogResult.Primary;
         }
         finally
         {

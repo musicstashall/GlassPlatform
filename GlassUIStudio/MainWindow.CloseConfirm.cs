@@ -1,6 +1,4 @@
 using GlassUIStudio.Services;
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 
 namespace GlassUIStudio;
 
@@ -35,40 +33,26 @@ public sealed partial class MainWindow
 
     private async Task AskToSaveAndCloseAsync()
     {
-        if (Content?.XamlRoot is not { } xamlRoot)
-        {
-            _closeDecided = true;
-            Close();
-            return;
-        }
         _closeDialogOpen = true;
-        ContentDialogResult result;
+        StudioDialogResult result;
         try
         {
             var name = string.IsNullOrWhiteSpace(_projectFilePath)
                 ? ProjectDisplayName()
                 : Path.GetFileName(_projectFilePath);
-            var dialog = new ContentDialog
-            {
-                XamlRoot = xamlRoot,
-                RequestedTheme = RootGrid.RequestedTheme,
-                Title = T("Project_CloseDialogTitle"),
-                Content = new TextBlock
-                {
-                    Text = F("Project_CloseDialogBody", name),
-                    TextWrapping = TextWrapping.Wrap,
-                },
-                PrimaryButtonText = T("Project_CloseDialogSave"),
-                SecondaryButtonText = T("Project_CloseDialogDiscard"),
-                CloseButtonText = T("Project_CloseDialogCancel"),
-                DefaultButton = ContentDialogButton.Primary,
-            };
-            result = await dialog.ShowAsync();
+            // Hosted-диалог студии: «Сохранить» — акцентная справа, «Отмена»,
+            // левее — «Не сохранять» (третья кнопка).
+            result = await ShowConfirmDialogAsync(
+                T("Project_CloseDialogTitle"),
+                F("Project_CloseDialogBody", name),
+                T("Project_CloseDialogSave"),
+                T("Project_CloseDialogCancel"),
+                T("Project_CloseDialogDiscard"));
         }
         catch (Exception ex)
         {
             StudioLog.Warn("close dialog failed: " + ex.Message);
-            result = ContentDialogResult.None;
+            result = StudioDialogResult.Dismissed;
         }
         finally
         {
@@ -76,7 +60,7 @@ public sealed partial class MainWindow
         }
         switch (result)
         {
-            case ContentDialogResult.Primary:
+            case StudioDialogResult.Primary:
                 // Сохранение может спросить путь; отмена там — отмена закрытия.
                 if (!await SaveProjectAsync(askForPath: false))
                 {
@@ -85,7 +69,7 @@ public sealed partial class MainWindow
                 }
                 StudioLog.Info("close: project saved");
                 break;
-            case ContentDialogResult.Secondary:
+            case StudioDialogResult.Tertiary:
                 StudioLog.Info("close: unsaved project changes discarded");
                 break;
             default:

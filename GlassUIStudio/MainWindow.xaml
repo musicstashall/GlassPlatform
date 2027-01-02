@@ -599,7 +599,7 @@
              уведомления не отбирают окно у рабочей области. Высоту считает код
              по настоящей высоте полосы (MainWindow.Notices.cs), а не константа
              в пикселях: шрифт и масштаб экрана у всех разные. -->
-        <ScrollViewer x:Name="NoticeStripHost" Grid.Row="1" Margin="0,10,0,0"
+        <ScrollViewer x:Name="NoticeStripHost" Grid.Row="1" Margin="0,10,0,0" Visibility="Collapsed"
                       VerticalScrollBarVisibility="Auto" VerticalScrollMode="Auto"
                       HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled"
                       HorizontalContentAlignment="Stretch">
@@ -1317,6 +1317,63 @@
                                         Style="{StaticResource AccentButtonStyle}"
                                         Click="SettingsDialogPrimary_Click" />
                             </Grid>
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Hosted-диалог подтверждения (MainWindow.ConfirmDialog): та же штора и
+             тот же хром, что у диалога настроек и у HostedConfirmationDialogService
+             GlassSettings — шапка с крестиком, тело с inset 24px, разделитель футера
+             во всю ширину, полоса кнопок 60px, кнопки 88px, primary — акцентная справа. -->
+        <Grid x:Name="ConfirmDialogHost" Grid.Row="0" Grid.RowSpan="4"
+              Canvas.ZIndex="103" Visibility="Collapsed">
+            <Rectangle x:Name="ConfirmDialogScrim" Fill="{ThemeResource LayerFillColorDefaultBrush}"
+                       Opacity="0.55" PointerPressed="ConfirmScrim_PointerPressed" />
+            <Border x:Name="ConfirmDialogPanel"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    MinWidth="420" MaxWidth="480"
+                    Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}" BorderThickness="1"
+                    CornerRadius="{ThemeResource OverlayCornerRadius}" Padding="0,24,0,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid Grid.Row="0" Margin="24,0,24,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="ConfirmDialogTitleText" Style="{StaticResource SubtitleTextBlockStyle}"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button x:Name="ConfirmDialogCloseButton" Grid.Column="1"
+                                MinWidth="32" MinHeight="32" Margin="8,0,0,0"
+                                HorizontalAlignment="Right" VerticalAlignment="Top"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Click="ConfirmDialogClose_Click">
+                            <FontIcon Glyph="&#xE711;" FontSize="10" />
+                        </Button>
+                    </Grid>
+                    <TextBlock x:Name="ConfirmDialogBodyText" Grid.Row="1" Margin="24,8,24,4"
+                               TextWrapping="Wrap" />
+                    <StackPanel Grid.Row="2" Spacing="0">
+                        <Border Height="1" Margin="0,16,0,0"
+                                Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        <Grid Height="60" Margin="24,0,24,0">
+                            <StackPanel Orientation="Horizontal" Spacing="8" Height="36"
+                                        HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <Button x:Name="ConfirmDialogTertiaryButton" MinWidth="88" MinHeight="32"
+                                        Visibility="Collapsed" Click="ConfirmDialogTertiary_Click" />
+                                <Button x:Name="ConfirmDialogSecondaryButton" MinWidth="88" MinHeight="32"
+                                        Click="ConfirmDialogSecondary_Click" />
+                                <Button x:Name="ConfirmDialogPrimaryButton" MinWidth="88" MinHeight="32"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        Click="ConfirmDialogPrimary_Click" />
+                            </StackPanel>
                         </Grid>
                     </StackPanel>
                 </Grid>

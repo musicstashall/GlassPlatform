@@ -208,7 +208,7 @@
   <data name="Trace_ViewRebuilding" xml:space="preserve"><value>Rebuilding view…</value></data>
   <data name="Trace_NodeDeleteTrace" xml:space="preserve"><value>Delete this trace</value></data>
   <data name="Trace_DeleteDialogTitle" xml:space="preserve"><value>Delete the trace from the project?</value></data>
-  <data name="Trace_DeleteDialogBody" xml:space="preserve"><value>The {0} trace of element {1} will be deleted from the project together with all of its threads. Trace-count marks and chevron menu items on the window tree nodes will be updated.</value></data>
+  <data name="Trace_DeleteDialogBody" xml:space="preserve"><value>The {0} trace of element {1} will be deleted from the project together with all of its threads.</value></data>
   <data name="Trace_DeleteDialogConfirm" xml:space="preserve"><value>Delete</value></data>
   <data name="Trace_DeleteDialogCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="Trace_NodeDeleteAll" xml:space="preserve"><value>Delete all traces of this node</value></data>

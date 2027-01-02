@@ -659,6 +659,11 @@ public sealed partial class MainWindow
     {
         if (NoticeStripHost is null || NoticeStripPanel is null)
             return;
+        // Пустое штатное место схлопывается целиком: иначе его верхнее поле
+        // (10) оставалось между лентой и карточками даже без уведомлений.
+        NoticeStripHost.Visibility = NoticeStripPanel.Children.Count == 0
+            ? Visibility.Collapsed
+            : Visibility.Visible;
         var barHeight = NoticeStripBarFallbackHeight;
         foreach (var child in NoticeStripPanel.Children)
         {

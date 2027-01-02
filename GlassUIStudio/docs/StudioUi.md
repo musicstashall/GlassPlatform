@@ -1105,6 +1105,20 @@ discarded with the working copy), **Cancel** (nothing happens). The question is
 asked once per close attempt; after a decision the close proceeds through the
 usual probe-unload shroud (`MainWindow.CloseConfirm.cs`).
 
+### Hosted confirmation dialog
+
+Both questions (close with unsaved changes, delete a stored trace) use the
+studio's own hosted dialog (`MainWindow.ConfirmDialog.cs`, `ConfirmDialogHost`
+in the markup), not `ContentDialog`. It copies the GlassSettings hosted dialog
+chrome: a scrim over the whole window painted by `ApplyBusyOverlayFill` (the
+same fill the settings dialog and the shrouds use — acrylic chrome, or the
+dim layer when the "dim" option is on), a panel of 420–480 px with a header
+(title and a subtle × close button), a body with a 24 px inset, a full-width
+divider and a 60 px footer band with 88 px buttons: the primary action is the
+accent button on the right, the secondary to its left, and an optional third
+("Don't save") further left. Escape, the × and a click on the scrim dismiss the
+dialog as "cancel". `ShowConfirmDialogAsync` returns a `StudioDialogResult`.
+
 ### Deleting a stored trace from a thread tab
 
 In project mode the close button of a thread tab (tree view or flat view) is a
@@ -1132,6 +1146,10 @@ Every message the studio reports about an event goes through one system
 (`MainWindow.Notices.cs`), modelled on the GlassSettings notice pair: a floating
 mirror plus a strip in the layout, with a policy deciding which notices may be
 pinned.
+
+The strip under the ribbon (`NoticeStripHost`) is collapsed while it holds no
+bars, so its 10 px top margin does not open a gap between the ribbon and the
+workspace cards when there is nothing to show.
 
 Three categories, three colours:
 
