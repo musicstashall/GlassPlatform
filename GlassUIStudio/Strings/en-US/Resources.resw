@@ -45,6 +45,16 @@
   <data name="Trace_StimulusPath" xml:space="preserve"><value>Trace path:</value></data>
   <data name="Trace_StimulusHintDefault" xml:space="preserve"><value>No stimulus: the window is force-repainted and the regular frame drawing is traced. Just collect — with the button or automatically on target lock.</value></data>
   <data name="Trace_StimulusHintHover" xml:space="preserve"><value>Simulates hovering the element: synthetic mouse messages are sent to the window while recording, tracing the redraw under the cursor — hover states and animations. The cursor is restored after collection.</value></data>
+  <data name="Trace_HoverUnavailableTitle" xml:space="preserve"><value>The element has no hover state</value></data>
+  <data name="Trace_HoverUnavailableBody" xml:space="preserve"><value>This element {0} does not repaint on mouse hover: {1}.</value></data>
+  <data name="Trace_HoverReasonListNoTrackSelect" xml:space="preserve"><value>the list has no LVS_EX_TRACKSELECT style and, judging by its styles, the Explorer theme is not enabled for this element</value></data>
+  <data name="Trace_HoverReasonTreeNoTrackSelect" xml:space="preserve"><value>the tree has no TVS_TRACKSELECT style</value></data>
+  <data name="Trace_HoverReasonHeaderNoHotTrack" xml:space="preserve"><value>the header has no HDS_HOTTRACK style</value></data>
+  <data name="Trace_HoverReasonToolbarNotFlat" xml:space="preserve"><value>the toolbar has no TBSTYLE_FLAT style</value></data>
+  <data name="Trace_HoverReasonTabNoHotTrack" xml:space="preserve"><value>the tab control has no TCS_HOTTRACK style</value></data>
+  <data name="Trace_HoverReasonStatic" xml:space="preserve"><value>static text does not react to the cursor</value></data>
+  <data name="Trace_HoverReasonGroupBox" xml:space="preserve"><value>a group box does not react to the cursor</value></data>
+  <data name="Trace_HoverReasonComposition" xml:space="preserve"><value>the element is drawn by composition and has no GDI repaint</value></data>
   <data name="Trace_StimulusHintScroll" xml:space="preserve"><value>Simulates scrolling the content: synthetic scroll messages are sent to the window, tracing redraws of newly exposed areas. The original scroll position is restored after collection.</value></data>
   <data name="Trace_StimulusHintSelect" xml:space="preserve"><value>Simulates text selection by cursor: a click and a drag with the button held over the text; the highlight redraw of the selected fragment is traced.</value></data>
   <data name="HookBlocked_Text" xml:space="preserve"><value>The low-level mouse hook is prohibited by the LowLevelHooksTimeout registry value (=1): Windows cannot invoke the hook within 1 ms, so aiming is unavailable. Allow the hook to set the value to 1000.</value></data>
@@ -197,10 +207,19 @@
   <data name="Trace_ViewTree" xml:space="preserve"><value>Tree</value></data>
   <data name="Trace_ViewRebuilding" xml:space="preserve"><value>Rebuilding view…</value></data>
   <data name="Trace_NodeDeleteTrace" xml:space="preserve"><value>Delete this trace</value></data>
+  <data name="Trace_DeleteDialogTitle" xml:space="preserve"><value>Delete the trace from the project?</value></data>
+  <data name="Trace_DeleteDialogBody" xml:space="preserve"><value>The {0} trace of element {1} will be deleted from the project together with all of its threads.</value></data>
+  <data name="Trace_DeleteDialogConfirm" xml:space="preserve"><value>Delete</value></data>
+  <data name="Trace_DeleteDialogCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="Trace_NodeDeleteAll" xml:space="preserve"><value>Delete all traces of this node</value></data>
   <data name="Status_SnapshotNode" xml:space="preserve"><value>Project snapshot: the card and the traces come from the stored window state.</value></data>
   <data name="Status_OfflineNodeTrace" xml:space="preserve"><value>The window is gone — showing the stored trace.</value></data>
   <data name="Project_MinimizedTargetBody" xml:space="preserve"><value>Target {1} of project “{0}” is minimized; analysis is not possible. Restore the window, or click “Restore” to restore it and connect it to the analysis.</value></data>
+  <data name="Project_CloseDialogTitle" xml:space="preserve"><value>Save project changes?</value></data>
+  <data name="Project_CloseDialogBody" xml:space="preserve"><value>Project “{0}” has unsaved traces. Save the project before closing the studio?</value></data>
+  <data name="Project_CloseDialogSave" xml:space="preserve"><value>Save</value></data>
+  <data name="Project_CloseDialogDiscard" xml:space="preserve"><value>Don’t save</value></data>
+  <data name="Project_CloseDialogCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="Project_RestoreWindowAction" xml:space="preserve"><value>Restore</value></data>
   <data name="Project_FindWindowAction" xml:space="preserve"><value>Find window</value></data>
   <data name="Project_TargetMissingTitle" xml:space="preserve"><value>Project window not found</value></data>

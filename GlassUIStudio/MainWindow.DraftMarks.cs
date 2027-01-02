@@ -266,11 +266,10 @@ public sealed partial class MainWindow
                 ["DividerStrokeColorDefaultBrush", "ControlStrokeColorDefaultBrush"],
                 Windows.UI.Color.FromArgb(255, 128, 128, 128)),
         });
-        // Этап 5: корзинка удаляет только копию из черновика (в режиме
-        // проекта baseline правится лишь слиянием при «Сохранить»);
-        // у строк только из baseline корзинки нет — удалять там нечего.
-        // «Удалить всё» скрывается, если черновику узла удалять нечего.
-        var hasDraftTraces = rows.Any(r => index.IsDraftTrace(id, r.Mode));
+        // Корзинка есть у каждой трассы: копия черновика удаляется файлом,
+        // трасса baseline — надгробием в черновике до «Сохранить»
+        // (ProjectIndex.TombstonePath). «Удалить всё» — если удалять есть что.
+        var hasDraftTraces = rows.Any(r => index.CanDeleteTrace(id, r.Mode));
         Flyout? flyout = null;
         foreach (var (mode, header) in rows)
         {
@@ -280,7 +279,7 @@ public sealed partial class MainWindow
             var rowText = $"{modeName} · " +
                           $"{header.CapturedUtc.ToLocalTime():g} · " +
                           $"{header.EntryCount:N0}";
-            var isDraft = index.IsDraftTrace(id, mode);
+            var isDraft = index.CanDeleteTrace(id, mode);
             panel.Children.Add(MakeFlyoutMenuRow(
                 TraceStimulusColors.ToBrush(
                     Enum.IsDefined(typeof(TraceStimulusMode), mode)
@@ -408,11 +407,18 @@ public sealed partial class MainWindow
         row.Children.Add(label);
         if (onDelete is not null)
         {
+            // Компактная корзинка: без MinWidth кнопки по умолчанию, ровно под
+            // значок — иначе Grid строки растягивался на ширину стандартной кнопки.
             var trash = new Button
             {
                 Background = transparent,
                 BorderThickness = new Thickness(0),
-                Padding = new Thickness(8, 2, 8, 2),
+                Padding = new Thickness(0),
+                MinWidth = 0,
+                MinHeight = 0,
+                Width = 28,
+                Height = 24,
+                VerticalAlignment = VerticalAlignment.Center,
                 Content = new FontIcon { Glyph = "\uE74D", FontSize = 12 },
             };
             if (deleteTip is not null)
@@ -422,8 +428,19 @@ public sealed partial class MainWindow
             trash.SetValue(Grid.ColumnProperty, 2);
             row.Children.Add(trash);
         }
-        row.PointerEntered += (_, _) => row.Background = FlyoutMenuHoverBrush();
-        row.PointerExited += (_, _) => row.Background = transparent;
+        // PointerEntered/Exited всплывают от детей (корзинка, подпись): уход
+        // курсора с корзинки на строку приходил строке как Exited и гасил
+        // ховер — подсветка мигала. Реагируем только на события самой строки.
+        row.PointerEntered += (_, e) =>
+        {
+            if (ReferenceEquals(e.OriginalSource, row))
+                row.Background = FlyoutMenuHoverBrush();
+        };
+        row.PointerExited += (_, e) =>
+        {
+            if (ReferenceEquals(e.OriginalSource, row))
+                row.Background = transparent;
+        };
         row.PointerPressed += (_, e) =>
         {
             if (e.GetCurrentPoint(row).Properties.IsLeftButtonPressed)
@@ -475,17 +492,25 @@ public sealed partial class MainWindow
             : new List<int>(index.GetModes(id));
         foreach (var target in targets)
         {
-            // Этап 5: в оверлее проекта удаляется только копия черновика;
-            // строка только из baseline сюда не попадает (у неё нет
-            // корзинки), но защита от прямого вызова остаётся.
-            if (!index.IsDraftTrace(id, target))
-                continue;
-            if (!index.TryGetTraceFile(id, target, out var filePath))
+            if (!index.CanDeleteTrace(id, target))
                 continue;
             try
             {
-                if (File.Exists(filePath))
-                    File.Delete(filePath);
+                // Копия черновика (или трасса свободного анализа) — удаляется файл.
+                if (index.IsDraftTrace(id, target) || index.BaselineTraces.Count == 0)
+                {
+                    if (index.TryGetTraceFile(id, target, out var filePath) && File.Exists(filePath))
+                        File.Delete(filePath);
+                }
+                // Трасса baseline проекта: baseline не правится до «Сохранить» —
+                // в черновик ложится надгробие, оверлей и сборка бандла её скрывают.
+                if (index.TryGetBaselineTraceFile(id, target, out _) && _workspace is { } ws)
+                {
+                    var tombstone = ProjectIndex.TombstonePath(ws.DraftDir, id, target);
+                    Directory.CreateDirectory(Path.GetDirectoryName(tombstone)!);
+                    if (!File.Exists(tombstone))
+                        File.WriteAllBytes(tombstone, Array.Empty<byte>());
+                }
                 StudioLog.Info(
                     $"deleted stored {TraceStimulusColors.NameOf(target)} trace for {DisplayPathOrId(id)}.");
             }

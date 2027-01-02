@@ -633,10 +633,15 @@ public sealed partial class MainWindow
 
     // Закрытие вкладки плоского списка: трасса потока (строки и записи) удаляется.
     // Во время сбора закрытие запрещено.
-    private void TraceFlatTabView_TabCloseRequested(object sender, TabViewTabCloseRequestedEventArgs args)
+    private async void TraceFlatTabView_TabCloseRequested(object sender, TabViewTabCloseRequestedEventArgs args)
     {
         var thread = args.Item as TraceFlatThread ?? args.Tab.Tag as TraceFlatThread;
         if (thread is null || !thread.CanClose || !_flatThreads.Contains(thread))
+            return;
+        // Трасса проекта: подтверждение и удаление из проекта (см. TraceDelete).
+        if (await TryDeleteStoredTraceFromTabAsync())
+            return;
+        if (!_flatThreads.Contains(thread))
             return;
         RemoveTraceThreadData(thread.ThreadId);
     }
@@ -1067,5 +1072,8 @@ public sealed partial class MainWindow
             text = F("Trace_CaptureStatusStopped", _traceTotal.ToString("N0", CultureInfo.CurrentCulture));
         TraceCaptureStatusText.Text = text;
         TraceCaptureStatusText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // Текст счётчика изменился — проверить, помещается ли шапка в одну строку.
+        TraceCaptureStatusText.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        UpdateTraceHeaderLayout(TraceHeaderGrid.ActualWidth);
     }
 }

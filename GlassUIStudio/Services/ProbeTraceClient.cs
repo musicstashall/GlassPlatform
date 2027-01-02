@@ -1180,16 +1180,11 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                                    $"point=({hover.X},{hover.Y}) recs={hover.Records} sweep={(hover.Sweep ? 1 : 0)}" +
                                    (hover.Note.Length > 0 ? $" note={hover.Note}" : "") +
                                    $" hit=0x{hoverHit.ToInt64():X}");
-                    // Стимула не было (композиция или пустой прямоугольник):
-                    // откат на перерисовку, как в Default, — иначе трасса
-                    // осталась бы пустой без объяснения.
+                    // Стимула не было или он ничего не нарисовал: подмены
+                    // перерисовкой нет — Hover-трасса остаётся пустой, причина
+                    // в логе (note) и в уведомлении о hover-состоянии элемента.
                     if (hover.Kind == "none")
-                    {
-                        WindowProbe.Repaint(hwnd);
-                        var hoverRoot = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
-                        if (hoverRoot != IntPtr.Zero && hoverRoot != hwnd)
-                            WindowProbe.Repaint(hoverRoot);
-                    }
+                        StudioLog.Info($"probe stage=stimulus-hover pid={pid} no hover paint, trace left empty");
                     break;
                 }
                 case TraceStimulusMode.Select:

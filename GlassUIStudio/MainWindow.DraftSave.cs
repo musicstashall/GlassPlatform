@@ -191,6 +191,11 @@ public sealed partial class MainWindow
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
+            // Новый захват снимает надгробие удалённой трассы baseline того же
+            // (id, режим): копия черновика побеждает, надгробие больше не нужно.
+            var tombstone = filePath + ProjectIndex.TombstoneSuffix;
+            if (File.Exists(tombstone))
+                File.Delete(tombstone);
             var temp = filePath + ".write." + Environment.ProcessId;
             try
             {

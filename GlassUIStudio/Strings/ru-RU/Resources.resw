@@ -45,6 +45,16 @@
   <data name="Trace_StimulusPath" xml:space="preserve"><value>Путь трассировки:</value></data>
   <data name="Trace_StimulusHintDefault" xml:space="preserve"><value>Без стимула: окно перерисовывается принудительно, в трассу попадает обычная отрисовка кадра. Просто выполните сбор — кнопкой или автоматически при захвате цели.</value></data>
   <data name="Trace_StimulusHintHover" xml:space="preserve"><value>Симулируется наведение на элемент: студия шлёт окну сообщения мыши при взведённой записи и собирает перерисовку под курсором — ховер-состояния и анимации. После сбора курсор возвращается на место.</value></data>
+  <data name="Trace_HoverUnavailableTitle" xml:space="preserve"><value>У элемента нет состояния наведения</value></data>
+  <data name="Trace_HoverUnavailableBody" xml:space="preserve"><value>Данный элемент {0} не перерисовывается при наведении курсора: {1}.</value></data>
+  <data name="Trace_HoverReasonListNoTrackSelect" xml:space="preserve"><value>у списка нет стиля LVS_EX_TRACKSELECT, а тема Explorer, судя по стилям, не включена для этого элемента</value></data>
+  <data name="Trace_HoverReasonTreeNoTrackSelect" xml:space="preserve"><value>у дерева нет стиля TVS_TRACKSELECT</value></data>
+  <data name="Trace_HoverReasonHeaderNoHotTrack" xml:space="preserve"><value>у заголовка нет стиля HDS_HOTTRACK</value></data>
+  <data name="Trace_HoverReasonToolbarNotFlat" xml:space="preserve"><value>панель инструментов без стиля TBSTYLE_FLAT</value></data>
+  <data name="Trace_HoverReasonTabNoHotTrack" xml:space="preserve"><value>вкладки без стиля TCS_HOTTRACK</value></data>
+  <data name="Trace_HoverReasonStatic" xml:space="preserve"><value>статический текст не реагирует на курсор</value></data>
+  <data name="Trace_HoverReasonGroupBox" xml:space="preserve"><value>рамка группы не реагирует на курсор</value></data>
+  <data name="Trace_HoverReasonComposition" xml:space="preserve"><value>элемент рисуется композицией, GDI-перерисовки у него нет</value></data>
   <data name="Trace_StimulusHintScroll" xml:space="preserve"><value>Симулируется прокрутка содержимого: студия шлёт окну сообщения прокрутки и собирает перерисовку вновь открытых областей. Исходная позиция прокрутки восстанавливается после сбора.</value></data>
   <data name="Trace_StimulusHintSelect" xml:space="preserve"><value>Симулируется выделение текста курсором: клик и протяжка с зажатой кнопкой по тексту, в трассу попадает перерисовка подсветки выбранного фрагмента.</value></data>
   <data name="HookBlocked_Text" xml:space="preserve"><value>Низкоуровневый хук мыши запрещён параметром реестра LowLevelHooksTimeout (=1): Windows не успевает вызвать хук за 1 мс, и прицеливание недоступно. Разрешите хук — значение параметра будет установлено в 1000.</value></data>
@@ -197,10 +207,19 @@
   <data name="Trace_ViewTree" xml:space="preserve"><value>Дерево</value></data>
   <data name="Trace_ViewRebuilding" xml:space="preserve"><value>Перестройка вида…</value></data>
   <data name="Trace_NodeDeleteTrace" xml:space="preserve"><value>Удалить эту трассу</value></data>
+  <data name="Trace_DeleteDialogTitle" xml:space="preserve"><value>Удалить трассу из проекта?</value></data>
+  <data name="Trace_DeleteDialogBody" xml:space="preserve"><value>Трасса {0} элемента {1} будет удалена из проекта вместе со всеми её потоками.</value></data>
+  <data name="Trace_DeleteDialogConfirm" xml:space="preserve"><value>Удалить</value></data>
+  <data name="Trace_DeleteDialogCancel" xml:space="preserve"><value>Отмена</value></data>
   <data name="Trace_NodeDeleteAll" xml:space="preserve"><value>Удалить все трассы этого узла</value></data>
   <data name="Status_SnapshotNode" xml:space="preserve"><value>Снимок проекта: карточка и трассы — из сохранённого состояния окна.</value></data>
   <data name="Status_OfflineNodeTrace" xml:space="preserve"><value>Окно закрыто — показана сохранённая трасса.</value></data>
   <data name="Project_MinimizedTargetBody" xml:space="preserve"><value>Окно цели {1} проекта «{0}» свёрнуто; анализ невозможен. Разверните окно, либо кликните «Восстановить», чтобы развернуть и подключить окно к анализу.</value></data>
+  <data name="Project_CloseDialogTitle" xml:space="preserve"><value>Сохранить изменения проекта?</value></data>
+  <data name="Project_CloseDialogBody" xml:space="preserve"><value>В проекте «{0}» есть несохранённые трассы. Сохранить проект перед закрытием студии?</value></data>
+  <data name="Project_CloseDialogSave" xml:space="preserve"><value>Сохранить</value></data>
+  <data name="Project_CloseDialogDiscard" xml:space="preserve"><value>Не сохранять</value></data>
+  <data name="Project_CloseDialogCancel" xml:space="preserve"><value>Отмена</value></data>
   <data name="Project_RestoreWindowAction" xml:space="preserve"><value>Восстановить</value></data>
   <data name="Project_FindWindowAction" xml:space="preserve"><value>Найти окно</value></data>
   <data name="Project_TargetMissingTitle" xml:space="preserve"><value>Окно проекта не найдено</value></data>

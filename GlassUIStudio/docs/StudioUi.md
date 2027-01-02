@@ -1094,12 +1094,62 @@ stock `AppBarSeparator` cannot carry the graded heights, so it is not used here.
   the new path at the top of the recent list.
 - **Apply** stays a stub: the patch constructor is not built yet.
 
+### Closing the studio with unsaved changes
+
+Closing the window while a project is open and its draft holds a trace that
+differs from the baseline (`ProjectIndex.HasUnsavedTraces`, the same test that
+draws the amber "unsaved" dots) cancels the close and asks in a dialog: **Save**
+(the silent save path; a never-saved project asks for a file, and cancelling
+that file dialog keeps the window open), **Don't save** (close, the draft is
+discarded with the working copy), **Cancel** (nothing happens). The question is
+asked once per close attempt; after a decision the close proceeds through the
+usual probe-unload shroud (`MainWindow.CloseConfirm.cs`).
+
+### Hosted confirmation dialog
+
+Both questions (close with unsaved changes, delete a stored trace) use the
+studio's own hosted dialog (`MainWindow.ConfirmDialog.cs`, `ConfirmDialogHost`
+in the markup), not `ContentDialog`. It copies the GlassSettings hosted dialog
+chrome: a scrim over the whole window painted by `ApplyBusyOverlayFill` (the
+same fill the settings dialog and the shrouds use — acrylic chrome, or the
+dim layer when the "dim" option is on), a panel of 420–480 px with a header
+(title and a subtle × close button), a body with a 24 px inset, a full-width
+divider and a 60 px footer band with 88 px buttons: the primary action is the
+accent button on the right, the secondary to its left, and an optional third
+("Don't save") further left. Escape, the × and a click on the scrim dismiss the
+dialog as "cancel". `ShowConfirmDialogAsync` returns a `StudioDialogResult`.
+
+### Deleting a stored trace from a thread tab
+
+In project mode the close button of a thread tab (tree view or flat view) is a
+delete of the **stored trace** of the selected node and the current trace path,
+not just of the thread on screen. It asks for confirmation (`Trace_DeleteDialog*`)
+and, once confirmed, goes through `DeleteStoredTrace`: the trace file leaves the
+draft, the node's trace-count badge and the chevron menu rows are rebuilt from
+the index, and the card reloads (an empty list if nothing is left). Outside a
+project, or when the trace on screen is not stored in the draft, the tab closes
+as before (`MainWindow.TraceDelete.cs`).
+
+Deleting a trace that lives in the project **baseline** (not only in the draft)
+does not touch the baseline: the draft receives a tombstone,
+`traces/<id>.<mode>.trace.deleted` (`ProjectIndex.TombstonePath`). The overlay
+index hides the trace, the node badge and chevron rows are rebuilt without it,
+`HasUnsavedTraces` turns true (so closing the studio asks to save), and the save
+bundle skips the trace. A save rebases the working copy and empties the draft,
+so no tombstones survive; a new capture of the same node and mode removes its
+tombstone before writing. The chevron menu therefore shows a delete button on
+every row, baseline or draft.
+
 ## Notifications
 
 Every message the studio reports about an event goes through one system
 (`MainWindow.Notices.cs`), modelled on the GlassSettings notice pair: a floating
 mirror plus a strip in the layout, with a policy deciding which notices may be
 pinned.
+
+The strip under the ribbon (`NoticeStripHost`) is collapsed while it holds no
+bars, so its 10 px top margin does not open a gap between the ribbon and the
+workspace cards when there is nothing to show.
 
 Three categories, three colours:
 
@@ -1227,6 +1277,46 @@ the probe HUD button, the on-screen grip that arms the probe on click or drag:
 - turning it off hides the grip at once; aiming is then hotkey-only, which is why
   an unregistered hotkey is reported in the log instead of silently leaving the
   studio without a way to aim.
+
+### What `WS_EX_NOACTIVATE` on the HUD does and does not give
+
+The HUD and the reticle frame are created with `WS_EX_NOACTIVATE` and answer
+`MA_NOACTIVATE` to `WM_MOUSEACTIVATE` (`ProbeService.cs`, window creation and
+`HandleWindowMessage`). That keeps the **keyboard focus and the active window**
+where they were: a click on the grip does not activate the studio, the target
+stays the foreground window and its caret, focus rectangle and title bar do not
+flicker.
+
+It does **not** keep transient popups alive. Menus (`TrackPopupMenu`, the menu
+bar loop), combo-box drop-downs (`ComboLBox`), date pickers, tool-tips and the
+light-dismiss flyouts of XAML/WinUI targets are not closed by a loss of
+activation; they are closed by the mouse itself:
+
+- a Win32 menu loop and an open `ComboLBox` hold the **mouse capture** of the
+  target thread. When the user presses a button over a window of *another*
+  thread — and the HUD is such a window, activating or not — the system breaks
+  that capture (`WM_CAPTURECHANGED` / `WM_CANCELMODE`) before the click is
+  delivered anywhere, and the popup dismisses itself (`CBN_CLOSEUP`,
+  `WM_MENUSELECT` with `0xFFFF`);
+- even inside one thread a button-down outside the popup's own windows is the
+  "click outside" that ends the popup; the popup tests the pointer position, not
+  which window became active;
+- light-dismiss UI (WinUI `Popup`/`Flyout`, shell flyouts) subscribes to pointer
+  input outside its bounds and to `WM_ACTIVATEAPP`, so a non-activating click
+  still counts as "outside".
+
+The symptoms match: open a menu or a combo-box list in the target, click the
+HUD grip — the list or menu closes in the same instant, while the target window
+keeps its title bar active and its caret; the studio window does not come to
+the front. `WS_EX_NOACTIVATE` therefore only solves the focus half of the
+problem. The other half can only be solved **below** the window layer: the
+click that is meant for the HUD has to be swallowed in the studio's
+`WH_MOUSE_LL` hook (return non-zero for the down *and* the up over the grip)
+and interpreted by the hook from its own coordinates, so that it never enters
+any thread's input queue and never breaks the target's capture. This is the
+dependency a trace of a drop-down or a menu has to honour: any HUD interaction
+that is allowed while a popup is open must be hook-driven, not a real click on
+the HUD window.
 
 The HUD belongs to the user, not to a process: at most one studio has it on, and
 that is **the studio which switched it on last**. What is actually handed over is

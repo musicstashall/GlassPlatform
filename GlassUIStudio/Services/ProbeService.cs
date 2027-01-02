@@ -330,6 +330,14 @@ public sealed class ProbeService : IDisposable
                 NativeMethods.WS_EX_TOPMOST,
                 WindowClassName, "ProbeFrame", NativeMethods.WS_POPUP,
                 0, 0, 10, 10, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
+            // WS_EX_NOACTIVATE (+ MA_NOACTIVATE в HandleWindowMessage) сохраняет
+            // фокус и активное окно у цели, но НЕ сохраняет её popup-ы: меню и
+            // выпадающие списки держат захват мыши потока цели и закрываются
+            // самим нажатием кнопки над чужим окном (разрыв захвата,
+            // WM_CAPTURECHANGED/WM_CANCELMODE), а не потерей активации. Клик по
+            // HUD при открытом popup-е должен глотаться в WH_MOUSE_LL и
+            // обрабатываться хуком по координатам — см. StudioUi.md,
+            // «What WS_EX_NOACTIVATE on the HUD does and does not give».
             _hud = NativeMethods.CreateWindowExW(
                 NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_TOOLWINDOW |
                 NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_TOPMOST,

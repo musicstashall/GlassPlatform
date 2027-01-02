@@ -26,6 +26,8 @@ internal static class HoverStimulus
     // Стили, от которых зависит, загорится ли пункт вообще.
     private const uint LVS_TYPEMASK = 0x0003;
     private const uint LVS_REPORT = 0x0001;
+    private const uint LVS_SMALLICON = 0x0002;
+    private const uint LVS_LIST = 0x0003;
     private const uint LVS_EX_TRACKSELECT = 0x00000008;
     private const uint TVS_HASBUTTONS = 0x0001;
     private const uint TVS_TRACKSELECT = 0x0200;
@@ -39,8 +41,12 @@ internal static class HoverStimulus
     private const uint LVM_GETHEADER = LVM_FIRST + 31;
     private const uint LVM_GETITEMSPACING = LVM_FIRST + 51;
     private const uint LVM_GETEXTENDEDLISTVIEWSTYLE = LVM_FIRST + 55;
-    private const int LVSIL_SMALL = 0;
-    private const int LVSIL_LARGE = 1;
+    // LVM_GETITEMSPACING: wParam TRUE — расстояние в виде мелких значков,
+    // FALSE — в виде крупных (это не индекс списка изображений LVSIL_*).
+    // Для отчёта и мелких значков нужен TRUE: крупный шаг (~75 px) уводил
+    // «первую строку» на несколько строк вниз, а «следующую» — за край.
+    private const int SpacingSmallIcons = 1;
+    private const int SpacingLargeIcons = 0;
 
     private const uint TVM_FIRST = 0x1100;
     private const uint TVM_GETCOUNT = TVM_FIRST + 5;
@@ -77,6 +83,8 @@ internal static class HoverStimulus
     {
         if (target.Hwnd == IntPtr.Zero)
             return;
+        // Точка (1,1) у списка в режиме отчёта — его заголовок: уход шлётся и
+        // ему (он мог быть горячим), и самой цели.
         var hit = TraceStimulus.ResolvePoint(target.Hwnd, 1, 1).Hit;
         TraceStimulus.LeavePoint(target.Hwnd);
         if (hit != IntPtr.Zero && hit != target.Hwnd)
@@ -121,6 +129,10 @@ internal static class HoverStimulus
         var used = default(StimulusCandidate);
         var kind = "";
         var sweep = false;
+        // Точки, разрешившиеся в дочернее окно цели (заголовок списка и т.п.):
+        // не постятся и не засчитываются — см. StimulusPlan.RequiresOwnSurface.
+        var ownSurface = StimulusPlan.RequiresOwnSurface(type);
+        var skippedChild = 0;
 
         foreach (var candidate in points)
         {
@@ -128,7 +140,7 @@ internal static class HoverStimulus
             if (attempts >= StimulusPlan.MaxCandidates)
                 break;
             attempts++;
-            if (!TryPost(target.Hwnd, candidate.X, candidate.Y, out hit))
+            if (!TryPost(target.Hwnd, candidate.X, candidate.Y, ownSurface, out hit, ref skippedChild))
                 continue;
             if (WaitForRecords(readRecords, baseline, AttemptBudgetMs, ct))
             {
@@ -148,11 +160,12 @@ internal static class HoverStimulus
             // Трасса после sweep содержит несколько переходов, поэтому строка
             // лога помечает его sweep=1.
             sweep = true;
-            foreach (var sweepPoint in StimulusPlan.Sweep(target.Width, target.Height))
+            // Sweep начинается под заголовком списка: его полоса — чужой hover.
+            foreach (var sweepPoint in StimulusPlan.Sweep(target.Width, target.Height, facts.HeaderHeight))
             {
                 ct.ThrowIfCancellationRequested();
                 attempts++;
-                if (!TryPost(target.Hwnd, sweepPoint.X, sweepPoint.Y, out hit))
+                if (!TryPost(target.Hwnd, sweepPoint.X, sweepPoint.Y, ownSurface, out hit, ref skippedChild))
                     continue;
                 if (WaitForRecords(readRecords, baseline, AttemptBudgetMs, ct))
                 {
@@ -169,24 +182,36 @@ internal static class HoverStimulus
         if (hit != IntPtr.Zero && used.Nudge is { } nudge)
         {
             Thread.Sleep(FollowUpDelayMs);
-            if (TryPost(target.Hwnd, nudge.X, nudge.Y, out _))
+            var ignored = 0;
+            if (TryPost(target.Hwnd, nudge.X, nudge.Y, ownSurface, out _, ref ignored))
                 kind += "+nudge";
         }
 
         var records = readRecords() - baseline;
         var note = facts.Note;
+        if (skippedChild > 0)
+            note = note.Length > 0 ? $"{note};child-skipped={skippedChild}" : $"child-skipped={skippedChild}";
         if (hit == IntPtr.Zero)
             note = note.Length > 0 ? $"{note};no-records" : "no-records";
         return new Outcome(type, kind.Length > 0 ? kind : "none", note, hit, attempts,
             used.X, used.Y, Math.Max(0, records), sweep);
     }
 
-    private static bool TryPost(IntPtr hwnd, int x, int y, out IntPtr hit)
+    // ownSurface: точка, разрешившаяся не в саму цель, а в её дочернее окно,
+    // не постится — иначе записи чужого hover (заголовок списка) засчитались
+    // бы цели. skippedChild считает такие отказы для строки лога.
+    private static bool TryPost(IntPtr hwnd, int x, int y, bool ownSurface, out IntPtr hit, ref int skippedChild)
     {
         var resolved = TraceStimulus.ResolvePoint(hwnd, x, y);
         hit = resolved.Hit;
         if (hit == IntPtr.Zero)
             return false;
+        if (ownSurface && hit != hwnd)
+        {
+            skippedChild++;
+            hit = IntPtr.Zero;
+            return false;
+        }
         TraceStimulus.PostMove(hit, resolved.X, resolved.Y);
         return true;
     }
@@ -231,9 +256,11 @@ internal static class HoverStimulus
             }
             case StimulusClass.ListView:
             {
-                var report = (target.Style & LVS_TYPEMASK) == LVS_REPORT;
+                var view = target.Style & LVS_TYPEMASK;
+                var report = view == LVS_REPORT;
+                var smallIcons = report || view == LVS_SMALLICON || view == LVS_LIST;
                 var spacing = Query(target.Hwnd, LVM_GETITEMSPACING,
-                    new IntPtr(report ? LVSIL_SMALL : LVSIL_LARGE));
+                    new IntPtr(smallIcons ? SpacingSmallIcons : SpacingLargeIcons));
                 var row = (int)((uint)spacing >> 16); // LOWORD — cx, HIWORD — cy
                 var headerHeight = 0;
                 var header = new IntPtr(Query(target.Hwnd, LVM_GETHEADER, IntPtr.Zero));

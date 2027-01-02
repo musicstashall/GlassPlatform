@@ -1834,13 +1834,19 @@ public sealed partial class MainWindow : Window
         ClearTraceSearchMatches();
     }
 
-    private void TraceThreadTabView_TabCloseRequested(
+    private async void TraceThreadTabView_TabCloseRequested(
         object sender, ThreadTabCloseRequestedEventArgs args)
     {
         // Удаление потока из TraceThreads убирает его вкладку и постоянный
         // презентер хоста (ThreadTabHost следит за коллекцией), анализ
         // отбрасывается вместе с вкладкой.
         var thread = args.Thread;
+        if (TraceThreads.IndexOf(thread) < 0)
+            return;
+        // Трасса проекта: подтверждение и удаление из проекта целиком
+        // (все потоки), дерево обновляется из индекса.
+        if (await TryDeleteStoredTraceFromTabAsync())
+            return;
         var index = TraceThreads.IndexOf(thread);
         if (index < 0)
             return;

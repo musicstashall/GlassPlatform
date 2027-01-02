@@ -88,6 +88,57 @@ public sealed partial class MainWindow : Window
             new SolidColorBrush(Windows.UI.Color.FromArgb(96, R, G, B));
         TraceStimulusHintIcon.Foreground =
             new SolidColorBrush(Windows.UI.Color.FromArgb(220, R, G, B));
+        // Плашка типа трассы в шапке «Снимка трассы» — та же тонировка.
+        if (TraceModeBadge is not null)
+        {
+            TraceModeBadge.Background =
+                new SolidColorBrush(Windows.UI.Color.FromArgb(32, R, G, B));
+            TraceModeBadge.BorderBrush =
+                new SolidColorBrush(Windows.UI.Color.FromArgb(96, R, G, B));
+            TraceModeBadgeText.Text = mode.ToString();
+            // Ширина плашки изменилась — пересчитать раскладку шапки.
+            UpdateTraceHeaderLayout(TraceHeaderGrid.ActualWidth);
+        }
+    }
+
+    // Шапка «Снимка трассы»: заголовок, плашка типа, счётчик записей,
+    // подсказка поиска и переключатель вида — в одну строку, пока хватает
+    // ширины; иначе счётчик уходит на вторую строку под заголовок.
+    private bool _traceHeaderWide = true;
+
+    private void TraceHeader_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateTraceHeaderLayout(e.NewSize.Width);
+    }
+
+    private void UpdateTraceHeaderLayout(double availableWidth)
+    {
+        if (availableWidth <= 0 || TraceCaptureStatusText is null)
+            return;
+        var spacing = TraceHeaderGrid.ColumnSpacing;
+        double Need(FrameworkElement el) =>
+            el.Visibility == Visibility.Visible ? el.DesiredSize.Width + spacing : 0;
+        var required = LogTitleText.DesiredSize.Width
+            + Need(TraceModeBadge)
+            + Need(TraceCaptureStatusText)
+            + Need(TraceSearchHintText)
+            + Need(TraceViewSwitch);
+        var wide = required <= availableWidth;
+        if (wide == _traceHeaderWide)
+            return;
+        _traceHeaderWide = wide;
+        if (wide)
+        {
+            Grid.SetRow(TraceCaptureStatusText, 0);
+            Grid.SetColumn(TraceCaptureStatusText, 2);
+            Grid.SetColumnSpan(TraceCaptureStatusText, 1);
+        }
+        else
+        {
+            Grid.SetRow(TraceCaptureStatusText, 1);
+            Grid.SetColumn(TraceCaptureStatusText, 0);
+            Grid.SetColumnSpan(TraceCaptureStatusText, 6);
+        }
     }
 
     private void TraceStimulus_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -97,6 +148,8 @@ public sealed partial class MainWindow : Window
         var previousMode = _traceStimulusMode;
         _traceStimulusMode = (TraceStimulusMode)TraceStimulusCombo.SelectedIndex;
         UpdateTraceStimulusHint();
+        // Hover: сразу сказать, есть ли у выбранного элемента состояние наведения.
+        UpdateHoverAvailabilityNotice();
         // Уход из ручного режима снимает зонд (запись останавливается внутри).
         if (previousMode == TraceStimulusMode.Custom && _traceStimulusMode != TraceStimulusMode.Custom)
             _ = CustomDeactivateAsync("Trace_StopManual");

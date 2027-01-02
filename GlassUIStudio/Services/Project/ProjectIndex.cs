@@ -36,6 +36,29 @@ public sealed class ProjectIndex
 
     public bool HasTreeSnapshot { get; private set; }
 
+    // Надгробие удалённой трассы baseline: пустой файл рядом с местом, где в
+    // черновике лежала бы её копия, — traces/<id>.<mode>.trace.deleted.
+    // Оверлей скрывает такую трассу baseline, сборка проекта при «Сохранить»
+    // её не берёт, а после пересборки рабочей копии черновик пуст — надгробий
+    // не остаётся. Новый захват того же (id, режим) надгробие снимает.
+    public const string TombstoneSuffix = ".deleted";
+
+    public static string TombstonePath(string draftDir, string windowId, int captureMode) =>
+        Path.Combine(draftDir, StudioProjectFormat.TraceEntryName(windowId, captureMode) + TombstoneSuffix);
+
+    // (Id, режим), скрытые надгробием в оверлее: трасса есть в baseline,
+    // копии в черновике нет, надгробие есть.
+    public bool IsDeletedTrace(string windowId, int captureMode) =>
+        _deletedModes.Contains(new DraftModeKey(windowId, captureMode));
+
+    // Можно ли удалить трассу из вида проекта: копия черновика — удалением
+    // файла, трасса baseline — надгробием. Для индекса одного каталога
+    // (свободный анализ) — любая трасса, она и есть черновик.
+    public bool CanDeleteTrace(string windowId, int captureMode) =>
+        IsDraftTrace(windowId, captureMode) ||
+        (BaselineTraces.TryGetValue(windowId, out var modes) && modes.ContainsKey(captureMode)) ||
+        (BaselineTraces.Count == 0 && TryGetTraceFile(windowId, captureMode, out _));
+
     public IReadOnlySet<int> GetModes(string windowId) =>
         Traces.TryGetValue(windowId, out var modes)
             ? modes.Keys.ToHashSet()
@@ -71,6 +94,21 @@ public sealed class ProjectIndex
             !TryGetBaselineTraceFile(windowId, captureMode, out var baselineFile))
             return true;
         return TraceHeadersDiffer(draftFile, baselineFile);
+    }
+
+    // Есть ли в черновике хоть одна трасса, отличающаяся от baseline (новая
+    // или перезаписанная): проект изменён относительно файла. Удалённая копия
+    // черновика сюда не попадает — после удаления виден baseline, расхождения нет.
+    public bool HasUnsavedTraces()
+    {
+        if (_deletedModes.Count > 0)
+            return true;
+        foreach (var key in _draftModes)
+        {
+            if (IsUnsavedTrace(key.Id, key.Mode))
+                return true;
+        }
+        return false;
     }
 
     private static bool TraceHeadersDiffer(string draftFile, string baselineFile)
@@ -112,7 +150,22 @@ public sealed class ProjectIndex
         foreach (var (id, modes) in baseline.Traces)
         {
             result.BaselineTraces[id] = new Dictionary<int, string>(modes);
-            result.Traces[id] = new Dictionary<int, string>(modes);
+            var visible = new Dictionary<int, string>();
+            foreach (var (mode, file) in modes)
+            {
+                var key = new DraftModeKey(id, mode);
+                // Надгробие без копии в черновике скрывает трассу baseline;
+                // при копии в черновике оно устарело и не учитывается.
+                if (draft._tombstones.Contains(key) &&
+                    !(draft.Traces.TryGetValue(id, out var draftModes) && draftModes.ContainsKey(mode)))
+                {
+                    result._deletedModes.Add(key);
+                    continue;
+                }
+                visible[mode] = file;
+            }
+            if (visible.Count > 0)
+                result.Traces[id] = visible;
         }
         foreach (var (id, modes) in draft.Traces)
         {
@@ -140,6 +193,10 @@ public sealed class ProjectIndex
     }
 
     private readonly HashSet<DraftModeKey> _draftModes = new(DraftModeKey.Comparer);
+
+    // Надгробия этого каталога (TryBuild) и скрытые ими трассы baseline (оверлей).
+    private readonly HashSet<DraftModeKey> _tombstones = new(DraftModeKey.Comparer);
+    private readonly HashSet<DraftModeKey> _deletedModes = new(DraftModeKey.Comparer);
 
     private readonly record struct DraftModeKey(string Id, int Mode)
     {
@@ -193,6 +250,13 @@ public sealed class ProjectIndex
                         result.Traces[windowId] = modes;
                     }
                     modes[mode] = file;
+                }
+                foreach (var file in Directory.EnumerateFiles(tracesDir, "*.trace" + TombstoneSuffix, SearchOption.TopDirectoryOnly))
+                {
+                    var name = Path.GetFileName(file);
+                    if (StudioProjectFormat.TryParseTraceEntryName(
+                            "traces/" + name[..^TombstoneSuffix.Length], out var windowId, out var mode))
+                        result._tombstones.Add(new DraftModeKey(windowId, mode));
                 }
             }
             result.Map = WindowMap.FromNodes(result.Nodes);

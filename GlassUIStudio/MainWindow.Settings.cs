@@ -153,6 +153,7 @@ public sealed partial class MainWindow : Window
             ApplyBusyOverlayFill(TraceAnalysisShroudFill, dim);
             ApplyBusyOverlayFill(ShutdownShroudFill, dim);
             ApplyBusyOverlayFill(SettingsDialogScrim, dim);
+            ApplyBusyOverlayFill(ConfirmDialogScrim, dim);
         }
         catch (Exception ex)
         {

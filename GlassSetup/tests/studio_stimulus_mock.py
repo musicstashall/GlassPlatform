@@ -172,13 +172,14 @@ def points(kind: str, width: int, height: int, **overrides) -> list[tuple[int, i
             (width // 2, max(2, height // 6), "row-next")]
 
 
-def sweep(width: int, height: int) -> list[tuple[int, int, str]]:
-    """Mirror of StimulusPlan.Sweep."""
+def sweep(width: int, height: int, top_inset: int = 0) -> list[tuple[int, int, str]]:
+    """Mirror of StimulusPlan.Sweep (top_inset skips the header strip)."""
     out: list[tuple[int, int, str]] = []
     if width < 8 or height < 8:
         return out
-    step = max(MIN_SWEEP_STEP, height // SWEEP_GRID_DIVISOR)
-    y = step // 2
+    top = clamp(top_inset, 0, max(0, height - 8))
+    step = max(MIN_SWEEP_STEP, (height - top) // SWEEP_GRID_DIVISOR)
+    y = top + step // 2
     while y < height - 2 and len(out) < MAX_CANDIDATES:
         out.append((width // 4, y, "sweep"))
         if len(out) >= MAX_CANDIDATES:
@@ -283,11 +284,83 @@ check(refined[0] == (47, 61, "item-rect") and len(refined) == 4,
 check(refine(points(BUTTON, 320, 240), 320, 240, 500, 500) == points(BUTTON, 320, 240),
       "a rectangle outside the control is ignored")
 
+# --- 2c. Hover availability verdict (HoverSupport.Judge mirror) ---------------
+SUPPORT = read("GlassUIStudio/Services/HoverSupport.cs")
+NOTICE = read("GlassUIStudio/MainWindow.HoverNotice.cs")
+RU = read("GlassUIStudio/Strings/ru-RU/Resources.resw")
+EN = read("GlassUIStudio/Strings/en-US/Resources.resw")
+
+
+def judge(kind: str, class_name: str = "", style: int = 0, list_ex: int = 0) -> tuple[str, str]:
+    """Mirror of HoverSupport.Judge: (availability, reason)."""
+    if kind == BUTTON:
+        bs = style & 0xF
+        if bs == 0x7:
+            return ("Unavailable", "GroupBox")
+        if bs == 0xB:
+            return ("Unknown", "")
+        return ("Available", "")
+    if kind == TEXT_INPUT:
+        return ("Unavailable", "Static") if class_name.lower() == "static" else ("Available", "")
+    if kind == TREE:
+        return ("Available", "") if style & 0x0200 else ("Unavailable", "TreeNoTrackSelect")
+    if kind == LIST:
+        if style & 0x0400:
+            return ("Unknown", "")
+        return ("Available", "") if list_ex & (0x8 | 0x40 | 0x80) else ("Unavailable", "ListNoTrackSelect")
+    if kind == HEADER:
+        return ("Available", "") if style & 0x0004 else ("Unavailable", "HeaderNoHotTrack")
+    if kind == TOOLBAR:
+        return ("Available", "") if style & 0x0800 else ("Unavailable", "ToolbarNotFlat")
+    if kind == TAB:
+        if style & 0x2000:
+            return ("Unknown", "")
+        return ("Available", "") if style & 0x0040 else ("Unavailable", "TabNoHotTrack")
+    if kind == SCROLLBAR:
+        return ("Available", "")
+    if kind == COMPOSITION:
+        return ("Unavailable", "Composition")
+    return ("Unknown", "")
+
+
+# The AutoIt list from the field log: LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,
+# no extended hot-tracking style -> the user is told before the capture.
+check(judge(LIST, "SysListView32", 0x5030000D, 0x0) == ("Unavailable", "ListNoTrackSelect"),
+      "a report list without LVS_EX_TRACKSELECT has no hover state")
+check(judge(LIST, "SysListView32", 0x5030000D, 0x8)[0] == "Available" and
+      judge(LIST, "SysListView32", 0x5030000D, 0x40)[0] == "Available",
+      "track-select or one-click-activate lists do hot-track")
+check(judge(TREE, style=0x0200)[0] == "Available" and judge(TREE)[1] == "TreeNoTrackSelect",
+      "a tree needs TVS_TRACKSELECT")
+check(judge(HEADER)[1] == "HeaderNoHotTrack" and judge(TOOLBAR)[1] == "ToolbarNotFlat" and
+      judge(TAB)[1] == "TabNoHotTrack", "header, toolbar and tab verdicts follow their hot-track styles")
+check(judge(BUTTON)[0] == "Available" and judge(BUTTON, style=0x7)[1] == "GroupBox" and
+      judge(BUTTON, style=0xB)[0] == "Unknown", "push buttons hover, group boxes do not, owner-draw is unknown")
+check(judge(TEXT_INPUT, "Static")[1] == "Static" and judge(TEXT_INPUT, "Edit")[0] == "Available",
+      "static text has no hover state, an edit box does")
+check(judge(COMPOSITION)[1] == "Composition" and judge(UNKNOWN)[0] == "Unknown",
+      "composition is reported, unknown classes stay silent")
+check("public static HoverVerdict Judge(StimulusClass type, string? className, uint style, uint listExtended)" in SUPPORT
+      and "LVM_GETEXTENDEDLISTVIEWSTYLE" in SUPPORT,
+      "the verdict is a pure function over class, style and the list's extended style")
+for reason in ("ListNoTrackSelect", "TreeNoTrackSelect", "HeaderNoHotTrack", "ToolbarNotFlat",
+               "TabNoHotTrack", "Static", "GroupBox", "Composition"):
+    check(f'HoverVerdict.No("{reason}")' in SUPPORT, f"reason {reason} is produced")
+    check(f'name="Trace_HoverReason{reason}"' in RU and f'name="Trace_HoverReason{reason}"' in EN,
+          f"reason {reason} has a localized text in both languages")
+check("StudioNoticeSeverity.Caution" in NOTICE and 'HoverUnavailableNoticeKey = "hover-unavailable"' in NOTICE,
+      "the verdict is shown as a yellow notice")
+check("UpdateHoverAvailabilityNotice();" in read("GlassUIStudio/MainWindow.Patch.cs") and
+      "UpdateHoverAvailabilityNotice();" in read("GlassUIStudio/MainWindow.WindowTree.cs"),
+      "the notice is refreshed on the mode switch and on node selection")
+check("condition: () => _traceStimulusMode == TraceStimulusMode.Hover" in NOTICE,
+      "the notice leaves with the Hover mode")
+
 # --- 3. Source pins ----------------------------------------------------------
 check("public static StimulusClass Classify(string? className, uint style, uint exStyle)" in PLAN,
       "the type comes from one classifier")
 check("public static IReadOnlyList<StimulusCandidate> Points(" in PLAN and
-      "public static IReadOnlyList<StimulusCandidate> Sweep(int width, int height)" in PLAN,
+      "public static IReadOnlyList<StimulusCandidate> Sweep(int width, int height, int topInset = 0)" in PLAN,
       "the planner exposes points and the sweep as pure functions")
 check("public static bool WantsGeometry(StimulusClass type)" in PLAN and
       "StimulusClass.Unknown => true" in PLAN,
@@ -297,8 +370,33 @@ check("public readonly record struct StimulusNudge(int X, int Y);" in PLAN and
       "public StimulusNudge? Nudge { get; init; }" in PLAN and
       "StimulusCandidate? Nudge" not in PLAN,
       "the nudge is its own record: a struct cannot hold itself, not even through Nullable (CS0523)")
-check("private static bool TryPost(IntPtr hwnd, int x, int y, out IntPtr hit)" in HOVER,
+check("private static bool TryPost(IntPtr hwnd, int x, int y, bool ownSurface, out IntPtr hit, ref int skippedChild)" in HOVER,
       "the nudge is posted as coordinates, not as a ladder candidate")
+
+# --- 2b. A list hover must not be a header hover -----------------------------
+# The sweep of a short report list used to start inside the header strip
+# (y = step / 2 < header height), and a header with HDS_HOTTRACK paints on any
+# move: the ladder declared success with a header trace and no list paint.
+check(sweep(320, 150, 24)[0][1] > 24 and all(y > 24 for _, y, _ in sweep(320, 150, 24)),
+      "the sweep of a report list starts below its header")
+check(sweep(320, 150) == sweep(320, 150, 0),
+      "without a header the sweep is unchanged")
+check(len(sweep(320, 150, 24)) <= MAX_CANDIDATES and sweep(320, 150, 24)[-1][1] < 148,
+      "the inset sweep stays bounded and inside the client area")
+check(sweep(320, 12, 100) == sweep(320, 12, 4),
+      "an inset larger than the control collapses to the lowest usable strip")
+check("public static bool RequiresOwnSurface(StimulusClass type)" in PLAN and
+      "StimulusClass.ListView or StimulusClass.TreeView" in PLAN,
+      "item controls with child windows refuse moves that resolve into a child")
+check("if (ownSurface && hit != hwnd)" in HOVER and "skippedChild++" in HOVER,
+      "a move resolved into a child window is not posted and not counted as a hit")
+check("StimulusPlan.Sweep(target.Width, target.Height, facts.HeaderHeight)" in HOVER,
+      "the hover ladder passes the header height into the sweep")
+check("child-skipped=" in HOVER, "the verdict note says how many points were refused")
+# LVM_GETITEMSPACING takes a BOOL (TRUE = small icon spacing), not an LVSIL_* index.
+check("LVSIL_SMALL" not in HOVER and "SpacingSmallIcons = 1" in HOVER and
+      "smallIcons ? SpacingSmallIcons : SpacingLargeIcons" in HOVER,
+      "report and small-icon lists ask for the small-icon spacing")
 for source in (PROBE, TRACE_RUN):
     check("StimulusTarget? hoverTarget = stimulus == TraceStimulusMode.Hover" in source,
           "the stimulus target is declared with its nullable type, not left to var")
@@ -336,8 +434,22 @@ check("LVS_EX_TRACKSELECT" in HOVER and "TVS_TRACKSELECT" in HOVER and
       "the style that makes a hot item paint is read before the attempt")
 
 check("interned" not in GEOMETRY and "AccessibleObjectFromPoint" in GEOMETRY and
-      '[DispId(-5011)]' in GEOMETRY,
+      "void accLocation(out int pxLeft, out int pyTop, out int pcxWidth, out int pcyHeight," in GEOMETRY,
       "the item rectangle comes from the accessibility tree")
+# IAccessible is called through its vtable (dual), not through IDispatch::Invoke:
+# the OleAcc proxies of the standard controls answer DISP_E_MEMBERNOTFOUND to a
+# late-bound accLocation, so the single-method [DispId(-5011)] shape never worked.
+check("[DispId(-5011)]" not in GEOMETRY and
+      "InterfaceType(ComInterfaceType.InterfaceIsDual)" in GEOMETRY,
+      "IAccessible is declared dual with the full vtable")
+_acc_order = ["get_accParent", "get_accChildCount", "get_accChild", "get_accName",
+              "get_accValue", "get_accDescription", "get_accRole", "get_accState",
+              "get_accHelp", "get_accHelpTopic", "get_accKeyboardShortcut", "get_accFocus",
+              "get_accSelection", "get_accDefaultAction", "accSelect", "accLocation(",
+              "accNavigate", "accHitTest", "accDoDefaultAction", "put_accName", "put_accValue"]
+_body = GEOMETRY[GEOMETRY.index("private interface IAccessible"):]
+_positions = [_body.index(" " + name) for name in _acc_order]
+check(_positions == sorted(_positions), "IAccessible members follow the oleacc.h vtable order")
 check("public const int TimeoutMs = 400;" in GEOMETRY and
       "done.Wait(TimeoutMs)" in GEOMETRY,
       "a hung target cannot hold the capture")
@@ -358,8 +470,9 @@ check(TRACE_RUN.index("HoverStimulus.Prepare(hoverTarget!)") <
 check("TraceStimulus.MoveHoverWithin" not in PROBE + TRACE_RUN + STIMULUS,
       "the 5/8 nudge across the whole control is gone")
 for source, name in ((PROBE, "probe"), (TRACE_RUN, "session")):
-    check('if (hover.Kind == "none")' in source,
-          f"the {name} path falls back to a repaint when no stimulus was posted")
+    hover_case = source[source.index("case TraceStimulusMode.Hover:"):source.index("case TraceStimulusMode.Select:")]
+    check("WindowProbe.Repaint(" not in hover_case and "trace left empty" in hover_case,
+          f"the {name} path never substitutes a repaint for a hover that painted nothing")
 check("public static ResolvedPoint ResolvePoint(" in STIMULUS and
       "public static void LeavePoint(IntPtr hit)" in STIMULUS,
       "the low-level helpers live next to the other stimulus primitives")

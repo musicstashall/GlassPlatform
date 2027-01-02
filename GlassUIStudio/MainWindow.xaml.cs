@@ -330,13 +330,17 @@ public sealed partial class MainWindow : Window
     // Пункт меню второй половины кнопки: всегда спрашиваем путь.
     private void CommandBar_SaveAs_Click(object sender, RoutedEventArgs e) => SaveProject(askForPath: true);
 
-    private async void SaveProject(bool askForPath)
+    private async void SaveProject(bool askForPath) => await SaveProjectAsync(askForPath);
+
+    // true — файл записан. false — отмена диалога пути, нечего сохранять или
+    // сбой (причина уже в статусе и логе). Диалог закрытия окна ждёт результат.
+    private async Task<bool> SaveProjectAsync(bool askForPath)
     {
         var ws = _workspace;
         if (ws is null)
         {
             StatusText.Text = F("Project_SaveFailed", "workspace unavailable");
-            return;
+            return false;
         }
         string suggestedName;
         Func<(ProjectBundle? Bundle, string Error)> build;
@@ -362,7 +366,7 @@ public sealed partial class MainWindow : Window
             {
                 StatusText.Text = T("Project_NothingToSave");
                 StudioLog.Info("command bar: save — nothing to save.");
-                return;
+                return false;
             }
             var stem = Path.GetFileNameWithoutExtension(exe);
             suggestedName = (string.IsNullOrEmpty(stem) ? "project" : stem) + ".glassproj";
@@ -393,17 +397,17 @@ public sealed partial class MainWindow : Window
             {
                 if (extendedError != 0)
                     StudioLog.Warn("command bar: save dialog failed, error " + extendedError);
-                return;
+                return false;
             }
             if (string.IsNullOrWhiteSpace(path))
-                return;
+                return false;
         }
         var (bundle, buildError) = await Task.Run(build).ConfigureAwait(true);
         if (bundle is null)
         {
             StatusText.Text = F("Project_SaveFailed", buildError);
             StudioLog.Warn("command bar: save build failed: " + buildError);
-            return;
+            return false;
         }
         string saveError = "";
         var saved = await Task.Run(
@@ -412,7 +416,7 @@ public sealed partial class MainWindow : Window
         {
             StatusText.Text = F("Project_SaveFailed", saveError);
             StudioLog.Warn("command bar: save failed: " + saveError);
-            return;
+            return false;
         }
         StudioLog.Info((silent ? "project saved silently: " : "project saved: ") + path);
         StudioRecentProjects.Remember(path);
@@ -430,13 +434,14 @@ public sealed partial class MainWindow : Window
             // показанная трасса остаются на месте.
             await RebaseWorkingCopyAfterSaveAsync(ws, bundle);
             StatusText.Text = F("Project_SavedFormat", Path.GetFileName(path));
-            return;
+            return true;
         }
         StatusText.Text = F("Project_SavedFormat", Path.GetFileName(path));
         // Привязка вида к сохранённому файлу: точки/заголовок/сессия — как
         // после открытия (свободный анализ тоже становится проектом). Зелёное
         // уведомление уже сказало «проект сохранён», поэтому открытие молчит.
         OpenProjectFile(path, announce: false);
+        return true;
     }
 
     private void CommandBar_Apply_Click(object sender, RoutedEventArgs e) =>
@@ -510,6 +515,15 @@ public sealed partial class MainWindow : Window
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        // Несохранённые изменения проекта: закрытие отменяется, вопрос
+        // «сохранить?» задаётся диалогом, и окно закрывается повторно уже
+        // с решением пользователя (MainWindow.CloseConfirm).
+        if (ShouldAskToSaveBeforeClose())
+        {
+            args.Cancel = true;
+            _ = AskToSaveAndCloseAsync();
+            return;
+        }
         // Живой читатель ручного зонда отпускаем до фоновой выгрузки.
         CustomShutdownForClose();
         // Выгрузка зонда при закрытии студии может занимать секунды

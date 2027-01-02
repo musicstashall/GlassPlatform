@@ -12,7 +12,9 @@ S4), and the sweep closes the ladder (S5). Deferred: item rects from the probe
 Shipped in `Services/StimulusPlan.cs` (classifier, point planner, sweep,
 refinement), `Services/HoverStimulus.cs` (the one hover implementation: prepare,
 ladder, nudge, verdict), `Services/StimulusGeometry.cs` (the MSAA item rectangle
-with a timeout) and `TraceStimulus.ResolvePoint`/`PostMove`/`LeavePoint`. Both
+with a timeout; `IAccessible` is declared dual with the full vtable — a
+late-bound `[DispId(-5011)]` call was answered with `DISP_E_MEMBERNOTFOUND` by
+the OleAcc proxies of the standard controls, so option C never fired) and `TraceStimulus.ResolvePoint`/`PostMove`/`LeavePoint`. Both
 capture paths call `HoverStimulus`, and `SendHover`/`MoveHoverWithin` are gone.
 `studio_stimulus_mock.py` mirrors the planner; nothing here was compiled or run
 on Windows yet (§9 of the mock's docstring lists what the mock cannot prove).
@@ -276,7 +278,7 @@ Independent of the geometry source, the number and order of moves can change.
   row, third row, track-select pass, ...); after each move the stimulus waits a
   short budget (e.g. 350 ms) and reads the ring count; the first candidate that
   produced records wins and the ladder stops. If nothing produced records, the
-  ladder falls through to S5 (or to the plain repaint).
+  ladder falls through to S5 (and, if that fails too, leaves the trace empty).
 - **S5 — sweep.** Option E, only as the last rung.
 
 **Recommended shape: S3 + S4** (with S2 when geometry exists, S5 only as the last
@@ -359,7 +361,33 @@ paint its selection focus or its scrollbar on hover, but the expectation is set.
 4. the client centre inset by the scrollbar width;
 5. S5 sweep.
 The header is never a candidate for this type — it is a separate type (`Header`)
-and a separate window, so the user can trace it deliberately.
+and a separate window, so the user can trace it deliberately. Three guards keep
+it out (added after a report list's Hover trace came back as a header trace:
+`DrawThemeBackground` with the `Header` class and nothing from `ListView`):
+- a point that `WindowFromPoint` resolves into a **child** of the target is not
+  posted and does not count as a hit for `ListView`, `TreeView`, `Toolbar` and
+  `Tab` (`StimulusPlan.RequiresOwnSurface`); the verdict note carries
+  `child-skipped=N`;
+- the S5 sweep starts **below the header strip** (`Sweep(width, height,
+  headerHeight)`): on a short list `step / 2` used to land inside the header,
+  and a header with `HDS_HOTTRACK` paints on any move, so the ladder declared
+  success with the wrong window;
+- `LVM_GETITEMSPACING` is asked with `wParam = TRUE` (small-icon spacing) for
+  report, small-icon and list views — the parameter is a BOOL, not an `LVSIL_*`
+  index; the previous `FALSE` returned the large-icon spacing (~75 px), which
+  pushed "first row" several rows down and "next row" off the bottom.
+The same style facts feed a pre-capture verdict, `HoverSupport.Judge`
+(`Services/HoverSupport.cs`): when the trace path switches to Hover, or a node
+is selected while Hover is active, the studio raises a yellow notice
+(`hover-unavailable`) naming the class and the missing style (for example
+"the list has no `LVS_EX_TRACKSELECT` style") if the element cannot repaint on
+hover. The notice warns, it does not block: the ladder still runs, and the
+Explorer theme of a foreign window cannot be read, so a themed list is the one
+case where the warning may be wrong. A list that paints nothing on hover (no
+`LVS_EX_TRACKSELECT`, no Explorer theme) ends with `strategy=none note=no-track-select;...;no-records`
+and an **empty trace**: Hover never substitutes a plain repaint (the earlier
+fallback made a Hover capture look like a Default one), the reason stays in the
+log line and in the notice.
 
 **Header (`SysHeader32`, including a report list's child).** Strategy
 `header-item`. Facts: `HDM_GETITEMCOUNT`, `HDS_HOTTRACK`, the header's own
@@ -377,10 +405,10 @@ no "unknown" hole, not because they are the request.
 
 **Composition-only (`DirectUIHWND`, `Microsoft.UI.Content.*`,
 `Windows.UI.Composition.*`).** Strategy `none`. No move is posted (it cannot
-produce GDI paint), the log says `reason=no-gdi-paint`, and the collection falls
-back to the `Default` repaint so the user still gets a trace of whatever the
-element does paint on demand. The card explains it instead of showing an empty
-trace (see §8).
+produce GDI paint), the log says `reason=no-gdi-paint`, and the trace stays
+empty: Hover does not fall back to the `Default` repaint (a repaint is not a
+hover, and the substitute used to pass for one). The hover-availability notice
+names the reason before the capture.
 
 **Unknown class.** Strategy `whole-control` + S4 ladder with four generic
 candidates (centre; 3/8; 1/4 from the top at the text inset; a row grid at

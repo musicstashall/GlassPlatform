@@ -85,8 +85,23 @@ public static class ProjectWorkingCopy
                 tree is null)
                 return false;
             result.Tree = tree;
+            // Надгробия черновика (ProjectIndex.TombstonePath) выкидывают
+            // удалённые трассы baseline; в бандл сами надгробия не попадают
+            // (маска *.trace их не берёт, MergeOtherFiles пропускает traces/).
+            var tombstones = new HashSet<string>(StringComparer.Ordinal);
+            var draftTraces = Path.Combine(draftDir, "traces");
+            if (Directory.Exists(draftTraces))
+            {
+                foreach (var file in Directory.EnumerateFiles(draftTraces, "*.trace" + ProjectIndex.TombstoneSuffix, SearchOption.TopDirectoryOnly))
+                    tombstones.Add(Path.GetFileName(file)[..^ProjectIndex.TombstoneSuffix.Length]);
+            }
             foreach (var (relative, data) in MergeContentFiles(projectDir, draftDir, "traces", "*.trace"))
+            {
+                if (tombstones.Contains(relative) &&
+                    !File.Exists(Path.Combine(draftTraces, relative)))
+                    continue;
                 result.Traces.Add(("traces/" + relative, data));
+            }
             // Patch files are flat (validated names carry no separators);
             // a nested file keeps only its name so the bundle stays valid.
             foreach (var (relative, data) in MergeContentFiles(projectDir, draftDir, "patches", "*.glasspatch"))

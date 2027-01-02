@@ -279,16 +279,32 @@ public static class StimulusPlan
         return refined;
     }
 
+    // Типы, у которых горячее состояние живёт только на собственной
+    // поверхности цели: движение, разрешённое в дочернее окно (заголовок
+    // списка, страница вкладки, комбобокс панели), — это hover другого
+    // элемента, и его записи не должны засчитываться цели. Заголовок списка —
+    // главный случай: SysHeader32 с HDS_HOTTRACK рисует пункт при любом
+    // движении, и трасса «списка» оказывалась трассой заголовка.
+    public static bool RequiresOwnSurface(StimulusClass type) => type switch
+    {
+        StimulusClass.ListView or StimulusClass.TreeView or
+        StimulusClass.Toolbar or StimulusClass.Tab => true,
+        _ => false,
+    };
+
     // Последний шаг лестницы: вертикальный проход двумя колонками с шагом в
     // шестую часть высоты. Трасса после sweep содержит несколько переходов —
     // поэтому он последний и помечен в логе (TraceStimulusPlan.md §5, S5).
-    public static IReadOnlyList<StimulusCandidate> Sweep(int width, int height)
+    // topInset — полоса сверху, которую sweep не трогает: у списка в режиме
+    // отчёта это заголовок (дочернее окно с собственным hover).
+    public static IReadOnlyList<StimulusCandidate> Sweep(int width, int height, int topInset = 0)
     {
         var points = new List<StimulusCandidate>();
         if (width < 8 || height < 8)
             return points;
-        var step = Math.Max(MinSweepStep, height / SweepGridDivisor);
-        for (var y = step / 2; y < height - 2 && points.Count < MaxCandidates; y += step)
+        var top = Math.Clamp(topInset, 0, Math.Max(0, height - 8));
+        var step = Math.Max(MinSweepStep, (height - top) / SweepGridDivisor);
+        for (var y = top + step / 2; y < height - 2 && points.Count < MaxCandidates; y += step)
         {
             points.Add(new StimulusCandidate(width / 4, y, "sweep"));
             if (points.Count >= MaxCandidates)
